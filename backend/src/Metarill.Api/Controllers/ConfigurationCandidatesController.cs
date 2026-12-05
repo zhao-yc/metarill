@@ -15,6 +15,10 @@ public sealed class ConfigurationCandidatesController(ConfigurationCandidatesBus
     /// <summary>表候选支持原控件空对象请求及无请求体调用。</summary>
     [HttpPost("list_control_tables")]
     public async Task<R<object>> Tables(CancellationToken token) => R<object>.Success(await business.TablesAsync(await RequestObject(token), token));
+    /// <summary>原页级辅助字段选择按当前登录及实际目标表读取。</summary>
+    [HttpPost("list_option_detail_fields")]
+    public async Task<R<ListOptionDetailFields>> OptionDetailFields(CancellationToken token) =>
+        R<ListOptionDetailFields>.Success(await business.OptionDetailFieldsAsync(await RequestObject(token), token));
     /// <summary>默认单选页，可明确请求多选页；项目与父表归属仍由真实管理员身份校验。</summary>
     [HttpPost("select_page_options")]
     public async Task<R<object>> Pages(CancellationToken token) => R<object>.Success(await business.PagesAsync(await RequestObject(token), token));

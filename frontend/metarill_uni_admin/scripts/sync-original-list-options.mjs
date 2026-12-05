@@ -57,8 +57,9 @@ function definitions(doc) {
  if(!Array.isArray(items)||new Set(items.map(item=>item.id)).size!==items.length)throw Error('生成字段重复')
  for(const item of items)if(typeof item.id!=='string'||!/^[A-Za-z0-9_]+$/.test(item.id)||typeof item.field!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item.field)||!/^\/admin\/auto\/[A-Za-z0-9_]+\/[A-Za-z0-9_]+\/findNameId[A-Za-z0-9_]+$/.test(item.endpoint))throw Error('生成字段或端点无效')
  const known=new Set(['id','field','list','endpoint','requireParent','requireTargetParent','sameParent','targetParentField','readonlyField'])
- const optional=new Set(['formFields','formFromEntity'])
+ const optional=new Set(['formFields','formFromEntity','includeOptionDetail'])
  for(const item of items)if([...known].some(key=>!Object.hasOwn(item,key))||Object.keys(item).some(key=>!known.has(key)&&!optional.has(key))||!['list'].every(key=>typeof item[key]==='string'&&/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key]))||['targetParentField','readonlyField'].some(key=>item[key]!==null&&(typeof item[key]!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key])))||['requireParent','requireTargetParent','sameParent'].some(key=>typeof item[key]!=='boolean'))throw Error('生成页描述属性不完整或未知')
+ for(const item of items)if(Object.hasOwn(item,'includeOptionDetail')&&(owner!=='entity'||item.includeOptionDetail!==true))throw Error('生成页辅助字段开关无效')
  for(const item of items)if(Object.hasOwn(item,'formFromEntity')&&(owner!=='entity'||item.formFromEntity!==true||!Object.hasOwn(item,'formFields')))throw Error('生成页实时表单依赖无效')
  // 联动槽只接受当前生成器发布的两个标识，不能将未知缓存或任意路径加入请求。
  for(const item of items)if(Object.hasOwn(item,'formFields')){
@@ -72,14 +73,14 @@ function requireOriginalRequest(call,definition) {
  if(request?.type!=='ObjectExpression'||request.properties.some(item=>item.computed||!allowed.has(named(item.key))||item.type!=='ObjectProperty'&&!(item.type==='ObjectMethod'&&named(item.key)==='success'&&item.kind==='method')))throw Error('原候选请求存在未知扩展：'+definition.id)
  if(String(property(request,'method')?.value?.value).toUpperCase()!=='POST'||property(request,'sendSessionId')?.value?.value!==true)throw Error('原候选请求协议变化：'+definition.id)
  const data=property(request,'data')?.value
- if(data?.type!=='ObjectExpression'||data.properties.some(item=>item.type!=='ObjectProperty'||!['formParameters','parentId','targetParentId','id'].includes(named(item.key))))throw Error('原候选请求参数未知：'+definition.id)
+ if(data?.type!=='ObjectExpression'||data.properties.some(item=>item.type!=='ObjectProperty'||!['formParameters','parentId','targetParentId','id','includeOptionDetail'].includes(named(item.key))))throw Error('原候选请求参数未知：'+definition.id)
  const expected=babelParse('const callback=function(res){if(res.code == 200){that.'+definition.list+'=res.data || [];}else{uni.showModal({showCancel:false,content:res.msg})}};',{sourceType:'module'}).program.body[0].declarations[0].init
  const normalize=value=>JSON.stringify(value,(key,item)=>['start','end','loc','extra','comments','leadingComments','trailingComments','innerComments'].includes(key)?undefined:['consequent','alternate'].includes(key)&&item?.type==='BlockStatement'&&item.body.length===1?item.body[0]:item)
  const success=property(request,'success'),callback=success?.type==='ObjectMethod'?{type:'FunctionExpression',id:null,generator:success.generator,async:success.async,params:success.params,body:success.body}:success?.value
  if(normalize(callback)!==normalize(expected))throw Error('原候选成功回调存在未知扩展：'+definition.id)
  if(new Set(request.properties.map(item=>named(item.key))).size!==request.properties.length||new Set(data.properties.map(item=>named(item.key))).size!==data.properties.length)throw Error('原候选请求含重复属性：'+definition.id)
  for(const item of data.properties){
-  const key=named(item.key),expression=key==='formParameters'?'uni.getStorageSync(that.formParametersName)':key==='parentId'?'that.parent_id':key==='id'?'that.entity.'+definition.field:key==='targetParentId'&&definition.targetParentField?'that.entity.'+definition.targetParentField:key==='targetParentId'&&definition.sameParent?'that.parent_id':null
+  const key=named(item.key),expression=key==='includeOptionDetail'&&definition.includeOptionDetail===true?'true':key==='formParameters'?'uni.getStorageSync(that.formParametersName)':key==='parentId'?'that.parent_id':key==='id'?'that.entity.'+definition.field:key==='targetParentId'&&definition.targetParentField?'that.entity.'+definition.targetParentField:key==='targetParentId'&&definition.sameParent?'that.parent_id':null
   if(item.computed||!expression)throw Error('原候选参数绑定未知：'+definition.id)
   const expectedValue=babelParse('const value='+expression+';',{sourceType:'module'}).program.body[0].declarations[0].init
   if(normalize(item.value)!==normalize(expectedValue))throw Error('原候选参数值存在未知扩展：'+definition.id)
@@ -117,7 +118,19 @@ export function planOriginalPlatformLists(original,generated) {
   if(approved.length!==8)throw Error('生成页远程属性不完整')
   const current=remoteProps(tag)
   if(current.length&&current.map(item=>item.loc.source).join(' ')!==approved.map(item=>item.loc.source).join(' '))throw Error('原页远程属性存在未知手工变化：'+definition.id)
-  if(!current.length){const start=tagPosition(target,tag)+tag.loc.source.length-2;if(target.source.slice(start,start+2)!=='/>')throw Error('原List标签不是自闭合');edits.push({start,end:start,text:' '+approved.map(item=>item.loc.source).join(' ')})}
+  const detailProps=node=>node.props.filter(prop=>prop.type===6&&prop.name==='show-option-detail'||prop.type===7&&prop.arg?.content==='show-option-detail')
+  const declared=detailProps(reference),originalDetail=detailProps(tag),showDetail=definition.includeOptionDetail===true
+  if(declared.length!==(showDetail?1:0)||declared.some(prop=>prop.type!==6||prop.value)||originalDetail.length>1||originalDetail.some(prop=>prop.type!==6||prop.value))
+   throw Error('原下拉辅助字段属性无效：'+definition.id)
+  const additions=current.length?[]:approved.map(item=>item.loc.source)
+  if(showDetail&&!originalDetail.length)additions.push('show-option-detail')
+  if(!showDetail&&originalDetail.length){
+   const raw=originalDetail[0].loc
+   const start=tagPosition(target,tag)+raw.start.offset-tag.loc.start.offset
+   if(target.source.slice(start,start+raw.source.length)!==raw.source)throw Error('原辅助字段属性位置与源文件不一致')
+   edits.push({start:target.source[start-1]===' '?start-1:start,end:start+raw.source.length,text:''})
+  }
+  if(additions.length){const start=tagPosition(target,tag)+tag.loc.source.length-2;if(target.source.slice(start,start+2)!=='/>')throw Error('原List标签不是自闭合');edits.push({start,end:start,text:' '+additions.join(' ')})}
   const old=statements.filter(statement=>{
    const call=statement.expression
    return call.type==='CallExpression'&&call.callee.type==='MemberExpression'&&named(call.callee.object)==='yzp'&&named(call.callee.property)==='request'&&currentEndpoint(property(call.arguments[0],'url')?.value?.value)===definition.endpoint
@@ -131,11 +144,24 @@ export function planOriginalPlatformLists(original,generated) {
  if(!active.length)return{content:original,columns:[],skipped}
  const calls=[]
  walk(target.ast,node=>{if(node.type==='CallExpression'&&node.callee.type==='Identifier'&&node.callee.name===factory)calls.push(node)})
- const expected=factory+'('+JSON.stringify(active)+','+JSON.stringify(compiled.owner)+',{originalHost:true})'
+ const mixinSource=items=>factory+'('+JSON.stringify(items)+','+JSON.stringify(compiled.owner)+',{originalHost:true})'
+ const expected=mixinSource(active)
  if(calls.length>1)throw Error('原页远程mixin不唯一')
  if(calls.length){
   const actual=target.script.slice(calls[0].start,calls[0].end)
-  if(actual!==expected)throw Error('原页远程描述与当前元数据不同，请审核后重新同步')
+  if(actual!==expected){
+   // 只允许同步辅助开关。父范围、路由、绑定及手写描述有差异时沿用原拒绝规则。
+   const args=calls[0].arguments
+   if(args[0]?.type!=='ArrayExpression')throw Error('原页远程描述与当前元数据不同，请审核后重新同步')
+   let previous
+   try{previous=JSON.parse(target.script.slice(args[0].start,args[0].end))}
+   catch{throw Error('原页远程描述与当前元数据不同，请审核后重新同步')}
+   const withoutDetail=({includeOptionDetail,...definition})=>definition
+   if(previous.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.hasOwn(item,'includeOptionDetail')&&item.includeOptionDetail!==true)||
+     actual!==mixinSource(previous)||JSON.stringify(previous.map(withoutDetail))!==JSON.stringify(active.map(withoutDetail)))
+    throw Error('原页远程描述与当前元数据不同，请审核后重新同步')
+   edits.push({start:scriptOffset+calls[0].start,end:scriptOffset+calls[0].end,text:expected})
+  }
  }else{
   const mixins=property(target.declaration,'mixins')
   if(mixins){if(mixins.value?.type!=='ArrayExpression')throw Error('原页mixin结构未知');const position=scriptOffset+mixins.value.end-1;edits.push({start:position,end:position,text:(mixins.value.elements.length?',':'')+expected})}

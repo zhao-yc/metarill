@@ -45,6 +45,43 @@ test('原控件明细字节保持，继承条件继续进入真实编辑表单�
 	assert.equal(requests.filter(request => request.url.endsWith('/control_metadata')).length, 1)
 })
 
+test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧候选响应', () => {
+	const { state, requests } = fixture()
+	state.entity.controlDetail = JSON.stringify({ optionDetailField: 'alias', pageId: '301', orderBy: '' })
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List',
+		controlDetail: JSON.stringify({ tableId: '300', nameField: 'title', whereSql: 'enabled=1', orderBy: 'id desc' })
+	} })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const pending = requests.at(-1)
+	assert.equal(pending.url, '/admin/custom/config_column/list_option_detail_fields')
+	assert.deepEqual(JSON.parse(JSON.stringify(pending.data)), { configColumnId: '字段甲', tableId: '300', table: '' })
+	pending.success({ code: 200, data: { supported: true, fields: [{ value: 'alias', text: '别名' }] } })
+	assert.equal(state.listOptionFieldsSupported, true)
+	assert.equal(state.listForm.optionDetailField, 'alias')
+	assert.deepEqual(JSON.parse(state.buildListPayload()), {
+		optionDetailField: 'alias', pageId: '301', tableId: '300', table: '', nameField: 'title', whereSql: 'enabled=1', orderBy: ''
+	})
+	state.listForm.optionDetailField = ''
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '' })
+	state.entity.controlDetail = '{"pageId":"301","orderBy":""}'
+	state.listForm.optionDetailField = 'alias'
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '', optionDetailField: 'alias' })
+	state.entity.configColumnId = '字段乙'
+	state.listForm.tableId = '400'
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const active = requests.at(-1)
+	pending.success({ code: 200, data: { supported: true, fields: [{ value: 'alias', text: '旧字段' }] } })
+	assert.equal(state.listOptionFieldsSupported, false)
+	active.success({ code: 200, data: { supported: true, fields: [{ value: 'code', text: '编号' }] } })
+	assert.equal(state.listOptionFields[0].value, 'code')
+	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"optionDetailField":"alias"}' }
+	state.syncFromEntity()
+	assert.equal(state.listOptionFieldsRequestKey, '')
+	assert.equal(Object.hasOwn(JSON.parse(state.buildListPayload()), 'optionDetailField'), false)
+})
+
 test('迟到及失败响应不污染新字段，显式控件类型继续使用当前实体', () => {
 	const { state, requests } = fixture()
 	state.ensureConfigColumnMeta('字段甲')

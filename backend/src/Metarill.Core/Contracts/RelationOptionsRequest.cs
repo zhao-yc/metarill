@@ -17,6 +17,8 @@ public sealed class RelationOptionsLegacyRequest
     public List<string> SelectedIds { get; set; } = [];
     public System.Text.Json.JsonElement? FormParameters { get; set; }
     public Optional<System.Text.Json.JsonElement?> Id { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeOptionDetail { get; set; }
 
     /// <summary>原只读字段只回读指定 ID；显式空值保持空候选，不得退化成全部数据。</summary>
     public RelationOptionsSelectedRequest? ToSelectedRequest()
@@ -55,6 +57,10 @@ public sealed class RelationOptionsPageRequest
     /// <summary>沿用原表单槽；只有生成计划声明的叶值进入固定参数。</summary>
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public System.Text.Json.JsonElement? FormParameters { get; set; }
+
+    /// <summary>只请求已发布的候选辅助投影，不允许指定列名。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeOptionDetail { get; set; }
 
     /// <summary>限制单次查询和偏移，关键词始终作为数据进入强类型表达式。</summary>
     public void Validate()

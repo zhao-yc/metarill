@@ -583,6 +583,10 @@ internal static partial class NonRedundantReadCompilation
         {
             original.Remove("pageId");
             effective.Remove("pageId");
+            // 辅助值仅影响下拉展开，目标是否可读仍由候选关系独立编译校验。
+            _ = ListOptionDetailDefinition.Read(overlay);
+            original.Remove(ListOptionDetailDefinition.Key);
+            effective.Remove(ListOptionDetailDefinition.Key);
         }
         // 原下拉仅改列名拼写时沿用同一字段，空覆盖仍继承表级定义。
         var effectiveName = effective["nameField"]?.ToString();

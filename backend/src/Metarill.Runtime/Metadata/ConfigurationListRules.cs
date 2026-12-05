@@ -312,16 +312,20 @@ internal static class ConfigurationListRules
     private static bool UsesFixedTarget(TableMetadata target) => target is { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 };
 
     /// <summary>依据原表、页面或旧外键前缀确定实际目标，不能借用同名字段的其它表。</summary>
-    private static async Task<TableMetadata> ResolveTargetAsync(SqlRowStore store, long project,
-        ColumnMetadata source, Definition definition, CancellationToken token)
+    /// <summary>候选编辑器在只读快照内复用与配置保存相同的目标归属证明。</summary>
+    internal static async Task<TableMetadata> ResolveTargetAsync(SqlRowStore store, long project,
+        ColumnMetadata source, Definition definition, CancellationToken token, bool locking = true)
     {
+        Task<List<Dictionary<string, object?>>> Read(string table, Dictionary<string, object?> filters) =>
+            locking ? store.ReadForUpdateAsync(table, filters, token) : store.ReadAsync(table, filters, token);
+
         string? pageTableId = null;
         if (definition.PageId.Length > 0)
         {
-            var page = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+            var page = (await Read("config_page", new()
             {
                 ["id"] = Id(definition.PageId, "目标页面"), ["yz_project_id"] = project
-            }, token)).SingleOrDefault();
+            })).SingleOrDefault();
             if (page is null) throw new BusinessRuleException("下拉列表目标页面不存在或不属于当前项目。");
             pageTableId = SqlRowStore.Id(page, "config_table_id").ToString(CultureInfo.InvariantCulture);
         }
@@ -336,7 +340,7 @@ internal static class ConfigurationListRules
             filters["table_name"] = tableName;
         }
 
-        var targets = await store.ReadForUpdateAsync("config_table", filters, token);
+        var targets = await Read("config_table", filters);
         if (targets.Count != 1)
             throw new BusinessRuleException("下拉列表目标数据表不存在、不属于当前项目或无法唯一确定。");
 

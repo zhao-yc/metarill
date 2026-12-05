@@ -199,6 +199,15 @@
 							placeholder="例如 sort_no asc,id desc"
 						/>
 					</view>
+					<view v-if="listOptionFieldsSupported" class="editor-row">
+						<text class="editor-label">辅助展示字段</text>
+						<zxz-uni-data-select
+							v-model="listForm.optionDetailField"
+							:localdata="listOptionFields"
+							filterable
+							placeholder="可选，仅在下拉展开时显示"
+						/>
+					</view>
 				</view>
 
 				<text class="editor-tip">保存后会写入标准 JSON，例如 `{"tableId":"xxx","table":"yz_user","nameField":"name","whereSql":"","orderBy":""}`。</text>
@@ -429,6 +438,7 @@ const DEFAULT_CASCADE_ORDER = 'sort_no asc,id asc'
 const CONFIG_COLUMN_DETAIL_URL = '/admin/custom/config_column/control_metadata'
 const CONFIG_TABLE_DETAIL_URL = '/admin/auto/config_table/6191083005411328/detail/'
 const CONFIG_TABLE_OPTIONS_URL = '/admin/custom/config_column/list_control_tables'
+const LIST_OPTION_FIELDS_URL = '/admin/custom/config_column/list_option_detail_fields'
 const SELECT_PAGE_OPTIONS_URL = '/admin/custom/config_column/select_page_options'
 
 let uidSeed = 0
@@ -488,7 +498,18 @@ function createDefaultListForm() {
 		table: '',
 		nameField: 'name',
 		whereSql: '',
-		orderBy: ''
+		orderBy: '',
+		optionDetailField: ''
+	}
+}
+
+// 历史文字和缺省定义不参与页面覆盖，原对象中的未知字段可随编辑保留。
+function readListDefinition(detail) {
+	try {
+		const value = JSON.parse(detail)
+		return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+	} catch (error) {
+		return {}
 	}
 }
 
@@ -562,6 +583,9 @@ export default {
 				text: '--'
 			}],
 			isLoadingConfigTableOptions: false,
+			listOptionFieldsSupported: false,
+			listOptionFields: [],
+			listOptionFieldsRequest: 0,
 			configPageOptions: [{
 				id: '',
 				name: '--',
@@ -610,6 +634,11 @@ export default {
 		},
 		isListControl() {
 			return this.resolvedControlKind === LIST
+		},
+		listOptionFieldsRequestKey() {
+			if (!this.isListControl || !this.resolvedConfigColumnId) return ''
+			const { tableId, table } = this.listForm
+			return JSON.stringify([this.resolvedConfigColumnId, tableId, tableId ? '' : table])
 		},
 		isSelectPage() {
 			return this.resolvedControlKind === SELECT_PAGE || this.resolvedControlKind === MULTI_SELECT_PAGE
@@ -688,6 +717,12 @@ export default {
 			immediate: true,
 			handler(configColumnId) {
 				this.ensureConfigColumnMeta(configColumnId)
+			}
+		},
+		listOptionFieldsRequestKey: {
+			immediate: true,
+			handler(key) {
+				this.loadListOptionFields(key)
 			}
 		},
 		plainControlDetail() {
@@ -822,7 +857,7 @@ export default {
 						controlDetail: res.data.controlDetail || ''
 					}
 					// 同控件类型换字段时，类型监听不会触发，依然要读回当前继承定义。
-					if (that.isCascadeTree) {
+					if (that.isCascadeTree || that.isListControl) {
 						that.syncFromEntity()
 					}
 				}
@@ -888,6 +923,25 @@ export default {
 				}
 			})
 		},
+		// 只处理当前来源字段及目标表的本次响应，切换后迟到的请求不覆盖配置。
+		loadListOptionFields(key) {
+			const request = ++this.listOptionFieldsRequest
+			this.listOptionFields = []
+			this.listOptionFieldsSupported = false
+			if (!key) return
+			const [configColumnId, tableId, table] = JSON.parse(key)
+			yzp.request({
+				url: LIST_OPTION_FIELDS_URL,
+				data: { configColumnId, tableId, table },
+				sendSessionId: true,
+				method: 'POST',
+				success: res => {
+					if (request !== this.listOptionFieldsRequest || key !== this.listOptionFieldsRequestKey || res.code !== 200 || !res.data) return
+					this.listOptionFields = res.data.fields || []
+					this.listOptionFieldsSupported = res.data.supported === true
+				}
+			})
+		},
 		syncSelectedConfigTableMeta(tableId, shouldEmit = false) {
 			if (!tableId) {
 				return
@@ -907,7 +961,7 @@ export default {
 						return
 					}
 					this.isSyncing = true
-					this.$set(this.listForm, 'table', nextTable)
+					this.listForm.table = nextTable
 					this.$nextTick(() => {
 						this.isSyncing = false
 						if (shouldEmit && this.isListControl) {
@@ -919,7 +973,9 @@ export default {
 		},
 		onListTableChange(event) {
 			const value = event && event.id ? event.id : ''
+			this.listForm.optionDetailField = ''
 			if (value) {
+				this.listForm.table = ''
 				this.syncSelectedConfigTableMeta(value, true)
 				return
 			}
@@ -927,7 +983,7 @@ export default {
 				return
 			}
 			this.isSyncing = true
-			this.$set(this.listForm, 'table', '')
+			this.listForm.table = ''
 			this.$nextTick(() => {
 				this.isSyncing = false
 				if (this.isListControl) {
@@ -937,7 +993,6 @@ export default {
 		},
 		syncFromEntity() {
 			const controlDetail = (this.entity && this.entity.controlDetail) || ''
-			const resolvedListControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
 			const resolvedSelectPageControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
 			const resolvedFileLibraryControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
 			const resolvedImageUploadControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
@@ -995,7 +1050,7 @@ export default {
 				return
 			}
 			if (this.isListControl) {
-				const nextForm = this.parseListForm(resolvedListControlDetail)
+				const nextForm = this.parseListForm(controlDetail)
 				const nextSerialized = this.serializeListFormForCompare(nextForm)
 				const currentSerialized = this.serializeListFormForCompare(this.listForm)
 				if (nextSerialized === currentSerialized) {
@@ -1039,33 +1094,32 @@ export default {
 			})
 		},
 		parseListForm(controlDetail) {
-			const nextForm = createDefaultListForm()
-			if (!controlDetail) {
-				return nextForm
-			}
-			try {
-				const parsed = JSON.parse(controlDetail)
-				nextForm.tableId = parsed && parsed.tableId ? parsed.tableId : ''
-				nextForm.table = parsed && parsed.table ? parsed.table : ''
-				nextForm.nameField = parsed && parsed.nameField ? parsed.nameField : 'name'
-				nextForm.whereSql = parsed && parsed.whereSql ? parsed.whereSql : ''
-				nextForm.orderBy = parsed && parsed.orderBy ? parsed.orderBy : ''
-				return nextForm
-			} catch (error) {
-				return nextForm
+			const page = readListDefinition(controlDetail)
+			const inherited = this.lastFetchedConfigColumnId === this.resolvedConfigColumnId ? this.fetchedColumnMeta.controlDetail : ''
+			const base = readListDefinition(inherited)
+			const effective = { ...base, ...page }
+			return {
+				tableId: page.tableId || base.tableId || '',
+				table: page.table || (page.tableId ? '' : base.table) || '',
+				nameField: page.nameField || base.nameField || 'name',
+				whereSql: effective.whereSql || '',
+				orderBy: effective.orderBy || '',
+				optionDetailField: this.resolvedConfigColumnId ? page.optionDetailField || '' : ''
 			}
 		},
 		serializeListFormForCompare(form) {
 			if (!form) {
 				return ''
 			}
-			return JSON.stringify({
+			const payload = {
 				tableId: form.tableId || '',
 				table: form.table || '',
 				nameField: form.nameField || 'name',
 				whereSql: form.whereSql || '',
 				orderBy: form.orderBy || ''
-			})
+			}
+			if (form.optionDetailField) payload.optionDetailField = form.optionDetailField
+			return JSON.stringify(payload)
 		},
 		parseSelectPageForm(controlDetail) {
 			const nextForm = createDefaultSelectPageForm()
@@ -1220,13 +1274,15 @@ export default {
 			return payload
 		},
 		buildListPayload() {
-			return JSON.stringify({
-				tableId: this.listForm.tableId || '',
-				table: this.listForm.table || '',
-				nameField: this.listForm.nameField || 'name',
-				whereSql: this.listForm.whereSql || '',
-				orderBy: this.listForm.orderBy || ''
-			})
+			const current = this.entity?.controlDetail
+			const payload = readListDefinition(current)
+			const { optionDetailField, ...nextOptions } = JSON.parse(this.serializeListFormForCompare(this.listForm))
+			const { optionDetailField: previous, ...existingOptions } = JSON.parse(this.serializeListFormForCompare(this.parseListForm(current)))
+			delete payload.optionDetailField
+			if (optionDetailField) payload.optionDetailField = optionDetailField
+			// 单独修改辅助字段时，只修改页面覆盖这一键，保留目标条件和排序的继承。
+			if (optionDetailField !== previous && JSON.stringify(nextOptions) === JSON.stringify(existingOptions)) return JSON.stringify(payload)
+			return JSON.stringify({ ...payload, ...nextOptions })
 		},
 		buildSelectPagePayload() {
 			return JSON.stringify({

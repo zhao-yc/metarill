@@ -10,6 +10,8 @@ using Metarill.Runtime.Security;
 namespace Metarill.Runtime.Metadata;
 
 public sealed record ConfigurationCandidateOption(string Id, string Name, string Value, string Text);
+public sealed record ListOptionDetailField(string Value, string Text);
+public sealed record ListOptionDetailFields(bool Supported, IReadOnlyList<ListOptionDetailField> Fields);
 
 /// <summary>仅供管理员控件编辑器继承字段配置；明细保持原值，不附带其它实体或页级 SQL。</summary>
 public sealed record ConfigurationControlMetadata(string ControlKind, string ColumnName, string ColumnType, string Name, string ControlDetail);
@@ -69,6 +71,47 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     {
         MetadataWorkbenchRules.Object(request); var actor = RequireAdministrator();
         return (await store.ReadProjectedAsync("config_table", ["id","name"], Project(actor), token)).OrderByDescending(row => SqlRowStore.Id(row)).Select(Option).ToArray();
+    }
+
+    /// <summary>原页级下拉选择器只返回同项目真实目标的可读字段名称和标题。</summary>
+    public Task<ListOptionDetailFields> OptionDetailFieldsAsync(JsonElement request, CancellationToken token = default)
+    {
+        MetadataWorkbenchRules.Object(request, "configColumnId", "tableId", "table");
+        var sourceId = MetadataWorkbenchRules.Id(request, "configColumnId");
+        var actor = RequireAdministrator();
+        var overlay = new Dictionary<string, string>();
+        foreach (var key in new[] { "tableId", "table" })
+        {
+            if (!request.TryGetProperty(key, out var value)) continue;
+            if (value.ValueKind != JsonValueKind.String) throw new ArgumentException("下拉目标必须使用字符串 ID 或表名。");
+            if (value.GetString() is { Length: > 0 } text) overlay.Add(key, text);
+        }
+
+        return store.Session.InReadSnapshotAsync(async () =>
+        {
+            var filters = Project(actor);
+            filters["id"] = sourceId;
+            var row = (await store.ReadAsync("config_column", filters, token)).SingleOrDefault();
+            if (row is null || SqlRowStore.Text(row, "control_kind") != "List")
+                return new ListOptionDetailFields(false, []);
+            filters["id"] = SqlRowStore.Id(row, "config_table_id");
+            if ((await store.ReadProjectedAsync("config_table", ["id"], filters, token)).Count != 1)
+                throw new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。");
+
+            var source = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            if (ConfigurationListRules.ReadDefinition(source, JsonSerializer.Serialize(overlay)) is not { } definition)
+                return new ListOptionDetailFields(false, []);
+            var target = await ConfigurationListRules.ResolveTargetAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId),
+                source, definition, token, locking: false);
+            if (target.Extra.GetValueOrDefault("scopeKind").ToString() == "global") return new ListOptionDetailFields(true, []);
+            filters.Remove("id");
+            filters["config_table_id"] = MetadataWorkbenchRules.ParseId(target.Id);
+            var columns = (await store.ReadAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+            var storage = MetadataStoragePolicy.Compile(target, columns);
+            return new ListOptionDetailFields(true, columns.Where(column => ListOptionDetailDefinition.IsSelectable(target, column, storage))
+                .OrderBy(column => column.SortNo).ThenBy(column => MetadataWorkbenchRules.ParseId(column.Id))
+                .Select(column => new ListOptionDetailField(column.ColumnName, ListOptionDetailDefinition.Label(column))).ToArray());
+        }, token);
     }
 
     /// <summary>单选默认type=1，多选明确type=2；两者只返回当前项目有效父表下的页面及原四字段。</summary>

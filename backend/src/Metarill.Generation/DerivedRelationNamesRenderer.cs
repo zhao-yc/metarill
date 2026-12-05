@@ -33,24 +33,6 @@ internal static class DerivedRelationNamesRenderer
             : accountParent ? ",OptionsAccountParentScope"+suffix : "";
         var projection=DerivedRelationNamesCompilation.ProjectionCondition(relation);
         var conditionCaches=DerivedRelationNamesCompilation.StoredCacheFields(model,relation);
-        var planStart = globalExact
-            ? $"CompileGlobalExactSingleCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
-            : storedGlobalCascade
-            ? $"CompileGlobalStoredCascadeDictionary({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
-            : logical
-            ? DerivedRelationNamesCompilation.LogicalPagePlanStart(model,relation.Target,relation.TargetPage,projection,exact,
-                DerivedRelationNamesCompilation.CrossDisplayName(relation))
-            : DerivedRelationNamesCompilation.UsesGlobalPlan(model, relation)
-            ? $"CompileGlobalCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
-            : DerivedRelationNamesCompilation.UsesPhysicalPlan(model, relation)
-                ? conditionCaches.Length>0
-                    ? $"CompileStoredSingleRelation({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
-                    : $"CompilePhysicalRelation({Literal(relation.Target.Source.Id)}"
-                : projectTargets.Count>0
-                ? $"CompileProjectRelation({Literal(relation.Target.Source.Id)}"
-                : NonRedundantReadCompilation.RelationPlanStart(relation.Target, relation.TargetPage);
-        var projectTargetArgument=NonRedundantReadCompilation.SingleTargetArgument(projectTargets,logical||globalExact?"singleTargets":null);
-        var outputs = relation.NameColumn.IsId?"new string[]{\"id\"}":"new string[]{\"id\"," + Literal(name) + "}";
         var fields = "new string[]{ " + string.Join(",", dependencies.Select(Literal)) + " }";
         // 精确过滤只引入目标页匹配字段所在路径，共享分支仍由同一个整组计划验证。
         var additionalFields=exact is not null&&(globalExact||embeddedParent)&&projection is {HasLogicalFields:true}
@@ -58,15 +40,70 @@ internal static class DerivedRelationNamesRenderer
         var cacheArgument=conditionCaches.Length==0?"":",new string[]{"+string.Join(",",conditionCaches.Select(Literal))+"}";
         var projectBusinessRows=globalExact&&DerivedRelationNamesCompilation.BindsExactListTargetProject(model,relation)
             ?",projectBusinessRows:true":"";
-        var plan = $"{planStart},{outputs},{fields}{cacheArgument}{parentPlan}{projectTargetArgument}{additionalFields}{projectBusinessRows})";
-        if (!globalExact && !logical && exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0))
+        // 保留原候选计划。配置辅助值时，单独编译仅由展开请求选用的投影。
+        string Plan(string outputs, IReadOnlyList<NonRedundantSingleTargetScope> projectTargets)
         {
-            var crossArgument = exact.CrossPlans is { } crossPlans
-                ? NonRedundantCrossTableCompilation.BindingArgument(crossPlans)
-                : ",Array.Empty<Metarill.Data.Queries.NonRedundantCrossTableScope>()";
-            var compiler = projectTargets.Count == 0 ? "CompileCross" : "CompileProjectPage";
-            plan = $"{compiler}({Literal(relation.Target.Source.Id)},{outputs},{fields}{crossArgument}{projectTargetArgument})";
+            var planStart = globalExact
+                ? $"CompileGlobalExactSingleCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
+                : storedGlobalCascade
+                ? $"CompileGlobalStoredCascadeDictionary({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
+                : logical
+                ? DerivedRelationNamesCompilation.LogicalPagePlanStart(model,relation.Target,relation.TargetPage,projection,exact,
+                    DerivedRelationNamesCompilation.CrossDisplayName(relation))
+                : DerivedRelationNamesCompilation.UsesGlobalPlan(model, relation)
+                ? $"CompileGlobalCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
+                : DerivedRelationNamesCompilation.UsesPhysicalPlan(model, relation)
+                    ? conditionCaches.Length>0
+                        ? $"CompileStoredSingleRelation({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
+                        : $"CompilePhysicalRelation({Literal(relation.Target.Source.Id)}"
+                    : projectTargets.Count>0
+                    ? $"CompileProjectRelation({Literal(relation.Target.Source.Id)}"
+                    : NonRedundantReadCompilation.RelationPlanStart(relation.Target, relation.TargetPage);
+            var projectTargetArgument=NonRedundantReadCompilation.SingleTargetArgument(projectTargets,logical||globalExact?"singleTargets":null);
+            var plan = $"{planStart},{outputs},{fields}{cacheArgument}{parentPlan}{projectTargetArgument}{additionalFields}{projectBusinessRows})";
+            if (!globalExact && !logical && exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0))
+            {
+                var crossArgument = exact.CrossPlans is { } crossPlans
+                    ? NonRedundantCrossTableCompilation.BindingArgument(crossPlans)
+                    : ",Array.Empty<Metarill.Data.Queries.NonRedundantCrossTableScope>()";
+                var compiler = projectTargets.Count == 0 ? "CompileCross" : "CompileProjectPage";
+                plan = $"{compiler}({Literal(relation.Target.Source.Id)},{outputs},{fields}{crossArgument}{projectTargetArgument})";
+            }
+            return plan;
         }
+
+        var outputFields = relation.NameColumn.IsId ? new[] { "id" } : ["id", name];
+        static string OutputFields(IEnumerable<string> fields) => "new string[]{" + string.Join(",", fields.Select(Literal)) + "}";
+        var plan = Plan(OutputFields(outputFields), projectTargets);
+        var optionDetail = visible ? relation.OptionDetail : null;
+        var detailSignature = optionDetail is null ? "" : ",bool includeOptionDetail=false";
+        var detailArgument = optionDetail is null ? "" : ",includeOptionDetail:includeOptionDetail";
+        var detailDeclaration = "";
+        var detailBind = "";
+        if (optionDetail is not null)
+        {
+            var detailTargets = DerivedRelationNamesCompilation.ProjectCandidateTargets(model, relation, exact, optionDetail: true);
+            var detailPlan = Plan(OutputFields(outputFields.Append(optionDetail.Column.Source.ColumnName).Distinct(StringComparer.Ordinal)), detailTargets);
+            detailDeclaration = $"\n    private static readonly NonRedundantReadPlan DerivedOptionsDetailPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{detailPlan};";
+            detailBind = validateCurrent || detailTargets.Count > 0 ? ".BindAccount(actor)" : "";
+        }
+
+        string ReadPlan(string include) => optionDetail is null ? $"DerivedOptionsPlan{suffix}{bindParent}" :
+            $"({include}?DerivedOptionsDetailPlan{suffix}{detailBind}:DerivedOptionsPlan{suffix}{bindParent})";
+        string OptionsReader(string include) => optionDetail is null ? $"ReadDerivedOption{suffix}" :
+            $"row=>{include}?ReadDerivedOptionDetail{suffix}(row):ReadDerivedOption{suffix}(row)";
+        var detailReader = optionDetail is null ? "" : $$"""
+    /// <summary>保留原候选名称和主键，只补充已发布的辅助文字。</summary>
+    private static GeneratedOption ReadDerivedOptionDetail{{suffix}}(IReadOnlyDictionary<string,object?> row)
+    {
+        var value = NonRedundantReads.Value<{{optionDetail.Column.Type}}>(row,{{Literal(optionDetail.Column.Source.ColumnName)}});
+        return ReadDerivedOption{{suffix}}(row) with
+        {
+            OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text({{Literal(optionDetail.Label)}}, {{Literal(optionDetail.Column.Source.LogicalType)}}, value)
+        };
+    }
+
+"""+"\n";
         var label = relation.NameColumn.IsId?"id.ToString(CultureInfo.InvariantCulture)":
             MultiSelectExcelRenderer.LabelText(relation.NameColumn, $"NonRedundantReads.Value<{relation.NameColumn.Type}>(row,{Literal(name)})");
         var search = relation.NameColumn.Source.LogicalType switch
@@ -89,9 +126,9 @@ internal static class DerivedRelationNamesRenderer
         var rowRead = independentOrder ? $$"""
             var reader=new NonRedundantReader(session);
             var rows=orderCandidates
-                ?await reader.OrderedRowsAsync(DerivedOptionsPlan{{suffix}}{{bindParent}},{{sortArgument}}filters,[{{order}}],200,cancellationToken,actor.ProjectId,scope.Condition)
-                :await reader.RowsAsync(DerivedOptionsPlan{{suffix}}{{bindParent}},filters,[{{originalOrder}}],200,cancellationToken,actor.ProjectId,scope.Condition);
-""" : $"            var rows=await new NonRedundantReader(session).RowsAsync(DerivedOptionsPlan{suffix}{bindParent},filters,[{originalOrder}],200,cancellationToken,actor.ProjectId,scope.Condition);";
+                ?await reader.OrderedRowsAsync({{ReadPlan("includeOptionDetail")}},{{sortArgument}}filters,[{{order}}],200,cancellationToken,actor.ProjectId,scope.Condition)
+                :await reader.RowsAsync({{ReadPlan("includeOptionDetail")}},filters,[{{originalOrder}}],200,cancellationToken,actor.ProjectId,scope.Condition);
+""" : $"            var rows=await new NonRedundantReader(session).RowsAsync({ReadPlan("includeOptionDetail")},filters,[{originalOrder}],200,cancellationToken,actor.ProjectId,scope.Condition);";
         // 固定名称查询单独执行，冗余字典的文本业务键与普通候选使用同一字节比较规则。
         var filters=string.Join("\n",relation.TargetPage.Scopes.Concat(relation.Scopes).DistinctBy(scope=>scope.Column.Source.Id)
             .Select(scope=>scope.Source=="parent"&&(relation.UsesStoredTextParent(scope.Column)||
@@ -108,7 +145,7 @@ internal static class DerivedRelationNamesRenderer
         var bind=relation.Conditions is null?"":"        var bound=OptionsCondition"+suffix+".BindVariables(new Dictionary<string,object?>{"+variables+"});condition=condition is null?bound:condition.And(bound);";
         var result=new StringBuilder($$"""
     /// <summary>生成和静态装载时编译，普通请求不解析元数据；名称联接与物理身份一同固定。</summary>
-    private static readonly NonRedundantReadPlan DerivedOptionsPlan{{suffix}}=global::{{model.Namespace}}.Generated.GeneratedNonRedundantReadCatalog.{{plan}};{{(independentOrder?"\n"+sortDeclaration.TrimEnd():"")}}
+    private static readonly NonRedundantReadPlan DerivedOptionsPlan{{suffix}}=global::{{model.Namespace}}.Generated.GeneratedNonRedundantReadCatalog.{{plan}};{{detailDeclaration}}{{(independentOrder?"\n"+sortDeclaration.TrimEnd():"")}}
     /// <summary>先复用原真实父检查，再把同一页面及控件条件AND绑定到固定SQL读取。</summary>
     private async Task<(List<FixedReadFilter> Filters,FixedConditionSqlPlan? Condition)> DerivedOptionsScope{{suffix}}Async(string? parentId,string? targetParentId,RuntimeActor actor,CancellationToken cancellationToken,IReadOnlyDictionary<string,object?>? formValues=null{{(validateCurrent?",bool locking=false":"")}})
     {
@@ -127,15 +164,15 @@ internal static class DerivedRelationNamesRenderer
         var label = {{label}};
         return new(id, label, id, label);
     }
-    /// <summary>已选和导出按有限批次读取，缓存键仍由调用方的真实父与表单依赖隔离。</summary>
-    private async Task<IReadOnlyList<GeneratedOption>> DerivedOptionsRows{{suffix}}Async(string? parentId,string? targetParentId,RuntimeActor actor,IReadOnlyList<long> ids,CancellationToken cancellationToken,IReadOnlyDictionary<string,object?>? formValues=null{{(independentOrder?",bool orderCandidates=false":"")}})
+{{detailReader}}    /// <summary>已选和导出按有限批次读取，缓存键仍由调用方的真实父与表单依赖隔离。</summary>
+    private async Task<IReadOnlyList<GeneratedOption>> DerivedOptionsRows{{suffix}}Async(string? parentId,string? targetParentId,RuntimeActor actor,IReadOnlyList<long> ids,CancellationToken cancellationToken,IReadOnlyDictionary<string,object?>? formValues=null{{(independentOrder?",bool orderCandidates=false":"")}}{{detailSignature}})
     {
         var scope=await DerivedOptionsScope{{suffix}}Async(parentId,targetParentId,actor,cancellationToken,formValues);var result=new List<GeneratedOption>();
         foreach(var batch in ids.Distinct().Chunk(200))
         {
             var filters=scope.Filters.Append(new FixedReadFilter("id",FixedReadComparison.In,batch.Select(id=>(object?)id).ToArray())).ToArray();
 {{rowRead}}
-            result.AddRange(rows.Select(ReadDerivedOption{{suffix}}));
+            result.AddRange(rows.Select({{OptionsReader("includeOptionDetail")}}));
         }
         return result;
     }
@@ -145,26 +182,26 @@ internal static class DerivedRelationNamesRenderer
         var form=RelationConditionsCompilation.HasForms(relation)?"ReadOptionsForm"+suffix+"(request.FormParameters)":"null";
         result.Append($$"""
     /// <summary>保留旧数组5000项上限，使用同一固定名称排序，不静默截断。</summary>
-    public Task<IReadOnlyList<GeneratedOption>> Options{{suffix}}Async(PageRequest request,RuntimeActor actor,CancellationToken cancellationToken,string? targetParentId=null)=>{{GlobalCachedSourceCompilation.ReadSession(model)}}.InReadSnapshotAsync<IReadOnlyList<GeneratedOption>>(async()=>
+    public Task<IReadOnlyList<GeneratedOption>> Options{{suffix}}Async(PageRequest request,RuntimeActor actor,CancellationToken cancellationToken,string? targetParentId=null{{detailSignature}})=>{{GlobalCachedSourceCompilation.ReadSession(model)}}.InReadSnapshotAsync<IReadOnlyList<GeneratedOption>>(async()=>
     {
         ArgumentNullException.ThrowIfNull(request);var scope=await DerivedOptionsScope{{suffix}}Async(request.ParentId,targetParentId,actor,cancellationToken,{{form}});
-        var rows=await new NonRedundantReader(session).{{(independentOrder?"OrderedRowsAsync":"RowsAsync")}}(DerivedOptionsPlan{{suffix}}{{bindParent}},{{sortArgument}}scope.Filters,[{{order}}],5001,cancellationToken,actor.ProjectId,scope.Condition);
+        var rows=await new NonRedundantReader(session).{{(independentOrder?"OrderedRowsAsync":"RowsAsync")}}({{ReadPlan("includeOptionDetail")}},{{sortArgument}}scope.Filters,[{{order}}],5001,cancellationToken,actor.ProjectId,scope.Condition);
         if(rows.Count>5000)throw new InvalidOperationException("关联候选超过5000条，请使用分页查询。");
-        return rows.Select(ReadDerivedOption{{suffix}}).ToArray();
+        return rows.Select({{OptionsReader("includeOptionDetail")}}).ToArray();
     },cancellationToken);
     /// <summary>名称关键词先在SQL中筛选和排序，再按同一快照COUNT与分页。</summary>
     public Task<PageResult<GeneratedOption>> OptionsPage{{suffix}}Async(RelationOptionsPageRequest request,RuntimeActor actor,CancellationToken cancellationToken)=>{{GlobalCachedSourceCompilation.ReadSession(model)}}.InReadSnapshotAsync<PageResult<GeneratedOption>>(async()=>
     {
         ArgumentNullException.ThrowIfNull(request);request.Validate();var scope=await DerivedOptionsScope{{suffix}}Async(request.ParentId,request.TargetParentId,actor,cancellationToken,{{form}});
         if(!string.IsNullOrEmpty(request.Keyword))scope.Filters.Add(new({{Literal(name)}},FixedReadComparison.{{search}},request.Keyword));
-        var rows=await new NonRedundantReader(session).{{(independentOrder?"OrderedPageAsync":"PageAsync")}}(DerivedOptionsPlan{{suffix}}{{bindParent}},{{sortArgument}}scope.Filters,[{{order}}],request.PageNo,request.PageSize,cancellationToken,projectId:actor.ProjectId,condition:scope.Condition);
-        var options=rows.Records.Select(ReadDerivedOption{{suffix}}).ToArray();
+        var rows=await new NonRedundantReader(session).{{(independentOrder?"OrderedPageAsync":"PageAsync")}}({{ReadPlan("request.IncludeOptionDetail")}},{{sortArgument}}scope.Filters,[{{order}}],request.PageNo,request.PageSize,cancellationToken,projectId:actor.ProjectId,condition:scope.Condition);
+        var options=rows.Records.Select({{OptionsReader("request.IncludeOptionDetail")}}).ToArray();
         return new(options,rows.Total,(rows.Total+request.PageSize-1)/request.PageSize,request.PageNo,request.PageSize);
     },cancellationToken);
     /// <summary>已选回读不使用关键词，逐个核对实际候选范围，缺项整体拒绝。</summary>
-    public Task<IReadOnlyList<GeneratedOption>> OptionsSelected{{suffix}}Async(RelationOptionsSelectedRequest request,RuntimeActor actor,CancellationToken cancellationToken)=>{{GlobalCachedSourceCompilation.ReadSession(model)}}.InReadSnapshotAsync<IReadOnlyList<GeneratedOption>>(async()=>
+    public Task<IReadOnlyList<GeneratedOption>> OptionsSelected{{suffix}}Async(RelationOptionsSelectedRequest request,RuntimeActor actor,CancellationToken cancellationToken{{detailSignature}})=>{{GlobalCachedSourceCompilation.ReadSession(model)}}.InReadSnapshotAsync<IReadOnlyList<GeneratedOption>>(async()=>
     {
-        ArgumentNullException.ThrowIfNull(request);var selected=request.ParseIds();var rows=await DerivedOptionsRows{{suffix}}Async(request.ParentId,request.TargetParentId,actor,selected,cancellationToken,{{form}}{{(independentOrder?",orderCandidates:true":"")}});
+        ArgumentNullException.ThrowIfNull(request);var selected=request.ParseIds();var rows=await DerivedOptionsRows{{suffix}}Async(request.ParentId,request.TargetParentId,actor,selected,cancellationToken,{{form}}{{(independentOrder?",orderCandidates:true":"")}}{{detailArgument}});
         if(rows.Count!=selected.Length)throw new InvalidOperationException("关联已选项不存在、已删除或不在当前可选范围。");return rows;
     },cancellationToken);
 

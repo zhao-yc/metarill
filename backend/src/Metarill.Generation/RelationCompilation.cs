@@ -10,6 +10,7 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
     FixedParentRelationResult? ParentBinding = null, IReadOnlyList<(ColumnModel Column, bool Descending)>? OptionsOrder = null,
     RelationConditionModel? Conditions = null, ColumnModel? FixedSourceParent = null, MultiTargetParentScope? FixedParent = null, bool LogicalSourceParent = false)
 {
+    internal ListOptionDetailProjection? OptionDetail { get; init; }
     internal bool ListPageOverride { get; init; }
     internal bool SelectionPageOverride { get; init; }
     internal bool ScopedStoredSingle { get; init; }
@@ -401,6 +402,9 @@ internal static class RelationCompilation
             var relation=new RelationModel(source,target,targetPage,name,"findNameId"+target.Name+source.Source.Id,scopes,sourceParents,targetParents,binding,ordering,conditions,
                 fixedSourceParent,fixedParent,mixedStoredTextParent||sourceBinding?.LogicalPages.Count>0)
             {
+                OptionDetail = !forExcel && source.Source.ControlKind == "List"
+                    ? ListOptionDetailProjection.Resolve(model, target, field?.Extra.GetValueOrDefault("controlDetail").ToString())
+                    : null,
                 ListPageOverride = listPageOverride,
                 SelectionPageOverride = globalSelectionPageOverride,
                 ScopedStoredSingle = sharedTextParent is null&&(scopedStoredList||scopedStoredSelection),

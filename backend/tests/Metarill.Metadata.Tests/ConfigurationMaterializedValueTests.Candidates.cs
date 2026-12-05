@@ -66,6 +66,44 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before,f.Snapshot());
     }
 
+    /// <summary>辅助字段编辑器使用同一发布表和存储规则，只返回活动物理字段的名称与标题。</summary>
+    [Fact]
+    public async Task Candidate_list_option_detail_fields_keep_target_and_storage_boundaries()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"11","nameField":"name"}""";
+        source["link_config_table_id"] = 11L;
+        Add(163, "department_code", "部门编号", 2);
+        Add(164, "password", "不得返回", 1);
+        Add(165, "computed_label", "不得返回", 1, virtualColumn: 1);
+        Add(166, "other_project", "不得返回", 1, project: 2);
+        Add(167, "deleted_label", "不得返回", 1, deleted: true);
+        Add(168, "account_token", "不得返回", 1, kind: "Password");
+        Add(169, "ids", "不得返回", 1, kind: "MultiSelectPage");
+        var before = f.Snapshot();
+        var business = CandidateBusiness(f);
+        var result = await business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId = "11", table = "" }));
+        Assert.True(result.Supported);
+        Assert.Contains(new ListOptionDetailField("department_code", "部门编号"), result.Fields);
+        Assert.DoesNotContain(result.Fields, field => field.Text == "不得返回");
+        Assert.Equal(before, f.Snapshot());
+        var transaction = Assert.Single(f.Provider.Reads.Select(read => read.Transaction).Distinct());
+        Assert.NotNull(transaction);
+        Assert.All(f.Provider.Reads, read => Assert.DoesNotContain("FOR UPDATE", read.Sql));
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId = "10" })));
+        Assert.False((await business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "999" }))).Supported);
+
+        void Add(long id, string column, string title, int sort, int virtualColumn = 0, long project = 1, bool deleted = false, string kind = "") =>
+            f.Add("config_column", Row(("id", id), ("yz_project_id", project), ("config_table_id", 11L),
+                ("column_name", column), ("name", title), ("column_type", "nvarchar"), ("logical_type", "string"),
+                ("control_kind", kind), ("is_virtual_column", virtualColumn), ("sort_no", sort),
+                ("delete_no", deleted ? DateTime.UtcNow : null)));
+    }
+
     /// <summary>投影不允许省略父级归属检查，跨项目、墓碑或缺失父表仍整体拒绝。</summary>
     [Theory]
     [InlineData("foreign")][InlineData("deleted")][InlineData("missing")]

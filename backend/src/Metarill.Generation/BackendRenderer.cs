@@ -55,7 +55,7 @@ internal static partial class BackendRenderer
             }
         }
         foreach(var file in TrustedSecurityWorkbenchRenderer.Render(model))yield return file;
-        yield return new("GeneratedRegistration.g.cs", Registration(model)); yield return new("VOs/GeneratedOption.g.cs", CSharpGenerator.Header + $"namespace {model.Namespace}.Generated.VOs;\npublic sealed record GeneratedOption(long Id, string? Name, long Value, string? Text);\n");
+        yield return new("GeneratedRegistration.g.cs", Registration(model)); yield return new("VOs/GeneratedOption.g.cs", CSharpGenerator.Header + $"namespace {model.Namespace}.Generated.VOs;\npublic sealed record GeneratedOption(long Id, string? Name, long Value, string? Text)\n{{\n    [global::System.Text.Json.Serialization.JsonIgnore(Condition = global::System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]\n    public string? OptionDetail {{ get; init; }}\n}}\n");
     }
     /// <summary>根据物理字段生成持久化实体。</summary>
     private static string Entity(GenerationModel model, TableModel table)
@@ -1240,10 +1240,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach (var relation in RelationCompilation.ForPage(model, page))
         {
             var managerAdminOption = IsTrustedManagerAdminOption(model, table, page, relation);
+            var optionDetail = relation.OptionDetail is null ? "" : ", request.IncludeOptionDetail";
             var targetGate = managerAdminOption ? "" : $"authorization.RequirePagePermission({Literal(relation.TargetPage.Source.Id)}, \"list\"); ";
             result.AppendLine(managerAdminOption ? "    /// <summary>原账号页可读取本项目的后台候选，不授予后台配置页权限。</summary>" : "    /// <summary>关系选项同时验证来源页和目标页读取权限。</summary>")
                 .AppendLine($"    [HttpPost({Literal(relation.Endpoint)})]" + (relation.LegacyEndpoint == relation.Endpoint ? "" : $" [HttpPost({Literal(relation.LegacyEndpoint)})]"))
-                .AppendLine($"    public async Task<R<IReadOnlyList<GeneratedOption>>> {relation.Endpoint}([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken) {{ var actor = Actor(\"list\"); {targetGate}request ??= new(); var selected = request.ToSelectedRequest(); return R<IReadOnlyList<GeneratedOption>>.Success(selected is null ? await service.Options{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId) : await service.OptionsSelected{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(selected, actor, cancellationToken)); }}")
+                .AppendLine($"    public async Task<R<IReadOnlyList<GeneratedOption>>> {relation.Endpoint}([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken) {{ var actor = Actor(\"list\"); {targetGate}request ??= new(); var selected = request.ToSelectedRequest(); return R<IReadOnlyList<GeneratedOption>>.Success(selected is null ? await service.Options{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId{optionDetail}) : await service.OptionsSelected{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(selected, actor, cancellationToken{optionDetail})); }}")
                 .AppendLine(managerAdminOption ? "    /// <summary>后台候选按本项目范围、关键词和固定顺序分页。</summary>" : "    /// <summary>关系关键词分页始终采用已编译目标、固定排序和双方页面权限。</summary>")
                 .AppendLine($"    [HttpPost({Literal(relation.Endpoint + "/page")})]" + (relation.LegacyEndpoint == relation.Endpoint ? "" : $" [HttpPost({Literal(relation.LegacyEndpoint + "/page")})]"))
                 .AppendLine($"    public async Task<R<PageResult<GeneratedOption>>> {relation.Endpoint}Page([FromBody] RelationOptionsPageRequest request, CancellationToken cancellationToken) {{ var actor = Actor(\"list\"); {targetGate}return R<PageResult<GeneratedOption>>.Success(await service.OptionsPage{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(request, actor, cancellationToken)); }}")
@@ -1340,8 +1341,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             else
                 result.AppendLine($"        if (!await {variable}.AnyAsync(cancellationToken)) throw new InvalidOperationException(\"关联父记录不存在、已删除或不属于当前项目。\");");
         }
-        foreach (var relation in relations)
+        foreach (var binding in relations)
         {
+            var visible = visibleRelations.SingleOrDefault(candidate => candidate.SourceColumn.Source.Id == binding.SourceColumn.Source.Id);
+            // 写入和工作簿保留已编译的原范围，只有公开候选增加详情辅助投影。
+            var relation = visible?.OptionDetail is { } detail ? binding with { OptionDetail = detail } : binding;
             var suffix = page.Source.Id + "_" + relation.SourceColumn.Source.Id;
             var accountParents=SharedRedundantParentCompilation.AccountPlans(model,relation.Target,relation.TargetPage);
             var fixedGlobalParent=relation.FixedParent is {Global:true} globalParent?globalParent:null;
@@ -1505,18 +1509,22 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             if(DerivedRelationNamesCompilation.UsesFixedRead(model,relation)||relation.IndependentOrder.Count>0)
             {
                 result.AppendLine("        return query;").AppendLine("    }");
-                result.Append(DerivedRelationNamesRenderer.Service(model,model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId),page,relation,visibleRelations.Any(candidate=>candidate.SourceColumn.Source.Id==relation.SourceColumn.Source.Id)));continue;
+                result.Append(DerivedRelationNamesRenderer.Service(model,owner,page,relation,visible is not null));continue;
             }
             var optionOrder = relation.OptionsOrder is {} ordering
                 ? string.Concat(ordering.Select(item => $".{(item.Descending ? "OrderByDescending" : "OrderBy")}(entity => entity.{item.Column.Property})"))
                 : $".OrderBy(entity => entity.{relation.NameColumn.Property}).OrderBy(entity => entity.Id)";
             result.AppendLine("        return query;").AppendLine("    }");
             // 隐藏字段只生成最终值校验所需的私有范围，不新增公开候选方法或Controller路由。
-            if (!visibleRelations.Any(candidate => candidate.SourceColumn.Source.Id == relation.SourceColumn.Source.Id)) continue;
+            if (visible is null) continue;
+            var detailSignature = relation.OptionDetail is null ? "" : ", bool includeOptionDetail = false";
+            var limitError = "关联候选超过 5000 条，请使用 " + relation.Endpoint + "/page 分页查询。";
             result.AppendLine("    /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>")
-                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> Options{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null)")
+                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> Options{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null{detailSignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);")
                 .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, targetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
+                .Append(RenderListOptionDetail(relation, "includeOptionDetail", $"query{optionOrder}.Limit(5001)",
+                    $"if (rows.Count > 5000) throw new InvalidOperationException({Literal(limitError)});", "return options;"))
                 .AppendLine($"        var entities = await query{optionOrder}.Limit(5001).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
                 .AppendLine($"        if (entities.Count > 5000) throw new InvalidOperationException({Literal("关联候选超过 5000 条，请使用 " + relation.Endpoint + "/page 分页查询。")});")
                 .AppendLine($"        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();")
@@ -1528,14 +1536,18 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("        if (!string.IsNullOrEmpty(request.Keyword))").AppendLine("        {").AppendLine("            var keyword = request.Keyword;")
                 .AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} != null && entity.{relation.NameColumn.Property}.Contains(keyword));")
                 .AppendLine("        }").AppendLine("        var total = await query.CountAsync(cancellationToken);")
+                .Append(RenderListOptionDetail(relation, "request.IncludeOptionDetail", $"query{optionOrder}.Page(request.PageNo, request.PageSize)",
+                    null, "return new(options, total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);"))
                 .AppendLine($"        var entities = await query{optionOrder}.Page(request.PageNo, request.PageSize).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
                 .AppendLine($"        return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);")
                 .AppendLine("    }")
                 .AppendLine("    /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>")
-                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected{suffix}Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken)")
+                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected{suffix}Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken{detailSignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();")
                 .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
                 .AppendLine("        if (selected.Length == 0) return [];")
+                .Append(RenderListOptionDetail(relation, "includeOptionDetail", $"query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200)",
+                    "if (rows.Count != selected.Length) throw new InvalidOperationException(\"关联已选项不存在、已删除或不在当前可选范围。\");", "return options;"))
                 .AppendLine($"        var entities = await query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
                 .AppendLine("        if (entities.Count != selected.Length) throw new InvalidOperationException(\"关联已选项不存在、已删除或不在当前可选范围。\");")
                 .AppendLine($"        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();")
@@ -1543,6 +1555,24 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         }
         return result.ToString();
     }
+    /// <summary>附加标量仅进入显式候选查询，沿用原权限过滤、排序、分页和行数校验。</summary>
+    private static string RenderListOptionDetail(RelationModel relation, string include, string query, string? guard, string output)
+    {
+        if (relation.OptionDetail is not { } detail) return "";
+        var validate = guard is null ? "" : "            " + guard + "\n";
+        return $$"""
+        if ({{include}})
+        {
+            var rows = await {{query}}.ToListAsync(entity => new { entity.Id, Name = entity.{{relation.NameColumn.Property}}, Detail = entity.{{detail.Column.Property}} }, cancellationToken);
+{{validate}}            var options = rows.Select(row => new GeneratedOption(row.Id, row.Name, row.Id, row.Name)
+            {
+                OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text({{Literal(detail.Label)}}, {{Literal(detail.Column.Source.LogicalType)}}, row.Detail)
+            }).ToArray();
+            {{output}}
+        }
+""" + "\n";
+    }
+
     /// <summary>生成仅首次创建的业务扩展文件。</summary>
     private static string HandwrittenService(GenerationModel model, TableModel table) => TrustedSecurityServiceCompilation.Applies(model,table) ? TrustedSecurityServiceCompilation.Template(model,table) : $$"""
 namespace {{model.Namespace}}.Generated.Services;

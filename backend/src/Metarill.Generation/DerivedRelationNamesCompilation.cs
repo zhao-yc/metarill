@@ -134,6 +134,8 @@ internal static class DerivedRelationNamesCompilation
         IsPhysicalTypedName(model, relation.Target, relation.NameColumn) || relation.NameColumn.IsId || UsesStoredCascadeLabel(model,relation) ||
         UsesSharedGlobalStoredFilters(model,relation) ||
         relation.Conditions is {JoinedFields.Count:>0} || FixedPageConditionCompilation.HasJoinedFields(relation.TargetPage) ||
+        relation.OptionDetail is { } detail && (!relation.Target.Columns.Contains(detail.Column) ||
+            !NonRedundantReadCompilation.Physical(model, relation.Target, detail.Column)) ||
         relation.FunctionForm && (relation.Target.IsGlobal || relation.TargetParents.Count > 0 ||
             ExactDataManageCompilation.Declared(relation.TargetPage) ||
             RelationCompilation.HasFixedTargetScope(relation.Target, relation.TargetPage) || UsesLogicalPage(relation));
@@ -345,37 +347,47 @@ internal static class DerivedRelationNamesCompilation
             .Concat(["id", name.Source.ColumnName]).Concat(exact is null ? [] : new[] { exact.Column.Source.ColumnName })
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var outputs = name.IsId?new[]{"id"}:new[]{"id",name.Source.ColumnName};
-        var projectTargets=ProjectCandidateTargets(model,relation,exact);
         var conditionCaches=StoredCacheFields(model,relation);
-        var plan = IsGlobalExactSingle(relation)
+        NonRedundantReadPlan Compile(string[] selected, IReadOnlyList<NonRedundantSingleTargetScope> projectTargets) => IsGlobalExactSingle(relation)
             ? NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
-                outputs,dependencies,projectTargets,null,
+                selected,dependencies,projectTargets,null,
                 ProjectionCondition(relation) is {HasLogicalFields:true} globalCondition?globalCondition.Syntax.Fields:null,
                 projectBusinessRows:BindsExactListTargetProject(model,relation))
             : UsesSharedGlobalStoredFilters(model,relation)
             ? NonRedundantReads.CompileGlobalStoredCascadeDictionary(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
-                outputs,dependencies,projectTargets)
+                selected,dependencies,projectTargets)
             : UsesLogicalPage(relation)
-            ? CompileLogicalPage(model,target,relation.TargetPage,outputs,dependencies,ProjectionCondition(relation),projectTargets,exact,
+            ? CompileLogicalPage(model,target,relation.TargetPage,selected,dependencies,ProjectionCondition(relation),projectTargets,exact,
                 CrossDisplayName(relation))
             : exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0)
-            ? NonRedundantReadCompilation.CompilePage(model, target, outputs, dependencies,
+            ? NonRedundantReadCompilation.CompilePage(model, target, selected, dependencies,
                 NonRedundantCrossTableCompilation.Bindings(exact.CrossPlans ?? []), projectTargets, [])
             : UsesGlobalPlan(model, relation)
-            ? NonRedundantReads.CompileGlobalCandidate(model.Catalog, target.Source.Id, relation.TargetPage.Source.Id, outputs, dependencies, projectTargets)
+            ? NonRedundantReads.CompileGlobalCandidate(model.Catalog, target.Source.Id, relation.TargetPage.Source.Id, selected, dependencies, projectTargets)
             : UsesPhysicalPlan(model, relation)
                 ? conditionCaches.Length>0
                     ? NonRedundantReads.CompileStoredSingleRelation(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
-                        outputs,dependencies,conditionCaches,SharedRedundantParentCompilation.AccountPlans(model,target,relation.TargetPage))
-                    : NonRedundantReads.CompilePhysicalRelation(model.Catalog,target.Source.Id,outputs,dependencies,
+                        selected,dependencies,conditionCaches,SharedRedundantParentCompilation.AccountPlans(model,target,relation.TargetPage))
+                    : NonRedundantReads.CompilePhysicalRelation(model.Catalog,target.Source.Id,selected,dependencies,
                         SharedRedundantParentCompilation.AccountPlans(model,target,relation.TargetPage))
                 : projectTargets.Count>0
-                ? NonRedundantReads.CompileProjectRelation(model.Catalog,target.Source.Id,outputs,dependencies,projectTargets)
-                : NonRedundantReads.Compile(model.Catalog, target.Source.Id, outputs, dependencies);
+                ? NonRedundantReads.CompileProjectRelation(model.Catalog,target.Source.Id,selected,dependencies,projectTargets)
+                : NonRedundantReads.Compile(model.Catalog, target.Source.Id, selected, dependencies);
+        var plan = Compile(outputs, ProjectCandidateTargets(model, relation, exact));
         if (plan.OutputTypes["id"] != "int64" || plan.OutputTypes[name.Source.ColumnName] != NameType(name))
             throw new InvalidOperationException("关系名称必须编译为与声明一致的固定标量。");
         if(relation.SharedTextParent is not null&&Declared(model,relation))
             plan.RequireScalarLabelOrigin(name.Source.ColumnName);
+        if (relation.OptionDetail is { } detail)
+        {
+            var field = detail.Column.Source.ColumnName;
+            // 附加联接只加入显式请求使用的计划，普通候选和 Excel 继续复用原计划。
+            var detailPlan = Compile(outputs.Append(field).Distinct(StringComparer.Ordinal).ToArray(),
+                ProjectCandidateTargets(model, relation, exact, optionDetail: true));
+            detailPlan.RequireScalarLabelOrigin(field);
+            if (detailPlan.OutputTypes[field] != detail.Column.Source.LogicalType)
+                throw new InvalidOperationException("下拉辅助字段必须落到已声明类型的固定标量。");
+        }
         return dependencies;
     }
     /// <summary>全局下拉及单选从实际目标页编译精确候选；弹窗仍绑定原单选页。</summary>
@@ -418,15 +430,17 @@ internal static class DerivedRelationNamesCompilation
 
     /// <summary>名称和权限匹配字段使用同一份固定中间页，避免借用名称相同的其他目标。</summary>
     internal static IReadOnlyList<NonRedundantSingleTargetScope> ProjectCandidateTargets(GenerationModel model,
-        RelationModel relation, ExactDataManageModel? exact = null, bool forImport = false)
+        RelationModel relation, ExactDataManageModel? exact = null, bool forImport = false, bool optionDetail = false)
     {
         var nameTargets=PublishedNameTargets(model,relation.Target,relation.TargetPage,relation.NameColumn);
+        var detailTargets = optionDetail && relation.OptionDetail is { } detail
+            ? PublishedNameTargets(model, relation.Target, relation.TargetPage, detail.Column) : [];
         var fields=UsesExactSingle(relation)&&(forImport||!UsesSeparateExactImportPlan(relation))
             ?relation.ImportCondition?.Syntax.Fields??[]:[];
         var conditionTargets=NonRedundantReadCompilation.ProjectPathTargets(model,relation.Target,relation.TargetPage,
             fields.Concat(relation.Conditions?.JoinedFields??Enumerable.Empty<string>())
                 .Concat(relation.TargetPage.Condition?.JoinedFields??Enumerable.Empty<string>()));
-        return NonRedundantReadCompilation.MergeProjectTargets(nameTargets.Concat(conditionTargets).Concat(exact?.SingleTargets??[]));
+        return NonRedundantReadCompilation.MergeProjectTargets(nameTargets.Concat(detailTargets).Concat(conditionTargets).Concat(exact?.SingleTargets??[]));
     }
 
     /// <summary>单值候选、回显和 Excel 名称反查共用实际页，冗余末端的已发布条件也必须进入联接。</summary>

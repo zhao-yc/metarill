@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using static Metarill.Generation.OriginalDetailContext;
 
 namespace Metarill.Generation;
@@ -127,6 +128,8 @@ internal static class OriginalUniappDetailFields
                 var list = Stem(column) + "_list"; var handler = FixedOptionCatalogCompilation.Resolve(c.Model,c.Page,column).Definition is not null ? Stem(column) + "SelectChange" : name + "DetailChange"; var display = ListDisplayField(c.Model, c.Table, c.Page, column, f.Detail);
                 c.Data.Append(list).Append(":[],");
                 var remote = OriginalRemoteOptionsCompilation.Definition(c.Model,c.Page,column,list,false);
+                var optionDetail = ListOptionDetailDefinition.Read(c.Model.Catalog.ConfigPageColumns.SingleOrDefault(setting => setting.ConfigPageId == c.Page.Source.Id && setting.ConfigColumnId == column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString()) is not null;
+                if (optionDetail && remote is null) throw new InvalidOperationException("下拉辅助字段需要可读取的已发布候选范围。");
                 if(remote is null)InitList(c,f,list,false);
                 else
                 {
@@ -153,7 +156,7 @@ internal static class OriginalUniappDetailFields
                 }
                 var binding=cascadeChange is null && !adminForCustomMenu?"v-model":":model-value";
                 var disabled=CustomPageMenuDisplayRenderer.Displays(c.Table,c.Page,column) ? ro+" || !entity.yzAdminTypeId" : ro;
-                return Choice(ro, $"readonlyDisplayText(entity.{display})", $"<zxz-uni-data-select {binding}='entity.{name}' :localdata='{list}' filterable :disabled='{disabled}' dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))} @change='{handler}' />");
+                return Choice(ro, $"readonlyDisplayText(entity.{display})", $"<zxz-uni-data-select {binding}='entity.{name}' :localdata='{list}' filterable :disabled='{disabled}' dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))}{(optionDetail ? " show-option-detail" : "")} @change='{handler}' />");
             case "MultiCheckBoxDatabase":
                 var formCheckbox=c.Table.Source.IsFunctionTable==1?DatabaseCheckboxCompilation.Resolve(c.Model,c.Table,c.Page,column).Definition:null;
                 var checkboxDisplay=formCheckbox?.Names?.JsonName??c.DisplayField(column);

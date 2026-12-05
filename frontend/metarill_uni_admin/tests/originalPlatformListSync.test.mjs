@@ -50,6 +50,20 @@ test('额外业务回调、未知参数、重复请求和未知this绑定全部�
  const f=fixture();assert.throws(()=>planOriginalPlatformLists(f.original.replace('var that=this','var that=other'),f.generated),/this绑定未知/)
  assert.throws(()=>planOriginalPlatformLists(f.original.replace('formParameters:uni.getStorageSync(that.formParametersName)','filters:{admin:"other"}'),f.generated),/请求参数未知/)
 })
+test('原配置页只随生成定义同步详情辅助字段开关，往返保留原绑定',()=>{
+ const f=fixture()
+ const generated=f.generated.replace(' remote ',' show-option-detail remote ').replace('"readonlyField":"targetIdReadOnly"', '"readonlyField":"targetIdReadOnly","includeOptionDetail":true')
+ const before=planOriginalPlatformLists(f.original,f.generated).content
+ const enabled=planOriginalPlatformLists(before,generated).content
+ assert.match(enabled, /show-option-detail/)
+ assert.match(enabled, /"includeOptionDetail":true/)
+ assert.equal(planOriginalPlatformLists(enabled,generated).content,enabled)
+ const disabled=planOriginalPlatformLists(enabled,f.generated).content
+ assert.equal(disabled,before)
+ assert.equal(planOriginalPlatformLists(disabled,f.generated).content,disabled)
+ assert.throws(()=>planOriginalPlatformLists(enabled,generated.replace('"includeOptionDetail":true','"includeOptionDetail":false')),/辅助字段开关无效/)
+})
+
 test('专用组件不改成List；导入冲突、手工改远程属性和伪造mixin描述拒绝',()=>{
  const custom=fixture({tag:'yzp-platform-editor'});assert.equal(planOriginalPlatformLists(custom.original,custom.generated).content,custom.original)
  const f=fixture(),planned=planOriginalPlatformLists(f.original,f.generated).content

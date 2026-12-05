@@ -1,6 +1,8 @@
+using System.Reflection;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -12,7 +14,7 @@ public sealed class RelationOptionsContractTests
     public void Dedicated_requests_reject_dynamic_query_fields_and_bound_every_input()
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        foreach (var text in new[] { "{\"sql\":\"1=1\"}", "{\"table\":\"secret\"}", "{\"projectId\":\"2\"}", "{\"orderBy\":\"rand()\"}" })
+        foreach (var text in new[] { "{\"sql\":\"1=1\"}", "{\"table\":\"secret\"}", "{\"projectId\":\"2\"}", "{\"orderBy\":\"rand()\"}", "{\"optionDetailField\":\"secret\"}" })
         {
             Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<RelationOptionsLegacyRequest>(text, options));
             Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<RelationOptionsPageRequest>(text, options));
@@ -25,6 +27,83 @@ public sealed class RelationOptionsContractTests
         Assert.Equal(new[] { 9007199254740993L }, new RelationOptionsSelectedRequest { SelectedIds = ["9007199254740993", "9007199254740993"] }.ParseIds());
         foreach (var ids in new[] { new List<string> { "1 OR 1=1" }, ["-1"], ["0"], ["9223372036854775808"], Enumerable.Repeat("1", 201).ToList() })
             Assert.Throws<ArgumentException>(() => new RelationOptionsSelectedRequest { SelectedIds = ids }.ParseIds());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Detail_options_use_explicit_projection_without_changing_selected_or_filter_contract(bool joined)
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        const string request = """{"includeOptionDetail":true}""";
+        Assert.True(JsonSerializer.Deserialize<RelationOptionsLegacyRequest>(request, options)!.IncludeOptionDetail);
+        Assert.True(JsonSerializer.Deserialize<RelationOptionsPageRequest>(request, options)!.IncludeOptionDetail);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<RelationOptionsSelectedRequest>(request, options));
+        Assert.Null(ListOptionDetailDefinition.Text("编号", "string", "　"));
+        Assert.Equal("编号：9007199254740993", ListOptionDetailDefinition.Text("编号", "int64", 9007199254740993L));
+
+        var catalog = Catalog();
+        var field = catalog.ConfigPageColumns.Single(item => item.Id == "2002");
+        field.IsEdit = 1;
+        field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        var optionField = joined ? "dictionary_id" : "alias";
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement($$"""{"optionDetailField":"{{optionField}}"}""");
+        if (joined)
+        {
+            foreach (var table in catalog.ConfigTables)
+            {
+                table.IsRongyu = 0;
+                table.YzProjectId = catalog.YzProjectId;
+            }
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "37", ConfigTableId = "3", ColumnName = optionField, Name = "字典", LogicalType = "int64",
+                ControlKind = "List", LinkConfigTableId = "1", ControlDetail = """{"tableId":"1","nameField":"name"}""",
+                Extra = new() { ["linkConfigPageId"] = JsonSerializer.SerializeToElement("101") }
+            });
+            catalog.ConfigPageColumns.Add(new() { Id = "3003", ConfigPageId = "301", ConfigColumnId = "37" });
+        }
+
+        var model = GenerationModel.Create(catalog, "Example.OptionDetail");
+        var tableModel = model.Tables.Single(table => table.Source.Id == "2");
+        var page = tableModel.Pages.Single();
+        var detail = OriginalUniappDetailRenderer.Render(model, tableModel, page, []);
+        var list = OriginalUniappListRenderer.Render(model, tableModel, page);
+        Assert.Contains("show-option-detail", detail);
+        Assert.Contains("\"includeOptionDetail\":true", detail);
+        Assert.DoesNotContain("show-option-detail", list);
+        Assert.DoesNotContain("\"includeOptionDetail\":true", list);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-option-detail");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, generated, model.Namespace);
+            var service = await File.ReadAllTextAsync(Path.Combine(generated, "Services/RelationSourceService.g.cs"));
+            Assert.Contains("request.IncludeOptionDetail", service);
+            Assert.Contains(joined ? "DerivedOptionsDetailPlan201_25" : "Detail = entity.Alias", service);
+            Assert.Contains(joined ? "dictionary_name" : "entity.Name.Contains(keyword)", service);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            if (joined)
+            {
+                var serviceType = assembly.GetType("Example.OptionDetail.Generated.Services.RelationSourceService", true)!;
+                const BindingFlags fields = BindingFlags.Static | BindingFlags.NonPublic;
+                var normalPlan = Assert.IsType<NonRedundantReadPlan>(serviceType.GetField("DerivedOptionsPlan201_25", fields)!.GetValue(null));
+                var detailPlan = Assert.IsType<NonRedundantReadPlan>(serviceType.GetField("DerivedOptionsDetailPlan201_25", fields)!.GetValue(null));
+                Assert.False(normalPlan.OutputTypes.ContainsKey("dictionary_name"));
+                Assert.Equal("string", detailPlan.OutputTypes["dictionary_name"]);
+            }
+            var option = assembly.GetType("Example.OptionDetail.Generated.VOs.GeneratedOption", true)!;
+            var row = Activator.CreateInstance(option, 1L, "原名称", 1L, "原名称")!;
+            using var normal = JsonDocument.Parse(JsonSerializer.Serialize(row, options));
+            Assert.Equal(new[] { "id", "name", "value", "text" }, normal.RootElement.EnumerateObject().Select(item => item.Name));
+            option.GetProperty("OptionDetail")!.SetValue(row, "编号：2");
+            using var expanded = JsonDocument.Parse(JsonSerializer.Serialize(row, options));
+            Assert.Equal("原名称", expanded.RootElement.GetProperty("name").GetString());
+            Assert.Equal("编号：2", expanded.RootElement.GetProperty("optionDetail").GetString());
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
     }
 
     [Fact]

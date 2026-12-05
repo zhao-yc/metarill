@@ -28,6 +28,8 @@ public sealed class ConfigurationCandidatesAuthorizationTests
         // 虚构连接位于回环无效端口；若鉴权顺序错误，测试会出现连接错误而非权限拒绝。
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.SearchAsync(empty));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.TablesAsync(empty));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "11" })));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.PagesAsync(empty));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.ControlMetadataAsync(id));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.ReferencesAsync(id));
