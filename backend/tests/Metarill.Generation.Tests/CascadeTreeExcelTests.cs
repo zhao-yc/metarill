@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Cascades;
 using Metarill.Core.Contracts;
 using Xunit;
@@ -244,11 +245,13 @@ public sealed class CascadeTreeExcelTests
 
     /// <summary>自树以实体主键为显示名，所有名称解析沿原字典页和权限范围。</summary>
     [Theory]
-    [InlineData(0,0,false)]
-    [InlineData(1,1,false)]
-    [InlineData(0,1,true)]
-    [InlineData(1,0,true)]
-    public async Task Self_tree_primary_id_can_be_the_display_name(int sourceStorage,int targetStorage,bool globalTarget)
+    [InlineData(0,0,false,false)]
+    [InlineData(1,1,false,false)]
+    [InlineData(0,1,true,false)]
+    [InlineData(1,0,true,false)]
+    [InlineData(0,0,false,true)]
+    [InlineData(1,0,true,true)]
+    public async Task Self_tree_primary_id_can_be_the_display_name(int sourceStorage,int targetStorage,bool globalTarget,bool legacyId)
     {
         const string ns = "Example.PrimaryTreeLabel";
         var catalog = RedundantMultiNameCacheTests.Published(Catalog("primary_label", "int64", "int64"));
@@ -268,6 +271,16 @@ public sealed class CascadeTreeExcelTests
         }
         var field = catalog.ConfigColumns.Single(column => column.Id == "25");
         field.ControlDetail = field.ControlDetail.Replace("\"nameField\":\"name\"", "\"nameField\":\"id\"", StringComparison.Ordinal);
+        if (legacyId)
+        {
+            var sourceField = catalog.ConfigPageColumns.Single(column => column.ConfigPageId == sourcePage.Id && column.ConfigColumnId == field.Id);
+            sourceField.Extra["controlDetail"] = JsonSerializer.SerializeToElement(field.ControlDetail);
+            var legacy = JsonNode.Parse(field.ControlDetail)!;
+            legacy["selfTree"]!["idField"] = "ID";
+            legacy["selfTree"]!["nameField"] = "iD";
+            legacy["selfTree"]!["orderBy"] = "ID asc";
+            field.ControlDetail = legacy.ToJsonString();
+        }
         var targetId = catalog.ConfigColumns.Single(column => column.ConfigTableId == target.Id && column.ColumnName == "id");
         if (globalTarget && targetStorage == 0)
         {

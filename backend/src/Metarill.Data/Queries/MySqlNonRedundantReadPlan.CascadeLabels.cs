@@ -859,7 +859,7 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             var level=levels[index];
             var target=catalog.ConfigTables.Single(table=>table.TableName==Value(level,"table"));
-            var name=Value(level,"nameField");
+            var name=CascadeTreeStorageColumns.NormalizePrimaryField(Value(level,"nameField"));
             if(name.Length==0)name="name";
             var parent=index==0?"":Value(level,"parentField");
             var (page,condition)=CascadeLabelPage(catalog,target,name,parent,allowSelfTree:true,implicitPrimaryLabel:true);

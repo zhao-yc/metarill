@@ -4444,7 +4444,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         AddCascadeRootDictionary(f);
         var root = f.Get("config_column", 20);
         root["control_kind"] = "CascadeTree";
-        root["control_detail"] = """{"levels":[{"table":"country","nameField":"id"},{"table":"department","parentField":"country_id"}]}""";
+        root["control_detail"] = """{"levels":[{"table":"country","idField":"ID","nameField":"ID"},{"table":"department","parentField":"country_id"}]}""";
         f.Get("config_column", 21)["control_kind"] = "Text";
         f.Get("config_table", 11)["name"] = "国家";
         f.Get("config_table", 11)["yz_admin_type_id"] = 90L;

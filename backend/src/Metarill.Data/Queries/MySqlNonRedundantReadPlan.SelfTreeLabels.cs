@@ -163,11 +163,11 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("多值名称的自树目标不属于当前已发布实体。");
         var members=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        var keyName=Value(tree,"idField") is {Length:>0} declaredKey?declaredKey:"id";
+        var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"idField") is {Length:>0} declaredKey?declaredKey:"id");
         var key=keyName=="id"?members.Single(column=>column.ColumnName=="id"):
             CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
         var parent=members.Single(column=>column.ColumnName==Value(tree,"parentField"));
-        var name=members.Single(column=>column.ColumnName==(Value(tree,"nameField") is {Length:>0} field?field:"name"));
+        var name=members.Single(column=>column.ColumnName==CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"));
         if(parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
             parent.LogicalType is not("string" or "int64")||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||
             parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id||

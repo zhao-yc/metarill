@@ -35,7 +35,7 @@ public static class SelfTreeCache
             var tree = json.RootElement.GetProperty("selfTree");
             var target = catalog.ConfigTables.Single(table => table.TableName == Text(tree, "table", ""));
             var page = MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog, target,
-                Text(tree, "nameField", "name"), Text(tree, "parentField", ""), allowSelfTree: true).Page;
+                CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree, "nameField", "name")), Text(tree, "parentField", ""), allowSelfTree: true).Page;
             var proof = Compile(catalog, source.Id, control.Id, page.Id);
             _ = CompileNestedConditionPages(catalog, proof);
         });
@@ -123,7 +123,7 @@ public static class SelfTreeCache
         using var json=JsonDocument.Parse(foreign.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="selfTree"||!root.TryGetProperty("selfTree",out var tree))throw Invalid();Object(tree);
         if(Extra(root)||Extra(tree)||Text(tree,"rootMode","blank")!="blank"||Text(tree,"filterMatchMode","selfAndDescendants") is not("exact" or "selfAndDescendants"))throw Invalid();
         var target=catalog.ConfigTables.Single(t=>t.TableName==Text(tree,"table",""));if(target.IsRongyu is not(0 or 1)||target.IsView!=0||target.IsFunctionTable!=0||foreign.LinkConfigTableId.Length>0&&foreign.LinkConfigTableId!=target.Id)throw Invalid();
-        var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(c=>c.ConfigTableId==target.Id));var storage=MetadataStoragePolicy.ForTable(catalog,target);var value=columns.Single(c=>c.ColumnName==Text(tree,"nameField","name"));var parent=columns.Single(c=>c.ColumnName==Text(tree,"parentField",""));
+        var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(c=>c.ConfigTableId==target.Id));var storage=MetadataStoragePolicy.ForTable(catalog,target);var value=columns.Single(c=>c.ColumnName==CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"nameField","name")));var parent=columns.Single(c=>c.ColumnName==Text(tree,"parentField",""));
         var derived=!storage.IsPhysical(value);
         var storedName=IsPublishedStoredName(catalog,target,value);
         if(value.Id==parent.Id||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||(!derived&&!storedName&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||parent.LogicalType is not("string" or "int64")||!Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
@@ -143,7 +143,7 @@ public static class SelfTreeCache
         var stored=HasStoredScope(catalog,publishedPageId);
         var storedNameScope=storedName&&UsesStoredNameScope(catalog,target,value,publishedPageId);
         var nodeScope=HasPublishedTreeNodeScope(catalog,publishedPageId,value.Id);
-        var keyName=Text(tree,"idField","id");
+        var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"idField","id"));
         if(keyName!="id")
         {
             var key=CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
@@ -220,7 +220,7 @@ public static class SelfTreeCache
     internal static ColumnMetadata? AlternateKey(MetadataCatalog catalog,TableMetadata target,ColumnMetadata foreign)
     {
         using var json=JsonDocument.Parse(foreign.ControlDetail);
-        var name=Text(json.RootElement.GetProperty("selfTree"),"idField","id");
+        var name=CascadeTreeStorageColumns.NormalizePrimaryField(Text(json.RootElement.GetProperty("selfTree"),"idField","id"));
         return name=="id"?null:CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,name).Key;
     }
 

@@ -69,11 +69,13 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
     /// <summary>根和叶按真实主键显示，中间层仍由原名称和父范围还原。</summary>
     [Theory]
-    [InlineData(0,false)]
-    [InlineData(1,false)]
-    [InlineData(0,true)]
-    [InlineData(1,true)]
-    public async Task Cross_table_levels_can_display_their_primary_ids(int sourceStorage,bool globalRoot)
+    [InlineData(0,false,false)]
+    [InlineData(1,false,false)]
+    [InlineData(0,true,false)]
+    [InlineData(1,true,false)]
+    [InlineData(0,false,true)]
+    [InlineData(1,true,true)]
+    public async Task Cross_table_levels_can_display_their_primary_ids(int sourceStorage,bool globalRoot,bool legacyId)
     {
         const string ns = "Example.CrossPrimaryLabels";
         var catalog = CrossTableExcelImportColumnsTests.Catalog("primarycross", "string");
@@ -88,6 +90,16 @@ public sealed class CrossTableExcelLosslessGenerationTests
         levels[0]!["nameField"] = "id";
         levels[2]!["nameField"] = "id";
         control.ControlDetail = detail.ToJsonString();
+        if (legacyId)
+        {
+            configured.Extra["controlDetail"] = JsonSerializer.SerializeToElement(control.ControlDetail);
+            levels[0]!["idField"] = "ID";
+            levels[0]!["nameField"] = "ID";
+            levels[0]!["orderBy"] = "ID asc";
+            levels[2]!["idField"] = "iD";
+            levels[2]!["nameField"] = "iD";
+            control.ControlDetail = detail.ToJsonString();
+        }
         if (globalRoot)
         {
             var root = catalog.ConfigTables.Single(table => table.Id == "3");

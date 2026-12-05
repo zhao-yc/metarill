@@ -185,8 +185,8 @@ internal static class ConfigurationReferenceRules
         void Tree(ColumnMetadata source, PageColumnMetadata? field, JsonObject tree, string prefix)
         {
             var referenced = Table(null, Value(tree, "table"));
-            Add(source, field, referenced, prefix + "idField", Default(Value(tree, "idField"), "id"));
-            Add(source, field, referenced, prefix + "nameField", Default(Value(tree, "nameField"), "name"));
+            Add(source, field, referenced, prefix + "idField", CascadeTreeStorageColumns.NormalizePrimaryField(Default(Value(tree, "idField"), "id")));
+            Add(source, field, referenced, prefix + "nameField", CascadeTreeStorageColumns.NormalizePrimaryField(Default(Value(tree, "nameField"), "name")));
             Add(source, field, referenced, prefix + "parentField", Value(tree, "parentField"));
             if (ConfigurationSortRules.ReferencesField(Value(tree, "orderBy"), target.ColumnName))
                 Add(source, field, referenced, prefix + "orderBy", target.ColumnName);

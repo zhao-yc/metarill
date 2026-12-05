@@ -8,6 +8,19 @@ namespace Metarill.Core.Metadata;
 public static class CascadeTreeStorageColumns
 {
     public const string ReservedIdPrefix="__mt_auto_cascade_name_";
+    /// <summary>原 MySQL 级联的主键列名不区分大小写，普通业务字段继续使用声明原值。</summary>
+    public static string NormalizePrimaryField(string field) =>
+        string.Equals(field, "id", StringComparison.OrdinalIgnoreCase) ? "id" : field;
+
+    /// <summary>存储等价比较只在已解析副本上归一节点的主键引用。</summary>
+    internal static void NormalizePrimaryFields(JsonObject node)
+    {
+        foreach (var key in new[] { "idField", "nameField" })
+            if (node[key] is JsonValue value && value.TryGetValue<string>(out var field) && field != "id" &&
+                NormalizePrimaryField(field) == "id")
+                node[key] = "id";
+    }
+
     /// <summary>页面展示、排序和筛选可以覆盖，父范围、缓存和维护仍沿同一棵实树。</summary>
     public static bool KeepsDefinition(string definition,string? overlay)
     {
@@ -32,6 +45,7 @@ public static class CascadeTreeStorageColumns
         var match=tree["filterMatchMode"];
         if(IsDefaultText(match,"selfAndDescendants")||IsDefaultText(match,"exact"))
             tree.Remove("filterMatchMode");
+        NormalizePrimaryFields(tree);
         if(IsDefaultText(tree["idField"],"id"))tree.Remove("idField");
         if(IsDefaultText(tree["nameField"],"name"))tree.Remove("nameField");
         if(IsDefaultText(tree["rootMode"],"blank"))tree.Remove("rootMode");
@@ -107,7 +121,7 @@ public static class CascadeTreeStorageColumns
             using var doc=JsonDocument.Parse(json);var root=doc.RootElement;
             if(!Object(root)||CascadeSourceMode.Read(root)!="selfTree"||!root.TryGetProperty("selfTree",out var tree)||!Object(tree))return false;
             MetadataValidation.RequireIdentifier(Text(tree,"table",""));MetadataValidation.RequireIdentifier(Text(tree,"parentField",""));MetadataValidation.RequireIdentifier(Text(tree,"nameField","name"));
-            var key=Text(tree,"idField","id");
+            var key=NormalizePrimaryField(Text(tree,"idField","id"));
             MetadataValidation.RequireIdentifier(key);
             return (allowAlternate||key=="id")&&Text(tree,"rootMode","blank")=="blank";
         }
@@ -117,7 +131,8 @@ public static class CascadeTreeStorageColumns
     public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
-        var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==name);
+        var field=NormalizePrimaryField(name);
+        var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==field);
         if(key is not {LogicalType:"int64" or "string",IsDbNotNull:1}||key.ColumnName=="id"&&key.LogicalType!="int64"||
             !GlobalPhysicalRelationValue.IsScalar(storage,table,key))
             throw new NotSupportedException("自树节点键必须为真实非空的整数列或业务文本列。");
@@ -159,7 +174,7 @@ public static class CascadeTreeStorageColumns
         {
             using var definition=JsonDocument.Parse(column.ControlDetail);
             var tree=definition.RootElement.GetProperty("selfTree");
-            var key=Text(tree,"idField","id");
+            var key=NormalizePrimaryField(Text(tree,"idField","id"));
             var table=catalog.ConfigTables.SingleOrDefault(candidate=>candidate.TableName==Text(tree,"table",""));
             if(table is null)continue;
             try

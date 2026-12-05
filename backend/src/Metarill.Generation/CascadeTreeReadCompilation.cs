@@ -50,7 +50,7 @@ internal static class CascadeTreeReadCompilation
             var target=model.Tables.SingleOrDefault(candidate=>candidate.Source.TableName==Text(tree,"table"));
             if(target is null || target.Source.IsFunctionTable==1 || target.Source.IsRongyu is not(0 or 1) || ManagerCredentialCompilation.IsTable(target) || TrustedSecurityServiceCompilation.Applies(model,target))return Gap("目标必须是已声明的普通实体表。");
             if(Text(tree,"rootMode","blank")!="blank")return Gap("只支持blank根模式。");
-            var keyName=Text(tree,"idField","id");
+            var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"idField","id"));
             var key=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==keyName);
             if(key is null)return Gap("节点键未在目标表声明。");
             if(key.IsId&&!string.IsNullOrWhiteSpace(overlay)&&
@@ -59,7 +59,7 @@ internal static class CascadeTreeReadCompilation
             if(!key.IsId)
             {
                 using var baseline=JsonDocument.Parse(source.Source.ControlDetail);
-                if(!baseline.RootElement.TryGetProperty("selfTree",out var savedTree)||Text(savedTree,"idField","id")!=keyName||
+                if(!baseline.RootElement.TryGetProperty("selfTree",out var savedTree)||CascadeTreeStorageColumns.NormalizePrimaryField(Text(savedTree,"idField","id"))!=keyName||
                     Text(savedTree,"table")!=target.Source.TableName)
                     return Gap("页级业务键及目标须与表级声明一致。");
                 _=CascadeTreeStorageColumns.ResolveNodeKey(model.Catalog,target.Source,keyName);
@@ -70,7 +70,7 @@ internal static class CascadeTreeReadCompilation
                 GenerationModel.Enabled(source.Source.Extra,"isJoinColumn") ||
                 source.Source.LinkConfigTableId.Length>0&&source.Source.LinkConfigTableId!=target.Source.Id))
                 return Gap("功能表叶字段须为已声明的目标字符串或int64 ID。");
-            var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==Text(tree,"nameField","name"));
+            var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"nameField","name")));
             var parent=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==Text(tree,"parentField"));
             bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);
             if(name is null || parent is null || name.Source.Id==parent.Source.Id || name.IsJsonArray || name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType) || parent.Type is not("string?" or "long?") || !Physical(parent)||parent.IsSystem)return Gap("名称/父字段必须为非凭据物理标量，父字段为字符串或int64。");
@@ -117,7 +117,7 @@ internal static class CascadeTreeReadCompilation
                     targetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true&&
                     targetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)!=true)))
                 return Gap("目标范围必须由已证明的物理列、级联路径或固定单值联接执行。");
-            var ordering=GenerationModel.ValidateOrderBy(Text(tree,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
+            var ordering=GenerationModel.ValidateOrderBy(Text(tree,"orderBy",name.Source.ColumnName+" asc"),target.Columns,cascadePrimaryAlias:true).ToList();
             // 已落库的单值副本直接排序，只有非物理联接需要额外的固定读取计划。
             var joinedOrder = ordering.Select(item => item.Column).Where(column => !Physical(column) &&
                 !((derived || storedName) && column.Source.Id == name.Source.Id) &&

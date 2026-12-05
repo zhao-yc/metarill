@@ -50,7 +50,7 @@ internal static class CrossTableReadCompilation
                 var alternate = CrossTableStorageColumns.AlternateLevelKey(model.Catalog,target.Source,entry);
                 var keyColumn = alternate is null ? null : target.Columns.Single(column=>column.Source.Id==alternate.Id);
                 bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);
-                var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==Text(entry,"nameField","name"));
+                var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==CascadeTreeStorageColumns.NormalizePrimaryField(Text(entry,"nameField","name")));
                 if(name is null||(name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType))||name.IsJsonArray)
                     return Gap("名称必须为固定单值标量。");
                 var derived=!NonRedundantReadCompilation.Physical(model,target,name);
@@ -80,7 +80,7 @@ internal static class CrossTableReadCompilation
                     _=Metarill.Data.Queries.AccountScopedCrossCache.CompileForCrossLevel(model.Catalog,table.Source,target.Source,pages[0].Source);
                 if(target.IsGlobal)
                     NonRedundantCrossTargetsCompilation.RequireGlobal(model,target,pages[0],name);
-                var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
+                var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns,cascadePrimaryAlias:true).ToList();
                 // 本级已落库的单值副本按物理列排序，实时联接仍须由当前候选页开放。
                 var joinedOrder = order.Select(item => item.Column).Where(column => !Physical(column) &&
                     !((derived || storedName) && column.Source.Id == name.Source.Id) &&
@@ -123,7 +123,7 @@ internal static class CrossTableReadCompilation
     {
         using var definition=JsonDocument.Parse(detail);
         return definition.RootElement.TryGetProperty("levels",out var levels)&&levels.ValueKind==JsonValueKind.Array&&
-            levels.EnumerateArray().Any(level=>Text(level,"idField","id")!="id");
+            levels.EnumerateArray().Any(level=>CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"idField","id"))!="id");
     }
     /// <summary>文本父范围消费本链唯一逻辑层；其它控件各自证明其目标父键。</summary>
     private static bool SupportsSourceParent(GenerationModel model,TableModel table,ColumnModel source,IReadOnlyList<CrossTableLevelModel> levels)

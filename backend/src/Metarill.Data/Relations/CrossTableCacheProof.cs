@@ -56,7 +56,7 @@ internal static class CrossTableCacheProof
         using var document=JsonDocument.Parse(control.ControlDetail);
         var level=document.RootElement.GetProperty("levels").EnumerateArray().Single(item=>
             Text(item,"key",Text(item,"table",""))==definition.CrossTableLevelKey&&Text(item,"table","")==target.TableName);
-        var name=Text(level,"nameField","name");
+        var name=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"nameField","name"));
         return RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
             .Single(column=>column.ColumnName==name);
     }
@@ -124,7 +124,7 @@ internal static class CrossTableCacheProof
         var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var found=false;var last="";TableMetadata? previous=null;
         foreach(var level in levels.EnumerateArray())
         {
-            Object(level);if(Extra(level))throw new InvalidOperationException("跨表名称缓存不接受额外查询范围。");var tableName=Text(level,"table","");var prefix=Text(level,"columnPrefix",tableName);var key=Text(level,"key",tableName);var field=Text(level,"nameField","name");MetadataValidation.RequireIdentifier(tableName);MetadataValidation.RequireIdentifier(prefix);MetadataValidation.RequireIdentifier(field);if(!keys.Add(key)||!prefixes.Add(prefix)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")throw new InvalidOperationException("跨表名称缓存层标识或前缀重复。");
+            Object(level);if(Extra(level))throw new InvalidOperationException("跨表名称缓存不接受额外查询范围。");var tableName=Text(level,"table","");var prefix=Text(level,"columnPrefix",tableName);var key=Text(level,"key",tableName);var field=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"nameField","name"));MetadataValidation.RequireIdentifier(tableName);MetadataValidation.RequireIdentifier(prefix);MetadataValidation.RequireIdentifier(field);if(!keys.Add(key)||!prefixes.Add(prefix)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")throw new InvalidOperationException("跨表名称缓存层标识或前缀重复。");
             var node=catalog.ConfigTables.SingleOrDefault(x=>x.TableName==tableName&&(x.YzProjectId.Length==0||x.YzProjectId==catalog.YzProjectId))
                 ??throw new InvalidOperationException("跨表名称缓存目标不属于发布项目。");
             var alternate=CrossTableStorageColumns.AlternateLevelKey(catalog,node,level);

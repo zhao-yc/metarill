@@ -162,7 +162,9 @@ internal static partial class ConfigurationCascadeRules
     }
 
     private static string? StringValue(JsonObject node, string name) =>
-        node[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        node[name] is JsonValue value && value.TryGetValue<string>(out var text)
+            ? name is "idField" or "nameField" ? CascadeTreeStorageColumns.NormalizePrimaryField(text) : text
+            : null;
 
     /// <summary>表字段必须有实际定义。显式辅助字段可沿用，系统字段及不兼容的已有列不能被接管。</summary>
     internal static async Task ValidateTableFieldAsync(string detail, string columnName, string logicalType,
@@ -382,8 +384,8 @@ internal static partial class ConfigurationCascadeRules
             if (!seenPrefixes.Add(lastPrefix))
                 throw Error("跨表级联的字段前缀不能重复。");
             var parent = slots.Count == 0 ? "" : Text(level, "parentField");
-            var dictionary = Text(level, "idField", "id") == "id"
-                ? new DictionaryLevel(table, Text(level, "nameField", "name"), parent)
+            var dictionary = CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "idField", "id")) == "id"
+                ? new DictionaryLevel(table, CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "nameField", "name")), parent)
                 : null;
             slots.Add((lastPrefix, dictionary));
         }

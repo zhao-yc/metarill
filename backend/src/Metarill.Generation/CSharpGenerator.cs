@@ -318,14 +318,16 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
     }
     /// <summary>默认排序仅允许已声明列和明确方向。</summary>
     internal static IReadOnlyList<(ColumnModel Column, bool Descending)> ValidateOrderBy(string order,
-        IReadOnlyList<ColumnModel> columns, bool defaultDescending = false)
+        IReadOnlyList<ColumnModel> columns, bool defaultDescending = false, bool cascadePrimaryAlias = false)
     {
         if (string.IsNullOrWhiteSpace(order)) return [];
         var result = new List<(ColumnModel, bool)>();
         foreach (var part in order.Split(','))
         {
             var match = Regex.Match(part.Trim(), @"^`?([a-zA-Z_][a-zA-Z0-9_]*)`?(?:\s+(asc|desc))?$", RegexOptions.IgnoreCase);
-            var column = match.Success ? columns.SingleOrDefault(x => x.Source.ColumnName == match.Groups[1].Value || x.JsonName == match.Groups[1].Value) : null;
+            var sortField = match.Groups[1].Value;
+            if (cascadePrimaryAlias) sortField = CascadeTreeStorageColumns.NormalizePrimaryField(sortField);
+            var column = match.Success ? columns.SingleOrDefault(x => x.Source.ColumnName == sortField || x.JsonName == sortField) : null;
             if (column is null) throw new InvalidOperationException("默认排序只支持明确的列和排序方向。");
             var direction = match.Groups[2];
             result.Add((column, direction.Success ? direction.Value.Equals("desc", StringComparison.OrdinalIgnoreCase) : defaultDescending));

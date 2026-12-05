@@ -297,6 +297,7 @@ public static class CrossTableStorageColumns
             if (order is null || order.GetValueKind() == JsonValueKind.String)
                 level.Remove("orderBy");
 
+            CascadeTreeStorageColumns.NormalizePrimaryFields(level);
             RemoveDefaultProperty(level, "idField", "id");
             RemoveDefaultProperty(level, "nameField", "name");
             if (crossTable && level["table"] is JsonValue table && table.TryGetValue<string>(out var tableName) &&
@@ -372,7 +373,7 @@ public static class CrossTableStorageColumns
     /// <summary>逐层解析目标键，校验唯一索引后才允许绑定。</summary>
     public static ColumnMetadata? AlternateLevelKey(MetadataCatalog catalog, TableMetadata target, JsonElement level)
     {
-        var name = Text(level, "idField", "id");
+        var name = CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "idField", "id"));
         if (name == "id")
             return null;
         var (key, _) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, name);
@@ -424,7 +425,7 @@ public static class CrossTableStorageColumns
             using var json=JsonDocument.Parse(control.ControlDetail);
             var level=json.RootElement.GetProperty("levels")[index];
             var tableName=Text(level,"table","");
-            var key=Text(level,"idField","id");
+            var key=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"idField","id"));
             if(key!="id"&&catalog.ConfigTables.SingleOrDefault(candidate=>candidate.TableName==tableName) is {} target&&
                 catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==key&&column.LogicalType=="string"))
                 return true;
@@ -467,7 +468,8 @@ public static class CrossTableStorageColumns
             {
                 if(!Object(level))return [];
                 var table=Text(level,"table","");var prefix=Text(level,"columnPrefix",table);
-                var name=Text(level,"nameField","name");var id=Text(level,"idField","id");
+                var name=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"nameField","name"));
+                var id=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"idField","id"));
                 var parent=result.Count==0?"":Text(level,"parentField","");
                 foreach(var identifier in new[]{table,prefix,name,id})MetadataValidation.RequireIdentifier(identifier);
                 if(!keys.Add(Text(level,"key",table))||!names.Add(prefix)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")return [];
