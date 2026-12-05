@@ -21,6 +21,10 @@ public sealed record ListOptionDetailFields(bool Supported, IReadOnlyList<ListOp
 {
     public IReadOnlyList<ListOptionDetailField> DisplayFields { get; init; } = [];
 
+    /// <summary>仅页面编辑器读取已核对字典的继承值。空字符串表示该目标无可继承的辅助字段。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InheritedOptionDetailField { get; init; }
+
     /// <summary>复杂名称仍按已发布投影校验，不用普通字典选项限制原有配置入口。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool KeepDisplayFieldInput { get; init; }
@@ -139,8 +143,8 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
 
             if (ConfigurationListRules.ReadDefinition(source, JsonSerializer.Serialize(overlay)) is not { } definition)
                 return new ListOptionDetailFields(false, []);
-            var target = await ConfigurationListRules.ResolveTargetAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId),
-                source, definition, token, locking: false);
+            var project = MetadataWorkbenchRules.ParseId(actor.ProjectId);
+            var target = await ConfigurationListRules.ResolveTargetAsync(store, project, source, definition, token, locking: false);
             filters.Remove("id");
             filters["config_table_id"] = MetadataWorkbenchRules.ParseId(target.Id);
             var columns = (await store.ReadAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
@@ -149,7 +153,11 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
                 .OrderBy(column => column.SortNo).ThenBy(column => MetadataWorkbenchRules.ParseId(column.Id)).ToArray();
             var result = new ListOptionDetailFields(true, selectable
                 .Select(column => new ListOptionDetailField(column.ColumnName, ListOptionDetailDefinition.Label(column))).ToArray());
-            if (!columnForm) return result;
+            if (!columnForm)
+            {
+                var inherited = await ConfigurationListRules.OptionDetailForTargetAsync(store, project, definition, target, token, locking: false);
+                return result with { InheritedOptionDetailField = inherited ?? "" };
+            }
 
             // 原主显示选择器把主键放在首位。存在固定字典页时，只推荐该页已开放的字段。
             var display = selectable.AsEnumerable();

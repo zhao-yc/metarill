@@ -9,7 +9,9 @@ internal sealed record ListOptionDetailProjection(ColumnModel Column, string Lab
     internal static ListOptionDetailProjection? Resolve(GenerationModel model, TableModel owner, PageModel page,
         ColumnModel relationSource, TableModel target, string? pageDetail)
     {
-        var options = ListOptionDetailDefinition.Resolve(relationSource.Source.ControlDetail, pageDetail);
+        var baseTarget = ForeignValidationRenderer.Target(model, relationSource);
+        var options = ListOptionDetailDefinition.Resolve(relationSource.Source.ControlDetail, pageDetail,
+            baseTarget is null || baseTarget.Source.Id == target.Source.Id);
         if (options.Field is not { } field) return null;
         // 全局描述候选行的范围，表配置仍必须属于当前发布项目。
         if (target.Source.YzProjectId.Length > 0 && target.Source.YzProjectId != model.Catalog.YzProjectId)

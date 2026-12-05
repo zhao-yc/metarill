@@ -307,6 +307,37 @@ test('页级辅助字段继承、覆盖、显式清空三个状态各自保存�
 	assert.deepEqual(JSON.parse(state.entity.controlDetail), { future: { keep: true }, tableId: '400', table: 'new_table' })
 })
 
+test('只绑定目标页的下拉按服务端实际字典回显继承值，迟到回执不改变新页', () => {
+	const { state, requests } = fixture()
+	state.entity.controlDetail = '{"pageId":"42"}'
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List', controlDetail: '{"pageId":"32","optionDetailField":"code"}'
+	} })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const crossTable = requests.at(-1)
+	crossTable.success({ code: 200, data: { supported: true, inheritedOptionDetailField: '' } })
+	assert.equal(state.listForm.optionDetailField, '')
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '42' })
+
+	state.entity.controlDetail = '{"pageId":"35"}'
+	state.syncFromEntity()
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const sameTable = requests.at(-1)
+	crossTable.success({ code: 200, data: { supported: true, inheritedOptionDetailField: '' } })
+	sameTable.success({ code: 200, data: { supported: true, inheritedOptionDetailField: 'code' } })
+	assert.equal(state.listForm.optionDetailField, 'code')
+	assert.equal(state.listForm.optionDetailOverride, false)
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '35' })
+
+	state.entity.controlDetail = '{"pageId":"35","optionDetailField":""}'
+	state.syncFromEntity()
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	requests.at(-1).success({ code: 200, data: { supported: true, inheritedOptionDetailField: 'code' } })
+	assert.equal(state.listForm.optionDetailField, '')
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '35', optionDetailField: '' })
+})
+
 test('修改页级显示字段时保留其他明确覆盖及缺省继承', () => {
 	const { state, requests } = fixture()
 	state.entity.controlDetail = '{"tableId":9223372036854775807,"pageId":null,"orderBy":null,"optionDetailField":null,"future":{"keep":true}}'

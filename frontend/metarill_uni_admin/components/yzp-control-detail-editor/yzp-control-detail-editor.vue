@@ -621,6 +621,7 @@ export default {
 			listOptionFields: [],
 			listDisplayFields: [],
 			keepListDisplayFieldInput: false,
+			listOptionDetailInheritance: null,
 			listOptionFieldsRequest: 0,
 			configPageOptions: [{
 				id: '',
@@ -675,8 +676,8 @@ export default {
 			if (!this.isListControl) return ''
 			// 已提交给外层编辑器的表 ID 和物理表名成对查询，避免 v-model 先更新时混用前后两张表。
 			const detail = this.entity?.controlDetail || ''
-			const { tableId, table } = this.parseListForm(detail)
-			const pageControlDetail = Object.prototype.hasOwnProperty.call(readRelationDefinition(detail), 'pageId') ? detail : null
+			const { page, tableId, table } = this.readListTarget(detail)
+			const pageControlDetail = Object.prototype.hasOwnProperty.call(page, 'pageId') ? detail : null
 			const columnForm = !this.resolvedConfigColumnId
 			if (columnForm && !tableId && !table && pageControlDetail == null) return ''
 			return JSON.stringify([this.resolvedConfigColumnId || this.recordId || this.entity?.id || '', tableId, table, pageControlDetail, columnForm])
@@ -1008,6 +1009,18 @@ export default {
 					this.listDisplayFields = res.data.displayFields || []
 					this.keepListDisplayFieldInput = res.data.keepDisplayFieldInput === true
 					this.listOptionFieldsSupported = res.data.supported === true
+					if (!columnForm && typeof res.data.inheritedOptionDetailField === 'string') {
+						// 只纠正当前字典的继承回显，不覆盖待提交的筛选、排序或显式辅助值。
+						const before = this.parseListForm(this.entity?.controlDetail)
+						this.listOptionDetailInheritance = { key, field: res.data.inheritedOptionDetailField }
+						if (!before.optionDetailOverride && !this.listForm.optionDetailOverride &&
+							this.listForm.optionDetailField === before.optionDetailField &&
+							this.listForm.optionDetailField !== res.data.inheritedOptionDetailField) {
+							this.isSyncing = true
+							this.listForm.optionDetailField = res.data.inheritedOptionDetailField
+							this.$nextTick(() => { this.isSyncing = false })
+						}
+					}
 				}
 			})
 		},
@@ -1152,20 +1165,28 @@ export default {
 				this.isSyncing = false
 			})
 		},
-		parseListForm(controlDetail) {
+		// 候选请求与表单使用同一目标声明；读取目标不依赖候选回执。
+		readListTarget(controlDetail) {
 			const page = readRelationDefinition(controlDetail)
 			const inherited = this.lastFetchedConfigColumnId === this.resolvedConfigColumnId ? this.fetchedColumnMeta.controlDetail : ''
 			const base = readRelationDefinition(inherited)
+			return { page, base, tableId: page.tableId || base.tableId || '',
+				table: page.table || (page.tableId ? '' : base.table) || '' }
+		},
+		parseListForm(controlDetail) {
+			const { page, base, tableId, table } = this.readListTarget(controlDetail)
 			const effective = { ...base, ...page }
 			const pageField = !!this.resolvedConfigColumnId
 			const optionDetailOverride = pageField && Object.prototype.hasOwnProperty.call(page, 'optionDetailField')
 			const sameTarget = (!page.tableId || !base.tableId || page.tableId === base.tableId) &&
 				(!page.table || !base.table || page.table === base.table)
-			const optionDetailField = !pageField || optionDetailOverride ? page.optionDetailField || '' :
-				sameTarget ? base.optionDetailField || '' : ''
+			const proof = this.listOptionDetailInheritance
+			const verified = proof && proof.key === this.listOptionFieldsRequestKey
+			const inheritedDetail = verified ? proof.field : sameTarget ? base.optionDetailField || '' : ''
+			const optionDetailField = !pageField || optionDetailOverride ? page.optionDetailField || '' : inheritedDetail
 			return {
-				tableId: page.tableId || base.tableId || '',
-				table: page.table || (page.tableId ? '' : base.table) || '',
+				tableId,
+				table,
 				nameField: page.nameField || base.nameField || 'name',
 				whereSql: effective.whereSql || '',
 				orderBy: effective.orderBy || '',

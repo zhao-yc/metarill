@@ -15,8 +15,13 @@ internal sealed record ListConfigurationTarget(TableMetadata Table, ColumnMetada
 internal static class ConfigurationListRules
 {
     internal sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
-        string Where, string FixedWhere, string? FixedParentOwnerId, string? FixedParentOwnerOverride, string? OptionDetailField)
+        string Where, string FixedWhere, string? FixedParentOwnerId, string? FixedParentOwnerOverride,
+        string? OptionDetailField, string? InheritedOptionDetailPageId)
     {
+        /// <summary>仅以目标页指定字典时，实际表归属相同才继承辅助字段。</summary>
+        internal string? OptionDetailForTable(string targetTableId, string? inheritedPageTableId) =>
+            InheritedOptionDetailPageId is null || inheritedPageTableId == targetTableId ? OptionDetailField : null;
+
         /// <summary>表的显式标识优先，其次是目标页所属表，旧关联表名只在没有明确目标时使用。</summary>
         internal (string Id, string Name) TargetLookup(ColumnMetadata source, string? pageTableId)
         {
@@ -50,7 +55,7 @@ internal static class ConfigurationListRules
         var target = await ResolveTargetAsync(store, project, source, definition, token);
         var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
             Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token, StringComparison.OrdinalIgnoreCase);
-        if (definition.OptionDetailField is { } detail)
+        if (await OptionDetailForTargetAsync(store, project, definition, target, token) is { } detail)
         {
             // 目标表已按当前项目解析，辅助字段不改变候选行的发布范围。
             try { _ = ListOptionDetailDefinition.Require(target, columns, detail); }
@@ -147,12 +152,15 @@ internal static class ConfigurationListRules
         return RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
             if (definition.TableId.Length > 0 && definition.TableId != tableKey) return null;
-            var usage = definition.NameField.Equals(columnName, StringComparison.OrdinalIgnoreCase) ? "显示" :
-                definition.OptionDetailField == columnName ? "辅助展示" :
-                ConfigurationSortRules.ReferencesField(definition.Order, columnName, caseInsensitiveColumns: true) ? "排序" : null;
-            if (usage is null && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
+            var isDisplay = definition.NameField.Equals(columnName, StringComparison.OrdinalIgnoreCase);
+            var isOptionDetail = definition.OptionDetailField == columnName;
+            var isSort = ConfigurationSortRules.ReferencesField(definition.Order, columnName, caseInsensitiveColumns: true);
+            if (!isDisplay && !isOptionDetail && !isSort && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
             if (target.Id != tableKey) return null;
+            var usage = isDisplay ? "显示" :
+                isOptionDetail && await OptionDetailForTargetAsync(store, project, definition, target, token) == columnName ? "辅助展示" :
+                isSort ? "排序" : null;
             if (usage is null)
             {
                 var definitionText = await EffectiveWhereAsync(store, project, target, definition, token);
@@ -190,10 +198,12 @@ internal static class ConfigurationListRules
         {
             if (definition.TableId.Length > 0 && definition.TableId != change.TableId &&
                 !change.MayUseSource(source, definition.Where) && !change.MayUseSource(source, definition.FixedWhere)) return null;
-            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", source.ControlKind) ??
-                change.FindUnavailableOptionDetail(definition.OptionDetailField);
-            if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 && unavailable is null) return null;
+            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", source.ControlKind);
+            var unavailableDetail = unavailable is null ? change.FindUnavailableOptionDetail(definition.OptionDetailField) : null;
+            if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 && unavailable is null && unavailableDetail is null) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
+            if (unavailableDetail is not null && await OptionDetailForTargetAsync(store, project, definition, target, token) is not null)
+                unavailable = unavailableDetail;
             var condition = await EffectiveWhereAsync(store, project, target, definition, token);
             return await change.FindConflictAsync(source, target, condition, "下拉", unavailable);
         }, token);
@@ -250,6 +260,7 @@ internal static class ConfigurationListRules
         JsonElement original;
         JsonElement overlay;
         string tableId, tableName, pageId, nameField, order, where, fixedWhere;
+        string? inheritedOptionDetailPageId = null;
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
         try
         {
@@ -265,6 +276,11 @@ internal static class ConfigurationListRules
             tableId = Effective("tableId", source.LinkConfigTableId);
             tableName = Effective("table");
             pageId = First(PageOverride(overlay) ?? Scalar(original, "pageId"), linkedPage);
+            var basePageId = First(Scalar(original, "pageId"), linkedPage);
+            if (basePageId.Length > 0 && pageId != basePageId &&
+                First(Scalar(original, "tableId"), Scalar(original, "table"), source.LinkConfigTableId).Length == 0 &&
+                !overlay.TryGetProperty(ListOptionDetailDefinition.Key, out _))
+                inheritedOptionDetailPageId = basePageId;
             // 旧配置的主键显示沿用生成器对大小写和空白的判定。
             nameField = SelectionControlDetail.NormalizeNameField(Effective("nameField", "name"));
             // 原固定候选允许显式清空控件排序，数据库字段缺省时仍沿用目标页。
@@ -281,8 +297,10 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表显示字段必须为有效的数据库字段名。");
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
+        var optionDetail = ReadOptionDetail(original, overlay);
         return new(tableId, tableName, pageId, nameField, order, where, fixedWhere,
-            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay), ReadOptionDetail(original, overlay));
+            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay), optionDetail,
+            optionDetail is null ? null : inheritedOptionDetailPageId);
     }
 
     /// <summary>页面覆盖和表字段默认值走同一辅助字段校验及引用保护。</summary>
@@ -319,16 +337,9 @@ internal static class ConfigurationListRules
         Task<List<Dictionary<string, object?>>> Read(string table, Dictionary<string, object?> filters) =>
             locking ? store.ReadForUpdateAsync(table, filters, token) : store.ReadAsync(table, filters, token);
 
-        string? pageTableId = null;
-        if (definition.PageId.Length > 0)
-        {
-            var page = (await Read("config_page", new()
-            {
-                ["id"] = Id(definition.PageId, "目标页面"), ["yz_project_id"] = project
-            })).SingleOrDefault();
-            if (page is null) throw new BusinessRuleException("下拉列表目标页面不存在或不属于当前项目。");
-            pageTableId = SqlRowStore.Id(page, "config_table_id").ToString(CultureInfo.InvariantCulture);
-        }
+        var pageTableId = definition.PageId.Length == 0 ? null :
+            await ReadPageTableIdAsync(store, project, definition.PageId, token, locking) ??
+                throw new BusinessRuleException("下拉列表目标页面不存在或不属于当前项目。");
 
         var (tableId, tableName) = definition.TargetLookup(source, pageTableId);
         var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
@@ -351,6 +362,27 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表目标页面不属于已声明的目标数据表。");
 
         return target;
+    }
+
+    /// <summary>只在继承范围依赖另一张目标页时读取其活动归属，仍使用当前项目的事务或只读快照。</summary>
+    internal static async Task<string?> OptionDetailForTargetAsync(SqlRowStore store, long project, Definition definition,
+        TableMetadata target, CancellationToken token, bool locking = true)
+    {
+        var inheritedPageTableId = definition.InheritedOptionDetailPageId is { } pageId
+            ? await ReadPageTableIdAsync(store, project, pageId, token, locking) : null;
+        return definition.OptionDetailForTable(target.Id, inheritedPageTableId);
+    }
+
+    private static async Task<string?> ReadPageTableIdAsync(SqlRowStore store, long project, string pageId,
+        CancellationToken token, bool locking)
+    {
+        var filters = new Dictionary<string, object?>
+        {
+            ["id"] = Id(pageId, "目标页面"),
+            ["yz_project_id"] = project
+        };
+        var pages = locking ? await store.ReadForUpdateAsync("config_page", filters, token) : await store.ReadAsync("config_page", filters, token);
+        return pages.Count == 1 ? SqlRowStore.Id(pages[0], "config_table_id").ToString(CultureInfo.InvariantCulture) : null;
     }
 
     /// <summary>排序格式已经校验。每段排序须在同一目标表解析为唯一的生成字段。</summary>

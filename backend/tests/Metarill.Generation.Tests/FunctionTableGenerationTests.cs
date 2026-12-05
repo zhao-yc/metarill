@@ -2156,6 +2156,44 @@ public sealed class FunctionTableGenerationTests : IDisposable
             """{"pageId":"103","nameField":"country_name","whereSql":"remark = @formParameters.summaryForm.title"}""";
     }
 
+    /// <summary>功能表页可以切换实际字典，辅助展示仅在同一字典表内继承。</summary>
+    [Theory]
+    [InlineData("104", "", "remark")]
+    [InlineData("103", "", null)]
+    [InlineData("103", "reference_code", "reference_code")]
+    public void Function_list_option_detail_resolves_page_only_dictionary_inheritance(string pageId, string explicitField, string? field)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "24");
+        source.ControlDetail = """{"pageId":"101","optionDetailField":"remark","optionDetailInFilter":true}""";
+        catalog.ConfigTables.Add(new() { Id = "3", TableName = "another_dictionary", YzProjectId = "100" });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "301", ConfigTableId = "3", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "302", ConfigTableId = "3", ColumnName = "name", LogicalType = "string" },
+            new() { Id = "303", ConfigTableId = "3", ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "304", ConfigTableId = "3", ColumnName = "reference_code", LogicalType = "string" }
+        ]);
+        catalog.ConfigPages.Add(new() { Id = "103", ConfigTableId = "3", YzProjectId = "100", YzAdminTypeId = "70", WhereSql = "yz_project_id=@current_yz_project_id" });
+        catalog.ConfigPageColumns.Add(new() { Id = "10302", ConfigPageId = "103", ConfigColumnId = "302", IsShow = 1 });
+        catalog.ConfigPages.Add(new() { Id = "104", ConfigTableId = "1", YzProjectId = "100", YzAdminTypeId = "70", WhereSql = "yz_project_id=@current_yz_project_id" });
+        var originalName = catalog.ConfigColumns.Single(column => column.ConfigTableId == "1" && column.ColumnName == "name");
+        catalog.ConfigPageColumns.Add(new() { Id = "10402", ConfigPageId = "104", ConfigColumnId = originalName.Id, IsShow = 1 });
+        var overlay = new Dictionary<string, string> { ["pageId"] = pageId };
+        if (explicitField.Length > 0) overlay["optionDetailField"] = explicitField;
+        catalog.ConfigPageColumns.Single(setting => setting.Id == "114").Extra["controlDetail"] =
+            JsonSerializer.SerializeToElement(JsonSerializer.Serialize(overlay));
+
+        var model = GenerationModel.Create(catalog, "Example.ListPageDictionary");
+        var owner = model.Tables.Single(table => table.Source.Id == "2");
+        var page = owner.Pages.Single();
+        var published = Assert.Single(RelationCompilation.ForPage(model, page), relation => relation.SourceColumn.Source.Id == "24");
+        Assert.Equal(pageId, published.TargetPage.Source.Id);
+        Assert.Equal(field, published.OptionDetail?.Column.Source.ColumnName);
+        Assert.Equal(pageId == "104", published.OptionDetail?.InFilter == true);
+        var detail = OriginalUniappDetailRenderer.Render(model, owner, page, []);
+        Assert.Equal(field is not null, detail.Contains("show-option-detail"));
+    }
+
     /// <summary>原无主键功能表可把虚拟表单字段交给业务按钮，外表负责提供真实候选。</summary>
     private static MetadataCatalog Catalog()
     {

@@ -266,6 +266,52 @@ public sealed partial class ConfigurationMaterializedValueTests
             business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId, table, pageControlDetail }));
     }
 
+    /// <summary>字段和页面都只声明目标页时，辅助字段只随同一张实际字典继承。</summary>
+    [Fact]
+    public async Task Page_list_option_detail_follows_the_table_behind_the_target_page()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "another_dictionary")));
+        f.Add("config_page", Row(("id", 35L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", 1)));
+        f.Add("config_page", Row(("id", 42L), ("yz_project_id", 1L), ("config_table_id", 12L), ("type", 1)));
+        f.Add("config_column", Row(("id", 163L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "department_code"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 164L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "name"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 165L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "reference_code"), ("logical_type", "string")));
+        AddSelectionProjection(f, 71, 35, 62);
+        AddSelectionProjection(f, 72, 42, 164);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"pageId":"32","optionDetailField":"department_code","optionDetailInFilter":true}""";
+        source["link_config_table_id"] = null;
+        source["link_config_page_id"] = null;
+
+        var candidates = CandidateBusiness(f);
+        Assert.Equal("department_code", (await Options("35")).InheritedOptionDetailField);
+        Assert.Equal("", (await Options("42")).InheritedOptionDetailField);
+        await Save("""{"pageId":"35"}""");
+        await Save("""{"pageId":"42"}""");
+        await Save("""{"pageId":"42","optionDetailField":"reference_code"}""");
+        await Save("""{"pageId":"35","optionDetailField":""}""");
+        var before = f.Snapshot();
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() =>
+            Save("""{"pageId":"42","optionDetailField":"department_code"}"""));
+        Assert.Equal(before, f.Snapshot());
+
+        Task<ListOptionDetailFields> Options(string pageId) => candidates.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(
+            new { configColumnId = "20", pageControlDetail = JsonSerializer.Serialize(new { pageId }) }));
+        Task<bool> Save(string detail) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+    }
+
     /// <summary>原页面保存接收编辑器还原的字符串长 ID，并保留未修改的历史配置。</summary>
     [Fact]
     public async Task Page_list_detail_accepts_exact_legacy_identifiers_as_strings()

@@ -11,16 +11,16 @@ public static class ListOptionDetailDefinition
     public const string FilterKey = "optionDetailInFilter";
 
     /// <summary>沿原下拉规则，页面可明确留空；换字典时不继承旧字典的字段及筛选开关。</summary>
-    public static (string? Field, bool InFilter) Resolve(string? columnDetail, string? pageDetail)
+    public static (string? Field, bool InFilter) Resolve(string? columnDetail, string? pageDetail, bool sameDictionary = true)
     {
         using var baseline = JsonDocument.Parse(ObjectOrEmpty(columnDetail));
         using var overlay = JsonDocument.Parse(ObjectOrEmpty(pageDetail));
-        return Resolve(baseline.RootElement, overlay.RootElement);
+        return Resolve(baseline.RootElement, overlay.RootElement, sameDictionary);
     }
 
-    public static (string? Field, bool InFilter) Resolve(JsonElement baseline, JsonElement overlay)
+    public static (string? Field, bool InFilter) Resolve(JsonElement baseline, JsonElement overlay, bool sameDictionary = true)
     {
-        var changed = ChangesTarget(baseline, overlay, "tableId") || ChangesTarget(baseline, overlay, "table");
+        var changed = !sameDictionary || ChangesTarget(baseline, overlay, "tableId") || ChangesTarget(baseline, overlay, "table");
         var field = overlay.TryGetProperty(Key, out _) ? Read(overlay) : changed ? null : Read(baseline);
         return (field, field is not null && !changed &&
             baseline.TryGetProperty(FilterKey, out var flag) && flag.ValueKind == JsonValueKind.True);
