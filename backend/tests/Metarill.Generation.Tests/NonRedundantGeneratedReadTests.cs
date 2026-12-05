@@ -524,6 +524,16 @@ public sealed class NonRedundantGeneratedReadTests
         _=>throw new ArgumentException("测试使用的选择标签类型无效。",nameof(type))
     };
 
+    /// <summary>旧主键写法在全局单选的字段定义和页面覆盖中沿用同一发布范围。</summary>
+    [Theory]
+    [InlineData(0,0,true,false)]
+    [InlineData(0,0,false,false)]
+    [InlineData(1,0,true,true)]
+    [InlineData(1,1,false,false)]
+    public Task Global_single_legacy_id_preserves_web_filter_and_excel(int storage,int targetStorage,bool fieldId,bool rowProject) =>
+        Single_id_display_preserves_exact_web_filter_and_excel(storage,targetStorage,global:true,fieldId:fieldId,
+            globalSource:true,rowProject:rowProject,legacyId:true);
+
     /// <summary>原单选用 ID 显示时，原筛选和 Excel 使用物理外键并保留独立目标父范围。</summary>
     [Theory]
     [InlineData(0,1)]
@@ -560,9 +570,10 @@ public sealed class NonRedundantGeneratedReadTests
     [InlineData(1,1,true,true,false,false,true,true)]
     public async Task Single_id_display_preserves_exact_web_filter_and_excel(
         int storage,int targetStorage,bool global=false,bool fieldId=false,bool accountParent=false,
-        bool globalSource=false,bool rowProject=false,bool fixedOnly=false)
+        bool globalSource=false,bool rowProject=false,bool fixedOnly=false,bool legacyId=false)
     {
         var catalog=NonRedundantApplicationFixture.Catalog("mt_single_id");
+        var idDisplay=legacyId?" \tID\r ":"id";
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=storage;
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=targetStorage;
         if(global)
@@ -587,7 +598,7 @@ public sealed class NonRedundantGeneratedReadTests
             if(fieldId)
             {
                 var foreign=catalog.ConfigColumns.Single(column=>column.Id=="15");
-                foreign.ControlDetail="""{"pageId":"201","nameField":"id"}""";
+                foreign.ControlDetail=JsonSerializer.Serialize(new{pageId="201",nameField=idDisplay});
                 foreign.LinkConfigTableId="";
             }
         }
@@ -627,7 +638,7 @@ public sealed class NonRedundantGeneratedReadTests
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="101"&&field.ConfigColumnId=="15")
                 .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         foreach(var field in catalog.ConfigPageColumns.Where(field=>(field.ConfigPageId is "104" or "105")&&field.ConfigColumnId=="15"&&!fieldId))
-            field.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"id"}""");
+            field.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new{nameField=idDisplay});
         var page=catalog.ConfigPages.Single(page=>page.Id=="104");page.IsExport=1;
         page.Extra["exportMethod"]=JsonSerializer.SerializeToElement(targetStorage==0?"list":"edit");
         catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId=="15")

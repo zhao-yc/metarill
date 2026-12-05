@@ -359,14 +359,15 @@ public static class GlobalSingleRelationTarget
         return JsonDocument.Parse(linkedOnly?"{}":foreign.ControlDetail);
     }
 
-    /// <summary>全局字典的固定标量沿用原控件的空白判断，保留非空声明供发布范围核验。</summary>
+    /// <summary>表级和页级名称共用原主键判定，其他标量保留原文本供发布范围核验。</summary>
     private static string ReadValue(JsonElement scope,string key)
     {
         if(!scope.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null)return "";
         if(value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
             throw new InvalidOperationException("全局关系标识必须是固定标量。");
         var text=value.ToString();
-        return JavaWhitespace.IsBlank(text)?"":text;
+        if(JavaWhitespace.IsBlank(text))return "";
+        return key=="nameField"?SelectionControlDetail.NormalizeNameField(text):text;
     }
 
     /// <summary>页级名称只能取当前物理外键已发布的实体和字典页。</summary>
