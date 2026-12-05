@@ -163,7 +163,7 @@ public sealed class OriginalUniappDetailTests
         Assert.Contains("<text>{{readonlyDisplayText(entity.notes)}}</text>",detail);Assert.Contains("notesReadOnly() { return true; }",detail);Assert.DoesNotContain("v-model='entity.notes'",detail);Assert.DoesNotContain("'entity.notes'(newVal,oldVal)",detail);Assert.DoesNotContain("notes:{rules:",detail);
     }
     /// <summary>在真实临时文件内执行生成Vue，清理只覆盖本次随机目录。</summary>
-    private static async Task Probe(string detail,string scenario)
+    internal static async Task Probe(string detail,string scenario)
     {
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-original-detail");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(output);
         try {await File.WriteAllTextAsync(Path.Combine(output,"detail.vue"),detail);await File.WriteAllTextAsync(Path.Combine(output,"scenario.txt"),scenario);await RunProbe(output);}

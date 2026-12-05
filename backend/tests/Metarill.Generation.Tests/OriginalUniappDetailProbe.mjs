@@ -53,6 +53,22 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
  const row={id,name:'原记录',notes:null,amount:0,isEnabled:0,rtf:null,constant:'a',constantShow:'甲',dropdown:'b',dropdownShow:'乙',relationId:null,readOnlyEcho:'服务端只读回显',protectedFiles:null}
  return{state,app,tree,requests,modals,navigations,events,buttonReceipts,linkedActions,storage,options,row,loads,respond,setValid:value=>valid=value,setPermission:value=>permission=value,setParentReadonly:value=>inputProps.parentReadOnlyCondition=value,validations:()=>validations,backs:()=>backs,childRefreshes:()=>childRefreshes,async loaded(){respond(loads().at(-1),plain(row));await new Promise(resolve=>setTimeout(resolve,310));await nextTick()},async flush(){await nextTick();await Promise.resolve();await nextTick()}}
 }
+if(scenario==='integer-defaults'){
+ const f=fixture({})
+ try {
+  await f.flush()
+  assert.equal(f.state.entity.rankNo,-10)
+  assert.equal(f.state.entity.batchNo,42)
+  assert.equal(f.state.entity.serialNo,'9007199254740993')
+  f.state.entity.name='整数默认值'
+  f.state.saveEntity();await f.flush()
+  const write=f.requests.find(request=>request.url.endsWith('/add'))
+  assert(write,'必须发出原新增请求')
+  assert.deepEqual([write.data.rankNo,write.data.batchNo,write.data.serialNo],[-10,42,'9007199254740993'])
+ } finally { f.app.unmount() }
+ console.log('原详情整型默认值按数值位宽及长整数协议提交')
+ process.exit(0)
+}
 if(scenario==='json-visibility'){
  const f=fixture({id});try{
   const visiblePayload='{"flags":{"state":"approved"}}'

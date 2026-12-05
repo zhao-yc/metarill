@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Metarill.Core.Contracts;
@@ -233,6 +234,17 @@ internal static partial class BackendRenderer
         _ when bool.TryParse(value, out var boolean) => boolean,
         _ => throw new InvalidOperationException("布尔常量必须为 true、false、0 或 1：" + column.Source.ColumnName)
     };
+
+    /// <summary>生成前按目标位宽规范整数。原表单曾允许整值的小数或指数写法，保留其精确整数值。</summary>
+    internal static string ReadIntegerDefault(ColumnModel column, string value, bool formDefault = false)
+    {
+        var int32 = column.Type == "int?";
+        var valid = long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ||
+            (int32 && formDefault && ExactNumericValue.TryInt64(value, out integer));
+        if (!valid || int32 && integer is (< int.MinValue or > int.MaxValue))
+            throw new InvalidOperationException("整数默认值与字段位宽不一致：" + column.Source.ColumnName);
+        return integer.ToString(CultureInfo.InvariantCulture);
+    }
 
     /// <summary>常量映射使用可精确往返的有限双精度值，生成代码和原表单使用同一个数值。</summary>
     internal static double ReadDoubleConstant(ColumnModel column, string value)
@@ -1120,6 +1132,13 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         if(column.Type=="byte[]?")return "global::System.Convert.FromBase64String("+Literal(Convert.ToBase64String(global::Metarill.Core.Contracts.BinaryFieldValue.DefaultBytes(raw,column.Source.ColumnLength)!))+")";
         try
         {
+            if (column.Type is "long" or "long?" or "int?")
+            {
+                var text = raw.Trim();
+                // 兼容旧的带引号整数默认值，输出前统一为可反序列化的精确数字。
+                if (text != "null")
+                    raw = ReadIntegerDefault(column, text.StartsWith('"') ? JsonSerializer.Deserialize<string>(text)! : raw);
+            }
             if(column.Type=="TimeSpan?")
             {
                 var clock=MetadataTemporalLiteral.Time(column.Source,raw);

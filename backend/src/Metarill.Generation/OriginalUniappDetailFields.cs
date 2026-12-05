@@ -67,8 +67,8 @@ internal static class OriginalUniappDetailFields
         }
         if (f.Column.Type is "long" or "long?" or "int?" && !string.IsNullOrWhiteSpace(f.Default))
         {
-            if (!decimal.TryParse(f.Default, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) throw new InvalidOperationException("原详情数值默认值无效：" + f.Column.Source.ColumnName);
-            return f.Column.Type is "long" or "long?" ? Js(f.Default) : f.Default;
+            var value = BackendRenderer.ReadIntegerDefault(f.Column, f.Default, formDefault: true);
+            return f.Column.Type is "long" or "long?" ? Js(value) : value;
         }
         if (f.Column.IsMonthDate && DateTime.TryParseExact(f.Default, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
             return Js(month.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
