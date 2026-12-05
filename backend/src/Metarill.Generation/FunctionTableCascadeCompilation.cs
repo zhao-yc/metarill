@@ -1,3 +1,6 @@
+using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+
 namespace Metarill.Generation;
 
 /// <summary>证明原级联只写入当前功能表的表单参数，公共层必须使用同一条已发布路径。</summary>
@@ -34,6 +37,29 @@ internal static class FunctionTableCascadeCompilation
                 return "功能表共享级联的上级路径、目标页或名称字段不一致。";
         }
         return null;
+    }
+
+    /// <summary>只发布当前详情实际级联写回的字段。隐式层位保持控件的字符串表示。</summary>
+    internal static ColumnModel? RuleField(GenerationModel model, TableModel table, PageModel page, string name)
+    {
+        if (OriginalVisibilityCompilation.ResolveField(page, name) is not null) return null;
+        var outputs = CascadeTreeReadCompilation.ForPage(model, table, page)
+            .Select(tree => (Field: tree.Source.Source.ColumnName[..^3] + "_name", Source: tree.Source))
+            .Concat(CrossTableReadCompilation.ForPage(model, table, page).SelectMany(path =>
+                path.Levels.SelectMany(level => new[] { level.Prefix + "_id", level.Prefix + "_name" })
+                    .Select(field => (Field: field, Source: path.Source))));
+        var match = outputs.FirstOrDefault(output =>
+            (output.Field == name || MetadataNames.Camel(output.Field) == name || MetadataNames.OriginalRuleFieldName(output.Field) == name) &&
+            !MetadataNames.IsSystemColumn(output.Field) && !ExactDataManageValues.IsSensitiveField(output.Field) &&
+            Reason(model, table, page, output.Source) is null);
+        if (match.Field is null) return null;
+
+        return table.Columns.SingleOrDefault(column => column.Source.ColumnName == match.Field) ??
+            new ColumnModel(new ColumnMetadata
+            {
+                Id = match.Source.Source.Id + "_" + match.Field, ConfigTableId = table.Source.Id,
+                ColumnName = match.Field, LogicalType = "string", IsVirtualColumn = 1
+            }, MetadataNames.Pascal(match.Field), MetadataNames.Camel(match.Field), "string?");
     }
 
     /// <summary>沿用已确认的共享清理，仅清空其他分支受影响的下级。</summary>

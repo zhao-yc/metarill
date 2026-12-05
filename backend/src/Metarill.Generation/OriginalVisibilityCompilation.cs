@@ -37,7 +37,8 @@ internal static class OriginalVisibilityCompilation
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
         if (table.Source.IsFunctionTable == 1)
-            return FunctionFormArrayName(model, table, page, name) ?? FunctionFormSingleName(model, table, page, name);
+            return FunctionFormArrayName(model, table, page, name) ?? FunctionFormSingleName(model, table, page, name) ??
+                FunctionTableCascadeCompilation.RuleField(model, table, page, name);
         // 自树叶名随已发布控件进入详情，已存在的受管列也可能没有对应页面字段。
         var treeNames=CascadeTreeViewRenderer.ImplicitNames(model,table,page);
         if(table.Source.IsRongyu==1&&!NonRedundantReadCompilation.Requires(model,table))

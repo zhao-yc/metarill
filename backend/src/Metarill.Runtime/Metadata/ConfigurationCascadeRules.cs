@@ -29,6 +29,24 @@ internal static partial class ConfigurationCascadeRules
         ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);
     }
 
+    /// <summary>功能表级联的回写字段沿原定义和有效页面覆盖，不依赖物理辅助列。</summary>
+    internal static IReadOnlyList<string> FunctionFormOutputs(ColumnMetadata column, string? pageDetail)
+    {
+        if (IsJoinColumn(column)) return [];
+        var detail = string.IsNullOrWhiteSpace(pageDetail) ? column.ControlDetail : pageDetail;
+        if (string.IsNullOrWhiteSpace(detail)) return [];
+        try
+        {
+            return ManagedColumns(detail, column.ColumnName, column.LogicalType, allowInt32: true).Keys
+                .Where(field => !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field)).ToArray();
+        }
+        catch (BusinessRuleException)
+        {
+            // 旧无效配置可修订，实际选值仍由候选和生成入口核对完整路径。
+            return [];
+        }
+    }
+
     /// <summary>只替换自树或跨表层的真实目标名，并保留按旧表名默认的层标识和存储前缀。</summary>
     internal static string RenameTarget(string detail, ColumnMetadata source, string oldName, string newName)
     {

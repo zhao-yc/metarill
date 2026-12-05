@@ -1,4 +1,5 @@
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
 using ConditionField = Metarill.Runtime.Metadata.ConfigurationPageReadOnlyRules.ConditionField;
 
@@ -68,12 +69,12 @@ internal static class ConfigurationFunctionFormRules
                 SqlRowStore.Text(table, "table_name"), fields, removed, active, token);
     }
 
-    /// <summary>表级选择字段发生变化时，用原详情的覆盖配置重新核对名称规则依赖。</summary>
+    /// <summary>表级字段变化时，按每页原覆盖重算选择和级联规则依赖。</summary>
     internal static async Task RequireRetainedColumnNamesAsync(SqlRowStore store, long project, long tableId,
         long columnId, IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?>? replacement,
         CancellationToken token)
     {
-        if (replacement is not null && new[] { "column_name", "logical_type", "column_type", "control_kind", "control_detail" }
+        if (replacement is not null && new[] { "column_name", "logical_type", "column_type", "control_kind", "control_detail", "is_join_column" }
             .All(field => SqlRowStore.Text(original, field) == SqlRowStore.Text(replacement, field)))
             return;
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
@@ -93,7 +94,7 @@ internal static class ConfigurationFunctionFormRules
             currentFields[columnId] = next;
         }
 
-        // 名称列可能没有页面映射，仍须检查回写该列的实际选择控件。
+        // 回写属性可能没有独立页面映射，按当前页全部来源确认变更是否撤掉最后一条路径。
         var pages = await store.ReadForUpdateAsync("config_page", tableScope, token);
         var pageIds = pages.Select(page => SqlRowStore.Id(page)).ToArray();
         var buttons = await ConfigurationButtonVisibilityRules.ReadAsync(store, project, pageIds, token);
@@ -131,13 +132,18 @@ internal static class ConfigurationFunctionFormRules
                 if (MultiNameStorageColumns.FunctionFormReadName(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail) is { } name)
                     yield return new(name, kind, "string");
             }
+            else if (kind == "CascadeTree")
+            {
+                foreach (var field in ConfigurationCascadeRules.FunctionFormOutputs(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail))
+                    yield return new(field, "", "string");
+            }
             else if (kind is "List" or "SelectPage" &&
                 SingleDisplayName(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail) is { } alias &&
                 fields.Values.SingleOrDefault(field => SqlRowStore.Text(field, "column_name")
                     .Equals(alias, StringComparison.OrdinalIgnoreCase)) is { } display)
             {
                 var field = new ConditionField(display);
-                if (!MetadataNames.IsSystemColumn(field.Name) && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field.Name) &&
+                if (!MetadataNames.IsSystemColumn(field.Name) && !ExactDataManageValues.IsSensitiveField(field.Name) &&
                     !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control))
                     yield return field;
             }

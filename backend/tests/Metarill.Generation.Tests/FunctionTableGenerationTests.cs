@@ -1880,6 +1880,50 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("review", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>功能表的自树与共享跨表按当前实际级联回执控制原表单规则。</summary>
+    [Fact]
+    public async Task Function_cascade_outputs_drive_detail_rules_and_shared_cleanup()
+    {
+        var catalog = WithCascades(Catalog());
+        var page = catalog.ConfigPages.Single(item => item.Id == "102");
+        page.Extra["detailLayout"] = JsonSerializer.SerializeToElement(
+            """{"version":1,"mode":"tabs","groups":[{"key":"place","name":"城市说明"}]}""");
+        page.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(
+            "treeNodeName === '只读树叶' && country_id === '9007199254740997'");
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "97", ConfigTableId = "2", YzProjectId = "100", ColumnName = "place_notes", Name = "城市说明",
+            LogicalType = "string", IsVirtualColumn = 1,
+            Extra = new() { ["visibleCondition"] = JsonSerializer.SerializeToElement(
+                """{"conditions":[{"field":"place_name","operator":"eq","value":"甲城"}]}""") }
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "197", ConfigPageId = "102", ConfigColumnId = "97",
+            IsEdit = 1, IsRequired = 1, Extra = new() { ["detailGroupKey"] = JsonSerializer.SerializeToElement("place") } });
+        catalog.ConfigButtons.Clear();
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "63", configPageId = "102", configTableId = "2", yzProjectId = "100", name = "汇总",
+            place = "Edit", actionType = 1, sql = "/admin/custom/report/preview", visibleScheme = "VisibleWhenWritable",
+            saveOption = "Save", isNeedConfirm = 1,
+            visibleRuleJson = """
+                {"conditions":[{"field":"tree_node_name","operator":"eq","value":"原树叶"},
+                {"field":"areaName","operator":"isNotBlank"}]}
+                """
+        }));
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(output, "GeneratedFunctionFormCascadeProbe.mjs", "name-rule");
+        await BuildFullAsync(output);
+
+        // 列表标志不会发布功能表级联。撤下城市路径后，短分支仍有地区但没有城市名称。
+        var source = catalog.ConfigPageColumns.Single(item => item.Id == "10229");
+        source.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        source.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        var error = Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog,
+            Path.Combine(output, "hidden-source"), "Example.FunctionForm"));
+        Assert.Contains("place_name", error.Message);
+    }
+
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
     [Theory]
     [InlineData("只读")]

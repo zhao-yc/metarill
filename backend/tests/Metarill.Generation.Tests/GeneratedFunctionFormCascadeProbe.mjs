@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { mountGenerated, plain, useOriginalVisibility } from './GeneratedOriginalVueHarness.mjs'
 
 const require = createRequire(new URL('../../../frontend/metarill_uni_admin/package.json', import.meta.url))
 const Vue = require('vue')
@@ -18,13 +19,17 @@ const cascade = new Function('yzp', descriptor.script.content.replace(/^import[^
 cascade.render = Vue.compile(descriptor.template.content)
 cascade.mounted = function () { trees.push(this) }
 const Stub = { render() { return Vue.h('host', {}, this.$slots.default?.()) } }
+const runtimeDirectory = join(frontend, 'common/yzp_runtime')
 const form = mountGenerated(source, {}, {}, {
- runtimeDirectory: join(frontend, 'common/yzp_runtime'),
+ runtimeDirectory,
  components: { 'yzp-cascade-tree': cascade, 'uni-icons': Stub, 'uni-load-more': Stub, 'scroll-view': Stub }
 })
 const crossText = process.argv[3] === 'crossText'
 const int32Path = process.argv[3] === 'int32Path'
-const tree = int32Path ? '101' : crossText ? '9007199254740993' : process.argv[3] ?? '9007199254740993'
+const nameRule = process.argv[3] === 'name-rule'
+if (nameRule) useOriginalVisibility(form, runtimeDirectory)
+const tree = int32Path ? '101' : crossText || nameRule ? '9007199254740993' : process.argv[3] ?? '9007199254740993'
+const lockedTree = '9007199254740999'
 const country = int32Path ? '201' : crossText ? '001' : '9007199254740994'
 const area = int32Path ? '301' : '9007199254740995'
 const place = int32Path ? '2147483647' : crossText ? 'Ab-A' : '9007199254740996'
@@ -39,8 +44,10 @@ async function pump() {
    answered.add(call)
    assert.equal(call.method, 'POST')
    if (call.url.endsWith('/cascadeTreePath27')) {
-    assert.equal(call.data.leafId, tree)
-    call.success({ code: 200, data: { path: [{ id: tree, name: '原树叶' }], displayText: '原树叶' } })
+    const id = call.data.leafId
+    assert.ok(id === tree || nameRule && id === lockedTree)
+    const name = id === lockedTree ? '只读树叶' : '原树叶'
+    call.success({ code: 200, data: { path: [{ id, name }], displayText: name } })
    } else if (call.url.endsWith('/cascadeTreeOptions27')) {
     call.success({ code: 200, data: [{ id: tree, name: '原树叶', hasChildren: false }] })
    } else {
@@ -64,6 +71,13 @@ try {
  const short = trees.find(item => item.leafIdProperty === 'areaId')
  const long = trees.find(item => item.leafIdProperty === 'placeId')
  assert.ok(self && short && long)
+ if (nameRule) {
+  await delay(330)
+  await form.flush()
+  assert.equal(form.state.readOnlyCondition, false)
+  assert.equal(form.state.customerButtonShow63, false)
+  assert.deepEqual(plain(form.state.visibleDetailGroups), [])
+ }
  self.handleInput()
  await pump()
  assert.ok(calls.some(call => call.url.endsWith('/cascadeTreePath27')))
@@ -84,6 +98,11 @@ try {
  await pump()
  assert.equal(form.state.entity.placeId, place)
  assert.equal(short.internalValue.areaId, area)
+ if (nameRule) {
+  assert.deepEqual(plain(form.state.visibleDetailGroups).map(group => group.key), ['place'])
+  assert.match(source, /name='placeNotes' required/)
+  assert.equal(form.state.customerButtonShow63, true)
+ }
  if (crossText || int32Path) {
   assert.ok(calls.some(call => call.data.selectedPath?.countryId === country))
   form.state.customerButtonHandler63()
@@ -100,10 +119,15 @@ try {
  assert.equal(form.state.entity.areaId, '')
  assert.equal(form.state.entity.placeId, '')
  assert.equal(form.state.entity.placeName, '')
+ if (nameRule) {
+  assert.equal(form.state.customerButtonShow63, false)
+  assert.deepEqual(plain(form.state.visibleDetailGroups), [])
+ }
  short.activeLevelIndex = 1
  short.handleOptionSelect({ id: area2, name: '乙区' }, 1)
  await pump()
  assert.equal(long.internalValue.areaId, area2)
+ if (nameRule) assert.equal(form.state.customerButtonShow63, true)
 
  form.state.customerButtonHandler63()
  form.dialogs.at(-1).success({ confirm: true })
@@ -118,6 +142,15 @@ try {
  assert.equal(entity.areaName, '乙区')
  assert.equal(entity.placeId, '')
  assert.equal(form.writes().length, 0)
+ if (nameRule) {
+  // 当前页面接收的原叶名和跨表 ID 同时满足条件，此时进入只读并收起可写按钮。
+  self.activeLevelIndex = 0
+  self.handleOptionSelect({ id: lockedTree, name: '只读树叶', hasChildren: false }, 0)
+  await pump()
+  assert.equal(form.state.entity.treeNodeName, '只读树叶')
+  assert.equal(form.state.readOnlyCondition, true)
+  assert.equal(form.state.customerButtonShow63, false)
+ }
 } catch (error) {
  failure = error
  throw error

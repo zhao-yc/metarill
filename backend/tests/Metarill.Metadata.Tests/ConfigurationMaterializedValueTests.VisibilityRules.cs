@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -842,6 +843,85 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             var error = await Assert.ThrowsAsync<BusinessRuleException>(operation);
             Assert.Contains("department_name", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
+    /// <summary>功能表同页只允许移除仍由共享分支回写的级联层位。</summary>
+    [Theory]
+    [InlineData("self", "只读")]
+    [InlineData("cross", "按钮")]
+    [InlineData("cross", "字段")]
+    [InlineData("shared", "字段")]
+    public async Task Function_cascade_outputs_remain_bound_after_configuration_changes(string model, string use)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "parent_id"), ("logical_type", "int64"), ("link_config_table_id", 11L)));
+        const string self = """{"sourceMode":"selfTree","selfTree":{"table":"department","parentField":"parent_id"}}""";
+        const string cross = """
+            {"sourceMode":"crossTable","levels":[{"table":"department","key":"root","columnPrefix":"country"},
+            {"table":"department","key":"leaf","columnPrefix":"branch","parentField":"parent_id"}]}
+            """;
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "branch_id";
+        source["logical_type"] = "int64";
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = model == "self" ? self : cross;
+        source["link_config_table_id"] = 11L;
+        source["is_virtual_column"] = 1;
+        source["is_join_column"] = 0;
+
+        var name = model == "self" ? "branch_name" : use == "字段" && model == "cross" ? "country_id" : "country_name";
+        AddVisibilityConsumer(f, MetadataNames.Camel(name));
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        f.Get("config_page_column", 40)["control_detail"] = null;
+        var consumer = f.Get("config_column", 21);
+        if (use == "按钮")
+            f.Add("config_button", Row(("id", 81L), ("yz_project_id", 1L), ("config_page_id", 30L),
+                ("name", "原功能按钮"), ("place", "Edit"), ("visible_scheme", "AlwaysVisible"),
+                ("visible_rule_json", consumer["visible_condition"])));
+        if (use != "字段") consumer["visible_condition"] = "";
+        if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "branch_name === '锁定'";
+
+        var activeMapping = 40L;
+        if (model == "shared")
+        {
+            f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
+                ("column_name", "peer_id"), ("logical_type", "int64"), ("is_virtual_column", 1),
+                ("is_join_column", 0), ("control_kind", "CascadeTree"),
+                ("control_detail", cross.Replace("branch", "peer", StringComparison.Ordinal)), ("link_config_table_id", 11L)));
+            f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_page_id", 30L),
+                ("config_column_id", 22L), ("is_in_grid", 1), ("is_in_edit", 1), ("control_detail", null)));
+            await SaveMapping(new() { ["is_in_edit"] = 0 });
+            activeMapping = 42L;
+        }
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var before = f.Snapshot();
+        var edit = new { id = activeMapping.ToString(System.Globalization.CultureInfo.InvariantCulture), isInGrid = 1, isInEdit = 0 };
+        await Reject(() => SaveMapping(new() { ["is_in_edit"] = 0 }));
+        await Reject(() => workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { edit }), fields.Revision));
+        if (model != "self")
+            await Reject(() => SaveMapping(new() { ["control_detail"] = self }));
+        else
+            await Reject(() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20,
+                RecordMutationOperation.Update, new() { ["column_name"] = "replacement_id" }));
+
+        if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "";
+        if (use == "字段") f.Get("config_column", 21)["visible_condition"] = "";
+        if (use == "按钮") f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        await SaveMapping(new() { ["is_in_edit"] = 0 });
+
+        Task<bool> SaveMapping(Dictionary<string, object?> change) => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", activeMapping, RecordMutationOperation.Update, change);
+        async Task Reject(Func<Task> operation)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(operation);
+            Assert.Contains(name, error.Message);
             Assert.Equal(before, f.Snapshot());
         }
     }
