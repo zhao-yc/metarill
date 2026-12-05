@@ -541,7 +541,7 @@ public sealed class DerivedSelfTreeTests
             {
                 Assert.Equal("string", labels.OutputTypes["node_business_key"]);
                 var code = await File.ReadAllTextAsync(Path.Combine(output, "Services/SortTreeSourceService.g.cs"));
-                Assert.Contains("FixedReadFilter.ForTextTree(\"node_business_key\",[text])", code);
+                Assert.Contains("FixedReadFilter.ForTextLabel(\"node_business_key\",text)", code);
             }
             Assert.NotNull(service.GetMethod("CascadeOptions201_25Async"));
             Assert.NotNull(service.GetMethod("CascadePath201_25Async"));

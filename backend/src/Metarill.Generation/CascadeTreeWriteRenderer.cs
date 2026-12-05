@@ -40,7 +40,7 @@ internal static class CascadeTreeWriteRenderer
                 .AppendLine("        if(session.CurrentTransaction is null)throw new InvalidOperationException(\"级联写入必须加入当前事务。\");ValidateActor(actor);")
                 .AppendLine("        if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException(\"级联写入要求真实当前身份。\");")
                 .AppendLine($"        var text=Convert.ToString(entity.{source.Property},CultureInfo.InvariantCulture);")
-                .AppendLine("        if(string.IsNullOrWhiteSpace(text))")
+                .AppendLine($"        if({CrossTableWriteRenderer.BlankCheck(plan.Read.TextKey)}(text))")
                 .AppendLine("        {")
                 .AppendLine(source.Type=="string?"?$"            entity.{source.Property}=entity.{source.Property} is null?null:\"\";entity.{name.Property}=entity.{source.Property} is null?null:\"\";":$"            entity.{name.Property}=null;")
                 .AppendLine($"            submitted.Add({Literal(source.Source.ColumnName)});submitted.Add({Literal(name.Source.ColumnName)});return;")

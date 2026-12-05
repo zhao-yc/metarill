@@ -54,7 +54,7 @@ internal static class CrossTableWriteRenderer
             {
                 var child=plan.Levels[index];
                 var id="entity."+child.Id.Property;
-                output.AppendLine($"            if (changedDepth >= 0 && changedDepth < {index} && {HasNode(child.Id,id)} && {Changed(child)}) changedDepth = {index};");
+                output.AppendLine($"            if (changedDepth >= 0 && changedDepth < {index} && {HasNode(child,id)} && {Changed(child)}) changedDepth = {index};");
             }
             foreach(var index in Enumerable.Range(ancestors[0]+1,plan.Levels.Count-ancestors[0]-1))
             {
@@ -72,8 +72,11 @@ internal static class CrossTableWriteRenderer
     }
 
     /// <summary>新路径和稀疏原值按生成列类型比较，空文本和未选节点均不保护旧下级。</summary>
-    internal static string HasNode(ColumnModel column,string expression) =>
-        column.Type=="string?"?$"!string.IsNullOrWhiteSpace({expression})":$"{expression} is not null";
+    internal static string HasNode(CrossTableWriteLevel level,string expression) =>
+        level.Id.Type=="string?"?$"!{BlankCheck(level.Read.TextKey)}({expression})":$"{expression} is not null";
+
+    /// <summary>只对实际文本业务键使用原空白规则，整数层和名称各用原验证。</summary>
+    internal static string BlankCheck(bool textKey)=>textKey?"global::Metarill.Core.Metadata.JavaWhitespace.IsBlank":"string.IsNullOrWhiteSpace";
 
     /// <summary>共享组由既有协调器处理，独立链只考虑原页面声明的输入。</summary>
     private static IEnumerable<(CrossTableWriteModel Plan,int[] Ancestors)> EditablePaths(GenerationModel model,TableModel table,PageModel page) =>
@@ -194,7 +197,7 @@ internal static class CrossTableWriteRenderer
         var variable=prefix+index;
         var check=level.Read.TextKey?"":$"if(!long.TryParse({variable},NumberStyles.None,CultureInfo.InvariantCulture,out var key{index})||key{index}<=0||{variable}!=key{index}.ToString(CultureInfo.InvariantCulture))throw new {error}(\"{message}\");";
         var key=plan.Read.HasTextKeys?variable:"key"+index;
-        return $"        var {variable}=Convert.ToString({row}.{level.Id.Property},CultureInfo.InvariantCulture);if(!string.IsNullOrWhiteSpace({variable})){{{check}deepest={index};selected={key};}}";
+        return $"        var {variable}=Convert.ToString({row}.{level.Id.Property},CultureInfo.InvariantCulture);if(!{BlankCheck(level.Read.TextKey)}({variable})){{{check}deepest={index};selected={key};}}";
     }
 
     /// <summary>元数据只作为C#字符串字面量。</summary>

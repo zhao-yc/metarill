@@ -264,13 +264,13 @@ public static partial class MySqlNonRedundantReadCompiler
         private static string ValidCrossSlot(string value,string type,bool textKey)
         {
             if(type=="int64")return "("+value+" IS NULL OR "+value+">0)";
-            var valid=textKey?value+" REGEXP '[^[:space:]]'":"BINARY "+value+"=BINARY "+PositiveText(value);
+            var valid=textKey?TextCascadeTreeSql.HasTextKey(value):"BINARY "+value+"=BINARY "+PositiveText(value);
             return "("+value+" IS NULL OR BINARY "+value+"=BINARY '' OR "+valid+")";
         }
 
         /// <summary>从文本父列得到原字节，不将数字外观解释成整数。</summary>
         private static string NonblankTextKey(string value)=>
-            "CASE WHEN "+value+" REGEXP '[^[:space:]]' THEN BINARY "+value+" END";
+            "CASE WHEN "+TextCascadeTreeSql.HasTextKey(value)+" THEN BINARY "+value+" END";
 
         /// <summary>旧父键允许前导零，但必须是正整数且不越界；按文本规范化，不经浮点或宽松数值转换。</summary>
         private static string PositiveText(string expression)

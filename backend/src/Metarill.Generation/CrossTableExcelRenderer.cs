@@ -116,7 +116,7 @@ internal static class CrossTableExcelRenderer
                 if(level.Target.Source.IsRongyu==0)
                 {
                     // 路径按原名称校验；有界反查前先排除排序规则视为相等的不同名称。
-                    var filter=textName?$"FixedReadFilter.ForTextTree({L(nameColumn)},[text])":
+                    var filter=textName?$"FixedReadFilter.ForTextLabel({L(nameColumn)},text)":
                         $"new({L(nameColumn)},FixedReadComparison.Equal,{lookup})";
                     result.AppendLine($"            var filters=new List<FixedReadFilter>{{{filter}}};");
                     if(level.Parent is not null)result.AppendLine($"            if(bindParent)filters.Add({NonRedundantCrossTargetsRenderer.ParentFilter(plan.Read,index)});");
@@ -170,12 +170,13 @@ internal static class CrossTableExcelRenderer
         var plan=auxiliary.Plan;var index=auxiliary.Index;var column=auxiliary.Column;
         var suffix=page.Source.Id+"_"+plan.Read.Source.Source.Id;
         var byKey=plan.Read.HasTextKeys;
+        var blankCheck=CrossTableWriteRenderer.BlankCheck(!auxiliary.UsesName&&plan.Levels[index].Read.TextKey);
         var result=new StringBuilder().AppendLine("    /// <summary>解析显式上级单元格，返回完整祖先和当前节点，后续深度由整行合并决定。</summary>")
             .AppendLine($"    private async Task<IReadOnlyDictionary<string,JsonElement>> ImportCrossAuxiliary{page.Source.Id}_{column.Source.Id}Async(JsonElement cell,IReadOnlyDictionary<string,JsonElement> context,RuntimeActor actor,CancellationToken cancellationToken,bool locking=true)")
             .AppendLine("    {")
             .AppendLine("        if(session.CurrentTransaction is null||locking&&!session.HasWriteTransaction)throw new InvalidOperationException(\"跨表辅助列反查要求来源事务。\");")
             .AppendLine("        var values=new Dictionary<string,JsonElement>(StringComparer.Ordinal);")
-            .AppendLine($"        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString())){{values[{L(column.JsonName)}]=JsonSerializer.SerializeToElement<object?>(null);return values;}}");
+            .AppendLine($"        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&{blankCheck}(cell.GetString())){{values[{L(column.JsonName)}]=JsonSerializer.SerializeToElement<object?>(null);return values;}}");
         var boolean=auxiliary.UsesName&&plan.Levels[index].Read.Name.Source.LogicalType=="bool";
         result.AppendLine($"        if(cell.ValueKind is not(JsonValueKind.String or JsonValueKind.Number{(boolean?" or JsonValueKind.True or JsonValueKind.False":"")}))throw PageImportException.Input(PageImportError.Relation);");
         if(auxiliary.UsesName)

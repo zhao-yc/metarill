@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
 namespace Metarill.Data.Relations;
 
@@ -134,7 +135,7 @@ internal sealed class MySqlRelationMutationExecutor(DatabaseSession session)
     }
     /// <summary>文本键按原值传播，不将空根当节点，也不把前导零折叠到整数键。</summary>
     private static object? Key(object? raw,RelationCache binding)=>
-        binding.TextTargetKey?(raw is string text&&!string.IsNullOrWhiteSpace(text)?text:null):Id(raw);
+        binding.TextTargetKey?(raw is string text&&!JavaWhitespace.IsBlank(text)?text:null):Id(raw);
     /// <summary>整数和字符串始终精确解析，不经浮点数或宽松数值转换。</summary>
     private static long? Id(object? value){var text=Convert.ToString(value,CultureInfo.InvariantCulture);return long.TryParse(text,System.Globalization.NumberStyles.None,CultureInfo.InvariantCulture,out var id)&&id>0&&id.ToString(CultureInfo.InvariantCulture)==text?id:null;}
     /// <summary>驱动标量同类型比较，空值一致；缓存JSON只在实际文本变化时写入。</summary>

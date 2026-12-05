@@ -61,6 +61,8 @@ public sealed class CrossTableSparseSelectionTests
         Assert.Equal(new CrossTableSelectedKey(2,"城-A "),plan.ReadStoredKey(leaf));
         Assert.Throws<ArgumentException>(()=>plan.PackValidatedKeys(["001","021"]));
         Assert.Throws<ArgumentException>(()=>plan.PackValidatedKeys(["\t "]));
+        Assert.Throws<ArgumentException>(()=>plan.PackValidatedKeys(["\u001c"]));
+        Assert.Equal(new CrossTableSelectedKey(0,"\u00a0"),plan.ReadStoredKey(plan.PackValidatedKeys(["\u00a0"])));
         var corrupt=leaf.ToDictionary();
         corrupt["country_id"]="001";
         Assert.Throws<InvalidOperationException>(()=>plan.ReadStoredKey(corrupt));

@@ -404,7 +404,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
             var cte=WalkCte(NodeScope(seed),NodeScope(ancestor));
             var reachesRoot="("+cte+"SELECT 1 FROM "+walk+
-                " WHERE "+walk+".parent_key IS NULL OR CAST("+walk+".parent_key AS CHAR) REGEXP '^[[:space:]]*$' LIMIT 1) IS NOT NULL";
+                " WHERE "+TextCascadeTreeSql.IsBlankOrNull("CAST("+walk+".parent_key AS CHAR)")+" LIMIT 1) IS NOT NULL";
 
             var nodeName=keyOnly?"":fixedTarget?.Expression(proof.Name.ColumnName)??display+"."+Q(proof.Name.ColumnName);
             var nodeFrom=fixedTarget?.From??" FROM "+targetTable+" "+display;
@@ -499,7 +499,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
             // 不修剪业务键或做数字转换。纯空白仅用于原根节点表示。
             string ComparableKey(string expression)=>proof.Key.LogicalType=="string"
-                ?"(CASE WHEN NOT ("+expression+" REGEXP '^[[:space:]]*$') THEN "+expression+" END)"
+                ?"(CASE WHEN "+TextCascadeTreeSql.HasTextKey(expression)+" THEN "+expression+" END)"
                 :PositiveText("CAST("+expression+" AS CHAR)");
 
             // 删除和改键后，旧父键可能已经断链，按事件新旧业务键同时定位。

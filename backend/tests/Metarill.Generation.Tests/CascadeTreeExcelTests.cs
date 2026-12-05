@@ -321,7 +321,7 @@ public sealed class CascadeTreeExcelTests
                 var leaf=Assert.IsType<string>(mysql.GetType().GetMethod("Expression",hidden)!.Invoke(mysql,["tree_name"]));
                 Assert.Contains("`node_key`",leaf);
                 if (keyAsName) Assert.Contains(".`node_key`", leaf);
-                if(textKey)Assert.Contains("REGEXP '^[[:space:]]*$'",leaf);
+                if(textKey)Assert.Contains("IS NULL OR NOT (",leaf);
             }
             var app=Path.Combine(directory,"app");
             Assert.True(new ApplicationPackager().Create(catalog,app,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);

@@ -19,7 +19,7 @@ public static class NonRedundantCrossTableScopeSql
         if(selected.Length==0||selected.Length>1&&(selected.Any(cross=>cross.SharedGroupKey is null)||selected.Select(cross=>cross.SharedGroupKey).Distinct(StringComparer.Ordinal).Count()!=1)||!compiled.Types.TryGetValue(field,out var type))throw new InvalidOperationException("父范围必须是本固定计划的跨表ID表达式。");
         var textKey=UsesTextKey(compiled,field);
         if(!(type=="int64"&&value is long number&&number>0||
-            type=="string"&&value is string text&&(textKey?!string.IsNullOrWhiteSpace(text):Positive(text,out _))))
+            type=="string"&&value is string text&&(textKey?!JavaWhitespace.IsBlank(text):Positive(text,out _))))
             throw new ArgumentException("逻辑父ID必须与固定字段的键类型一致。",nameof(value));
         var expression=compiled.Expression(field);
         var parameter=session.Provider.ParameterPlaceholder(parameterPrefix+"_value");
@@ -90,7 +90,7 @@ public static class NonRedundantCrossTableScopeSql
         var type=compiled.Types[field];
         var textKey=type=="string"&&UsesTextKey(compiled,field);
         long id=0;
-        if(textKey?string.IsNullOrWhiteSpace(parentId):!Positive(parentId,out id))
+        if(textKey?JavaWhitespace.IsBlank(parentId):!Positive(parentId,out id))
             throw new ArgumentException(textKey?"固定候选要求非空文本父键。":"固定候选父ID必须为规范正整数。",nameof(parentId));
         var name=parameterPrefix+"_parent";
         var expression=compiled.Expression(field);

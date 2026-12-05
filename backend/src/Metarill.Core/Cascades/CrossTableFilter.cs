@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 namespace Metarill.Core.Cascades;
 
 /// <summary>生成期固定的原跨表筛选键，名称只回显而不参与谓词。</summary>
@@ -30,8 +31,16 @@ public sealed class CrossTableFilter
         var seen=new HashSet<string>(StringComparer.Ordinal);foreach(var field in value.EnumerateObject())if(!allowed.Contains(field.Name)||!seen.Add(field.Name))throw new ArgumentException("跨表筛选含重复或未开放字段。");
         for(var index=levels.Length-1;index>=0;index--)
         {
-            if(!value.TryGetProperty(levels[index].IdKey,out var id)||id.ValueKind==JsonValueKind.Null||id.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(id.GetString()))continue;
-            if(levels[index].TextKey)_=CascadeTreeId.ParseText(id,false);else _=CascadeTreeId.Parse(id,false);
+            var level=levels[index];
+            if(!value.TryGetProperty(level.IdKey,out var id)||id.ValueKind==JsonValueKind.Null)continue;
+            if(level.TextKey)
+            {
+                var key=CascadeTreeId.ParseText(id,true);
+                if(key is not null)return new(index,key);
+                continue;
+            }
+            if(id.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(id.GetString()))continue;
+            _=CascadeTreeId.Parse(id,false);
             return new(index,id.ToString());
         }
         return null;

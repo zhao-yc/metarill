@@ -108,7 +108,8 @@ public static class RedundantSharedParentScopeSql
             {
                 var level=path.Levels[index];
                 var key=prefix+"_"+pathIndex.ToString(CultureInfo.InvariantCulture)+"_"+index.ToString(CultureInfo.InvariantCulture);
-                correlated.Add(Field(index,level.KeyColumn)+(level.TextKey?" REGEXP '[^[:space:]]'":">0"));
+                var keyField=Field(index,level.KeyColumn);
+                correlated.Add(level.TextKey?TextCascadeTreeSql.HasTextKey(keyField):keyField+">0");
                 if(level.ProjectType is not null)
                 {
                     parameters.Add(key+"_project",level.ProjectType=="string"?actor.ProjectId:(object)project);

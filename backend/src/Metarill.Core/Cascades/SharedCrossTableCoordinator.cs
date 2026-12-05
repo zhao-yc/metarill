@@ -94,7 +94,7 @@ public sealed class SharedCrossTableCoordinator
         if(Empty(value))return null;
         if(slot.LogicalType=="int64"&&value is long number&&number>0)return number.ToString(CultureInfo.InvariantCulture);
         if(slot.LogicalType=="string"&&value is string text&&
-            (slot.TextKey?!string.IsNullOrWhiteSpace(text):long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var key)&&
+            (slot.TextKey?!JavaWhitespace.IsBlank(text):long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var key)&&
                 key>0&&text==key.ToString(CultureInfo.InvariantCulture)))return text;
         throw new InvalidOperationException("共享级联返回了无效的发布键。");
     }

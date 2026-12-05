@@ -48,7 +48,7 @@ internal static class CascadeTreeMergedWriteRenderer
         if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException("级联写入要求真实当前身份。");
         if(!creating&&!submitted.Contains({{Literal(source.Source.ColumnName)}})&&!submitted.Contains({{Literal(name.Source.ColumnName)}}))return;
         var text=Convert.ToString(entity.{{source.Property}},CultureInfo.InvariantCulture);
-        if(string.IsNullOrWhiteSpace(text))
+        if({{CrossTableWriteRenderer.BlankCheck(plan.Read.TextKey)}}(text))
         {
             {{clearIdentity}}entity.{{name.Property}}={{emptyName}};
             submitted.Add({{Literal(source.Source.ColumnName)}});submitted.Add({{Literal(name.Source.ColumnName)}});return;
@@ -73,7 +73,7 @@ internal static class CascadeTreeMergedWriteRenderer
 {{verifyNameFields}}        // 改父必须验证完整分支，不能把后代推过64层，也不能因书签为空漏掉约束。
         if(creating||{{CascadeTreeTopologyRenderer.ParentOrKeyChanged(plan.Read)}})_ = await CascadeTopology{{suffix}}(actor).FilterIdsAsync({{storedNodeKey}},false,cancellationToken);
         var text=Convert.ToString(stored.{{source.Property}},CultureInfo.InvariantCulture);string? actualName;
-        if(string.IsNullOrWhiteSpace(text))actualName={{storedEmptyName}};
+        if({{CrossTableWriteRenderer.BlankCheck(plan.Read.TextKey)}}(text))actualName={{storedEmptyName}};
         else
         {
             {{CascadeTreeWriteRenderer.ParseKey(plan.Read)}}

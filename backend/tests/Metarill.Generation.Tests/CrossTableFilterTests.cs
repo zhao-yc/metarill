@@ -31,6 +31,21 @@ public sealed class CrossTableFilterTests
         foreach(var raw in new[]{"[]","\"1\"","1","{\"countryId\":1,\"countryId\":2}","{\"table\":\"x\"}","{\"countryId\":1,\"projectId\":2}"})Assert.Throws<ArgumentException>(()=>filter.Parse(JsonSerializer.Deserialize<JsonElement>(raw)));
         Assert.Throws<ArgumentException>(()=>new CrossTableFilter([new("id","name")]));Assert.Throws<ArgumentException>(()=>new CrossTableFilter([new("id","name"),new("name","other")]));
     }
+    /// <summary>原文本键按 Java 规则判断空值，整数层继续校验正整数。</summary>
+    [Theory]
+    [InlineData("\u00a0")]
+    [InlineData("\u2007")]
+    [InlineData("\u202f")]
+    public void Text_business_keys_use_the_original_blank_rule(string key)
+    {
+        var filter=new CrossTableFilter([new("countryId","countryName",true),new("areaId","areaName"),new("placeId","placeName",true)]);
+        var selected=filter.Parse(JsonSerializer.SerializeToElement(new{countryId=key,placeId="\u001c"}));
+        Assert.Equal(new CrossTableFilterSelection(0,key),selected);
+        Assert.Equal(key,CascadeTreeId.ParseText(JsonSerializer.SerializeToElement(key),false));
+        Assert.Null(CascadeTreeId.ParseText(JsonSerializer.SerializeToElement("\u001c"),true));
+        Assert.Null(filter.Parse(JsonSerializer.SerializeToElement(new{areaId=key})));
+    }
+
     /// <summary>原筛选键使用本页控件，物理辅助列不成为独立外层筛选键。</summary>
     [Fact]
     public void Prepared_query_and_capability_use_only_fixed_cross_filter_keys()

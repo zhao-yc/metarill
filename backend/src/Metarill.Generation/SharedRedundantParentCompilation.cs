@@ -230,7 +230,7 @@ internal static class SharedRedundantParentCompilation
         var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&IsText(model,table,page,scope.Column));
         if(textParent)
             result.AppendLine("    /// <summary>保留当前页明确发布的文本业务父键。</summary>")
-                .AppendLine($"    private static string SharedR1ParentKey{page.Source.Id}(string? value)=>!string.IsNullOrWhiteSpace(value)?value:throw new ArgumentException(\"当前页面要求非空文本parentId。\");");
+                .AppendLine($"    private static string SharedR1ParentKey{page.Source.Id}(string? value)=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(value)?value:throw new ArgumentException(\"当前页面要求非空文本parentId。\");");
         else result.AppendLine("    /// <summary>父ID不接受前导零、符号或空白。</summary>").AppendLine($"    private static long SharedR1ParentKey{page.Source.Id}(string? value){{if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}");
         result.AppendLine("    /// <summary>按实际物理父及来源项目复核，目标父保持固定范围和当前锁读。</summary>").AppendLine($"    private async Task VerifySharedR1Parent{page.Source.Id}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,CancellationToken cancellationToken{(postWriteScope?",bool afterWrite=false":"")})").AppendLine("    {").AppendLine($"        _=SharedR1ParentKey{page.Source.Id}(parentId);")
             .Append(exact?"        var query=mapper.Query();\n"+FixedPageConditionCompilation.Apply(page,"PageCondition"+page.Source.Id,"verify_parent"):"")

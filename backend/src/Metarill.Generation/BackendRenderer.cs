@@ -730,8 +730,12 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             result.Append(CrossTableExcelRenderer.AssignHiddenImportSlots(page,hiddenImportSlots))
                 .Append(PageInitialization(model,table,page,initializedImportColumn)).Append(Audit(table, true));
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
-                result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
-                    .AppendLine($"        entity.{column.Property} = {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId"))};");
+            {
+                var textParent=NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
+                    SharedRedundantParentCompilation.IsText(model,table,page,column);
+                result.AppendLine($"        if ({CrossTableWriteRenderer.BlankCheck(textParent)}(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
+                    .AppendLine($"        entity.{column.Property} = {(textParent?"parentId!":ScopeValue(column, "parentId"))};");
+            }
             result.Append(AccountScopeDefaults(table,page));
             var validateRelations=$"await ValidateRelations{page.Source.Id}Async(entity, actor, true, submitted, cancellationToken{(ImportRenderer.RelationOperationAware(model,table,page)?", authorizationOperation":"")}{SharedCrossTableSparseRenderer.Argument(model,table,page)}{(GlobalCachedParentCompilation.HasCombinedCandidate(model,table,page)?", lockedParentId: parentId":"")}{(mergeParent is not null?", parentRecheck: parentRecheck, mergedCandidate: mergedCandidate":"")}{NonRedundantCrossParentCompilation.RelationParentArgument(model,table,page)}";
             result.Append(SharedCrossTableSparseRenderer.Capture(model,table,page)).Append(TrustedSecurityServiceCompilation.RequirePrepared(model,table,"true","false")).AppendLine("        BeforeSave(entity, actor, true, submitted);").AppendLine("        BeforeSave(entity, null, actor, true, submitted);").Append(ManagerCredentialCompilation.DigestCall(table,true)).Append(BoundRelationValidationRenderer.Call(model, table, page, true, true)).AppendLine("        "+validateRelations+(deferParent?", deferParentCandidate: deferredParent is not null":"")+");").Append(BoundRelationValidationRenderer.Call(model, table, page, true, false)).Append(RequiredValidation(model, table, page, false))
@@ -1072,7 +1076,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var required=IsPageRequired(model,page,column);
             if(!required&&column.Source.IsDbNotNull!=1)continue;
             // 数据库NOT NULL只拒绝null；原页面必填另拒绝空白文本或空多选。
-            var condition=required ? RequiredMissing(column,$"entity.{column.Property}") : $"entity.{column.Property} is null";
+            var condition=required ? RequiredMissing(model,table,page,column,$"entity.{column.Property}") : $"entity.{column.Property} is null";
             var visibility=required ? RequiredVisibility(model,table,page,column) : null;
             if(visibility is { UsesReceipt:true } or { UsesPropagation:true }||required&&UsesRequiredCrossReceipt(model,table,page,column))
             {
@@ -1200,6 +1204,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .Append(LegacyPageRequestRenderer.Controller(model, table, page))
             .AppendLine("    /// <summary>兼容现有页面明细路由。</summary>").AppendLine("    [HttpGet(\"detail/{id}\")]")
             .AppendLine($"    public async Task<R<{page.Name}Vo>> Detail(long id, [FromQuery] string? parentId, CancellationToken cancellationToken)").AppendLine("    {")
+            .Append(LegacyPageRequestRenderer.TextParentFallback(model,table,page))
             .AppendLine($"        var record = await service.Detail{suffix}Async(id, parentId, Actor(\"detail\"), cancellationToken);")
             .AppendLine($"        return record is null ? R<{page.Name}Vo>.Error(\"数据不存在或无权限。\") : R<{page.Name}Vo>.Success(record);").AppendLine("    }")
             .AppendLine("    /// <summary>兼容现有分页响应与分页路由。</summary>").AppendLine("    [HttpPost(\"page\")]")
@@ -1209,17 +1214,18 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine($"    public async Task<R<long>> Count([FromBody] PageRequest request, CancellationToken cancellationToken) => R<long>.Success(await service.Count{suffix}Async(request, Actor(\"count\"), cancellationToken));");
         if (page.Source.IsNew == 1)
             result.AppendLine("    /// <summary>新增仅接受本页生成 DTO。</summary>").AppendLine("    [HttpPost(\"add\")]")
-                .Append(LegacyPageRequestRenderer.Mutation(page, "Add", CreateScopeJsonNames(table, page)));
+                .Append(LegacyPageRequestRenderer.Mutation(page, "Add", LegacyPageRequestRenderer.TextParentFallback(model,table,page), CreateScopeJsonNames(table, page)));
         if (Metarill.Core.Metadata.PageUpdatePolicy.CanUpdate(page.Source))
             result.AppendLine("    /// <summary>更新保留省略字段与显式 null 的区别。</summary>").AppendLine("    [HttpPost(\"update\")]")
-                .Append(LegacyPageRequestRenderer.Mutation(page, "Update"));
+                .Append(LegacyPageRequestRenderer.Mutation(page, "Update", LegacyPageRequestRenderer.TextParentFallback(model,table,page)));
         if (page.Source.IsDelete == 1)
             result.AppendLine("    /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>").AppendLine("    [HttpDelete]")
-                .Append(LegacyPageRequestRenderer.Mutation(page, "Delete"));
+                .Append(LegacyPageRequestRenderer.Mutation(page, "Delete", LegacyPageRequestRenderer.TextParentFallback(model,table,page)));
         if (page.Source.IsCopy == 1)
             result.AppendLine("    /// <summary>兼容 V8 POST 复制路由，并单独检查复制权限。</summary>").AppendLine("    [HttpPost(\"copy/{id}\")]")
                 .AppendLine($"    public async Task<R<{page.Name}Vo>> Copy(long id, [FromQuery] string? parentId, CancellationToken cancellationToken)").AppendLine("    {")
                 .AppendLine("        var actor = Actor(\"copy\");")
+                .Append(LegacyPageRequestRenderer.TextParentFallback(model,table,page))
                 .AppendLine(LegacyPageRequestRenderer.WriteReply(page.Name + "Vo", $"service.Copy{suffix}Async(id, parentId, actor, cancellationToken)"))
                 .AppendLine("    }");
         result.Append(SelectionPageRenderer.Controller(model,table,page));
@@ -1425,7 +1431,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 }
                 if (sameParent) result.AppendLine("        targetParentId ??= parentId; // 元数据证明同父时兼容原 parentId。");
                 if (relation.UsesFunctionTextParent)
-                    result.AppendLine("        if (string.IsNullOrWhiteSpace(targetParentId)) throw new ArgumentException(\"关联目标范围要求非空文本业务键。\");");
+                    result.AppendLine("        if (global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(targetParentId)) throw new ArgumentException(\"关联目标范围要求非空文本业务键。\");");
                 else
                 {
                     result.AppendLine($"        if (!long.TryParse(targetParentId, NumberStyles.None, CultureInfo.InvariantCulture, out var targetParentKey) || targetParentKey <= 0) throw new ArgumentException({Literal("关联目标范围要求有效 targetParentId，请使用 " + relation.Endpoint + "/page 分页合同。")});");

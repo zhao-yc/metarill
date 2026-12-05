@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using FreeSql.DataAnnotations;
 using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
@@ -7,6 +9,25 @@ namespace Metarill.Data.Tests;
 /// <summary>逻辑父范围只能引用固定路径；输入错误必须在修改ORM查询或连接数据库前拒绝。</summary>
 public sealed class NonRedundantCrossTableScopeSqlTests
 {
+    /// <summary>验证 SQL UTF-8 常量与 C# 空白集合一致，文本父键继续原字节匹配。</summary>
+    [Fact]
+    public void Sql_text_key_whitespace_matches_original_Java_rule()
+    {
+        var sql=TextCascadeTreeSql.HasTextKey("parent_key");
+        var match=Regex.Match(sql,@"^parent_key REGEXP CONVERT\(0x([0-9A-F]+) USING utf8mb4\)$");
+        Assert.True(match.Success,sql);
+        var pattern=new Regex(Encoding.UTF8.GetString(Convert.FromHexString(match.Groups[1].Value)),RegexOptions.CultureInvariant);
+        Assert.DoesNotMatch(pattern,"");
+        for(var code=0;code<=char.MaxValue;code++)
+        {
+            var character=(char)code;
+            Assert.True(pattern.IsMatch(character.ToString())!=JavaWhitespace.IsWhitespace(character),$"U+{code:X4}");
+        }
+        Assert.Equal("(parent_key IS NULL OR NOT ("+sql+"))",TextCascadeTreeSql.IsBlankOrNull("parent_key"));
+        Assert.Equal("\u2007",FixedReadFilter.ForTextParent("parent_key","\u2007",businessKey:true).Value);
+        Assert.Throws<ArgumentException>(()=>FixedReadFilter.ForTextParent("parent_key","\u001c",businessKey:true));
+    }
+
     /// <summary>两个控件／常量条件的参数相互隔离，长ID和私有文本不进入SQL。</summary>
     [Theory][InlineData("string")][InlineData("int64")]
     public void Independent_scopes_bind_values_and_all_target_constants(string type)
@@ -139,7 +160,7 @@ public sealed class NonRedundantCrossTableScopeSqlTests
             field=>"`a`.`"+field+"`",true);
         Assert.Contains("ON BINARY rp1.`country_id`=BINARY rp0.`business_key`",clause.Sql);
         Assert.Contains("BINARY rp2.`business_key`=BINARY `a`.`place_id`",clause.Sql);
-        Assert.Contains("rp2.`business_key` REGEXP '[^[:space:]]'",clause.Sql);
+        Assert.Contains("rp2.`business_key` REGEXP CONVERT(0x",clause.Sql);
         Assert.Contains("rp1.`id`>0",clause.Sql);
         Assert.Contains("rp2.`delete_no` IS NULL",clause.Sql);
         Assert.Contains("FOR UPDATE",clause.Sql);

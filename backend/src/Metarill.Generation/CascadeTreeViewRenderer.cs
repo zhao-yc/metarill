@@ -81,7 +81,7 @@ internal static class CascadeTreeViewRenderer
                 var id=source.Source.Id;
                 var display=page.Readable.Any(column=>column.Source.Id==id)?$"values[index].{source.Property}DisplayText=path?.DisplayText??\"\";":"";
                 var leaf=table.Source.IsRongyu==0?$"values[index].{Name(table,source)!.Property}=path?.Path.LastOrDefault()?.Name;":"";
-                result.AppendLine($"        var ids{id}=entities.Select(entity=>entity.{source.Property}).Where(key=>!string.IsNullOrWhiteSpace(key)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();")
+                result.AppendLine($"        var ids{id}=entities.Select(entity=>entity.{source.Property}).Where(key=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(key)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();")
                     .AppendLine($"        var paths{id}=await CascadeGraph{suffix}(actor,currentRead).PathsAsync(ids{id},cancellationToken);")
                     .AppendLine($"        for(var index=0;index<values.Count;index++){{var key=entities[index].{source.Property};var path=key is null?null:paths{id}.GetValueOrDefault(key);{display}{leaf}}}");
                 continue;

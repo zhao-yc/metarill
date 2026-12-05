@@ -1423,7 +1423,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var keySql=alias+"."+Q(targetKey??"id");
             var textTarget=targetKey is not null&&Column(target,targetKey).LogicalType=="string";
             var equality=textTarget
-                ?"BINARY "+keySql+"=BINARY "+source+" AND NOT ("+source+" REGEXP '^[[:space:]]*$')"
+                ?"BINARY "+keySql+"=BINARY "+source+" AND "+TextCascadeTreeSql.HasTextKey(source)
                 :(exactTextKey||fixedTextKey)?"BINARY CAST("+keySql+" AS CHAR)=BINARY "+source:keySql+"="+source;
             if(refreshFields is not null&&sourceType=="string"&&!textTarget)
             {

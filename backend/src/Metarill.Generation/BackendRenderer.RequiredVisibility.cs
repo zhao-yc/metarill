@@ -204,7 +204,7 @@ internal static partial class BackendRenderer
             var value=$"requiredReceipt.{column.Property}";
             var missing=column.IsJsonArray
                 ? $"{value} is not {{ ValueKind: JsonValueKind.Array }} || {value}.Value.GetArrayLength()==0"
-                : RequiredMissing(column,value);
+                : RequiredMissing(model,table,page,column,value);
             var condition=rule is null ? missing : $"{rule.Name}(requiredReceipt) && ({missing})";
             result.AppendLine($"        if ({condition}) throw BusinessRuleException.RequiredField({Literal(RequiredFieldName(column))});");
         }
@@ -221,7 +221,7 @@ internal static partial class BackendRenderer
             foreach(var column in page.Writable)
             {
                 if(RequiredVisibility(model,table,page,column) is not { UsesPropagation:true } rule)continue;
-                var missing=RequiredMissing(column,$"entity.{column.Property}");
+                var missing=RequiredMissing(model,table,page,column,$"entity.{column.Property}");
                 checks.AppendLine($"            if ({rule.Name}(entity, originalRequiredValues, submitted) && ({missing})) throw BusinessRuleException.RequiredField({Literal(RequiredFieldName(column))});");
             }
             if(checks.Length>0)
@@ -242,7 +242,14 @@ internal static partial class BackendRenderer
     private static string RequiredFieldName(ColumnModel column) =>
         string.IsNullOrWhiteSpace(column.Source.Name) ? column.Source.ColumnName : column.Source.Name;
 
-    private static string RequiredMissing(ColumnModel column,string value) => column.Type=="byte[]?" ? $"{value} is null || {value}.Length==0"
-        : column.IsJsonArray ? $"Metarill.Core.Contracts.RequiredFieldValue.IsEmptyArray({value})"
-        : column.Type=="string?" ? $"string.IsNullOrWhiteSpace({value})" : $"{value} is null";
+    /// <summary>实际文本节点的必填和保存采用相同空白规则，名称和普通文本沿用各自验证。</summary>
+    private static string RequiredMissing(GenerationModel model,TableModel table,PageModel page,ColumnModel column,string value)
+    {
+        if(column.Type=="byte[]?")return $"{value} is null || {value}.Length==0";
+        if(column.IsJsonArray)return $"Metarill.Core.Contracts.RequiredFieldValue.IsEmptyArray({value})";
+        if(column.Type!="string?")return $"{value} is null";
+        var textKey=CascadeTreeReadCompilation.ForService(model,table,page).Any(plan=>plan.TextKey&&plan.Source==column)||
+            CrossTableWriteCompilation.ForService(model,table,page).Any(plan=>plan.Levels.Any(level=>level.Read.TextKey&&level.Id==column));
+        return $"{CrossTableWriteRenderer.BlankCheck(textKey)}({value})";
+    }
 }

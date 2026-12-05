@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Core.Cascades;
 
@@ -138,5 +139,5 @@ public sealed class TextSelfTreeReader(
         return new(path,string.Join(joiner,path.Where(node=>!string.IsNullOrWhiteSpace(node.Name)).Select(node=>node.Name)));
     }
 
-    private static string? Blank(string? key)=>string.IsNullOrWhiteSpace(key)?null:key;
+    private static string? Blank(string? key)=>JavaWhitespace.IsBlank(key)?null:key;
 }

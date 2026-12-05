@@ -106,11 +106,15 @@ public sealed partial class CrossTableReader
         return new(path,string.Join(joiner,path.Select(node=>node.Name).Where(name=>!string.IsNullOrWhiteSpace(name))));
     }
     /// <summary>整数层沿用旧物理父键的前导零解析，文本层保留原字节。</summary>
-    private string? Parent(int level,string? value)=>string.IsNullOrWhiteSpace(value)?null:
-        levels[level].TextKey?value:long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)&&id>0
+    private string? Parent(int level,string? value)
+    {
+        if(levels[level].TextKey)return JavaWhitespace.IsBlank(value)?null:value;
+        if(string.IsNullOrWhiteSpace(value))return null;
+        return long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)&&id>0
             ?id.ToString(CultureInfo.InvariantCulture):throw new InvalidOperationException("跨表级联父键无效。");
+    }
 
-    internal static bool ValidKey(string key,bool text)=>text?!string.IsNullOrWhiteSpace(key):
+    internal static bool ValidKey(string key,bool text)=>text?!JavaWhitespace.IsBlank(key):
         long.TryParse(key,NumberStyles.None,CultureInfo.InvariantCulture,out var value)&&value>0&&key==value.ToString(CultureInfo.InvariantCulture);
 
     internal static long Long(string key)=>long.Parse(key,NumberStyles.None,CultureInfo.InvariantCulture);

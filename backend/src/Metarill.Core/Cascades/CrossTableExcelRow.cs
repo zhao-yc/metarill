@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 namespace Metarill.Core.Cascades;
 
 /// <summary>整行级联先收集再合并，显式祖先及共享槽冲突不由Excel列顺序决定。</summary>
@@ -71,7 +72,7 @@ public sealed class CrossTableExcelRow(IReadOnlySet<string>? textKeys)
         if(value.ValueKind==JsonValueKind.Null)return null;
         var text=value.ValueKind==JsonValueKind.String?value.GetString():value.ValueKind==JsonValueKind.Number?value.GetRawText():throw Invalid(header);
         if(text=="")return null;
-        if(textKeys?.Contains(slot)==true)return !string.IsNullOrWhiteSpace(text)?text:throw Invalid(header);
+        if(textKeys?.Contains(slot)==true)return !JavaWhitespace.IsBlank(text)?text:throw Invalid(header);
         if(!long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||text!=id.ToString(CultureInfo.InvariantCulture))throw Invalid(header);
         return text;
     }

@@ -136,7 +136,7 @@ internal static class DerivedCascadeNamesRenderer
         // 固定联接的文本结果也先按原文字节筛选，再限制候选数。
         var nameColumn=Literal(plan.Name.Source.ColumnName);
         var labelFilter=plan.Name.Type=="string?"
-            ? $"FixedReadFilter.ForTextTree({nameColumn},[text])"
+            ? $"FixedReadFilter.ForTextLabel({nameColumn},text)"
             : $"new({nameColumn},FixedReadComparison.Equal,key)";
         var rows=$"await DerivedCascadeRows{suffix}Async(actor,[{labelFilter},{ParentFilter(plan)}],[new(\"id\")],2,currentRead,ct)";
         var read=plan.Name.Type=="string?"?rows:"{"+MultiSelectExcelRenderer.ParseLabel(plan.Name,"text","key")+" return "+rows+";}";

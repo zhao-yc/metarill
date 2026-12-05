@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Metarill.Core.Metadata;
@@ -12,7 +13,7 @@ public static class JavaWhitespace
         char.GetUnicodeCategory(value) == UnicodeCategory.SpaceSeparator && value is not ('\u00a0' or '\u2007' or '\u202f');
 
     /// <summary>空字符串或完全由原 Java 空白字符构成的文本视为空。</summary>
-    public static bool IsBlank(string? value) => value is null || value.All(IsWhitespace);
+    public static bool IsBlank([NotNullWhen(false)] string? value) => value is null || value.All(IsWhitespace);
 
     /// <summary>按原规则去掉文本首尾空白，保留正文与不换行字符。</summary>
     public static string Strip(string value)

@@ -136,7 +136,7 @@ public sealed class NestedCrossCandidateTests
         {
             Assert.Equal("string",plan.OutputTypes["outer_root_id"]);
             Assert.Contains("ON BINARY cross1.`business_key`=BINARY",mysql.From);
-            Assert.Contains("cross0.`root_id` REGEXP '[^[:space:]]'",mysql.From);
+            Assert.Contains("cross0.`root_id` REGEXP CONVERT(0x",mysql.From);
         }
         Assert.Contains("nested_country",mysql.From);
         Assert.Contains("nested_place",mysql.From);

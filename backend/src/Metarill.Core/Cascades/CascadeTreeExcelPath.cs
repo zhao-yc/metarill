@@ -1,5 +1,6 @@
 using System.Globalization;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 namespace Metarill.Core.Cascades;
 
 /// <summary>沿原Excel完整路径格式反查叶子；不把数字名称误当ID，不猜重复路径。</summary>
@@ -69,8 +70,8 @@ public static class CascadeTreeExcelPath
             var rows=await find(part,parent,cancellationToken);
             if(rows.Count!=1)throw PageImportException.Input(PageImportError.Relation);
             var node=rows[0];
-            var actualParent=string.IsNullOrWhiteSpace(node.ParentKey)?null:node.ParentKey;
-            if(actualParent!=parent||node.Cursor<=0||string.IsNullOrWhiteSpace(node.Key)||!visited.Add(node.Key))
+            var actualParent=JavaWhitespace.IsBlank(node.ParentKey)?null:node.ParentKey;
+            if(actualParent!=parent||node.Cursor<=0||JavaWhitespace.IsBlank(node.Key)||!visited.Add(node.Key))
                 throw PageImportException.Input(PageImportError.Relation);
             parent=node.Key;
         }

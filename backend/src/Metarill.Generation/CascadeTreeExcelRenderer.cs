@@ -85,10 +85,10 @@ internal static class CascadeTreeExcelRenderer
             if(plan is null||source.Type is not("string?" or "long?" or "int?")){result.AppendLine($"        string? ExcelCascade{source.Property}({table.EntityType} entity)=>throw new NotSupportedException(\"级联导出范围尚未证明。\");");continue;}
             if(plan.TextKey)
             {
-                result.AppendLine($"        var excelIds{source.Property}=entities.Select(entity=>entity.{source.Property}).Where(key=>!string.IsNullOrWhiteSpace(key)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();")
+                result.AppendLine($"        var excelIds{source.Property}=entities.Select(entity=>entity.{source.Property}).Where(key=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(key)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();")
                     .AppendLine($"        var excelPaths{source.Property}=await CascadeGraph{suffix}(actor).PathsAsync(excelIds{source.Property},cancellationToken);")
                     .Append(VerifyExport(page,source,plan,columns))
-                    .AppendLine(columns.Contains(source)?$"        string? ExcelCascade{source.Property}({table.EntityType} entity){{var key=entity.{source.Property};return string.IsNullOrWhiteSpace(key)?null:excelCells{source.Property}[key];}}":"");
+                    .AppendLine(columns.Contains(source)?$"        string? ExcelCascade{source.Property}({table.EntityType} entity){{var key=entity.{source.Property};return global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(key)?null:excelCells{source.Property}[key];}}":"");
                 if(table.Source.IsRongyu==0&&CascadeTreeViewRenderer.Name(table,source) is{} textName&&columns.Any(column=>column.Source.Id==textName.Source.Id))
                     result.AppendLine($"        foreach(var entity in entities)entity.{textName.Property}=entity.{source.Property} is {{}} key&&excelPaths{source.Property}.TryGetValue(key,out var path)?path?.Path.LastOrDefault()?.Name:null;");
                 continue;

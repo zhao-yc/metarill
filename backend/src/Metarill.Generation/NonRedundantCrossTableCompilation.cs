@@ -87,9 +87,9 @@ internal static class NonRedundantCrossTableCompilation
                     var level=plan.Levels[depth];
                     var edits=ancestors.Where(index=>index<depth).Select(index=>$"request.{plan.Levels[index].Id.Property}.IsSpecified");
                     var replacement=plan.Levels.Skip(depth+1).Where(available.Contains).Select(child =>
-                        $"(request.{child.Id.Property}.IsSpecified && {CrossTableWriteRenderer.HasNode(child.Id,"request."+child.Id.Property+".Value")})").ToArray();
+                        $"(request.{child.Id.Property}.IsSpecified && {CrossTableWriteRenderer.HasNode(child,"request."+child.Id.Property+".Value")})").ToArray();
                     var noReplacement=replacement.Length==0?"":$" && !({string.Join(" || ",replacement)})";
-                    return $"(({string.Join(" || ",edits)}) && {CrossTableWriteRenderer.HasNode(level.Id,"entity."+level.Id.Property)} && request.{level.Id.Property}.IsSpecified && entity.{level.Id.Property} == request.{level.Id.Property}.Value{noReplacement})";
+                    return $"(({string.Join(" || ",edits)}) && {CrossTableWriteRenderer.HasNode(level,"entity."+level.Id.Property)} && request.{level.Id.Property}.IsSpecified && entity.{level.Id.Property} == request.{level.Id.Property}.Value{noReplacement})";
                 }).ToArray();
                 if(retained.Length>0)
                     context=$" || ({ordinaryUpdate}({string.Join(" || ",retained)}))";
@@ -148,7 +148,7 @@ internal static class NonRedundantCrossTableCompilation
         {
             var field=$"Convert.ToString(entity.{level.Id.Property},CultureInfo.InvariantCulture)";
             if(text)
-                result.AppendLine($"        if({field} is {{Length:>0}} key{level.Id.Property}&&!string.IsNullOrWhiteSpace(key{level.Id.Property}))path.Add(key{level.Id.Property});");
+                result.AppendLine($"        if({field} is {{Length:>0}} key{level.Id.Property}&&!{CrossTableWriteRenderer.BlankCheck(level.Read.TextKey)}(key{level.Id.Property}))path.Add(key{level.Id.Property});");
             else
                 result.AppendLine($"        if(!string.IsNullOrWhiteSpace({field}))path.Add(long.Parse({field}!,NumberStyles.None,CultureInfo.InvariantCulture));");
         }

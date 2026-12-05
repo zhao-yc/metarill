@@ -42,6 +42,18 @@ public sealed class LegacyPageWriteContractTests
         Assert.Throws<ArgumentException>(() => Contract.Normalize(Json("""{"parentId":"9"}"""), LegacyPageWriteOperation.Update, "100", null));
     }
 
+    /// <summary>发布为文本的父键只比较原值，普通父键继续接受相等的整数表示。</summary>
+    [Fact]
+    public void Released_text_parent_echo_keeps_original_business_key()
+    {
+        var contract=new LegacyPageWriteContract(["name"],[],["parentId"],null,["parentId"]);
+        var result=contract.Normalize(Json("""{"name":"原值","parentId":"\u00a0"}"""),LegacyPageWriteOperation.Create,"100","\u00a0");
+        Assert.Equal("name",Assert.Single(result.EnumerateObject()).Name);
+        Assert.Throws<ArgumentException>(()=>contract.Normalize(Json("""{"parentId":"\u001c"}"""),LegacyPageWriteOperation.Create,"100","\u001c"));
+        Assert.Throws<ArgumentException>(()=>contract.Normalize(Json("""{"parentId":"0009"}"""),LegacyPageWriteOperation.Create,"100","9"));
+        Assert.Empty(Contract.Normalize(Json("""{"parentId":"0009"}"""),LegacyPageWriteOperation.Create,"100","9").EnumerateObject());
+    }
+
     /// <summary>原更新和删除的空白记录键使用业务提示，避免被严格 DTO 转成参数错误。</summary>
     [Theory]
     [InlineData(LegacyPageWriteOperation.Update, "{}")]

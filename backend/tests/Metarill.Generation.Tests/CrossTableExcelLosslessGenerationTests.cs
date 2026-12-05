@@ -250,7 +250,7 @@ public sealed class CrossTableExcelLosslessGenerationTests
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/PathexcelSourceService.g.cs"));
             var find=code.Split(" CrossExcelFind201_25Async(int index",2)[1].Split("case 1:",2)[0];
-            Assert.Contains("""FixedReadFilter.ForTextTree("name",[text])""",find);
+            Assert.Contains("""FixedReadFilter.ForTextLabel("name",text)""",find);
             Assert.Contains("CrossTargetRows201_25_0Async(actor,filters,2,currentRead,ct)",find);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
@@ -514,23 +514,25 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
     /// <summary>同一链混用原主键和文本业务键，原组件接口与 Excel 都保留前导零和大小写。</summary>
     [Theory]
-    [InlineData(1,false,"OverWriteByFirstColumn",null,-1,-1)]
-    [InlineData(1,false,"OnlyNew","country_id",-1,-1)]
-    [InlineData(1,false,"OverWriteByFirstColumn","country_id",-1,-1)]
-    [InlineData(1,false,"OverwriteByCascade","area_id",-1,-1)]
-    [InlineData(1,false,"OnlyNew","place_id",-1,-1)]
-    [InlineData(0,false,"OnlyNew",null,-1,-1)]
-    [InlineData(0,false,"OverWriteByFirstColumn",null,-1,-1)]
-    [InlineData(0,true,"OverWriteByFirstColumn",null,-1,-1)]
-    [InlineData(0,false,"OnlyNew","country_id",-1,-1)]
-    [InlineData(0,false,"OverWriteByFirstColumn","country_id",-1,-1)]
-    [InlineData(0,false,"OverWriteByFirstColumn","area_id",-1,-1)]
-    [InlineData(0,false,"OnlyNew","place_id",-1,-1)]
-    [InlineData(0,false,"OverWriteByFirstColumn","country_id",0,1)]
-    [InlineData(1,false,"OverWriteByFirstColumn","country_id",0,0)]
-    [InlineData(0,false,"OnlyNew",null,2,0)]
-    [InlineData(1,false,"OnlyNew","place_id",2,1)]
-    public async Task Mixed_text_business_keys_use_the_original_page_and_excel(int redundant,bool logicalTarget,string importMode,string? parentColumn,int globalLevel,int globalMode)
+    [InlineData(1,false,"OverWriteByFirstColumn",null,-1,-1,false)]
+    [InlineData(1,false,"OnlyNew","country_id",-1,-1,false)]
+    [InlineData(1,false,"OverWriteByFirstColumn","country_id",-1,-1,false)]
+    [InlineData(1,false,"OverwriteByCascade","area_id",-1,-1,false)]
+    [InlineData(1,false,"OnlyNew","place_id",-1,-1,false)]
+    [InlineData(0,false,"OnlyNew",null,-1,-1,false)]
+    [InlineData(0,false,"OverWriteByFirstColumn",null,-1,-1,false)]
+    [InlineData(0,true,"OverWriteByFirstColumn",null,-1,-1,false)]
+    [InlineData(0,false,"OnlyNew","country_id",-1,-1,false)]
+    [InlineData(0,false,"OverWriteByFirstColumn","country_id",-1,-1,false)]
+    [InlineData(0,false,"OverWriteByFirstColumn","area_id",-1,-1,false)]
+    [InlineData(0,false,"OnlyNew","place_id",-1,-1,false)]
+    [InlineData(0,false,"OverWriteByFirstColumn","country_id",0,1,false)]
+    [InlineData(1,false,"OverWriteByFirstColumn","country_id",0,0,false)]
+    [InlineData(0,false,"OnlyNew",null,2,0,false)]
+    [InlineData(1,false,"OnlyNew","place_id",2,1,false)]
+    [InlineData(0,false,"OnlyNew","country_id",-1,-1,true)]
+    [InlineData(1,false,"OverWriteByFirstColumn","country_id",-1,-1,true)]
+    public async Task Mixed_text_business_keys_use_the_original_page_and_excel(int redundant,bool logicalTarget,string importMode,string? parentColumn,int globalLevel,int globalMode,bool legacyWhitespace)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
@@ -591,9 +593,9 @@ public sealed class CrossTableExcelLosslessGenerationTests
                 ["country_id","country_name","area_id","place_id"],scopes);
             var from=Assert.IsType<string>(sql.GetType().GetProperty("From",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(sql));
             Assert.Contains("ON BINARY cross2.`business_key`=BINARY",from);
-            Assert.Contains("cross1.`pathexcel_country_id` REGEXP '[^[:space:]]'",from);
+            Assert.Contains("cross1.`pathexcel_country_id` REGEXP CONVERT(0x",from);
             Assert.Contains("ON BINARY CAST(cross1.`id` AS CHAR)=BINARY",from);
-            Assert.Contains("b.`place_id` REGEXP '[^[:space:]]'",from);
+            Assert.Contains("b.`place_id` REGEXP CONVERT(0x",from);
         }
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-text-key");
@@ -612,7 +614,7 @@ public sealed class CrossTableExcelLosslessGenerationTests
             }
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             if(!logicalTarget&&globalMode!=0)
-                await ExerciseParser(assembly,textKeys:true,sparse:redundant==0,parentColumn:parentColumn,globalLevel:globalLevel);
+                await ExerciseParser(assembly,textKeys:true,sparse:redundant==0,parentColumn:parentColumn,globalLevel:globalLevel,legacyWhitespace:legacyWhitespace);
             if(globalMode==0)
             {
                 var service=assembly.GetType(model.Namespace+".Generated.Services.PathexcelSourceService",true)!;
@@ -645,7 +647,7 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
     /// <summary>真实私有解析器在原DatabaseSession事务中运行；按父/项目/状态过滤，不返回预设成功ID。</summary>
     private static async Task ExerciseParser(Assembly assembly,bool businessKeys=false,bool textKeys=false,bool sparse=false,
-        string? parentColumn=null,int globalLevel=-1,bool ordinalNames=false,bool int32BusinessKeys=false)
+        string? parentColumn=null,int globalLevel=-1,bool ordinalNames=false,bool int32BusinessKeys=false,bool legacyWhitespace=false)
     {
         DatabaseSession? currentSession=null;var transport=new TrustedSecurityMemoryProvider();var rows=new Dictionary<Type,List<object>>();var reads=new List<string>();
         object Select(Type type)
@@ -672,7 +674,7 @@ public sealed class CrossTableExcelLosslessGenerationTests
                         {
                             Assert.StartsWith("EXISTS (SELECT 1 FROM `pathexcel_",sql);
                             Assert.Contains("BINARY ",sql);
-                            Assert.Contains("REGEXP '[^[:space:]]'",sql);
+                            Assert.Contains("REGEXP CONVERT(0x",sql);
                             Assert.Contains("`a`.`"+parentColumn+"`",sql);
                             reads.Add("published-parent");
                             return query;
@@ -773,12 +775,14 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
         async Task ExerciseTextPath()
         {
-            Add("Country",11,"国甲",key:"001");
+            var rootKey=legacyWhitespace?"\u00a0":"001";
+            var leafKey=legacyWhitespace?"\u202f":"Leaf-A";
+            Add("Country",11,"国甲",key:rootKey);
             Add("Country",12,"国乙",key:"A-01");
             Add("Country",13,"外部",project:2,key:"outside");
-            Add("Area",21,"区甲","PathexcelCountryId","001");
+            Add("Area",21,"区甲","PathexcelCountryId",rootKey);
             Add("Area",22,"区乙","PathexcelCountryId","A-01");
-            Add("Place",31,"城甲","PathexcelAreaId",21,key:"Leaf-A");
+            Add("Place",31,"城甲","PathexcelAreaId",21,key:leafKey);
             Add("Place",32,"城乙","PathexcelAreaId",22,key:"Leaf-B");
             if(globalLevel==0)
             {
@@ -788,16 +792,16 @@ public sealed class CrossTableExcelLosslessGenerationTests
                 Assert.Contains(available,item=>item.Id=="outside");
                 Assert.DoesNotContain(available,item=>item.Id=="closed");
             }
-            var leafRequest=new CascadeTreePathRequest{LeafId=JsonSerializer.SerializeToElement("Leaf-A")};
+            var leafRequest=new CascadeTreePathRequest{LeafId=JsonSerializer.SerializeToElement(leafKey)};
             var pathMethod=type.GetMethod("CrossPath201_25Async")!;
             var path=await (Task<CrossTablePath>)pathMethod.Invoke(service,[leafRequest,actor,CancellationToken.None])!;
-            Assert.Equal(new[]{"001","21","Leaf-A"},path.Path.Select(node=>node.Id));
+            Assert.Equal(new[]{rootKey,"21",leafKey},path.Path.Select(node=>node.Id));
             var wrongCase=new CascadeTreePathRequest{LeafId=JsonSerializer.SerializeToElement("leaf-a")};
             await Assert.ThrowsAsync<InvalidOperationException>(()=>(Task<CrossTablePath>)pathMethod.Invoke(service,[wrongCase,actor,CancellationToken.None])!);
-            var optionsRequest=new CascadeTreeOptionsRequest{LevelKey="地区-二",SelectedPath=JsonSerializer.SerializeToElement(new{countryId="001"})};
+            var optionsRequest=new CascadeTreeOptionsRequest{LevelKey="地区-二",SelectedPath=JsonSerializer.SerializeToElement(new{countryId=rootKey})};
             var options=await (Task<IReadOnlyList<CrossTableOption>>)type.GetMethod("CrossOptions201_25Async")!.Invoke(service,[optionsRequest,actor,CancellationToken.None])!;
             Assert.Equal("21",Assert.Single(options).Id);
-            var parentKey=parentColumn switch{"country_id"=>"001","area_id"=>"21","place_id"=>"Leaf-A",_=>null};
+            var parentKey=parentColumn switch{"country_id"=>rootKey,"area_id"=>"21","place_id"=>leafKey,_=>null};
             if(parentKey is not null)
             {
                 await ValidateParent(parentKey);
@@ -817,13 +821,13 @@ public sealed class CrossTableExcelLosslessGenerationTests
             if(parentColumn!="place_id")
             {
                 var parsed=await Parse(new Dictionary<string,object?>{{"级联","国甲/区甲/城甲"}},parent:parentKey);
-                Assert.Equal("001",Text(parsed["countryId"]));
-                Assert.Equal("Leaf-A",Text(parsed["placeId"]));
+                Assert.Equal(rootKey,Text(parsed["countryId"]));
+                Assert.Equal(leafKey,Text(parsed["placeId"]));
                 await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"级联","国甲/区乙/城乙"}},parent:parentKey));
                 if(parentColumn is null or "country_id")
                 {
                     var rootOnly=await Parse(new Dictionary<string,object?>{{"级联","国甲//"}},parent:parentKey);
-                    Assert.Equal("001",Text(rootOnly["countryId"]));
+                    Assert.Equal(rootKey,Text(rootOnly["countryId"]));
                     Assert.Null(Text(rootOnly["placeId"]));
                 }
                 if(parentKey is not null)
@@ -837,14 +841,14 @@ public sealed class CrossTableExcelLosslessGenerationTests
                 await (Task)method.Invoke(service,new object?[]{parent,actor,CancellationToken.None}.Concat(extra).ToArray())!;
                 return true;
             });
-            var entity=AddSource(101,"叶记录","A-01",22,"Leaf-A");
+            var entity=AddSource(101,"叶记录","A-01",22,leafKey);
             var normalize=type.GetMethod("NormalizeCross201_25Async",BindingFlags.Instance|BindingFlags.NonPublic)!;
             await session.InTransactionAsync(async()=>
             {
                 await (Task)normalize.Invoke(service,[entity,actor,new HashSet<string>{"place_id"},CancellationToken.None,false])!;
                 return true;
             });
-            Assert.Equal("001",entity.GetType().GetProperty("CountryId")!.GetValue(entity));
+            Assert.Equal(rootKey,entity.GetType().GetProperty("CountryId")!.GetValue(entity));
             Assert.Equal("21",Convert.ToString(entity.GetType().GetProperty("AreaId")!.GetValue(entity),System.Globalization.CultureInfo.InvariantCulture));
             if(sparse)
             {
@@ -854,15 +858,15 @@ public sealed class CrossTableExcelLosslessGenerationTests
                 pack.Invoke(null,[entity,fields]);
                 Assert.Null(entity.GetType().GetProperty("CountryId")!.GetValue(entity));
                 Assert.Null(entity.GetType().GetProperty("AreaId")!.GetValue(entity));
-                Assert.Equal("Leaf-A",entity.GetType().GetProperty("PlaceId")!.GetValue(entity));
+                Assert.Equal(leafKey,entity.GetType().GetProperty("PlaceId")!.GetValue(entity));
                 await session.InTransactionAsync(async()=>
                 {
                     await (Task)hydrate.Invoke(service,[entity,actor,CancellationToken.None])!;
                     return true;
                 });
-                Assert.Equal("001",entity.GetType().GetProperty("CountryId")!.GetValue(entity));
+                Assert.Equal(rootKey,entity.GetType().GetProperty("CountryId")!.GetValue(entity));
                 Assert.Equal(21L,entity.GetType().GetProperty("AreaId")!.GetValue(entity));
-                var middle=AddSource(102,"只到区","001",21,null);
+                var middle=AddSource(102,"只到区",rootKey,21,null);
                 pack.Invoke(null,[middle,new HashSet<string>{"area_id"}]);
                 Assert.Null(middle.GetType().GetProperty("CountryId")!.GetValue(middle));
                 Assert.Equal(21L,middle.GetType().GetProperty("AreaId")!.GetValue(middle));
@@ -874,7 +878,10 @@ public sealed class CrossTableExcelLosslessGenerationTests
             var exported=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!.Invoke(service,[new PageRequest{ParentId=parentKey},actor,100,CancellationToken.None])!;
             Assert.Equal("国甲/区甲/城甲",Assert.Single(exported.Rows)[exported.Headers.ToList().IndexOf("级联")]);
             if(parentKey is not null)Assert.Contains("published-parent",reads);
-            var filter=new PageRequest{ParentId=parentKey,Filters=new(){{"placeId",JsonSerializer.SerializeToElement(new{placeId="leaf-a"})}}};
+            var filter=new PageRequest{ParentId=parentKey,Filters=new(){{"placeId",JsonSerializer.SerializeToElement(new{placeId=leafKey})}}};
+            var matching=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!.Invoke(service,[filter,actor,100,CancellationToken.None])!;
+            Assert.Equal("国甲/区甲/城甲",Assert.Single(matching.Rows)[matching.Headers.ToList().IndexOf("级联")]);
+            filter.Filters["placeId"]=JsonSerializer.SerializeToElement(new{placeId="leaf-a"});
             var filtered=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!.Invoke(service,[filter,actor,100,CancellationToken.None])!;
             Assert.Empty(filtered.Rows);
             Assert.Contains("binary:PlaceId",reads);

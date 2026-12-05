@@ -134,7 +134,7 @@ internal static class NonRedundantCrossParentCompilation
             .AppendLine("    /// <summary>父ID保持原字符串接口，禁止宽松数值转换改变当前范围。</summary>")
             .AppendLine($"    private static {(textParent?"string":"long")} LogicalParentId{suffix}(string? parentId)")
             .AppendLine("    {").AppendLine(textParent
-                ?"        if(string.IsNullOrWhiteSpace(parentId))throw new ArgumentException(\"当前页面要求非空文本parentId。\");return parentId;"
+                ?"        if(global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(parentId))throw new ArgumentException(\"当前页面要求非空文本parentId。\");return parentId;"
                 :"        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0||parentId!=key.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return key;").AppendLine("    }")
             .AppendLine("    /// <summary>来源及目标完整路径同项目且可见，写用途加入原事务的当前锁读。</summary>")
             .AppendLine($"    private ISelect<{table.EntityType}> LogicalParentScope{suffix}(ISelect<{table.EntityType}> query,RuntimeActor actor,string? parentId,bool locking)")

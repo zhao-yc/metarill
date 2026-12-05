@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Data.Queries;
 
@@ -33,7 +34,7 @@ public sealed record FixedReadFilter(string Field,FixedReadComparison Comparison
     internal static string RequireTextParent(string value,bool businessKey)
     {
         if(businessKey)
-            return !string.IsNullOrWhiteSpace(value)?value:throw new ArgumentException("当前页面要求非空文本父键。");
+            return !JavaWhitespace.IsBlank(value)?value:throw new ArgumentException("当前页面要求非空文本父键。");
         return long.TryParse(value,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var id)&&
             id>0&&value==id.ToString(System.Globalization.CultureInfo.InvariantCulture)
             ?value:throw new ArgumentException("当前多选页要求规范正整数父ID。");
@@ -402,7 +403,7 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
         if(filter.ExactTextTree&&(type!="string"||filter.Comparison switch
         {
             FixedReadComparison.IsNull=>value is not null,
-            FixedReadComparison.In=>value is not IReadOnlyList<object?> keys||keys.Any(key=>key is not string text||string.IsNullOrWhiteSpace(text)),
+            FixedReadComparison.In=>value is not IReadOnlyList<object?> keys||keys.Any(key=>key is not string text||JavaWhitespace.IsBlank(text)),
             _=>true
         }))
             throw new InvalidOperationException("文本自树筛选缺少有效的文本节点集合。");
@@ -463,7 +464,7 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
         var expression=filter.SharedExact?ExactDataManageSql.CrossExpression(plan,filter.Field):plan.Expression(filter.Field);var value=filter.Value;var parameter="@filter_"+index;
         if(filter.ExactTextTree)
         {
-            if(filter.Comparison==FixedReadComparison.IsNull)return "("+expression+" IS NULL OR "+expression+" REGEXP '^[[:space:]]*$')";
+            if(filter.Comparison==FixedReadComparison.IsNull)return TextCascadeTreeSql.IsBlankOrNull(expression);
             var keys=(IReadOnlyList<object?>)value!;
             return keys.Count==0?"1=0":"BINARY ("+expression+") IN ("+
                 string.Join(",",Enumerable.Range(0,keys.Count).Select(item=>"BINARY "+parameter+"_"+item))+")";

@@ -2037,12 +2037,13 @@ internal sealed class SharedExcelReadTransport:IDisposable
     {
         if(AdditionalFixedPredicate?.Invoke(type,sql,parameters) is {} predicate)return predicate;
         // 自树文本根允许空白串，这个固定谓词没有 SQL 参数。
-        var root=Regex.Match(sql,@"^\(\x60(?<field>[a-z_]+)\x60 IS NULL OR \x60\k<field>\x60 REGEXP '\^\[\[:space:\]\]\*\$'\)$");
+        var root=Regex.Match(sql,@"^\(\x60(?<field>[a-z_]+)\x60 IS NULL OR NOT \(\x60\k<field>\x60 REGEXP CONVERT\(0x(?<pattern>[0-9A-F]+) USING utf8mb4\)\)\)$");
         if(root.Success)
         {
             Assert.Empty(parameters);
             var parent=type.GetProperty(GenerationModel.Pascal(root.Groups["field"].Value))!;
-            return row=>string.IsNullOrWhiteSpace((string?)parent.GetValue(row));
+            var pattern=new Regex(System.Text.Encoding.UTF8.GetString(Convert.FromHexString(root.Groups["pattern"].Value)));
+            return row=>parent.GetValue(row) is not string value||!pattern.IsMatch(value);
         }
         // 文本键按字节精确匹配，数值字符串不得参与隐式等值。
         var binary=Regex.Match(sql,@"^BINARY (?:(?:\(\x60a\x60\.\x60(?<field>[a-z_]+)\x60\))|(?:\x60(?<field>[a-z_]+)\x60))(?:(?:=BINARY @(?<parameter>[A-Za-z0-9_]+))|(?: IN \(BINARY @(?<parameter>[A-Za-z0-9_]+)(?:,BINARY @(?<parameter>[A-Za-z0-9_]+))*\)))$");
@@ -2057,7 +2058,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
         if(sql.StartsWith("EXISTS (SELECT 1 FROM `shared_excel_",StringComparison.Ordinal))
         {
             Assert.Equal(sourceEntity,type.Name);
-            Assert.Contains("REGEXP '[^[:space:]]'",sql);
+            Assert.Contains("REGEXP CONVERT(0x",sql);
             Assert.Contains("BINARY ",sql);
             // 独立数据层回归验证完整相关谓词；这里的已发布叶子通过生成的 ValidateParents 处理。
             return _=>true;

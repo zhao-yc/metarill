@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Core.Contracts;
 
@@ -49,7 +50,7 @@ public static class CascadeTreeId
         if(value.ValueKind is not(JsonValueKind.String or JsonValueKind.Number))
             throw new ArgumentException("级联ID必须为文本或数字。");
         var text=value.ToString();
-        if(!string.IsNullOrWhiteSpace(text))return text;
+        if(!JavaWhitespace.IsBlank(text))return text;
         if(allowEmpty)return null;
         throw new ArgumentException("级联ID不能为空白。");
     }

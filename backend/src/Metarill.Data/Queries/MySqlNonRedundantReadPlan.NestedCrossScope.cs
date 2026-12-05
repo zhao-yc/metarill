@@ -2022,7 +2022,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var project=Scope(table,alias,projectScoped:level.ProjectType is not null);
                 if(added)
                 {
-                    var keyScope=keySql+(level.TextKey?" REGEXP '[^[:space:]]'":">0");
+                    var keyScope=level.TextKey?TextCascadeTreeSql.HasTextKey(keySql):keySql+">0";
                     var join=" LEFT JOIN "+Q(table.TableName)+" "+alias+" ON "+SameSingleParent(keySql,value)+
                         " AND "+keyScope+(project.Length==0?"":" AND "+project);
                     joins.Add(join);

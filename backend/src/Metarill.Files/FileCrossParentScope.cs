@@ -246,7 +246,7 @@ internal sealed class FileCrossParentScope
         return (int)id;
     }
 
-    private static string FileTextKey(object? value)=>value is string key&&!string.IsNullOrWhiteSpace(key)
+    private static string FileTextKey(object? value)=>value is string key&&!JavaWhitespace.IsBlank(key)
         ?key:throw new UnauthorizedAccessException("文件跨表实际文本父键无效。");
 
     /// <summary>仅转换编码器的纯存储异常，数据库与连接异常必须向上传播。</summary>
