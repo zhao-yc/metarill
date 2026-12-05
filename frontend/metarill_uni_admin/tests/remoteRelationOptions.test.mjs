@@ -22,6 +22,32 @@ test('搜索防抖、乱序、分页失败及底部重复请求隔离', () => {
  f.runtime.more(); f.finish(f.requests[3], { records: [option('3')], pages: '2' }); assert.deepEqual(f.runtime.getState().records.map(row => row.id), ['2', '3']); assert.equal(f.runtime.getState().hasMore, false)
 })
 
+test('只有配置的展开候选请求辅助文本，已选回读和未配置控件仍用四字段', () => {
+ const f = fixture({ includeOptionDetail: true })
+ f.runtime.setValue('9007199254740993')
+ const selected = f.requests[0]
+ assert.equal(Object.hasOwn(selected.options.data, 'includeOptionDetail'), false)
+ const decorated = { ...option('9007199254740993', '菜单甲'), optionDetail: '后台类型：管理端', extra: '不发布' }
+ f.finish(selected, [decorated])
+ assert.deepEqual(f.runtime.getState().selected, [option(decorated.id, '菜单甲')])
+ f.runtime.open()
+ const first = f.requests[1]
+ assert.equal(first.options.data.includeOptionDetail, true)
+ f.finish(first, {records: [decorated, {...option('2'), optionDetail: ['无效']}], pages: 2})
+ assert.deepEqual(f.runtime.getState().records, [
+  {...option(decorated.id, '菜单甲'), optionDetail: '后台类型：管理端'}, option('2')
+ ])
+ f.runtime.more()
+ assert.equal(f.requests.at(-1).options.data.includeOptionDetail, true)
+ f.scope.includeOptionDetail = false
+ f.runtime.refresh()
+ f.runtime.open()
+ const plainPage = f.requests.at(-1)
+ assert.equal(Object.hasOwn(plainPage.options.data, 'includeOptionDetail'), false)
+ f.finish(plainPage, {records: [decorated], pages: 1})
+ assert.deepEqual(f.runtime.getState().records, [option(decorated.id, '菜单甲')])
+})
+
 test('已选独立回读，非首屏长ID和顺序不因搜索丢失', () => {
  const f = fixture(); const ids = ['9007199254740993', '2']; f.runtime.setValue(ids); assert.deepEqual(f.requests[0].options.data.selectedIds, ids)
  f.finish(f.requests[0], [option('2', '乙'), option('9007199254740993', '甲')]); f.runtime.search('其它'); f.tick(); f.finish(f.requests[1], { records: [option('3')], pages: 1 })

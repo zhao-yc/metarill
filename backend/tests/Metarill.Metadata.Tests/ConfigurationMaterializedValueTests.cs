@@ -1821,6 +1821,61 @@ public sealed partial class ConfigurationMaterializedValueTests
         if (entry == "cascade") Assert.Equal(11L, f.Get(table, id)["link_config_table_id"]);
     }
 
+
+    /// <summary>页面辅助字段只绑定实际字典的物理单值，并保护仍在使用的字段名。</summary>
+    [Fact]
+    public async Task List_option_detail_validates_and_preserves_a_published_auxiliary_field()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"11","nameField":"name"}""";
+        source["link_config_table_id"] = 11L;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "department_code"), ("column_type", "nvarchar"), ("logical_type", "string"),
+            ("is_virtual_column", 0), ("is_join_column", 0), ("control_kind", "")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "password"), ("column_type", "nvarchar"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "virtual_label"), ("column_type", "nvarchar"), ("logical_type", "string"), ("is_virtual_column", 1)));
+
+        var before = f.Snapshot();
+        foreach (var detail in new[]
+        {
+            """{"optionDetailField":"missing"}""", """{"optionDetailField":"password"}""",
+            """{"optionDetailField":"virtual_label"}""", """{"optionDetailField":63}""",
+            """{"optionDetailField":"department_code DESC"}"""
+        })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(detail));
+            Assert.Contains("下拉辅助字段", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        const string valid = """{"optionDetailField":"department_code"}""";
+        await Save(valid);
+        Assert.Equal(valid, f.Get("config_page_column", 40)["control_detail"]);
+        var configured = f.Snapshot();
+        var rename = await Assert.ThrowsAsync<BusinessRuleException>(() => Rename());
+        Assert.Contains("下拉辅助展示字段 department_code", rename.Message);
+        Assert.Equal(configured, f.Snapshot());
+
+        await Save("""{"optionDetailField":""}""");
+        await Rename();
+        Assert.Equal("new_code", f.Get("config_column", 63)["column_name"]);
+
+        Task<bool> Save(string detail) => f.Session.InTransactionAsync(async () =>
+        {
+            var values = new Dictionary<string, object?> { ["control_detail"] = detail };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, values));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, values));
+            return true;
+        });
+        Task Rename() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 63,
+            RecordMutationOperation.Update, new() { ["column_name"] = "new_code" });
+    }
+
     /// <summary>同表其他页的可见字段不能替代实际下拉目标页。</summary>
     [Theory]
     [InlineData("table")]

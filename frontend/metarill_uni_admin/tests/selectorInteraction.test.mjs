@@ -49,6 +49,21 @@ test('原展开面板独立搜索及候选数，远程只提示已加载数量',
  assert.match(body, /uni-select__search-total[^>]*>\{\{ filterMixinDatacomResData.length \}\}/)
 })
 
+test('辅助字段只呈现在启用的候选行，原名称过滤与长 ID 回填保持', () => {
+ const withDetail = {id:'9007199254740993',name:'客户甲',optionDetail:'后台类型：管理端'}
+ const {state,events} = fixture({showOptionDetail:true,localdata:[withDetail],dataKey:'name',dataValue:'id',filterable:true})
+ assert.match(component, /v-if="showOptionDetail && item\.optionDetail" class="uni-select__option-content"/)
+ assert.match(component, /class="uni-select__option-detail">\{\{item\.optionDetail\}\}/)
+ assert.equal(fixture().state.showOptionDetail, false)
+ state.inputChange({detail:{value:'管理端'}})
+ assert.equal(state.filterMixinDatacomResData.length, 0)
+ state.inputChange({detail:{value:'khj'}})
+ assert.equal(state.filterMixinDatacomResData[0].id, withDetail.id)
+ state.change(withDetail)
+ assert.equal(state.current, '客户甲')
+ assert.equal(events.at(-2).value, withDetail.id)
+})
+
 test('本地普通下拉按原文、全拼、首字母与姓氏检索，保留原顺序和绑定值', () => {
  const candidates = [
   { id: '9007199254741993', name: '张无忌' }, { id: '9007199254741994', name: '郭靖' },

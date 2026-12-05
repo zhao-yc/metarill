@@ -15,7 +15,7 @@ internal sealed record ListConfigurationTarget(TableMetadata Table, ColumnMetada
 internal static class ConfigurationListRules
 {
     internal sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
-        string Where, string FixedWhere, string? FixedParentOwnerId, string? FixedParentOwnerOverride)
+        string Where, string FixedWhere, string? FixedParentOwnerId, string? FixedParentOwnerOverride, string? OptionDetailField)
     {
         /// <summary>表的显式标识优先，其次是目标页所属表，旧关联表名只在没有明确目标时使用。</summary>
         internal (string Id, string Name) TargetLookup(ColumnMetadata source, string? pageTableId)
@@ -50,6 +50,13 @@ internal static class ConfigurationListRules
         var target = await ResolveTargetAsync(store, project, source, definition, token);
         var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
             Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token, StringComparison.OrdinalIgnoreCase);
+        if (definition.OptionDetailField is { } detail)
+        {
+            if (target.Extra.GetValueOrDefault("scopeKind").ToString() == "global")
+                throw new BusinessRuleException("下拉辅助字段必须来自当前项目的目标数据表。");
+            try { _ = ListOptionDetailDefinition.Require(target, columns, detail); }
+            catch (InvalidOperationException error) { throw new BusinessRuleException(error.Message); }
+        }
         if (definition.FixedParentOwnerOverride is not null && definition.FixedParentOwnerOverride != definition.FixedParentOwnerId)
             throw new BusinessRuleException("页面下拉不能新增或替换字段的固定父级归属声明。");
         if (definition.FixedParentOwnerId is not null)
@@ -142,6 +149,7 @@ internal static class ConfigurationListRules
         {
             if (definition.TableId.Length > 0 && definition.TableId != tableKey) return null;
             var usage = definition.NameField.Equals(columnName, StringComparison.OrdinalIgnoreCase) ? "显示" :
+                definition.OptionDetailField == columnName ? "辅助展示" :
                 ConfigurationSortRules.ReferencesField(definition.Order, columnName, caseInsensitiveColumns: true) ? "排序" : null;
             if (usage is null && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
@@ -274,7 +282,15 @@ internal static class ConfigurationListRules
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
         return new(tableId, tableName, pageId, nameField, order, where, fixedWhere,
-            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay));
+            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay), ReadOptionDetail(pageDetail));
+    }
+
+    /// <summary>辅助字段只读取页面覆盖，非法标识沿原配置错误回执返回。</summary>
+    private static string? ReadOptionDetail(string? pageDetail)
+    {
+        try { return ListOptionDetailDefinition.Read(pageDetail); }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        { throw new BusinessRuleException("下拉辅助字段须为有效的数据库字段名。"); }
     }
 
     /// <summary>仅在显式清空覆盖会导致两种候选模式不同的时候读取项目类型。</summary>

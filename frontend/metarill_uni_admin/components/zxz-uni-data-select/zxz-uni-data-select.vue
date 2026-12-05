@@ -52,7 +52,12 @@
 							:class="{'uni-select_selector-item_active': isOptionSelected(item)}"
 							style="display: flex;justify-content: space-between;align-items: center;"
 							v-for="(item,index) in filterMixinDatacomResData" :key="index" @click="change(item)">
-							<span
+							<view v-if="showOptionDetail && item.optionDetail" class="uni-select__option-content"
+								:class="{'uni-select__selector__disabled': item.disable}">
+								<text class="uni-select__option-name">{{formatItemName(item)}}</text>
+								<text class="uni-select__option-detail">{{item.optionDetail}}</text>
+							</view>
+							<span v-else
 								:class="{'uni-select__selector__disabled': item.disable}">{{formatItemName(item)}}</span>
 							<uni-icons v-if="isOptionSelected(item)" type="checkmarkempty"
 								color="currentColor" />
@@ -97,6 +102,8 @@
 			remoteSelected: { type: Array, default: () => [] },
 			remoteLoading: { type: Boolean, default: false },
 			remoteHasMore: { type: Boolean, default: false },
+			// 辅助文本只出现在展开项，原名称继续用于搜索和收起回显。
+			showOptionDetail: { type: Boolean, default: false },
 			collapseTagsNum: {
 				type: Number,
 				default: 1
@@ -852,6 +859,34 @@
 
 	.uni-select__selector-item {
 		text-align: left;
+	}
+
+	/* 原辅助文字靠右，在窄候选区按内容换行。 */
+	.uni-select__option-content {
+		display: flex;
+		flex: 1;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: baseline;
+		column-gap: 8px;
+		min-width: 0;
+	}
+
+	.uni-select__option-name,
+	.uni-select__option-detail {
+		max-width: 100%;
+		overflow-wrap: anywhere;
+	}
+
+	.uni-select__option-detail {
+		color: $uni-base-color;
+		font-size: 12px;
+		font-weight: normal;
+	}
+
+	.uni-select__option-content + .uni-icons {
+		flex-shrink: 0;
+		margin-left: 8px;
 	}
 
 	.uni-select__selector-item:hover {

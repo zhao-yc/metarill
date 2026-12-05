@@ -142,6 +142,7 @@ internal static class ConfigurationReferenceRules
                         AddForm(source, field, where);
                     }
                     Add(source, field, referenced, "nameField", definition.NameField, caseInsensitiveColumn: true);
+                    if (definition.OptionDetailField is { } optionDetail) Add(source, field, referenced, ListOptionDetailDefinition.Key, optionDetail);
                     Add(source, field, referenced, "idField", "id");
                     AddDictionaryQuery(source, field, referenced, where, definition.Order, caseInsensitiveOrder: true);
                     return;

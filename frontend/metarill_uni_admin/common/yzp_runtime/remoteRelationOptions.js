@@ -23,6 +23,7 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
   return {
    ...(c.formParameters === undefined ? {} : { formParameters: JSON.parse(JSON.stringify(c.formParameters)) }),
    ...(c.missingFormOutput || c.missingCascadeValue ? { missingFormOutput: true } : {}),
+   ...(c.includeOptionDetail === true ? { includeOptionDetail: true } : {}),
    endpoint: c.endpoint || '',
    identity: c.identity || '',
    authenticated: c.authenticated !== false,
@@ -59,8 +60,20 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
  function abortSelected() { selectedSeq++; selectedTask?.abort?.(); selectedTask = undefined; selectedLoading = false }
  /** 项目或父记录变化立即清空旧名称，不修改实体。 */
  function sync() { const next = JSON.stringify(context()); if (next === scopeKey) return false; scopeKey = next; epoch++; abortPage(); abortSelected(); cache.clear(); records = []; keyword = ''; pageNo = 0; hasMore = true; pageError = ''; selectedError = ''; scopeError = checked().error; notify(); return true }
- /** 只消费固定四字段，ID/value 必须相同，拒绝重复响应项。 */
- function rows(value) { if (!Array.isArray(value)) throw new Error('关联候选响应无效。'); const result = value.map(row => { const id = keyOf(row?.id), text = row?.text ?? row?.name ?? id; if (!validId(id) || id !== keyOf(row?.value) || typeof text !== 'string') throw new Error('关联候选响应无效。'); return { id, value: id, name: row.name ?? text, text } }); if (new Set(result.map(r => r.id)).size !== result.length) throw new Error('关联候选响应包含重复ID。'); return result }
+ /** 只消费固定候选字段。辅助文字仅来自显式启用的展开页。 */
+ function rows(value, includeOptionDetail = false) {
+  if (!Array.isArray(value)) throw new Error('关联候选响应无效。')
+  const result = value.map(row => {
+   const id = keyOf(row?.id), text = row?.text ?? row?.name ?? id
+   if (!validId(id) || id !== keyOf(row?.value) || typeof text !== 'string') throw new Error('关联候选响应无效。')
+   const option = { id, value: id, name: row.name ?? text, text }
+   if (includeOptionDetail && typeof row.optionDetail === 'string' && row.optionDetail.trim())
+    option.optionDetail = row.optionDetail
+   return option
+  })
+  if (new Set(result.map(row => row.id)).size !== result.length) throw new Error('关联候选响应包含重复ID。')
+  return result
+ }
  /** 不用浮点转换长 ID，原始数量和格式都受限制。 */
  function ids() { const result = [...new Set(values.map(keyOf))]; if (values.length > 200 || result.some(id => !validId(id)) || values.some(v => typeof v === 'number' && !Number.isSafeInteger(v))) throw new Error('已选标识无效或超过200项，已保留原值。'); return result }
  /** 已选回读独立于关键词，整体拒绝不能伪装为部分成功。 */
@@ -75,8 +88,8 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
  /** 底部按页追加；最多保留一万条候选，达到上限明确要求搜索。 */
  function load(target) { sync(); const { c, error } = checked(); scopeError = error; if (error || c.readonly || loading) { notify(); return } if (records.length >= 10000 && target > 1) { hasMore = false; pageError = '候选较多，请输入关键词缩小范围。'; notify(); return }
   const stamp = epoch, seq = ++pageSeq, key = scopeKey, query = keyword; const current = () => alive && stamp === epoch && seq === pageSeq && key === JSON.stringify(context()) && keyword === query; let finished = false; loading = true; pageError = ''; notify()
-  const task = start({ url: c.endpoint + '/page', method: 'POST', sendSessionId: true, showError: false, isCurrent: current, data: { pageNo: target, pageSize: Math.min(100, Math.max(1, pageSize)), keyword: query, parentId: c.parentId, ...(c.requireTargetParent ? { targetParentId: c.targetParentId } : {}), ...(c.formParameters === undefined ? {} : { formParameters: c.formParameters }) },
-   success: res => { if (!current()) return; try { if (res.code !== 200) throw new Error('关联候选读取失败，请重试。'); const result = rows(res.data?.records), pages = Number(res.data?.pages); if (!Number.isSafeInteger(pages) || pages < 0 || result.length > pageSize) throw new Error('关联分页响应无效。'); const merged = new Map((target === 1 ? [] : records).map(r => [r.id, r])); result.forEach(r => { merged.set(r.id, r); cache.set(r.id, r) }); records = [...merged.values()]; pageNo = target; hasMore = target < pages && target < 1000000; pageError = '' } catch (e) { pageError = e.message } notify() }, fail: () => { if (current()) { pageError = '关联候选读取失败，请重试。'; notify() } }, complete: () => { finished = true; if (current()) { loading = false; pageTask = undefined; notify() } } })
+  const task = start({ url: c.endpoint + '/page', method: 'POST', sendSessionId: true, showError: false, isCurrent: current, data: { pageNo: target, pageSize: Math.min(100, Math.max(1, pageSize)), keyword: query, parentId: c.parentId, ...(c.includeOptionDetail ? { includeOptionDetail: true } : {}), ...(c.requireTargetParent ? { targetParentId: c.targetParentId } : {}), ...(c.formParameters === undefined ? {} : { formParameters: c.formParameters }) },
+   success: res => { if (!current()) return; try { if (res.code !== 200) throw new Error('关联候选读取失败，请重试。'); const result = rows(res.data?.records, c.includeOptionDetail), pages = Number(res.data?.pages); if (!Number.isSafeInteger(pages) || pages < 0 || result.length > pageSize) throw new Error('关联分页响应无效。'); const merged = new Map((target === 1 ? [] : records).map(r => [r.id, r])); result.forEach(r => { merged.set(r.id, r); cache.set(r.id, r) }); records = [...merged.values()]; pageNo = target; hasMore = target < pages && target < 1000000; pageError = '' } catch (e) { pageError = e.message } notify() }, fail: () => { if (current()) { pageError = '关联候选读取失败，请重试。'; notify() } }, complete: () => { finished = true; if (current()) { loading = false; pageTask = undefined; notify() } } })
   if (!finished) pageTask = task; if (!task && !finished && current()) { loading = false; pageError = '关联候选读取未完成，请重试。'; notify() }
  }
  return { getState: snapshot,
