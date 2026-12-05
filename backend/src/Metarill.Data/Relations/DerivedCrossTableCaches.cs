@@ -68,7 +68,7 @@ public static class DerivedCrossTableCaches
             var scopedMultiple=projectForm||multiPage is not null;
             if(target.IsRongyu!=0&&!scalarProjection&&d.CrossTableAccountPageId is null&&!globalTree&&!scopedMultiple&&!scopedTree)
                 throw new InvalidOperationException("派生级联缓存要求已发布的R1来源和固定单值目标。");
-            if(foreign is null||cache is null||value is null||foreign.Id==cache.Id||!sourceStorage.IsPhysical(foreign)||Enabled(foreign)||!sourceStorage.IsPhysical(cache)||cache.IsVirtualColumn!=0||cache.LogicalType!=(scalarProjection?value.LogicalType:"string")||foreign.LogicalType is not("string" or "int64")||value.IsVirtualColumn!=0||
+            if(foreign is null||cache is null||value is null||foreign.Id==cache.Id||!sourceStorage.IsPhysical(foreign)||Enabled(foreign)||!sourceStorage.IsPhysical(cache)||cache.IsVirtualColumn!=0||cache.LogicalType!=(scalarProjection?value.LogicalType:"string")||foreign.LogicalType is not("string" or "int64" or "int32")||value.IsVirtualColumn!=0||
                 (targetStorage.IsPhysical(value)?!scalarProjection&&d.CrossTableAccountPageId is null&&d.CrossTableRecursivePageId is null&&!scopedMultiple&&!scopedTree:targetStorage.Kind(value)!=MetadataFieldStorage.Join&&!(d.Multiple&&targetStorage.Kind(value)==MetadataFieldStorage.RelationDisplay)))throw new InvalidOperationException("派生跨表关系ID、缓存或逻辑名称不明确。");
             if(cache.ControlKind is not("" or "TextArea")||cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0||ExactDataManageValues.IsSensitiveField(cache.ColumnName)||foreign.LinkConfigTableId.Length>0&&foreign.LinkConfigTableId!=target.Id)throw new InvalidOperationException("派生跨表缓存不属于同一固定关系。");
             foreach(var table in new[]{source,target})
@@ -97,6 +97,8 @@ public static class DerivedCrossTableCaches
                 _=Metarill.Data.Queries.AccountScopedCrossCache.CompileForCrossLevel(catalog,source,target,page);
             }
             var self=SelfTreeCache.Require(catalog,source,foreign,target,value,cache,d,cross);
+            if(foreign.LogicalType=="int32"&&!self)
+                throw new InvalidOperationException("INT 缓存外键必须是已证明的同表自树父列。");
             if(d.Multiple)DerivedMultipleCacheProof.Require(catalog,source,foreign,target,value,cache,d.CheckboxTargetPageId,d.CheckboxSourceParentId);
             else if(!cross&&!self)throw new InvalidOperationException("逻辑缓存缺少跨表层或固定自树证明。");
             // 附加表单范围和级联父都要验证完整刷新计划，目标页单独编译无法证明来源行。

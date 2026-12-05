@@ -28,6 +28,9 @@ public static class MetadataColumnTypePolicy
         var int32Identifier = (allowInt32FormParameter || allowInt32CascadeParent) && result == "int32" &&
             columnName.EndsWith("_id",StringComparison.Ordinal) &&
             (string.IsNullOrEmpty(physicalType) || (mapped ?? FromPhysical(physicalType)) == "int32");
+        // 原字段页回传 INT 时，已有 INT 控件失去节点证明应报错，不能隐式把物理父列改为 BIGINT。
+        if (inferred && allowTextCascadeLeaf && logicalType == "int32" && result == "int32" && !int32Identifier)
+            throw new ArgumentException("级联 INT 字段必须与实际节点键匹配。");
         if(inferred)
         {
             if(IsIdentifierField(columnName) && !int32Identifier &&

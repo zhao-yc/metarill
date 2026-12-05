@@ -32,7 +32,7 @@ internal static class CascadeTreeWriteCompilation
         if(table.Source.IsFunctionTable==1)return Gap("功能表仅提交表单参数。");
         var read=CascadeTreeReadCompilation.Resolve(model,table,page,source);
         if(read.Definition is not{} plan)return Gap(read.Reason??"未证明的读取范围。");
-        if(source.Type is not("string?" or "long?") || !source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal) || source.IsSystem || GenerationModel.Enabled(source.Source.Extra,"isJoinColumn"))return Gap("叶子必须是字符串或int64物理_id列。");
+        if(source.Type is not("string?" or "long?" or "int?") || !source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal) || source.IsSystem || GenerationModel.Enabled(source.Source.Extra,"isJoinColumn"))return Gap("叶子必须是受支持的物理_id列。");
         if(source.Source.LinkConfigTableId.Length>0&&source.Source.LinkConfigTableId!=plan.Target.Source.Id)return Gap("叶子声明关联表与级联目标不一致。");
         var name=ManagedNames(table).SingleOrDefault(column=>column.Source.ColumnName==source.Source.ColumnName[..^3]+"_name");
         if(name is null)return Gap("名称列必须为有效物理字符串；缺省selfTree名称由共用存储计划派生，显式冲突不能覆盖。");

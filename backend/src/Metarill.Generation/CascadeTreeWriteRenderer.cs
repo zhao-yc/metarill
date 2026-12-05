@@ -102,7 +102,13 @@ internal static class CascadeTreeWriteRenderer
         "if(!long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||text!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"级联ID必须是不带前导零的正整数。\");"+
         (plan.Int32Key?"if(id>int.MaxValue)throw new ArgumentException(\"级联ID超出节点业务键的整数范围。\");":"");
 
-    internal static string AssignedKey(CascadeTreeReadModel plan)=>!plan.TextKey&&plan.Source.Type=="string?"?"id.ToString(CultureInfo.InvariantCulture)":"id";
+    /// <summary>保持物理父列位宽；解析阶段已验证节点键范围。</summary>
+    internal static string AssignedKey(CascadeTreeReadModel plan) => plan.Source.Type switch
+    {
+        "string?" when !plan.TextKey => "id.ToString(CultureInfo.InvariantCulture)",
+        "int?" => "checked((int)id)",
+        _ => "id"
+    };
     /// <summary>所有配置文本只能作为转义后的C#字面量。</summary>
     private static string Literal(string text)=>JsonSerializer.Serialize(text);
 }

@@ -15,7 +15,7 @@ internal static class CascadeTreeViewRenderer
     }
     /// <summary>原级联ID隐式授权同前缀叶子名称；只使用已声明受管物理列，不扩大其它隐藏列。</summary>
     internal static IReadOnlyList<ColumnModel> Names(GenerationModel model,TableModel table,PageModel page)=>ForPage(model,table,page)
-        .Where(plan=>plan.Source.Type is "string?" or "long?").Select(plan=>Name(table,plan.Source)).OfType<ColumnModel>().DistinctBy(column=>column.Source.Id).ToArray();
+        .Where(plan=>plan.Source.Type is "string?" or "long?" or "int?").Select(plan=>Name(table,plan.Source)).OfType<ColumnModel>().DistinctBy(column=>column.Source.Id).ToArray();
     /// <summary>名称归属复用写入规则，不能把任意名称字段或虚拟属性当叶子名称。</summary>
     internal static ColumnModel? Name(TableModel table,ColumnModel source)=>source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)
         ?CascadeTreeWriteCompilation.ManagedNames(table).SingleOrDefault(column=>column.Source.ColumnName==source.Source.ColumnName[..^3]+"_name"):null;
@@ -34,7 +34,7 @@ internal static class CascadeTreeViewRenderer
         // 原跨表只匹配已存层级ID，不能套用目标图或后代展开。
         if(source.IsFixedCrossTableFilter&&CrossTableWriteCompilation.Resolve(model,table,page,source).Definition is{} cross)return CrossTableFilterRenderer.Filter(cross,page);
         var resolved=CascadeTreeReadCompilation.Resolve(model,table,page,source);
-        if(resolved.Definition is not{} plan||source.Type is not("string?" or "long?")||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal))return $"                    throw new ArgumentException({Literal(resolved.Reason??"级联筛选字段类型尚未支持。")});\n";
+        if(resolved.Definition is not{} plan||source.Type is not("string?" or "long?" or "int?")||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal))return $"                    throw new ArgumentException({Literal(resolved.Reason??"级联筛选字段类型尚未支持。")});\n";
         var suffix=page.Source.Id+"_"+source.Source.Id;var key=source.JsonName;var name=GenerationModel.Camel(source.Source.ColumnName[..^3]+"_name");
         if(plan.TextKey)return
             $"                    var selected=Metarill.Core.Cascades.TextSelfTreeReader.FilterId(filter.Value,{Literal(key)},{Literal(name)});if(selected is null)break;\n"+
@@ -42,7 +42,7 @@ internal static class CascadeTreeViewRenderer
             $"                    query=TextCascadeTreeSql.Match(query,session,{Literal(source.Source.ColumnName)},{Literal("mt_tree_filter_"+suffix)},ids);\n";
         return $"                    var selected=Metarill.Core.Cascades.CascadeTreeGraphReader.FilterId(filter.Value,{Literal(key)},{Literal(name)});if(selected is null)break;\n"+
             $"                    var ids=await CascadeGraph{suffix}(actor).FilterIdsAsync(selected.Value,{plan.Exact.ToString().ToLowerInvariant()},cancellationToken);\n"+
-            (source.Type=="string?"?$"                    var keys=ids.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();query=query.Where(entity=>keys.Contains(entity.{source.Property}!));\n":$"                    var keys=ids.ToArray();query=query.Where(entity=>entity.{source.Property}!=null&&keys.Contains(entity.{source.Property}.Value));\n");
+            (source.Type=="string?"?$"                    var keys=ids.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();query=query.Where(entity=>keys.Contains(entity.{source.Property}!));\n":$"                    var keys={(source.Type=="int?"?plan.Int32Keys:"ids.ToArray()")};query=query.Where(entity=>entity.{source.Property}!=null&&keys.Contains(entity.{source.Property}.Value));\n");
     }
     /// <summary>批量查询固定三列，逐父批和主键游标保证宽树不受候选500项上限截断。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)

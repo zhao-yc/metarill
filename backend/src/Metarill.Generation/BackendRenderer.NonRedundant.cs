@@ -379,6 +379,9 @@ internal static class GeneratedNonRedundantReadCatalog
         {
             var column=page.Readable.SingleOrDefault(column=>column.Source.ColumnName==output.Storage);
             result.AppendLine($"    [JsonPropertyName({Literal(output.JsonName)})]");
+            // 物理父列按 INT 读取，原级联控件的回显 ID 仍是字符串。
+            if(output.Type=="int?"&&column?.Source.ControlKind=="CascadeTree")
+                result.AppendLine("    [JsonNumberHandling(JsonNumberHandling.WriteAsString)]");
             if(column is not null&&UsesBooleanOptionWireFormat(column))result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.CheckboxBooleanJsonConverter))]");
             if (output.Type == "DateTime?" && column?.UsesOriginalDateText == true)
                 result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");

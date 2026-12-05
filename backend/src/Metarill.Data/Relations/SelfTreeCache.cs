@@ -119,7 +119,7 @@ public static class SelfTreeCache
     public static RelationCacheDefinition Compile(MetadataCatalog catalog,string sourceTableId,string controlId,string? publishedPageId)
     {
         var source=catalog.ConfigTables.Single(t=>t.Id==sourceTableId);var sourceColumns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(c=>c.ConfigTableId==source.Id));var foreign=sourceColumns.Single(c=>c.Id==controlId);var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);
-        if(source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||foreign.ControlKind!="CascadeTree"||foreign.LogicalType is not("string" or "int64")||!Scalar(sourceStorage,foreign)||!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal))throw Invalid();
+        if(source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||foreign.ControlKind!="CascadeTree"||foreign.LogicalType is not("string" or "int64" or "int32")||!Scalar(sourceStorage,foreign)||!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal))throw Invalid();
         using var json=JsonDocument.Parse(foreign.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="selfTree"||!root.TryGetProperty("selfTree",out var tree))throw Invalid();Object(tree);
         if(Extra(root)||Extra(tree)||Text(tree,"rootMode","blank")!="blank"||Text(tree,"filterMatchMode","selfAndDescendants") is not("exact" or "selfAndDescendants"))throw Invalid();
         var target=catalog.ConfigTables.Single(t=>t.TableName==Text(tree,"table",""));if(target.IsRongyu is not(0 or 1)||target.IsView!=0||target.IsFunctionTable!=0||foreign.LinkConfigTableId.Length>0&&foreign.LinkConfigTableId!=target.Id)throw Invalid();
@@ -148,6 +148,8 @@ public static class SelfTreeCache
         var nodeScope=HasPublishedTreeNodeScope(catalog,publishedPageId,value.Id);
         var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"idField","id"));
         var key=keyName=="id"?null:CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
+        // 同表缓存与实际拓扑共用 INT 父列，不能把普通关联或宽键当作此列的输入。
+        if(foreign.LogicalType=="int32"&&(source.Id!=target.Id||foreign.Id!=parent.Id||key?.LogicalType!="int32"))throw Invalid();
         if(!CascadeTreeStorageColumns.CanStoreParentKey(parent,key))throw Invalid();
         if(key is not null)
         {

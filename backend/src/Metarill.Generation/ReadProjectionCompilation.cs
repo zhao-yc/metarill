@@ -142,7 +142,7 @@ internal static class ReadProjectionCompilation
                     Output(new(column.JsonName+"DisplayText",column.Property+"DisplayText",column,ReadProjectionOutputKind.CascadeDisplayText));return;
                 }
                 var resolved=CascadeTreeReadCompilation.Resolve(model,table,page,column);var name=CascadeTreeViewRenderer.Name(table,column);
-                if(column.Source.ControlKind!="CascadeTree"||resolved.Definition is null||name is null||column.Type is not("string?" or "long?"))
+                if(column.Source.ControlKind!="CascadeTree"||resolved.Definition is null||name is null||column.Type is not("string?" or "long?" or "int?"))
                 {Gap(column.Source.Id,resolved.Reason??"级联隐式名称缺少固定物理读取合同。");return;}
                 // 用途IR复用实际VO别名检查，不能把会被正式生成拒绝的图标成可编译。
                 try{_ = CascadeTreeViewRenderer.ForPage(model,table,page);}

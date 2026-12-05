@@ -107,6 +107,10 @@ internal static class CascadeTreeReadCompilation
                 return Gap("名称和父字段必须为已声明的非凭据标量。");
             if(!CascadeTreeStorageColumns.CanStoreParentKey(parent.Source,key.Source))
                 return Gap("自树父字段类型必须容纳已发布的节点键。");
+            if(table.Source.IsFunctionTable==0&&source.Type=="int?"&&
+                (target.Source.Id!=table.Source.Id||parent.Source.Id!=source.Source.Id||key.Type!="int?"||
+                    !Physical(source)))
+                return Gap("实体 INT 控件必须是同表自树的物理父列并引用实际 INT 节点键。");
             var derived=!NonRedundantReadCompilation.Physical(model,target,name);
             var storedName=!derived&&!Physical(name)&&SelfTreeCache.IsPublishedStoredName(model.Catalog,target.Source,name.Source);
             if(!derived&&!storedName&&!Physical(name))return Gap("物理Join名称仍需独立缓存证明。");

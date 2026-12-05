@@ -140,7 +140,8 @@ internal static partial class BackendRenderer
         {
             if (ManagerCredentialCompilation.IsCredential(table,column)) result.AppendLine("    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]");
             result.AppendLine($"    [JsonPropertyName({Literal(column.JsonName)})]");
-            if (UsesOriginalConfigurationPageSizeText(model, table, page, column))
+            if (UsesOriginalConfigurationPageSizeText(model, table, page, column) ||
+                column.Type == "int?" && column.Source.ControlKind == "CascadeTree")
                 result.AppendLine("    [JsonNumberHandling(JsonNumberHandling.WriteAsString)]");
             if (UsesBooleanOptionWireFormat(column)) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.CheckboxBooleanJsonConverter))]");
             if (column.UsesOriginalDateText) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");

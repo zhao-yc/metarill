@@ -4879,22 +4879,28 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    public async Task Editing_a_published_int32_cascade_parent_preserves_its_type(bool selfTree, bool mcp)
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public async Task Editing_a_published_int32_cascade_parent_preserves_its_type(bool selfTree, bool mcp, bool directControl = false)
     {
         using var f = new Fixture();
         AddCascadeRootDictionary(f);
         var source = f.Get("config_column", 20);
-        source["control_kind"] = "CascadeTree";
-        source["control_detail"] = selfTree
+        var detail = selfTree
             ? """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"parent_id"}}"""
             : """{"levels":[{"table":"country","idField":"node_code"},{"table":"department","parentField":"country_id"}]}""";
+        if (!directControl)
+        {
+            source["control_kind"] = "CascadeTree";
+            source["control_detail"] = detail;
+        }
         f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "department")));
         f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
             ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"),
             ("control_kind", "Text"), ("is_db_not_null", 1)));
         f.Add("config_column", Row(("id", 64L), ("config_table_id", selfTree ? 11L : 12L), ("yz_project_id", 1L),
             ("column_name", selfTree ? "parent_id" : "country_id"), ("name", "级联父级"),
-            ("logical_type", "int32"), ("column_type", "int"), ("control_kind", "Text")));
+            ("logical_type", "int32"), ("column_type", "int"), ("control_kind", "Text"), ("control_detail", "")));
         f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
             ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
         f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
@@ -4906,9 +4912,24 @@ public sealed partial class ConfigurationMaterializedValueTests
         var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
         var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
 
-        await Save("所属上级");
+        await Save("所属上级", cascadeDetail: directControl ? detail : null);
         Assert.Equal("所属上级", f.Get("config_column", 64)["name"]);
         Assert.Equal("int32", f.Get("config_column", 64)["logical_type"]);
+        if (directControl)
+        {
+            Assert.Equal("CascadeTree", f.Get("config_column", 64)["control_kind"]);
+            Assert.Equal(detail, f.Get("config_column", 64)["control_detail"]);
+            f.Add("config_page_column", Row(("id",72L),("yz_project_id",1L),("config_page_id",32L),
+                ("config_column_id",64L),("is_in_grid",1),("is_in_edit",1)));
+            var overlay = detail.Replace("\"parent_id\"", "\"parent_id\",\"filterMatchMode\":\"exact\"");
+            await SaveOverlay(overlay);
+            Assert.Equal(overlay, f.Get("config_page_column", 72)["control_detail"]);
+            var saved = f.Snapshot();
+            var invalid = await Record.ExceptionAsync(() => Save("错误上级", "int", detail.Replace("node_code", "id")));
+            Assert.True(invalid is ArgumentException or BusinessRuleException, invalid?.Message);
+            await Assert.ThrowsAsync<BusinessRuleException>(() => SaveOverlay(overlay.Replace("parent_id", "foreign_id")));
+            Assert.Equal(saved, f.Snapshot());
+        }
         await Save("所属区域", "int");
         Assert.Equal("int32", f.Get("config_column", 64)["logical_type"]);
         // 历史快照中若节点键已改成 BIGINT，不能仅凭父列旧值放行。
@@ -4923,11 +4944,17 @@ public sealed partial class ConfigurationMaterializedValueTests
         await Save("所属区域重命名", "int");
         Assert.Equal("int64", f.Get("config_column", 64)["logical_type"]);
 
-        Task Save(string name, string? physicalType = null)
+        Task Save(string name, string? physicalType = null, string? cascadeDetail = null)
         {
+            var patch = Row(("name", name));
+            if (physicalType is not null) patch[mcp ? "columnType" : "column_type"] = physicalType;
+            if (cascadeDetail is not null)
+            {
+                patch[mcp ? "controlKind" : "control_kind"] = "CascadeTree";
+                patch[mcp ? "controlDetail" : "control_detail"] = cascadeDetail;
+            }
             if (mcp)
-                return api.UpdateAsync("64", JsonSerializer.SerializeToElement(physicalType is null
-                    ? Row(("name", name)) : Row(("name", name), ("columnType", physicalType))), null, default);
+                return api.UpdateAsync("64", JsonSerializer.SerializeToElement(patch), null, default);
             return f.Session.InTransactionAsync(async () =>
             {
                 var actor = f.Authorization.RequireAdministrator();
@@ -4935,8 +4962,6 @@ public sealed partial class ConfigurationMaterializedValueTests
                 var original = new Dictionary<string, object?>(f.Get("config_column", 64));
                 original.TryAdd("is_virtual_column", 0);
                 original.TryAdd("is_join_column", 0);
-                var patch = Row(("name", name));
-                if (physicalType is not null) patch["column_type"] = physicalType;
                 var current = new Dictionary<string, object?>(original);
                 foreach (var (key, value) in patch) current[key] = value;
                 const RecordMutationOperation operation = RecordMutationOperation.Update;
@@ -4948,6 +4973,14 @@ public sealed partial class ConfigurationMaterializedValueTests
                 return true;
             });
         }
+
+        Task SaveOverlay(string definition) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row(("control_detail", definition));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 72, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 72, patch));
+            return true;
+        });
     }
 
     /// <summary>原批量入口用实际级联定义校验尚未落库的 INT 父列，预检和保存共用证明。</summary>
@@ -5020,7 +5053,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(false, false, false)]
     [InlineData(true, true, true)]
     [InlineData(true, true, false)]
-    public async Task Batch_can_add_an_int32_parent_and_its_cascade_control_together(bool mcp, bool crossTable, bool parentFirst)
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, false, true)]
+    public async Task Batch_can_add_an_int32_parent_and_its_cascade_control_together(bool mcp, bool crossTable, bool parentFirst,
+        bool directControl = false)
     {
         using var f = new Fixture();
         AddCascadeRootDictionary(f);
@@ -5042,6 +5078,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         var parent = Row(("name", "上一级编码"), ("columnName", parentName), ("columnType", "int"));
         var control = Row(("name", "级联选择"), ("columnName", controlName), ("columnType", "bigint"),
             ("controlKind", "CascadeTree"), ("controlDetail", detail));
+        if (directControl)
+        {
+            parent["controlKind"] = "CascadeTree";
+            parent["controlDetail"] = detail;
+        }
         if (mcp)
         {
             parent["configTableId"] = parentTable;
@@ -5070,6 +5111,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(parentTable, SqlRowStore.Text(savedParent, "config_table_id"));
         Assert.Equal(sourceTable, SqlRowStore.Text(savedControl, "config_table_id"));
         Assert.Equal("int32", savedParent["logical_type"]);
+        if (directControl)
+            Assert.Equal(detail, savedParent["control_detail"]);
         Assert.Equal(detail, savedControl["control_detail"]);
         Assert.Equal(parentFirst, SqlRowStore.Id(savedParent) < SqlRowStore.Id(savedControl));
         Assert.Contains(f.Provider.Rows["config_page_column"], row =>

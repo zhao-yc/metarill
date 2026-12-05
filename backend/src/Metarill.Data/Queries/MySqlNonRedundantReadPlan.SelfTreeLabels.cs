@@ -167,6 +167,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var key=keyName=="id"?members.Single(column=>column.ColumnName=="id"):
             CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
         var parent=members.Single(column=>string.Equals(column.ColumnName,Value(tree,"parentField"),StringComparison.OrdinalIgnoreCase));
+        if(control.LogicalType=="int32"&&(control.ConfigTableId!=target.Id||control.Id!=parent.Id||key.LogicalType!="int32"))
+            throw new NotSupportedException("INT 自树控件必须绑定同表物理父列和实际 INT 节点键。");
         var name=members.Single(column=>string.Equals(column.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"),StringComparison.OrdinalIgnoreCase));
         if(parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
             !CascadeTreeStorageColumns.CanStoreParentKey(parent,key)||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||
@@ -221,7 +223,9 @@ public static partial class MySqlNonRedundantReadCompiler
 
     private static bool IsPhysicalTreeKey(TableMetadata table,MetadataStoragePlan storage,ColumnMetadata column)=>
         column.ConfigTableId==table.Id&&column.IsVirtualColumn==0&&storage.IsPhysical(column)&&!CrossFlag(column,"isJoinColumn")&&
-        column.LogicalType is "string" or "int64"&&column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
+        (column.LogicalType is "string" or "int64"||column.LogicalType=="int32"&&
+            CascadeTreeStorageColumns.DirectParentBusinessKey(column.ControlDetail,column.ColumnName,table.TableName) is not null)&&
+        column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
         !ExactDataManageValues.IsSensitiveField(column.ColumnName);
 
     // 固定SQL模板标识内层节点读取；外层锁不会传递到递归路径和子查询。
@@ -316,7 +320,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private string SelfTreeLabelExpression(TableMetadata table,string owner,ColumnMetadata control,ColumnMetadata? column,
             string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedLeaf=false,bool globalTreeJoin=false)
         {
-            if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string"))
+            if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string" or "int32"))
                 throw new NotSupportedException("自树多值名称要求物理选择位。");
             var proof=SelfTreeLabel(catalog,control);
             var keyOnly=column is null;

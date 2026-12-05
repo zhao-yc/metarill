@@ -23,7 +23,7 @@ internal static class CascadeTreeExcelRenderer
         if(!ImportRenderer.IsStandard(page)&&!ExportRenderer.Enabled(page))return "";
         var imported=ImportRenderer.Enabled(page)?ImportRenderer.Columns(page):[];
         return string.Concat(CascadeTreeReadCompilation.ForService(model,table,page)
-            .Where(plan=>plan.Source.Type is "string?" or "long?")
+            .Where(plan=>plan.Source.Type is "string?" or "long?" or "int?")
             .Where(plan=>ExportRenderer.IncludesColumn(page,plan.Source)||
                 imported.Any(column=>column.Source.Id==plan.Source.Source.Id)&&
                 CascadeTreeWriteCompilation.Resolve(model,table,page,plan.Source).Definition is not null)
@@ -82,7 +82,7 @@ internal static class CascadeTreeExcelRenderer
         {
             if(CrossTableWriteCompilation.Resolve(model,table,page,source).Definition is{} cross){result.Append(CrossTableExcelRenderer.Export(table,page,cross));continue;}
             var plan=CascadeTreeReadCompilation.Resolve(model,table,page,source).Definition;var suffix=page.Source.Id+"_"+source.Source.Id;
-            if(plan is null||source.Type is not("string?" or "long?")){result.AppendLine($"        string? ExcelCascade{source.Property}({table.EntityType} entity)=>throw new NotSupportedException(\"级联导出范围尚未证明。\");");continue;}
+            if(plan is null||source.Type is not("string?" or "long?" or "int?")){result.AppendLine($"        string? ExcelCascade{source.Property}({table.EntityType} entity)=>throw new NotSupportedException(\"级联导出范围尚未证明。\");");continue;}
             if(plan.TextKey)
             {
                 result.AppendLine($"        var excelIds{source.Property}=entities.Select(entity=>entity.{source.Property}).Where(key=>!string.IsNullOrWhiteSpace(key)).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();")

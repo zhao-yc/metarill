@@ -123,7 +123,7 @@ public sealed class RelationMutationPlan
                 foreign.ControlKind=="MultiSelectPage"&&GlobalCrossTableTarget.Declared(target)&&MultiValueLabel.IsTyped(value.LogicalType)&&
                 GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,
                     GlobalMultipleRelationTarget.RequireCachedName(catalog,source,foreign,target,value).Page));
-            if(value.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase"||foreign.LogicalType is not("string" or "int64"))
+            if(value.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase"||foreign.LogicalType is not("string" or "int64" or "int32"))
                 throw new InvalidOperationException("传播缓存与目标值类型不一致。");
             if(target.TableName=="yz_manager"&&value.ColumnName is "password" or "salt" or "old_password")throw new InvalidOperationException("账号凭据不能成为名称传播值。");
             var suffix=definition.Multiple?"_ids":"_id";if(!foreign.ColumnName.EndsWith(suffix,StringComparison.Ordinal)||definition.Multiple&&(foreign.LogicalType!="string"||value.LogicalType!="string"&&!scalarLabel||foreign.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")))throw new InvalidOperationException("传播外键形状与声明不一致。");
@@ -131,6 +131,8 @@ public sealed class RelationMutationPlan
             var stem=foreign.ColumnName[..^suffix.Length];var expected=stem+"_"+(definition.Multiple&&!value.ColumnName.EndsWith('s')?value.ColumnName+"s":value.ColumnName);
             var cross=CrossTableCacheProof.Require(catalog,source,foreign,target,value,cache,definition,definitions);
             var selfTree=SelfTreeCache.Require(catalog,source,foreign,target,value,cache,definition,cross);
+            if(foreign.LogicalType=="int32"&&!selfTree)
+                throw new InvalidOperationException("INT 传播外键必须是已证明的同表自树父列。");
             if(value.LogicalType is not("string" or "int64" or "int32" or "decimal" or "bool" or "date" or "datetime" or "time")&&
                 !scalarLabel&&!((selfTree||cross||foreign.ControlKind is "List" or "SelectPage")&&MultiValueLabel.IsTyped(value.LogicalType)))
                 throw new InvalidOperationException("传播缓存与目标值类型不一致。");

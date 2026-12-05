@@ -38,6 +38,8 @@ public sealed class CascadeTreeSameRowTests
     [InlineData(1,"int64","string",false,true,true)]
     [InlineData(0,"string","int32",false,false,true,true)]
     [InlineData(1,"string","int32",false,false,true,true)]
+    [InlineData(0,"string","int32",false,false,true)]
+    [InlineData(1,"string","int32",false,false,true)]
     public async Task Same_table_business_key_drives_topology_bookmarks_and_excel(int redundant,string sourceType,string parentType,bool textKey,bool typedLabel,bool int32Key=false,bool plainParent=false)
     {
         const string ns="Example.SameBusinessKey";
@@ -66,13 +68,16 @@ public sealed class CascadeTreeSameRowTests
             catalog.ConfigPageColumns.Add(new(){Id="202_label",ConfigPageId="202",ConfigColumnId="11",
                 YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1,SortNo=10});
         }
+        var int32Control = int32Key && parentType == "int32" && !plainParent;
         foreach(var page in catalog.ConfigPages)
         {
             page.IsSave=1;
             if(page.Id=="202")
             {
                 page.IsImport=1;
-                if(parentType=="string")page.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+                if(parentType=="string"||int32Control&&redundant==1)
+                    page.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+                if(int32Control&&redundant==1)page.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
             }
             page.IsExport=1;
             catalog.ConfigPageColumns.Add(new(){Id=page.Id+"_key",ConfigPageId=page.Id,ConfigColumnId="10",
@@ -86,6 +91,20 @@ public sealed class CascadeTreeSameRowTests
             configColumnId="10",sortNo=20,yzProjectId=catalog.YzProjectId}));
 
         var model=GenerationModel.Create(catalog,ns);
+        if (int32Control)
+        {
+            var table = Assert.Single(model.Tables);
+            var page = table.Pages.Single(item => item.Source.Id == "202");
+            var column = table.Columns.Single(item => item.Source.Id == "5");
+            var compiled = CascadeTreeWriteCompilation.Resolve(model, table, page, column);
+            Assert.True(compiled.Definition is not null, compiled.Reason);
+            if (redundant == 1)
+            {
+                var proof = Metarill.Data.Relations.SelfTreeCache.Compile(catalog, "1", "5", "202");
+                Metarill.Data.Relations.DerivedCrossTableCaches.Validate(catalog, [proof], []);
+                Assert.Equal("4", proof.ValueColumnId);
+            }
+        }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-same-key");
@@ -129,6 +148,22 @@ public sealed class CascadeTreeSameRowTests
             if(redundant==1)Assert.Contains("[\"node_key\"] = entity.NodeKey",service);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             Assert.NotNull(assembly.GetType(ns+".Generated.Controllers.SameKeyNodePage202Controller",true));
+            if (int32Control)
+            {
+                Assert.Contains("entity.ParentId=checked((int)id)", service);
+                Assert.Contains("string? ExcelCascadeParentId", service);
+                var dtoType = assembly.GetType(ns + ".Generated.DTOs.SameKeyNodePage202UpdateRequest", true)!;
+                var json = Metarill.Runtime.JsonDefaults.Options;
+                var dto = JsonSerializer.Deserialize("""{"parentId":"2147483647"}""", dtoType, json)!;
+                var parent = Assert.IsType<Metarill.Core.Contracts.Optional<int?>>(dtoType.GetProperty("ParentId")!.GetValue(dto));
+                Assert.True(parent.IsSpecified);
+                Assert.Equal(int.MaxValue, parent.Value);
+                Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("""{"parentId":"2147483648"}""", dtoType, json));
+                var voType = assembly.GetType(ns + ".Generated.VOs.SameKeyNodePage202Vo", true)!;
+                var vo = Activator.CreateInstance(voType)!;
+                voType.GetProperty("ParentId")!.SetValue(vo, int.MaxValue);
+                Assert.Equal("2147483647", JsonSerializer.SerializeToElement(vo, json).GetProperty("parentId").GetString());
+            }
             if(redundant==1)
             {
                 var declaration=assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!;

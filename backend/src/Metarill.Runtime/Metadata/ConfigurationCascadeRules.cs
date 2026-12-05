@@ -15,9 +15,18 @@ internal static partial class ConfigurationCascadeRules
         (string Table, string Column)? PreviousBusinessKey);
     internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null);
     /// <summary>页面可清空覆盖以继承表级定义。显式设置须满足原自树或跨表的字段约束。</summary>
-    internal static void ValidatePageOverride(string detail, string columnName, string logicalType, bool functionForm)
+    internal static async Task ValidatePageOverrideAsync(string detail, ColumnMetadata column, TableMetadata owner,
+        SqlRowStore store, CancellationToken token)
     {
-        if (!string.IsNullOrWhiteSpace(detail)) ValidateDefinition(detail, columnName, logicalType, allowInt32: functionForm);
+        if (string.IsNullOrWhiteSpace(detail)) return;
+        if (column.LogicalType == "int32" && owner.IsFunctionTable == 0)
+        {
+            var key = await RequireInt32DirectParentAsync(store, owner, column.ColumnName, detail, token);
+            if (!string.Equals(key, CascadeTreeStorageColumns.DirectParentBusinessKey(
+                column.ControlDetail, column.ColumnName, owner.TableName), StringComparison.OrdinalIgnoreCase))
+                throw Error("INT 自树父列的页面设置必须沿用表级节点键。");
+        }
+        ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);
     }
 
     /// <summary>只替换自树或跨表层的真实目标名，并保留按旧表名默认的层标识和存储前缀。</summary>
@@ -134,6 +143,15 @@ internal static partial class ConfigurationCascadeRules
         // 只保留现有逻辑类型，避免原界面回传的 int 把 BIGINT 外键静默缩窄。
         if (!IsInt32ParentCandidate(field)) return false;
         var catalog = await ReadConditionCatalogAsync(store, project, token);
+        // 原字段页和 MCP 可以把已存在的物理父列切换成原自树控件，预检读本次合并后的声明。
+        var owner = catalog.ConfigTables.SingleOrDefault(table => table.Id == field.ConfigTableId);
+        if (owner is not null && field.ControlKind == "CascadeTree" &&
+            CascadeTreeStorageColumns.DirectParentBusinessKey(field.ControlDetail, field.ColumnName, owner.TableName) is not null)
+        {
+            var index = catalog.ConfigColumns.FindIndex(column => column.Id == field.Id &&
+                column.ConfigTableId == owner.Id && column.LogicalType == "int32");
+            if (index >= 0) catalog.ConfigColumns[index] = field;
+        }
         return SupportsInt32Parent(catalog, field);
     }
 
@@ -325,9 +343,32 @@ internal static partial class ConfigurationCascadeRules
     internal static async Task ValidateTableFieldAsync(string detail, string columnName, string logicalType,
         IEnumerable<ColumnMetadata> declaredColumns, SqlRowStore store, TableMetadata owner, bool persistLink, CancellationToken token)
     {
-        var slots = ManagedColumns(detail, columnName, logicalType, allowInt32: owner.IsFunctionTable == 1);
+        if (logicalType == "int32" && owner.IsFunctionTable == 0)
+            await RequireInt32DirectParentAsync(store, owner, columnName, detail, token);
+        var slots = ManagedColumns(detail, columnName, logicalType, allowInt32: true);
         foreach (var column in declaredColumns)
             await ValidateManagedColumnAsync(column, slots, store, owner, persistLink, token);
+    }
+
+    /// <summary>只有同表已索引的 INT 业务键可授予物理父列兼作控件的类型例外。</summary>
+    private static async Task<string> RequireInt32DirectParentAsync(SqlRowStore store, TableMetadata owner,
+        string columnName, string detail, CancellationToken token)
+    {
+        var key = CascadeTreeStorageColumns.DirectParentBusinessKey(detail, columnName, owner.TableName);
+        if (owner is { IsView: 0, IsFunctionTable: 0 } && key is not null)
+        {
+            var catalog = await ReadConditionCatalogAsync(store, long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture), token);
+            try
+            {
+                if (CascadeTreeStorageColumns.ResolveNodeKey(catalog, owner, key).Key.LogicalType == "int32")
+                    return key;
+            }
+            catch (NotSupportedException)
+            {
+                // 统一提示现有字段类型或唯一索引不符合已发布节点键约束。
+            }
+        }
+        throw Error("实体 INT 级联控件必须是同表物理父列，并引用非空且有合格唯一索引的 INT 节点键。");
     }
 
     /// <summary>仅这些字段名可能占用自树或跨表级联的持久化字段。</summary>
@@ -343,7 +384,8 @@ internal static partial class ConfigurationCascadeRules
         {
             try
             {
-                foreach (var slot in ManagedColumns(source.ControlDetail, source.ColumnName, source.LogicalType))
+                foreach (var slot in ManagedColumns(source.ControlDetail, source.ColumnName, source.LogicalType,
+                    allowInt32: CascadeTreeStorageColumns.DirectParentBusinessKey(source.ControlDetail, source.ColumnName, null) is not null))
                 {
                     if (!managed.TryAdd(slot.Key, slot.Value) && managed[slot.Key].Dictionary != slot.Value.Dictionary)
                         managed[slot.Key] = managed[slot.Key] with { Dictionary = null };
@@ -364,8 +406,10 @@ internal static partial class ConfigurationCascadeRules
         if (!slots.TryGetValue(column.ColumnName, out var slot)) return;
         var dictionaryList = slot.IsId && column.ControlKind == "List" && slot.Dictionary is not null &&
             (owner.IsRongyu != 0 || column.IsDbNotNull == 0 && string.IsNullOrWhiteSpace(column.DefaultValue));
+        var int32DirectParent = slot.Dictionary is null && column.LogicalType == "int32" && column.ControlKind == "CascadeTree" &&
+            CascadeTreeStorageColumns.DirectParentBusinessKey(column.ControlDetail, column.ColumnName, owner.TableName) is not null;
         var incompatibleType = slot.IsId
-            ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") ||
+            ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") && !int32DirectParent ||
                 !CrossTableStorageColumns.IsPlainAuxiliary(column) && column.ControlKind != "CascadeTree" && !dictionaryList
             : column.LogicalType != "string";
         if (column.ColumnName != slot.Name || column.IsVirtualColumn != 0 || incompatibleType ||
