@@ -17,7 +17,14 @@ public sealed record ConfigurationCandidateOption(string Id, string Name, string
     public string? TableName { get; init; }
 }
 public sealed record ListOptionDetailField(string Value, string Text);
-public sealed record ListOptionDetailFields(bool Supported, IReadOnlyList<ListOptionDetailField> Fields);
+public sealed record ListOptionDetailFields(bool Supported, IReadOnlyList<ListOptionDetailField> Fields)
+{
+    public IReadOnlyList<ListOptionDetailField> DisplayFields { get; init; } = [];
+
+    /// <summary>复杂名称仍按已发布投影校验，不用普通字典选项限制原有配置入口。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepDisplayFieldInput { get; init; }
+}
 
 /// <summary>仅供管理员控件编辑器继承字段配置；明细保持原值，不附带其它实体或页级 SQL。</summary>
 public sealed record ConfigurationControlMetadata(string ControlKind, string ColumnName, string ColumnType, string Name, string ControlDetail)
@@ -138,9 +145,36 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
             filters["config_table_id"] = MetadataWorkbenchRules.ParseId(target.Id);
             var columns = (await store.ReadAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
             var storage = MetadataStoragePolicy.Compile(target, columns);
-            return new ListOptionDetailFields(true, columns.Where(column => ListOptionDetailDefinition.IsSelectable(target, column, storage))
-                .OrderBy(column => column.SortNo).ThenBy(column => MetadataWorkbenchRules.ParseId(column.Id))
+            var selectable = columns.Where(column => ListOptionDetailDefinition.IsSelectable(target, column, storage))
+                .OrderBy(column => column.SortNo).ThenBy(column => MetadataWorkbenchRules.ParseId(column.Id)).ToArray();
+            var result = new ListOptionDetailFields(true, selectable
                 .Select(column => new ListOptionDetailField(column.ColumnName, ListOptionDetailDefinition.Label(column))).ToArray());
+            if (!columnForm) return result;
+
+            // 原主显示选择器把主键放在首位。存在固定字典页时，只推荐该页已开放的字段。
+            var display = selectable.AsEnumerable();
+            if (definition.PageId.Length > 0)
+            {
+                var pageFilters = Project(actor);
+                pageFilters["config_page_id"] = MetadataWorkbenchRules.ParseId(definition.PageId);
+                var published = await store.ReadAsync("config_page_column", pageFilters, token);
+                var visible = published.Select(MetadataRepository.DecodeRow<PageColumnMetadata>)
+                    .Where(field => field.IsVisibleInGrid() || field.IsVisibleInEdit())
+                    .Select(field => field.ConfigColumnId).ToHashSet(StringComparer.Ordinal);
+                display = display.Where(column => column.ColumnName == "id" || visible.Contains(column.Id));
+            }
+
+            return result with
+            {
+                DisplayFields = display.OrderBy(column => column.ColumnName == "id" ? 0 : 1)
+                    .Select(column => new ListOptionDetailField(column.ColumnName,
+                        column.ColumnName == "id" ? "id" : ListOptionDetailDefinition.Label(column))).ToArray(),
+                KeepDisplayFieldInput = columns.Any(column =>
+                    storage.Kind(column) is MetadataFieldStorage.Join or MetadataFieldStorage.RelationDisplay ||
+                    column.ControlKind == "CascadeTree" ||
+                    column.Extra.GetValueOrDefault("isJoinColumn").ToString() is ("1" or "True" or "true")) ||
+                    storage.PhysicalColumns.Count > columns.Count(storage.IsPhysical)
+            };
         }, token);
     }
 

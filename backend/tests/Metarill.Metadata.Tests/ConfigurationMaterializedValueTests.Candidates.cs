@@ -144,6 +144,9 @@ public sealed partial class ConfigurationMaterializedValueTests
         var draft = await Options("", "11");
         Assert.True(draft.Supported);
         Assert.Contains(draft.Fields, field => field.Value == "name");
+        Assert.Equal(new[] { "id", "name" }, draft.DisplayFields.Select(field => field.Value));
+        Assert.Equal("id", draft.DisplayFields[0].Text);
+        Assert.False(draft.KeepDisplayFieldInput);
         Assert.False((await Options("999", "11")).Supported);
         await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options("", "12"));
         await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options("", "13"));
@@ -155,6 +158,35 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         Task<ListOptionDetailFields> Options(string configColumnId, string tableId) =>
             business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId, tableId, columnForm = true }));
+    }
+
+    /// <summary>主显示候选服从实际字典页开放的字段，复杂字典保留原有名称配置。</summary>
+    [Fact]
+    public async Task Candidate_list_display_fields_use_the_published_target()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_column", Row(("id", 163L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "short_name"), ("name", "简称"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 164L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "password"), ("name", "不可选"), ("logical_type", "string")));
+        var business = CandidateBusiness(f);
+        var options = await Options();
+        Assert.Equal(new[] { "id", "name" }, options.DisplayFields.Select(field => field.Value));
+        Assert.Contains(options.Fields, field => field.Value == "short_name");
+        Assert.DoesNotContain(options.DisplayFields, field => field.Value == "password");
+        Assert.False(options.KeepDisplayFieldInput);
+
+        AddSelectionProjection(f, 71, 32, 163);
+        options = await Options();
+        Assert.Contains(new ListOptionDetailField("short_name", "简称"), options.DisplayFields);
+
+        f.Add("config_column", Row(("id", 165L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "linked_title"), ("logical_type", "string"), ("is_join_column", 1)));
+        Assert.True((await Options()).KeepDisplayFieldInput);
+
+        Task<ListOptionDetailFields> Options() => business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(
+            new { configColumnId = "", tableId = "11", columnForm = true, pageControlDetail = """{"pageId":"32"}""" }));
     }
 
     /// <summary>页级辅助字段候选与配置保存解析同一个目标页，并保留旧数字 ID 的精度。</summary>

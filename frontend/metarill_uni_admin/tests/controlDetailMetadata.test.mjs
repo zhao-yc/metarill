@@ -244,6 +244,37 @@ test('表字段可保存辅助默认值和筛选开关，删除辅助值时同�
 	assert.deepEqual(JSON.parse(state.buildListPayload()), withoutDetail)
 })
 
+test('原表字段显示列使用当前字典候选，保留旧名称回显并忽略旧字典回执', () => {
+	const { state, requests } = fixture()
+	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"tableId":"800","table":"old_dict","nameField":"old_title"}' }
+	state.$emit = () => {}
+	state.syncFromEntity()
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const old = requests.at(-1)
+
+	state.onListTableChange({ id: '900', tableName: 'new_dict' })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const active = requests.at(-1)
+	old.success({ code: 200, data: { supported: true, displayFields: [{ value: 'old_title', text: '旧标题' }] } })
+	assert.equal(state.useListDisplayFieldPicker, false)
+	active.success({ code: 200, data: { supported: true, displayFields: [{ value: 'id', text: 'id' }, { value: 'title', text: '标题' }] } })
+	assert.equal(state.useListDisplayFieldPicker, true)
+	assert.deepEqual(JSON.parse(JSON.stringify(state.listDisplayFieldOptions)), [
+		{ value: 'old_title', text: 'old_title', disable: true },
+		{ value: 'id', text: 'id' }, { value: 'title', text: '标题（title）' }
+	])
+	state.listForm.nameField = 'title'
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { tableId: '900', table: 'new_dict', nameField: 'title', whereSql: '', orderBy: '' })
+
+	state.onListTableChange({ id: '901', tableName: 'complex_dict' })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	requests.at(-1).success({ code: 200, data: {
+		supported: true, displayFields: [{ value: 'id', text: 'id' }], keepDisplayFieldInput: true
+	} })
+	assert.equal(state.useListDisplayFieldPicker, false)
+	assert.match(source, /<zxz-uni-data-select\s+v-if="useListDisplayFieldPicker"\s+v-model="listForm.nameField"/)
+})
+
 test('页级辅助字段继承、覆盖、显式清空三个状态各自保存，换表后不携带旧辅助字段', () => {
 	const { state, requests } = fixture()
 	state.$emit = () => {}

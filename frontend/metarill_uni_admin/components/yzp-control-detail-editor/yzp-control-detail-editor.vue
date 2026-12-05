@@ -172,7 +172,16 @@
 
 					<view class="editor-row">
 						<text class="editor-label">显示字段</text>
+						<zxz-uni-data-select
+							v-if="useListDisplayFieldPicker"
+							v-model="listForm.nameField"
+							:localdata="listDisplayFieldOptions"
+							:clear="false"
+							filterable
+							placeholder="请选择显示字段"
+						/>
 						<uni-easyinput
+							v-else
 							primaryColor="#007aff"
 							v-model="listForm.nameField"
 							maxlength="50"
@@ -610,6 +619,8 @@ export default {
 			isLoadingConfigTableOptions: false,
 			listOptionFieldsSupported: false,
 			listOptionFields: [],
+			listDisplayFields: [],
+			keepListDisplayFieldInput: false,
 			listOptionFieldsRequest: 0,
 			configPageOptions: [{
 				id: '',
@@ -669,6 +680,22 @@ export default {
 			const columnForm = !this.resolvedConfigColumnId
 			if (columnForm && !tableId && !table && pageControlDetail == null) return ''
 			return JSON.stringify([this.resolvedConfigColumnId || this.recordId || this.entity?.id || '', tableId, table, pageControlDetail, columnForm])
+		},
+		useListDisplayFieldPicker() {
+			return !this.resolvedConfigColumnId && this.listOptionFieldsSupported &&
+				!this.keepListDisplayFieldInput && this.listDisplayFields.length > 0
+		},
+		listDisplayFieldOptions() {
+			const options = this.listDisplayFields.map(({ value, text }) => ({
+				value,
+				text: text && text !== value ? `${text}（${value}）` : value
+			}))
+			// 旧值仍可回显；切换目标表后只允许从新表候选中选择。
+			const current = this.listForm.nameField
+			if (current && !options.some(option => option.value === current)) {
+				options.unshift({ value: current, text: current, disable: true })
+			}
+			return options
 		},
 		isSelectPage() {
 			return this.resolvedControlKind === SELECT_PAGE || this.resolvedControlKind === MULTI_SELECT_PAGE
@@ -964,6 +991,8 @@ export default {
 		loadListOptionFields(key) {
 			const request = ++this.listOptionFieldsRequest
 			this.listOptionFields = []
+			this.listDisplayFields = []
+			this.keepListDisplayFieldInput = false
 			this.listOptionFieldsSupported = false
 			if (!key) return
 			const [configColumnId, tableId, table, pageControlDetail, columnForm] = JSON.parse(key)
@@ -976,6 +1005,8 @@ export default {
 				success: res => {
 					if (request !== this.listOptionFieldsRequest || key !== this.listOptionFieldsRequestKey || res.code !== 200 || !res.data) return
 					this.listOptionFields = res.data.fields || []
+					this.listDisplayFields = res.data.displayFields || []
+					this.keepListDisplayFieldInput = res.data.keepDisplayFieldInput === true
 					this.listOptionFieldsSupported = res.data.supported === true
 				}
 			})
