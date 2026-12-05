@@ -244,7 +244,7 @@ public static class CrossTableStorageColumns
                     "tableId"=>value.Length>0&&value!=target.Id,
                     "table"=>value.Length>0&&value!=target.TableName,
                     "pageId"=>value.Length>0&&value!=targetPage.Id,
-                    "nameField"=>value.Length>0&&value!=name.ColumnName,
+                    "nameField"=>value.Length>0&&SelectionControlDetail.NormalizeNameField(value)!=name.ColumnName,
                     "whereSql"=>!RepeatsPublishedConditions(value),
                     "orderBy"=>false,
                     _=>true

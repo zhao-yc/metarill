@@ -199,7 +199,8 @@ internal static class ConfigurationListRules
             tableId = Effective("tableId", source.LinkConfigTableId);
             tableName = Effective("table");
             pageId = First(Scalar(overlay.TryGetProperty("pageId", out _) ? overlay : original, "pageId"), linkedPage);
-            nameField = Effective("nameField", "name");
+            // 旧配置的主键显示沿用生成器对大小写和空白的判定。
+            nameField = SelectionControlDetail.NormalizeNameField(Effective("nameField", "name"));
             // 原固定候选允许显式清空控件排序，数据库字段缺省时仍沿用目标页。
             order = Scalar(overlay.TryGetProperty("orderBy", out _) ? overlay : original, "orderBy");
             where = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: false);

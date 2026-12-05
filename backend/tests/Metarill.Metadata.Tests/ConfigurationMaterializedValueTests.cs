@@ -1647,6 +1647,72 @@ public sealed partial class ConfigurationMaterializedValueTests
     }
 
 
+    /// <summary>原下拉的标准主键别名贯通字段、页面覆盖、批量工作台和跨表辅助字段。</summary>
+    [Theory]
+    [InlineData("table", "ID")]
+    [InlineData("overlay", " \tID\r ")]
+    [InlineData("batch", " \tID\r ")]
+    [InlineData("cascade", " \tID\r ")]
+    public async Task List_configuration_saves_legacy_primary_name(string entry, string legacyId)
+    {
+        using var f = new Fixture();
+        if (entry == "cascade") AddCascadeRootDictionary(f);
+        else AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = 0;
+        if (entry == "batch")
+        {
+            var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            var request = JsonSerializer.SerializeToElement(new { config_table_id = "10", content =
+                JsonSerializer.Serialize(new[] { new { name = "部门", columnName = "department_id", columnType = "bigint",
+                    controlKind = "List", controlDetail = new { pageId = "32", nameField = legacyId } } }) });
+            var preview = await workbench.PreviewBatchColumnsAsync(request);
+            Assert.True(preview.Valid, string.Join("、", preview.Rows.SelectMany(row => row.Errors).Select(error => error.Message)));
+            await workbench.SaveBatchColumnsAsync(request);
+            var stored = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "department_id");
+            using var decoded = JsonDocument.Parse(SqlRowStore.Text(stored, "control_detail"));
+            Assert.Equal("id", decoded.RootElement.GetProperty("nameField").GetString());
+            Assert.Equal("11", decoded.RootElement.GetProperty("tableId").GetString());
+            return;
+        }
+
+        var source = f.Get("config_column", entry == "cascade" ? 21L : 20L);
+        var patch = new Dictionary<string, object?>();
+        string detail;
+        if (entry == "cascade")
+        {
+            var leaf = f.Get("config_column", 20);
+            leaf["control_kind"] = "CascadeTree";
+            leaf["control_detail"] = """{"levels":[{"table":"country","nameField":"id"},{"table":"department","parentField":"country_id"}]}""";
+            source["control_kind"] = "";
+            source.Remove("control_detail");
+            patch["control_kind"] = "List";
+            patch["join_table"] = "country";
+            detail = JsonSerializer.Serialize(new { tableId = "11", table = "country", pageId = "32", nameField = legacyId });
+        }
+        else
+        {
+            source["control_kind"] = "List";
+            source["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+            detail = entry == "overlay" ? JsonSerializer.Serialize(new { nameField = legacyId }) :
+                JsonSerializer.Serialize(new { tableId = "11", pageId = "32", nameField = legacyId });
+        }
+        patch["control_detail"] = detail;
+        var (table, id) = entry switch
+        {
+            "cascade" => ("config_column", 21L),
+            "overlay" => ("config_page_column", 40L),
+            _ => ("config_column", 20L)
+        };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+        Assert.Equal(detail, SqlRowStore.Text(f.Get(table, id), "control_detail"));
+        if (entry == "cascade") Assert.Equal(11L, f.Get(table, id)["link_config_table_id"]);
+    }
+
     /// <summary>同表其他页的可见字段不能替代实际下拉目标页。</summary>
     [Theory]
     [InlineData("table")]
