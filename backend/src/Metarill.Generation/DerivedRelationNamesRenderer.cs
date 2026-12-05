@@ -253,13 +253,14 @@ internal static class DerivedRelationNamesRenderer
         var targetParent=mapped is not null?"targetParent.ToString()":sameParent?"parentId":"null";
         var importBinding=importCondition is null?"":RelationConditionsCompilation.BindImport(importCondition,conditionName,targetParent);
         var scopedCondition=importCondition is null?"scope.Condition":"scope.Condition is null?importCondition:scope.Condition.And(importCondition)";
-        var addMatchFilter = name.Type == "string?" ? $$"""
+        var textName = name.Type == "string?";
+        var addMatchFilter = textName ? $$"""
         if(cell.ValueKind==JsonValueKind.Number)
         {
             long id;try{id=cell.GetInt64();}catch(Exception error)when(error is FormatException or OverflowException){throw PageImportException.Input(PageImportError.Number,inner:error);}
             scope.Filters.Add(new("id",FixedReadComparison.Equal,id));
         }
-        else scope.Filters.Add(new({{Literal(name.Source.ColumnName)}},FixedReadComparison.Equal,cell.ToString().Trim()));
+        else scope.Filters.Add(FixedReadFilter.ForTextLabel({{Literal(name.Source.ColumnName)}},cell.ToString()));
 """ : $$"""
         // 按目标列的实际类型绑定，不把业务名称当作记录 ID。
         if ({{MultiSelectExcelRenderer.InvalidLabelKind(name, true, "cell")}})
@@ -273,6 +274,7 @@ internal static class DerivedRelationNamesRenderer
         relationAuthorization.RequirePagePermission({{Literal(page.Source.Id)}}, "import");
 
 """;
+        var readRows=$"await new NonRedundantReader(session).PageAsync({readPlan}{bindParent},scope.Filters,[new(\"id\")],1,2,cancellationToken,projectId:actor.ProjectId,condition:{scopedCondition},currentRead:true)";
         return importDeclaration+$$"""
     /// <summary>名称只由已发布计划解析，调用方的原导入事务负责整批回滚。</summary>
     private async Task<JsonElement> ImportRelation{{suffix}}Async(JsonElement cell,string? parentId,RuntimeActor actor{{(dependency.Contextual?",IReadOnlyDictionary<string,JsonElement> relationContext":"")}},CancellationToken cancellationToken)
@@ -281,7 +283,8 @@ internal static class DerivedRelationNamesRenderer
 {{(mapped is null?"":"        if(!relationContext.TryGetValue("+Literal(mapped.JsonName)+",out var targetParent)||targetParent.ValueKind==JsonValueKind.Null||string.IsNullOrWhiteSpace(targetParent.ToString()))throw PageImportException.Input(PageImportError.Relation);")}}
         var scope=await DerivedOptionsScope{{suffix}}Async(parentId,{{targetParent}},actor,cancellationToken{{RelationConditionsCompilation.ImportArgument(relation)}}{{lockParents}});
 {{importBinding}}{{addMatchFilter}}
-        var rows=await new NonRedundantReader(session).PageAsync({{readPlan}}{{bindParent}},scope.Filters,[new("id")],1,2,cancellationToken,projectId:actor.ProjectId,condition:{{scopedCondition}},currentRead:true);
+        var rows={{readRows}};
+{{(textName?SingleSelectionExcelRenderer.RetryWithLegacyName(name,"scope.Filters",readRows):"")}}
         if(rows.Records.Count!=1)throw PageImportException.Input(PageImportError.Relation);
         return JsonSerializer.SerializeToElement(NonRedundantReads.Value<long>(rows.Records[0],"id").ToString(CultureInfo.InvariantCulture));
     }

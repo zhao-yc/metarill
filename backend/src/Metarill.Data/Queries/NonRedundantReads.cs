@@ -702,10 +702,15 @@ public static class NonRedundantReads
 
     /// <summary>非冗余单选 Excel 使用实际单选页与同一固定条件编译器。</summary>
     public static NonRedundantReadPlan CompileSingleImportLabel(MetadataCatalog metadata,string tableId,string pageId,string field,
-        IReadOnlyList<string> conditionFields,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null)=>
+        IReadOnlyList<string> conditionFields,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null)
+    {
+        // 项目过滤由发布页显式传入。即使根查询已限定项目，也须编译该过滤依赖。
+        IReadOnlyList<string> dependencies = metadata.ConfigColumns.Any(column =>
+            column.ConfigTableId == tableId && column.ColumnName == "yz_project_id") ? ["yz_project_id"] : [];
         // 按主键显示时，名称列和返回的匹配 ID 是同一列，工作簿读取只需要一个输出。
-        new(MySqlNonRedundantReadCompiler.CompileScopedMultiLabel(metadata,tableId,pageId,field,
-            [..new[]{"id",field}.Distinct(StringComparer.OrdinalIgnoreCase)],[],singleTargets,conditionFields,importPageType:"1"));
+        return new(MySqlNonRedundantReadCompiler.CompileScopedMultiLabel(metadata,tableId,pageId,field,
+            [..new[]{"id",field}.Distinct(StringComparer.OrdinalIgnoreCase)],dependencies,singleTargets,conditionFields,importPageType:"1"));
+    }
 
     /// <summary>冗余单值字典编译已发布的物理父级、名称及固定联接条件副本。</summary>
     public static NonRedundantReadPlan CompileStoredSingleRelation(MetadataCatalog metadata,string tableId,string pageId,

@@ -1,0 +1,134 @@
+using System.Data;
+using System.Data.Common;
+using System.Text.Json;
+using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Xunit;
+
+namespace Metarill.Generation.Tests;
+
+/// <summary>在实际生成的原下拉和单选服务中复现默认排序规则造成的名称误匹配。</summary>
+public sealed class SingleNameExcelMatchTests
+{
+    /// <summary>原名称优先，旧唯一写法和数字单元格分别沿用旧名称和实际记录 ID。</summary>
+    [Theory]
+    [InlineData("list")]
+    [InlineData("storedSingle")]
+    [InlineData("fixedSingle")]
+    [InlineData("derivedList")]
+    public async Task Excel_uses_the_original_name_before_legacy_comparison(string scenario)
+    {
+        const string prefix = "ordinal_single";
+        const string application = "Example.OrdinalSingleName";
+        var derived = scenario == "derivedList";
+        var fixedRead = derived || scenario == "fixedSingle";
+        var catalog = CreateCatalog(prefix, scenario);
+        var actor = new RuntimeActor(901, "单值原名称测试", false, catalog.YzProjectId, "5");
+        var pageId = derived ? "101" : "201";
+        var sourceId = derived ? "1" : "2";
+        var targetId = derived ? "2" : "3";
+        var source = GenerationModel.Pascal(catalog.ConfigTables.Single(table => table.Id == sourceId).TableName);
+        var target = GenerationModel.Pascal(catalog.ConfigTables.Single(table => table.Id == targetId).TableName);
+        var foreign = derived ? "customerId" : "targetId";
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-single-excel-exact-name");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), application);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var runtime = new SharedExcelReadTransport(assembly, application, source, actor: actor,
+                pageId: pageId, authorization: new SourceImportAuthorization(actor, pageId)) { CaseInsensitiveNameEquality = true };
+            var targets = new List<(long Id, string Name)>();
+            if (fixedRead) runtime.Transport.QueryRows = (sql, parameters) =>
+            {
+                if (derived) Assert.Contains("JOIN `ordinal_single_company`", sql);
+                var filter = parameters.Cast<DbParameter>().Last(parameter => parameter.ParameterName.StartsWith("filter_", StringComparison.Ordinal));
+                var value = filter.Value;
+                var exact = sql.Contains("=BINARY @" + filter.ParameterName, StringComparison.Ordinal);
+                var comparison = exact ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+                var matches = targets.Where(item => value is string label ? item.Name.Equals(label, comparison) : item.Id == Convert.ToInt64(value)).ToArray();
+                var rows = new DataTable();
+                if (sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal))
+                {
+                    rows.Columns.Add("total", typeof(long));
+                    rows.Rows.Add((long)matches.Length);
+                }
+                else
+                {
+                    Assert.Equal(2, Convert.ToInt32(parameters["page_limit"].Value));
+                    rows.Columns.Add("id", typeof(long));
+                    foreach (var match in matches.Take(2)) rows.Rows.Add(match.Id);
+                }
+                return rows;
+            };
+            Seed(10, "North");
+            Seed(11, "north");
+            Seed(12, "South");
+            Seed(13, " North ");
+            Seed(14, "10");
+            await AssertId("North", "10");
+            await AssertId("north", "11");
+            await AssertId(" North ", "13");
+            await AssertId(" SOUTH ", "12");
+            await AssertId(10, "10");
+            await AssertId("10", "14");
+            await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Row("NORTH")));
+            Seed(15, "North");
+            await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Row("North")));
+
+            async Task AssertId(object input, string expected) => Assert.Equal(expected, (await runtime.Parse(Row(input)))[foreign].ToString());
+            void Seed(long id, string name)
+            {
+                if (fixedRead) targets.Add((id, name));
+                else
+                {
+                    var values = new Dictionary<string, object?> { ["Id"] = id, ["Name"] = name, ["YzProjectId"] = catalog.YzProjectId };
+                    if (scenario == "storedSingle") values["Status"] = 1;
+                    runtime.Add(target, values);
+                }
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>同一项目发布范围内分别覆盖原实体、带导入条件单选及固定联接名称。</summary>
+    private static MetadataCatalog CreateCatalog(string prefix, string scenario)
+    {
+        if (scenario == "derivedList")
+        {
+            var derived = DerivedRelationNamesTests.Catalog(prefix, parentAndForm: false);
+            foreach (var page in derived.ConfigPages.Where(page => page.ConfigTableId == "1"))
+                page.WhereSql = "yz_project_id=@current_yz_project_id";
+            return derived;
+        }
+        var catalog = RelationOptionsContractTests.Catalog(prefix);
+        foreach (var page in catalog.ConfigPages) page.WhereSql = "yz_project_id=@current_yz_project_id";
+        var column = catalog.ConfigColumns.Single(item => item.Id == "25");
+        column.Name = "客户";
+        if (scenario == "list") column.ControlDetail = """{"tableId":"3","pageId":"301","nameField":"name"}""";
+        else
+        {
+            column.ControlKind = "SelectPage";
+            column.ControlDetail = """{"pageId":"301","nameField":"name","whereSql":"status=1"}""";
+            catalog.ConfigColumns.Add(new() { Id = "37", ConfigTableId = "3", ColumnName = "status", LogicalType = "int32" });
+            catalog.ConfigPages.Single(page => page.Id == "301").Extra["type"] = JsonSerializer.SerializeToElement(1);
+            if (scenario == "fixedSingle") catalog.ConfigTables.Single(table => table.Id == "3").IsRongyu = 0;
+        }
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 1;
+        catalog.ConfigPages.Single(page => page.Id == "201").IsImport = 1;
+        return RedundantMultiNameCacheTests.Published(catalog);
+    }
+
+    private static Dictionary<string, object?> Row(object value) => new() { ["客户"] = value };
+
+    private sealed class SourceImportAuthorization(RuntimeActor actor, string sourcePage) : IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor() => actor;
+        public void RequirePagePermission(string pageId, string operation)
+        {
+            Assert.Equal(sourcePage, pageId);
+            Assert.Equal("import", operation);
+        }
+    }
+}

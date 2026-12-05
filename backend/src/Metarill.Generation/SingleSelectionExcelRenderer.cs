@@ -55,7 +55,14 @@ internal static class SingleSelectionExcelRenderer
         string Match(string field,string value)=>fixedRead
             ?"filters.Add(new("+Literal(field)+",FixedReadComparison.Equal,"+value+"));"
             :$"query=query.Where(row=>row.{(field=="id"?"Id":name.Property)}=={value});";
-        var match=name.Type=="string?"?$$"""
+        var textName = name.Type == "string?";
+        var nameScope = $"await OptionsScope{suffix}Async(parentId,targetParentId,actor,cancellationToken,true,false{relation.ExcelScopeArgument})";
+        var conditionId = Literal("single_control_import_" + suffix);
+        var nameMatch = fixedRead
+            ? $"            filters.Add(FixedReadFilter.ForTextLabel({Literal(name.Source.ColumnName)},cell.ToString()));"
+            : PreferExactPhysicalName(name, suffix, nameScope, locking: true, conditionId: condition is null ? null : conditionId) +
+                "\n            var label=cell.ToString().Trim();\n            " + Match(name.Source.ColumnName, "label");
+        var match=textName?$$"""
         if(cell.ValueKind==JsonValueKind.Number)
         {
             long id;try{id=cell.GetInt64();}catch(Exception error)when(error is FormatException or OverflowException){throw PageImportException.Input(PageImportError.Number,inner:error);}
@@ -63,21 +70,21 @@ internal static class SingleSelectionExcelRenderer
         }
         else
         {
-            var label=cell.ToString().Trim();
-            {{Match(name.Source.ColumnName,"label")}}
+{{nameMatch}}
         }
 """:$$"""
         if({{MultiSelectExcelRenderer.InvalidLabelKind(name,true,"cell")}})throw PageImportException.Input(PageImportError.Relation);
         {{MultiSelectExcelRenderer.ParseLabel(name,"cell.ToString().Trim()","key")}}
         {{Match(name.Source.ColumnName,"key")}}
 """;
+        var readRows=$"await new NonRedundantReader(session).PageAsync({readName}.BindAccount(actor),filters,[new(\"id\")],1,2,cancellationToken,projectId:actor.ProjectId,condition:{(condition is null?"null":"importCondition")},currentRead:true)";
         var read=fixedRead?$$"""
-        var rows=await new NonRedundantReader(session).PageAsync({{readName}}.BindAccount(actor),filters,[new("id")],
-            1,2,cancellationToken,projectId:actor.ProjectId,condition:{{(condition is null?"null":"importCondition")}},currentRead:true);
+        var rows={{readRows}};
+{{(textName?RetryWithLegacyName(name,"filters",readRows):"")}}
         if(rows.Records.Count!=1)throw PageImportException.Input(PageImportError.Relation);
         var idValue=NonRedundantReads.Value<long>(rows.Records[0],"id");
 """:$$"""
-{{(condition is null?"":"        query=importCondition.ApplyConstants(query,session,\"single_control_import_"+suffix+"\");")}}
+{{(condition is null?"":$"        query=importCondition.ApplyConstants(query,session,{conditionId});")}}
         var rows=await query.ForUpdate().Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);
         if(rows.Count!=1)throw PageImportException.Input(PageImportError.Relation);
         var idValue=rows[0].Id;
@@ -91,7 +98,7 @@ internal static class SingleSelectionExcelRenderer
         relationAuthorization.RequirePagePermission({{Literal(page.Source.Id)}},"import");
         if(cell.ValueKind==JsonValueKind.Null||string.IsNullOrWhiteSpace(cell.ToString()))return JsonSerializer.SerializeToElement<object?>(null);
 {{parent}}
-        {{(fixedRead?"_":"var query")}}=await OptionsScope{{suffix}}Async(parentId,targetParentId,actor,cancellationToken,true,false{{relation.ExcelScopeArgument}});
+        {{(fixedRead?"_":"var query")}}={{nameScope}};
 {{(condition is null?"":RelationConditionsCompilation.BindImport(condition,conditionName,"targetParentId"))}}{{(fixedRead?"        var filters=new List<FixedReadFilter>();\n"+filters:"")}}
 {{match}}
 {{read}}
@@ -100,6 +107,29 @@ internal static class SingleSelectionExcelRenderer
 
 """;
     }
+
+    /// <summary>实体名称原文有唯一匹配即返回。仅无匹配时重建同一范围，兼容旧 Excel 的宽松名称。</summary>
+    internal static string PreferExactPhysicalName(ColumnModel name, string suffix, string nameScope, bool locking, string? conditionId = null)
+    {
+        var condition = conditionId is null ? "" : $"            exactQuery=importCondition.ApplyConstants(exactQuery,session,{conditionId});\n";
+        return $$"""
+            var exactQuery={{MultiSelectExcelRenderer.ExactTextQuery("query",name,"cell.ToString()",suffix)}};
+{{condition}}            var exactRows=await exactQuery{{(locking?".ForUpdate()":"")}}.Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);
+            if(exactRows.Count==1)return JsonSerializer.SerializeToElement(exactRows[0].Id.ToString(CultureInfo.InvariantCulture));
+            if(exactRows.Count>1)throw PageImportException.Input(PageImportError.Relation);
+            query={{nameScope}};
+""";
+    }
+
+    /// <summary>固定读取计划仅替换最后追加的名称条件，保留账号、父级和页面条件。</summary>
+    internal static string RetryWithLegacyName(ColumnModel name, string filters, string readRows) => $$"""
+        if(cell.ValueKind!=JsonValueKind.Number&&rows.Records.Count==0)
+        {
+            {{filters}}.RemoveAt({{filters}}.Count-1);
+            {{filters}}.Add(new({{Literal(name.Source.ColumnName)}},FixedReadComparison.Equal,cell.ToString().Trim()));
+            rows={{readRows}};
+        }
+""";
 
     /// <summary>实际父键由来源页证明，参数类型沿用目标列声明。</summary>
     private static string ScopeValue(ColumnModel column,string value)=>column.Type switch

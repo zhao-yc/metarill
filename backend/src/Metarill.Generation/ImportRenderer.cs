@@ -550,35 +550,47 @@ public sealed partial class {{page.Name}}ImportRequest
         if(DerivedRelationNamesCompilation.UsesFixedRead(model,relation))return DerivedRelationNamesRenderer.Import(model,relation,page,dependency);
         if (relation.ExcelOnly || relation.ExcelTargetExact || SingleSelectionExcelRenderer.RequiresStoredCurrentRead(table, relation))
             return SingleSelectionExcelRenderer.Import(model, relation, page, dependency);
+        var suffix = page.Source.Id + "_" + relation.SourceColumn.Source.Id;
+        var textName = relation.NameColumn.Type == "string?";
+        var locking = relation.SharedTextParent is not null;
         var result = new StringBuilder().AppendLine("    /// <summary>Excel 关系名称必须唯一落在已授权候选范围，数字 ID 也核对归属。</summary>")
-            .AppendLine($"    private async Task<JsonElement> ImportRelation{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(JsonElement cell, string? parentId, RuntimeActor actor{(dependency.Contextual?", IReadOnlyDictionary<string, JsonElement> relationContext":"")}, CancellationToken cancellationToken)")
+            .AppendLine($"    private async Task<JsonElement> ImportRelation{suffix}Async(JsonElement cell, string? parentId, RuntimeActor actor{(dependency.Contextual?", IReadOnlyDictionary<string, JsonElement> relationContext":"")}, CancellationToken cancellationToken)")
             .AppendLine("    {").AppendLine("        if (cell.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.ToString())) return JsonSerializer.SerializeToElement<object?>(null);");
         var bound = relation.ParentBinding?.Declared == true;
         var mapped = dependency.Parents.GetValueOrDefault(relation.SourceColumn.Source.Id);
-        if (bound || relation.SharedTextParent is not null || relation.Conditions is not null || relation.TargetPage.Condition is not null || relation.SourceColumn.Source.ControlKind=="SelectPage" || mapped is not null)
+        string nameScope;
+        if (bound || locking || relation.Conditions is not null || relation.TargetPage.Condition is not null || relation.SourceColumn.Source.ControlKind=="SelectPage" || mapped is not null)
         {
             // 来源已按import授权；固定源父/目标父不能混用，名称匹配前先复用目标授权和服务器推导范围。
             // 无效声明同样走固定RejectBound，绝不回退宽查询；普通未绑定关系保持原合同。
             if(mapped is not null)result.AppendLine($"        if (!relationContext.TryGetValue({Literal(mapped.JsonName)}, out var targetParent) || targetParent.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(targetParent.ToString())) throw PageImportException.Input(PageImportError.Relation);");
-            result.AppendLine($"        var query = await OptionsScope{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(parentId, {(mapped is null?"null":"targetParent.ToString()")}, actor, cancellationToken, {(relation.SharedTextParent is not null?"true":"false")}, false{RelationConditionsCompilation.ImportArgument(relation)});");
+            nameScope = $"await OptionsScope{suffix}Async(parentId, {(mapped is null?"null":"targetParent.ToString()")}, actor, cancellationToken, {(locking?"true":"false")}, false{RelationConditionsCompilation.ImportArgument(relation)})";
+            result.AppendLine($"        var query = {nameScope};");
         }
         else
         {
-            result.AppendLine($"        var query = session.Select<{relation.Target.EntityType}>();");
-            if (relation.Target.Columns.Any(column => column.Source.ColumnName == "delete_no")) result.AppendLine("        query = query.Where(entity => entity.DeleteNo == null);");
+            nameScope = "NameScope()";
+            var indent = textName ? "            " : "        ";
+            if (textName) result.AppendLine($"        ISelect<{relation.Target.EntityType}> NameScope()").AppendLine("        {");
+            result.AppendLine($"{indent}var query = session.Select<{relation.Target.EntityType}>();");
+            if (relation.Target.Columns.Any(column => column.Source.ColumnName == "delete_no")) result.AppendLine($"{indent}query = query.Where(entity => entity.DeleteNo == null);");
             var project = relation.Target.Columns.SingleOrDefault(column => column.Source.ColumnName == "yz_project_id");
             if (project is not null && (!relation.Target.IsGlobal || relation.TargetPage.Scopes.Concat(relation.Scopes).Any(scope => scope.Source == "project")))
-                result.AppendLine($"        query = query.Where(entity => entity.{project.Property} == {ScopeValue(project, "actor.ProjectId")});");
+                result.AppendLine($"{indent}query = query.Where(entity => entity.{project.Property} == {ScopeValue(project, "actor.ProjectId")});");
             foreach (var (column, source) in relation.TargetPage.Scopes.Concat(relation.Scopes).Where(scope => scope.Source == "parent"))
-                result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"关系候选要求父记录上下文。\");")
-                    .AppendLine($"        query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "parentId")});");
+                result.AppendLine($"{indent}if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"关系候选要求父记录上下文。\");")
+                    .AppendLine($"{indent}query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "parentId")});");
+            if (textName) result.AppendLine("            return query;").AppendLine("        }")
+                .AppendLine($"        var query = {nameScope};");
         }
         result.AppendLine("        if (cell.ValueKind == JsonValueKind.Number)").AppendLine("        {")
             .AppendLine("            long id; try { id = cell.GetInt64(); } catch (Exception error) when (error is FormatException or OverflowException) { throw PageImportException.Input(PageImportError.Number, inner: error); }")
             .AppendLine("            query = query.Where(entity => entity.Id == id);").AppendLine("        }")
-            .AppendLine("        else").AppendLine("        {").AppendLine("            var name = cell.ToString().Trim();")
+            .AppendLine("        else").AppendLine("        {");
+        if (textName) result.AppendLine(SingleSelectionExcelRenderer.PreferExactPhysicalName(relation.NameColumn, suffix, nameScope, locking));
+        result.AppendLine("            var name = cell.ToString().Trim();")
             .AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} == name);").AppendLine("        }")
-            .AppendLine($"        var candidates = await query{(relation.SharedTextParent is not null?".ForUpdate()":"")}.Limit(2).ToListAsync(entity => new {{ entity.Id }}, cancellationToken);")
+            .AppendLine($"        var candidates = await query{(locking?".ForUpdate()":"")}.Limit(2).ToListAsync(entity => new {{ entity.Id }}, cancellationToken);")
             .AppendLine("        if (candidates.Count != 1) throw PageImportException.Input(PageImportError.Relation);")
             .AppendLine("        return JsonSerializer.SerializeToElement(candidates[0].Id.ToString(CultureInfo.InvariantCulture));").AppendLine("    }");
         return result.ToString();
