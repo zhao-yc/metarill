@@ -638,7 +638,10 @@ export default {
 		listOptionFieldsRequestKey() {
 			if (!this.isListControl || !this.resolvedConfigColumnId) return ''
 			const { tableId, table } = this.listForm
-			return JSON.stringify([this.resolvedConfigColumnId, tableId, tableId ? '' : table])
+			// 原样传回页级明细中的历史大整数标识，服务端仅取目标页。
+			const detail = this.entity?.controlDetail || ''
+			const pageControlDetail = Object.prototype.hasOwnProperty.call(readListDefinition(detail), 'pageId') ? detail : null
+			return JSON.stringify([this.resolvedConfigColumnId, tableId, tableId ? '' : table, pageControlDetail])
 		},
 		isSelectPage() {
 			return this.resolvedControlKind === SELECT_PAGE || this.resolvedControlKind === MULTI_SELECT_PAGE
@@ -923,16 +926,16 @@ export default {
 				}
 			})
 		},
-		// 只处理当前来源字段及目标表的本次响应，切换后迟到的请求不覆盖配置。
+		// 只处理当前来源字段及目标的本次响应，切换表或页后忽略旧响应。
 		loadListOptionFields(key) {
 			const request = ++this.listOptionFieldsRequest
 			this.listOptionFields = []
 			this.listOptionFieldsSupported = false
 			if (!key) return
-			const [configColumnId, tableId, table] = JSON.parse(key)
+			const [configColumnId, tableId, table, pageControlDetail] = JSON.parse(key)
 			yzp.request({
 				url: LIST_OPTION_FIELDS_URL,
-				data: { configColumnId, tableId, table },
+				data: { configColumnId, tableId, table, ...(pageControlDetail != null ? { pageControlDetail } : {}) },
 				sendSessionId: true,
 				method: 'POST',
 				success: res => {

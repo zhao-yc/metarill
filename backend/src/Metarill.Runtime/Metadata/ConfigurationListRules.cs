@@ -264,7 +264,7 @@ internal static class ConfigurationListRules
             string Effective(string key, string fallback = "") => First(Scalar(overlay, key), Scalar(original, key), fallback);
             tableId = Effective("tableId", source.LinkConfigTableId);
             tableName = Effective("table");
-            pageId = First(Scalar(overlay.TryGetProperty("pageId", out _) ? overlay : original, "pageId"), linkedPage);
+            pageId = First(PageOverride(overlay) ?? Scalar(original, "pageId"), linkedPage);
             // 旧配置的主键显示沿用生成器对大小写和空白的判定。
             nameField = SelectionControlDetail.NormalizeNameField(Effective("nameField", "name"));
             // 原固定候选允许显式清空控件排序，数据库字段缺省时仍沿用目标页。
@@ -395,6 +395,22 @@ internal static class ConfigurationListRules
             throw new InvalidOperationException("控件明细必须为无重复键的对象。");
         return root.Clone();
     }
+
+    /// <summary>候选请求仅提取目标页，保留省略与显式清空的区别。</summary>
+    internal static string? ReadPageOverride(string? pageDetail)
+    {
+        try
+        {
+            return PageOverride(Read(pageDetail));
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            throw new BusinessRuleException("下拉列表页级明细必须为合法的 JSON 对象，目标页须为有效标量。");
+        }
+    }
+
+    private static string? PageOverride(JsonElement detail) =>
+        detail.TryGetProperty("pageId", out _) ? Scalar(detail, "pageId") : null;
 
     private static string Scalar(JsonElement detail, string key)
     {

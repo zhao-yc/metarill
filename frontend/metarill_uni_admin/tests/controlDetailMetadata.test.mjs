@@ -56,7 +56,9 @@ test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧�
 	state.loadListOptionFields(state.listOptionFieldsRequestKey)
 	const pending = requests.at(-1)
 	assert.equal(pending.url, '/admin/custom/config_column/list_option_detail_fields')
-	assert.deepEqual(JSON.parse(JSON.stringify(pending.data)), { configColumnId: '字段甲', tableId: '300', table: '' })
+	assert.deepEqual(JSON.parse(JSON.stringify(pending.data)), {
+		configColumnId: '字段甲', tableId: '300', table: '', pageControlDetail: state.entity.controlDetail
+	})
 	pending.success({ code: 200, data: { supported: true, fields: [{ value: 'alias', text: '别名' }] } })
 	assert.equal(state.listOptionFieldsSupported, true)
 	assert.equal(state.listForm.optionDetailField, 'alias')
@@ -80,6 +82,36 @@ test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧�
 	state.syncFromEntity()
 	assert.equal(state.listOptionFieldsRequestKey, '')
 	assert.equal(Object.hasOwn(JSON.parse(state.buildListPayload()), 'optionDetailField'), false)
+})
+
+test('下拉辅助候选按页级目标隔离，显式空页和历史数字 ID 原样传回', () => {
+	const { state, requests } = fixture()
+	state.entity.controlKind = 'List'
+	state.entity.controlDetail = '{"pageId":"301"}'
+	state.syncFromEntity()
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const first = requests.at(-1)
+	assert.equal(first.data.pageControlDetail, '{"pageId":"301"}')
+
+	const initial = state.listOptionFieldsRequestKey
+	const exact = '{"pageId":9007199254740993}'
+	state.entity.controlDetail = exact
+	state.syncFromEntity()
+	assert.notEqual(state.listOptionFieldsRequestKey, initial)
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const second = requests.at(-1)
+	assert.equal(second.data.pageControlDetail, exact)
+	first.success({ code: 200, data: { supported: true, fields: [{ value: 'old' }] } })
+	assert.equal(state.listOptionFields.length, 0)
+	second.success({ code: 200, data: { supported: true, fields: [{ value: 'code' }] } })
+	assert.equal(state.listOptionFields[0].value, 'code')
+
+	state.entity.controlDetail = '{"pageId":""}'
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.equal(requests.at(-1).data.pageControlDetail, '{"pageId":""}')
+	state.entity.controlDetail = '{}'
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.equal(Object.hasOwn(requests.at(-1).data, 'pageControlDetail'), false)
 })
 
 test('迟到及失败响应不污染新字段，显式控件类型继续使用当前实体', () => {

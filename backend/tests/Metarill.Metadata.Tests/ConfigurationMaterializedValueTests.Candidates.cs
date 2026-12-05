@@ -107,6 +107,45 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("delete_no", deleted ? DateTime.UtcNow : null)));
     }
 
+    /// <summary>页级辅助字段候选与配置保存解析同一个目标页，并保留旧数字 ID 的精度。</summary>
+    [Fact]
+    public async Task Candidate_list_option_detail_resolves_the_actual_page_override()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_page", Row(("id", 9007199254740993L), ("yz_project_id", 1L), ("config_table_id", 11L)));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = "{}";
+        source["link_config_table_id"] = null;
+        f.Add("config_column", Row(("id", 163L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "department_code"), ("name", "部门编号"), ("logical_type", "string")));
+        var business = CandidateBusiness(f);
+        var before = f.Snapshot();
+
+        var result = await Options("""{"pageId":"32"}""");
+        Assert.True(result.Supported);
+        Assert.Contains(new ListOptionDetailField("department_code", "部门编号"), result.Fields);
+        Assert.Equal(result.Fields, (await Options("""{"pageId":9007199254740993}""")).Fields);
+        // 原始明细只供解析目标页，其余配置不能改写候选目标表或排序。
+        Assert.Equal(result.Fields, (await Options("""{"pageId":"32","tableId":"10","orderBy":"invalid order"}""")).Fields);
+        Assert.Equal(before, f.Snapshot());
+
+        foreach (var invalid in new[] { """{"pageId":"33"}""", """{"pageId":"34"}""", """{"pageId":{}}""" })
+            await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options(invalid));
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() =>
+            Options("""{"pageId":"30"}""", "11"));
+
+        // 显式清空与省略不同：清空表级旧目标页后仍按真实声明表加载候选。
+        f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","pageId":"34"}""";
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options("{}"));
+        Assert.Equal(result.Fields, (await Options("""{"pageId":""}""")).Fields);
+        Assert.Equal(result.Fields, (await Options("""{"pageId":null}""")).Fields);
+
+        Task<ListOptionDetailFields> Options(string pageControlDetail, string tableId = "") =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId, pageControlDetail }));
+    }
+
     /// <summary>投影不允许省略父级归属检查，跨项目、墓碑或缺失父表仍整体拒绝。</summary>
     [Theory]
     [InlineData("foreign")][InlineData("deleted")][InlineData("missing")]

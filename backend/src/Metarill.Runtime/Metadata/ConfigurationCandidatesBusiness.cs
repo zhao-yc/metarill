@@ -76,7 +76,7 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     /// <summary>原页级下拉选择器只返回同项目真实目标的可读字段名称和标题。</summary>
     public Task<ListOptionDetailFields> OptionDetailFieldsAsync(JsonElement request, CancellationToken token = default)
     {
-        MetadataWorkbenchRules.Object(request, "configColumnId", "tableId", "table");
+        MetadataWorkbenchRules.Object(request, "configColumnId", "tableId", "table", "pageControlDetail");
         var sourceId = MetadataWorkbenchRules.Id(request, "configColumnId");
         var actor = RequireAdministrator();
         var overlay = new Dictionary<string, string>();
@@ -85,6 +85,11 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
             if (!request.TryGetProperty(key, out var value)) continue;
             if (value.ValueKind != JsonValueKind.String) throw new ArgumentException("下拉目标必须使用字符串 ID 或表名。");
             if (value.GetString() is { Length: > 0 } text) overlay.Add(key, text);
+        }
+        if (request.TryGetProperty("pageControlDetail", out var detail))
+        {
+            if (detail.ValueKind != JsonValueKind.String) throw new ArgumentException("下拉列表页级明细必须使用 JSON 字符串。");
+            if (ConfigurationListRules.ReadPageOverride(detail.GetString()) is { } pageId) overlay.Add("pageId", pageId);
         }
 
         return store.Session.InReadSnapshotAsync(async () =>
