@@ -39,7 +39,8 @@ public static class CrossTableStorageColumns
             else if (columns.ContainsKey(name) && columns.TryGetValue(id, out var auxiliary) &&
                 visible.Contains(auxiliary.Id) && auxiliary.ControlKind == "List" && IsScalarAuxiliary(auxiliary) &&
                 AuxiliaryDisplayField(auxiliary) is { } display &&
-                (display is "id" or "name" || !columns.ContainsKey(level.Prefix + "_" + display)))
+                (display == "id" || display.Equals("name", StringComparison.OrdinalIgnoreCase) ||
+                    !columns.Keys.Contains(level.Prefix + "_" + display, StringComparer.OrdinalIgnoreCase)))
                 fields.Add(name);
         }
         return fields;
@@ -246,7 +247,8 @@ public static class CrossTableStorageColumns
                     "tableId"=>declaredValue&&value!=target.Id,
                     "table"=>declaredValue&&value!=target.TableName,
                     "pageId"=>declaredValue&&value!=targetPage.Id,
-                    "nameField"=>declaredValue&&SelectionControlDetail.NormalizeNameField(value)!=name.ColumnName,
+                    "nameField"=>declaredValue&&!SelectionControlDetail.NormalizeNameField(value)
+                        .Equals(name.ColumnName,StringComparison.OrdinalIgnoreCase),
                     "whereSql"=>!RepeatsPublishedConditions(value),
                     "orderBy"=>false,
                     _=>true

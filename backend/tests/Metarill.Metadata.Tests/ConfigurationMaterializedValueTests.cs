@@ -1871,7 +1871,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task List_configuration_keeps_generated_display_candidates(bool globalCache)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task List_configuration_keeps_generated_display_candidates(bool globalCache, bool legacyDisplayCase = false)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -1900,7 +1902,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = """{"tableId":"11","nameField":"id"}""";
-        var detail = JsonSerializer.Serialize(new { pageId = "32", nameField = name });
+        var detail = JsonSerializer.Serialize(new { pageId = "32", nameField = legacyDisplayCase ? name.ToUpperInvariant() : name });
         var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
         await f.Session.InTransactionAsync(async () =>
         {
@@ -5227,7 +5229,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("checkbox_display", true)]
     [InlineData("table", false, true)]
     [InlineData("override", false, true)]
-    public async Task Configuration_reference_guards_target_column_changes(string shape, bool display, bool legacyOrderCase = false)
+    [InlineData("table", true, true)]
+    [InlineData("override", true, true)]
+    public async Task Configuration_reference_guards_target_column_changes(string shape, bool display, bool legacyColumnCase = false)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -5241,8 +5245,10 @@ public sealed partial class ConfigurationMaterializedValueTests
         target["control_kind"] = "Text";
         target["is_virtual_column"] = 0;
         target["is_join_column"] = 0;
-        var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition" or "selection_where" or "checkbox_where")
-            ? """ "whereSql":"sort_no>=1" """ : legacyOrderCase ? """ "orderBy":"SORT_NO DESC" """ : """ "orderBy":"`sortNo` DESC" """;
+        var member = display
+            ? legacyColumnCase ? """ "nameField":"DISPLAY_LABEL" """ : """ "nameField":"display_label" """
+            : shape is ("list_condition" or "list_override_condition" or "selection_where" or "checkbox_where")
+                ? """ "whereSql":"sort_no>=1" """ : legacyColumnCase ? """ "orderBy":"SORT_NO DESC" """ : """ "orderBy":"`sortNo` DESC" """;
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = shape switch

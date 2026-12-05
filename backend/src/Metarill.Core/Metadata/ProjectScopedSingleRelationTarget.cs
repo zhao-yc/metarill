@@ -268,10 +268,10 @@ public static class ProjectScopedSingleRelationTarget
         var definition=document.RootElement;
         var selected=SelectedPage(foreign,definition,fixedList);
         var linked=Text(foreign,"linkConfigPageId");
-        var nameField=NameField(definition);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
         var expanded=RelationStorageColumns.Expand(target,columns);
         var names=expanded.Select(column=>column.ColumnName).ToArray();
+        var nameField=SelectionControlDetail.BindDisplayField(foreign.ControlKind,NameField(definition),names);
         var originalName=columns.SingleOrDefault(column=>column.ColumnName==nameField);
         // 通过实际单值字典页开放的自动级联名称可以作为固定来源，无需额外的字段映射。
         var publishedCrossName=(foreign.ControlKind=="SelectPage"||fixedList&&nameField.EndsWith("_name",StringComparison.Ordinal))&&
@@ -412,8 +412,11 @@ public static class ProjectScopedSingleRelationTarget
     {
         using var overlay=PageDetail(catalog,sourcePage,foreign);
         if(overlay is null||!PointsToTarget(overlay.RootElement,target)||display.ColumnName=="id"||
-            Value(overlay.RootElement,"nameField")!=display.ColumnName||original==display.ColumnName)
+            !Value(overlay.RootElement,"nameField").Equals(display.ColumnName,StringComparison.OrdinalIgnoreCase)||
+            original.Equals(display.ColumnName,StringComparison.OrdinalIgnoreCase))
             return false;
+        var nameColumns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
+        original=SelectionControlDetail.BindDisplayField(foreign.ControlKind,original,nameColumns.Select(column=>column.ColumnName));
         // 级联简称由真正开放该路径的字典页发布，合成列无需单独配置页面字段。
         var crossName=display.LogicalType=="string"&&display.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
             CrossTableStorageColumns.PublishesPageField(catalog,target,page,display.ColumnName);
@@ -432,10 +435,9 @@ public static class ProjectScopedSingleRelationTarget
                 return false;
             using var definition=Definition(foreign);
             var selected=FixedListPageId(foreign,definition.RootElement,null);
-            var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
-            if(!columns.Any(column=>column.ColumnName==original&&column.LogicalType=="string"))
+            if(!nameColumns.Any(column=>column.ColumnName==original&&column.LogicalType=="string"))
                 return false;
-            var members=columns.Select(column=>column.ColumnName).ToArray();
+            var members=nameColumns.Select(column=>column.ColumnName).ToArray();
             var baselinePage=TargetFor(catalog,sourcePage,foreign,definition.RootElement,selected,original,
                 TargetPages(catalog,target),members,applyPageDetail:false).Page;
             return baselinePage is not null&&CrossTableStorageColumns.PublishesPageField(catalog,target,baselinePage,original);
@@ -637,6 +639,7 @@ public static class ProjectScopedSingleRelationTarget
                 pages.Any(page=>page.Id==selected&&page.Extra.GetValueOrDefault("type").ToString()=="1"));
             if(label.Length>0&&!displaysId)name=label;
         }
+        name=SelectionControlDetail.BindDisplayField(foreign.ControlKind,name,members);
         if(selected.Length>0||foreign.ControlKind=="SelectPage")return(pages.SingleOrDefault(page=>page.Id==selected),name);
         var unparented=pages.Where(page=>!FixedConditionPlan.Compile(page.WhereSql,members)
             .Variables.Any(MultiTargetParentScope.IsParameter)).ToArray();

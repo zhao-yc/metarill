@@ -1122,6 +1122,27 @@ public sealed class SelectionNameFilterCompilationTests
         AssertListNameOverlayAsync("stored-cache", "string", true, nameType, catalog =>
             ConfigureListNameOverlayPages(catalog, globalSource, targetStorage));
 
+    /// <summary>表级名称仅拼写不同，原筛选继续使用同一实际辅助字段。</summary>
+    [Theory]
+    [InlineData("stored")]
+    [InlineData("automatic")]
+    public Task List_table_name_uses_legacy_column_case(string storage) =>
+        AssertListNameOverlayAsync(storage, null, true, "string", legacyBaseline: true);
+
+    /// <summary>两种存储使用同一原名称键，实际编辑页可使用旧大小写声明的简称。</summary>
+    [Theory]
+    [InlineData("stored-cache", true)]
+    [InlineData("joined", false)]
+    public Task List_name_overlay_binds_legacy_column_case(string storage, bool global) =>
+        AssertListNameOverlayAsync(storage, "string", true, "int64", catalog =>
+        {
+            ConfigureListNameOverlayPages(catalog, false, 0, globalTarget: global);
+            var relation = catalog.ConfigColumns.Single(field => field.Id == "21");
+            relation.ControlDetail = """{"tableId":"2","pageId":"201","nameField":"NAME"}""";
+            var mapping = catalog.ConfigPageColumns.Single(field => field.Id == "10221");
+            mapping.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"SHORT_NAME"}""");
+        });
+
     /// <summary>原名称本身为标量时，非冗余列表从实际发布页读取简称并使用原名称键。</summary>
     [Theory]
     [InlineData("joined", "int64", "string", false, 0)]
@@ -1284,7 +1305,7 @@ public sealed class SelectionNameFilterCompilationTests
     }
 
     private static async Task AssertListNameOverlayAsync(string storage, string? alternateType, bool scoped, string nameType,
-        Action<MetadataCatalog>? configurePages = null)
+        Action<MetadataCatalog>? configurePages = null, bool legacyBaseline = false)
     {
         var catalog = ListNameOverlayCatalog(storage);
         var stored = catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu == 1;
@@ -1298,6 +1319,13 @@ public sealed class SelectionNameFilterCompilationTests
         if (alternateType is not null) ListNameOverlayAlternate(catalog, alternateType);
         if (!scoped) catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"name"}""";
         configurePages?.Invoke(catalog);
+        if (legacyBaseline)
+        {
+            var source = catalog.ConfigColumns.Single(field => field.Id == "21");
+            var detail = JsonSerializer.Deserialize<Dictionary<string, string>>(source.ControlDetail)!;
+            detail["nameField"] = "NAME";
+            source.ControlDetail = JsonSerializer.Serialize(detail);
+        }
         const string ns = "Example.ListNameOverlay";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == "1");

@@ -288,13 +288,14 @@ internal static class ConfigurationSelectionRules
 
     /// <summary>锁定目标字段，供下拉和选择页复用同一批物理及派生列。</summary>
     internal static async Task<(ColumnMetadata Display, ColumnMetadata[] Columns)> ReadDisplayFieldAsync(
-        SqlRowStore store, long project, TableMetadata target, long tableId, string nameField, string label, CancellationToken token)
+        SqlRowStore store, long project, TableMetadata target, long tableId, string nameField, string label, CancellationToken token,
+        StringComparison comparison = StringComparison.Ordinal)
     {
         var columns = await store.ReadForUpdateAsync("config_column",
             new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
         var declared = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
-        var display = declared.FirstOrDefault(column => column.ColumnName == nameField) ??
-            RelationStorageColumns.Expand(target, declared).FirstOrDefault(column => column.ColumnName == nameField) ??
+        var display = declared.FirstOrDefault(column => column.ColumnName.Equals(nameField, comparison)) ??
+            RelationStorageColumns.Expand(target, declared).FirstOrDefault(column => column.ColumnName.Equals(nameField, comparison)) ??
             throw new BusinessRuleException(label + "显示字段在目标表中不存在：" + nameField);
         return (display, declared);
     }

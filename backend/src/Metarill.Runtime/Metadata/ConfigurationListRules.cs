@@ -49,7 +49,7 @@ internal static class ConfigurationListRules
         if (ReadDefinition(source, pageDetail) is not { } definition) return null;
         var target = await ResolveTargetAsync(store, project, source, definition, token);
         var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
-            Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token);
+            Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token, StringComparison.OrdinalIgnoreCase);
         if (definition.FixedParentOwnerOverride is not null && definition.FixedParentOwnerOverride != definition.FixedParentOwnerId)
             throw new BusinessRuleException("页面下拉不能新增或替换字段的固定父级归属声明。");
         if (definition.FixedParentOwnerId is not null)
@@ -141,7 +141,7 @@ internal static class ConfigurationListRules
         return RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
             if (definition.TableId.Length > 0 && definition.TableId != tableKey) return null;
-            var usage = definition.NameField == columnName ? "显示" :
+            var usage = definition.NameField.Equals(columnName, StringComparison.OrdinalIgnoreCase) ? "显示" :
                 ConfigurationSortRules.ReferencesField(definition.Order, columnName, caseInsensitiveColumns: true) ? "排序" : null;
             if (usage is null && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
@@ -181,7 +181,7 @@ internal static class ConfigurationListRules
         ConfigurationRelationConditionChange change, CancellationToken token) =>
         RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", caseInsensitiveOrder: true);
+            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", caseInsensitiveColumns: true);
             if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 && unavailable is null) return null;
             if (definition.TableId.Length > 0 && definition.TableId != change.TableId &&
                 !change.MayUseSource(source, definition.Where) && !change.MayUseSource(source, definition.FixedWhere)) return null;
@@ -203,7 +203,7 @@ internal static class ConfigurationListRules
         return RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
             if ((definition.PageId != pageKey && !(implicitPage && definition.PageId.Length == 0)) ||
-                !names.Contains(definition.NameField)) return null;
+                !names.Contains(definition.NameField, StringComparer.OrdinalIgnoreCase)) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
             return target.Id == tableKey ? $"下拉目标页面的显示字段 {definition.NameField}" : null;
         }, token);

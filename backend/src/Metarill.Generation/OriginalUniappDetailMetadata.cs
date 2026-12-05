@@ -130,10 +130,11 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
             return checkbox.Names?.JsonName??column.JsonName;
         if(RelationCompilation.ListDisplaysId(model,page,column) || nameField=="id"&&NonRedundantSelectionCompilation.DisplaysId(model,page,column))
             return column.JsonName;
+        var comparison = SelectionControlDetail.DisplayComparison(column.Source.ControlKind);
         if (table.Source.IsRongyu == 1 && table.Source.IsFunctionTable == 0 && column.Source.ControlKind is ("List" or "SelectPage") &&
-            nameField != SelectionDisplayFieldCompilation.NameField(table, column) &&
+            !nameField.Equals(SelectionDisplayFieldCompilation.NameField(table, column), comparison) &&
             ForeignValidationRenderer.Target(model, column) is { } target &&
-            target.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == nameField) is { } selected)
+            target.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName.Equals(nameField, comparison)) is { } selected)
         {
             var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
                 field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
@@ -147,13 +148,13 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         // 页级简称使用原辅助名，候选切换和只读回显读取同一返回属性。
         if (table.Source.IsRongyu == 0 && table.Source.IsFunctionTable == 0 && column.Source.ControlKind is ("List" or "SelectPage") &&
             RelationCompilation.ForPage(model, page, scopeSourceId: column.Source.Id).SingleOrDefault() is { } relation &&
-            relation.NameColumn.Source.ColumnName == nameField &&
+            relation.NameColumn.Source.ColumnName.Equals(nameField, comparison) &&
             NonRedundantReadCompilation.PageSingleDisplayOverride(model, table, column, relation.Target, relation.NameColumn) is { } published)
             return published.JsonName;
         var stem = column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? column.Source.ColumnName[..^4] : column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) ? column.Source.ColumnName[..^3] : column.Source.ColumnName;
         var expected = stem + "_" + nameField + (column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? "s" : "");
-        return table.Columns.SingleOrDefault(item => item.Source.ColumnName == expected)?.JsonName ??
-            (nameField==SelectionDisplayFieldCompilation.NameField(table,column)
+        return table.Columns.SingleOrDefault(item => item.Source.ColumnName.Equals(expected, comparison))?.JsonName ??
+            (nameField.Equals(SelectionDisplayFieldCompilation.NameField(table,column), comparison)
                 ? SelectionDisplayFieldCompilation.SharedCascadeDisplay(table,column)?.JsonName : null) ??
             SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column,nameField)?.JsonName ?? column.JsonName;
     }

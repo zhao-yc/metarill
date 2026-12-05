@@ -436,7 +436,8 @@ internal static class ReadProjectionCompilation
             if (path.Length != 2 || path.Any(string.IsNullOrWhiteSpace)) return false;
             var source = page.Readable.SingleOrDefault(column => column.Source.ColumnName == path[0] + "_id");
             if (source is null || source.Source.ControlKind is not ("List" or "SelectPage") ||
-                SelectionDisplayFieldCompilation.NameField(table, source) != path[1] ||
+                !SelectionDisplayFieldCompilation.NameField(table, source).Equals(path[1],
+                    SelectionControlDetail.DisplayComparison(source.Source.ControlKind)) ||
                 SelectionDisplayFieldCompilation.Resolve(table, source).Source.Id != cache.Source.Id ||
                 !NonRedundantReadCompilation.Physical(model, table, source) ||
                 GenerationModel.Enabled(source.Source.Extra, "isJoinColumn"))
@@ -445,7 +446,8 @@ internal static class ReadProjectionCompilation
             try
             {
                 var target = ForeignValidationRenderer.Target(model, source);
-                var name = target?.Columns.SingleOrDefault(column => column.Source.ColumnName == path[1]);
+                var name = target?.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(path[1],
+                    SelectionControlDetail.DisplayComparison(source.Source.ControlKind)));
                 return target is not null && name is not null &&
                     !ManagerCredentialCompilation.IsCredential(target, name) &&
                     !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName) &&

@@ -186,7 +186,8 @@ internal static class SelectionNameFilterCompilation
 
         var target=relation.Target;
         var name=relation.NameColumn;
-        var changedName=name.Source.ColumnName!=SelectionDisplayFieldCompilation.NameField(table,source);
+        var changedName=!name.Source.ColumnName.Equals(SelectionDisplayFieldCompilation.NameField(table,source),
+            StringComparison.OrdinalIgnoreCase);
         if(name.IsId||name.IsJsonArray||!relation.TargetPage.Readable.Contains(name)||
             name.Type!="string?"&&!DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)||
             ExactDataManageValues.IsSensitiveField(name.Source.ColumnName)||ManagerCredentialCompilation.IsCredential(target,name))

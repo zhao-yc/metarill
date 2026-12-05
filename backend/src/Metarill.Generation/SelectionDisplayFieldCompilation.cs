@@ -24,7 +24,8 @@ internal static class SelectionDisplayFieldCompilation
         if(display.Equals("id",StringComparison.OrdinalIgnoreCase))return source;
         var column=source.Source.ColumnName;
         var expected=column.EndsWith("_ids",StringComparison.Ordinal)?MultiNameStorageColumns.NameColumn(column,display):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
-        var declared=table.Columns.SingleOrDefault(candidate=>candidate.Source.ColumnName==expected);
+        var declared=table.Columns.SingleOrDefault(candidate=>candidate.Source.ColumnName.Equals(expected,
+            SelectionControlDetail.DisplayComparison(source.Source.ControlKind)));
         if(declared is not null)return declared;
         if(CascadeListName(table,source) is {} shared)return shared;
         if(table.Source.IsRongyu!=0||source.Source.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase"))return source;
@@ -86,9 +87,10 @@ internal static class SelectionDisplayFieldCompilation
     {
         if(!SupportsAutomaticSingle(table,source)||!page.Readable.Any(column=>column.Source.Id==source.Source.Id))return null;
         var nameField=NameField(table,source);
-        if(display is not null&&display!=nameField)return null;
+        var comparison=SelectionControlDetail.DisplayComparison(source.Source.ControlKind);
+        if(display is not null&&!display.Equals(nameField,comparison))return null;
         var target=ForeignValidationRenderer.Target(model,source);
-        var name=target?.Columns.SingleOrDefault(column=>column.Source.ColumnName==nameField);
+        var name=target?.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(nameField,comparison));
         return name is null?null:AutomaticSingle(table,source,name);
     }
 

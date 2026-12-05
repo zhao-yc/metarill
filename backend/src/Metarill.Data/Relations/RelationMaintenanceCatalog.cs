@@ -58,7 +58,8 @@ public sealed class RelationMaintenanceCatalog
                 var companions = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var field in fields.Where(field => Enabled(field) && field.ColumnName.EndsWith("_id", StringComparison.Ordinal)))
                 {
-                    var auxiliary = MetadataStoragePolicy.Auxiliary(field);
+                    var auxiliary = SelectionControlDetail.BindDisplayField(field.ControlKind,
+                        MetadataStoragePolicy.Auxiliary(field), all.Keys);
                     if (!all.ContainsKey(auxiliary) || fields.Any(item => item.ColumnName == auxiliary)) continue;
                     companionIdPaths.Add(auxiliary, field.Extra.GetValueOrDefault("columnFullName").ToString());
                     companions.Add(auxiliary, field.ColumnName);

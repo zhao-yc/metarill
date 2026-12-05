@@ -227,7 +227,8 @@ internal static class DerivedRelationNamesCompilation
         var target=ForeignValidationRenderer.Target(model,source);if(target is null)return false;
         var name="name";
         if(!string.IsNullOrWhiteSpace(source.Source.ControlDetail)){using var json=JsonDocument.Parse(source.Source.ControlDetail);if(json.RootElement.TryGetProperty("nameField",out var field)&&field.ValueKind==JsonValueKind.String&&!string.IsNullOrWhiteSpace(field.GetString()))name=field.GetString()!;}
-        var display=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==name);
+        var display=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(name,
+            SelectionControlDetail.DisplayComparison(source.Source.ControlKind)));
         if (display is null) return false;
         var owner = model.Tables.Single(table => table.Source.Id == source.Source.ConfigTableId);
         return !NonRedundantReadCompilation.Physical(model, target, display) || IsTypedName(model, owner, target, display);

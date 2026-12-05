@@ -162,9 +162,20 @@ public sealed class DerivedRelationNamesTests
 
     /// <summary>真实生成编译，派生名称不允许回退为Entity忽略属性上的物理SQL。</summary>
     [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(false,true)][InlineData(true,true)]
-    public async Task Derived_list_name_compiles_candidates_import_and_export(bool parentAndForm,bool cached)
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public async Task Derived_list_name_compiles_candidates_import_and_export(bool parentAndForm,bool cached,bool legacyDisplayCase=false)
     {
-        var catalog=Catalog("dr_names",parentAndForm);if(cached)catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=1;var before=JsonSerializer.Serialize(catalog);
+        var catalog=Catalog("dr_names",parentAndForm);
+        if(cached)catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=1;
+        if(legacyDisplayCase)
+        {
+            var relation=catalog.ConfigColumns.Single(column=>column.Id=="15");
+            var detail=JsonSerializer.Deserialize<Dictionary<string,string>>(relation.ControlDetail)!;
+            detail["nameField"]=detail["nameField"].ToUpperInvariant();
+            relation.ControlDetail=JsonSerializer.Serialize(detail);
+        }
+        var before=JsonSerializer.Serialize(catalog);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-derived-relation");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
@@ -172,7 +183,9 @@ public sealed class DerivedRelationNamesTests
             var service=await File.ReadAllTextAsync(Path.Combine(directory,"generated/Services/DrNamesOrderService.g.cs"));
             Assert.Contains("DerivedOptionsPlan101_15",service);Assert.DoesNotContain("entity.CompanyName.Contains(keyword)",service);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            Assert.NotNull(assembly.GetType("Example.DerivedNames.Generated.Services.DrNamesOrderService"));
+            var generatedService=assembly.GetType("Example.DerivedNames.Generated.Services.DrNamesOrderService",true)!;
+            Assert.NotNull(generatedService.GetMethod("Import101Async"));
+            Assert.NotNull(generatedService.GetMethod("Export101Async"));
             if(cached)
             {
                 // 同一外键的所有已声明副本应进入实际下发目录，包含直接字段与派生名称。
@@ -1852,7 +1865,10 @@ public sealed class DerivedRelationNamesTests
     [InlineData(false, true, true)]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
-    public async Task List_with_joined_text_uses_its_configured_order(bool redundant, bool overrideOrder, bool contextual)
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, false, true)]
+    public async Task List_with_joined_text_uses_its_configured_order(bool redundant, bool overrideOrder, bool contextual,
+        bool legacyDisplayCase = false)
     {
         const string ns = "Example.JoinedTextListOrder";
         var catalog = Catalog("dr_names", contextual);
@@ -1865,7 +1881,9 @@ public sealed class DerivedRelationNamesTests
         field.ControlDetail = JsonSerializer.Serialize(control);
         if (overrideOrder)
             catalog.ConfigPageColumns.Single(column => column.ConfigPageId == "101" && column.ConfigColumnId == field.Id)
-                .Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"orderBy":"company_name desc, id desc"}""");
+                .Extra["controlDetail"] = JsonSerializer.SerializeToElement(legacyDisplayCase
+                    ? """{"orderBy":"company_name desc, id desc","nameField":"COMPANY_NAME"}"""
+                    : """{"orderBy":"company_name desc, id desc"}""");
         var model = GenerationModel.Create(catalog, ns);
         var owner = model.Tables.Single(table => table.Source.Id == "1");
         var page = owner.Pages.Single(item => item.Source.Id == "101");

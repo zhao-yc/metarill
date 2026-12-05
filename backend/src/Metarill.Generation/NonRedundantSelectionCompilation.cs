@@ -126,7 +126,8 @@ internal static class NonRedundantSelectionCompilation
             target.Source.YzProjectId != model.Catalog.YzProjectId ||
             target.Source.IsView != 0 || target.Source.IsFunctionTable != 0)
             return null;
-        var original = target.Columns.SingleOrDefault(column => column.Source.ColumnName == baseline);
+        var comparison = SelectionControlDetail.DisplayComparison(source.Source.ControlKind);
+        var original = target.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(baseline, comparison));
         var storage = SelectionDisplayFieldCompilation.Resolve(table, source);
         if (original is null || original == name || original.IsJsonArray || original.Source.ControlKind == "FileLibrary" ||
             ManagerCredentialCompilation.IsCredential(target, original) ||
@@ -190,9 +191,11 @@ internal static class NonRedundantSelectionCompilation
         {
             using var detail=JsonDocument.Parse(overlay!);
             var listName=detail.RootElement.TryGetProperty("nameField",out var value)?value.ToString():"";
-            return listName.Length>0&&listName!="id"&&listName!=SelectionDisplayFieldCompilation.NameField(table,source)&&
+            var comparison=StringComparison.OrdinalIgnoreCase;
+            return listName.Length>0&&SelectionControlDetail.NormalizeNameField(listName)!="id"&&
+                !listName.Equals(SelectionDisplayFieldCompilation.NameField(table,source),comparison)&&
                 ForeignValidationRenderer.Target(model,source) is {} listTarget&&
-                listTarget.Columns.SingleOrDefault(column=>column.Source.ColumnName==listName) is {} label
+                listTarget.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(listName,comparison)) is {} label
                 ?StoredListNameOverride(model,table,page,source,listTarget,label):null;
         }
         var baseline = SelectionControlDefinition.Resolve(source, null);

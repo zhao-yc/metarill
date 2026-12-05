@@ -20,6 +20,16 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     public static string NormalizeNameField(string name) =>
         JavaWhitespace.TrimToEmpty(name).Equals("id", StringComparison.OrdinalIgnoreCase) ? "id" : name;
 
+    /// <summary>原下拉以物理名称绑定列，沿用 Java getter 对字母大小写的处理。</summary>
+    public static StringComparison DisplayComparison(string kind) =>
+        kind == "List" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>绑定目录中的实际名称。未声明名称留给调用方按原入口拒绝。</summary>
+    public static string BindDisplayField(string kind, string requested, IEnumerable<string> declared) =>
+        kind == "List" && requested.Length > 0
+            ? declared.SingleOrDefault(field => field.Equals(requested, StringComparison.OrdinalIgnoreCase)) ?? requested
+            : requested;
+
     /// <summary>自动显示属性沿用表级名称。页面简称覆盖取值，同一属性仍使用原名称。</summary>
     public static string DeclaredNameField(string detail)
     {

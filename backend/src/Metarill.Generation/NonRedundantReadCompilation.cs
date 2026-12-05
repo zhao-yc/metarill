@@ -257,7 +257,8 @@ internal static partial class NonRedundantReadCompilation
             var target=ForeignValidationRenderer.Target(model,relation)??throw new InvalidOperationException("关联目标缺少已接通的固定候选来源。");
             ValidateTargetDeclarations(model,relation,target);
             if(NonRedundantSelectionCompilation.DisplaysId(model,page,relation)||RelationCompilation.ListDisplaysId(model,page,relation))continue;
-            var display=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==nameField);
+            var display=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(nameField,
+                SelectionControlDetail.DisplayComparison(relation.Source.ControlKind)));
             if(display is null)throw new InvalidOperationException("未知名称候选仍待完整接线。");
             if(target.IsGlobal)_=RelationCompilation.GlobalTargetForPage(model,table,page,relation,target);
             if(!Physical(model,target,display))
@@ -265,7 +266,7 @@ internal static partial class NonRedundantReadCompilation
                 var candidate=RelationCompilation.ForPage(model,page).SingleOrDefault(candidate=>candidate.SourceColumn.Source.Id==relation.Source.Id)??throw new InvalidOperationException("派生名称缺少固定候选关系。");
                 _=DerivedRelationNamesCompilation.Require(model,table,page,candidate);
             }
-            var alias=relation.Source.ColumnName[..^3]+"_"+nameField;MetadataValidation.RequireIdentifier(alias);
+            var alias=relation.Source.ColumnName[..^3]+"_"+display.Source.ColumnName;MetadataValidation.RequireIdentifier(alias);
             if(!outputs.Any(output=>output.Storage.Equals(alias,StringComparison.OrdinalIgnoreCase)))outputs.Add(new(alias,GenerationModel.Pascal(alias),GenerationModel.Camel(alias),""));
         }
         var selectionNames=SelectionNameFilterCompilation.ForPage(model,table,page);
@@ -427,7 +428,9 @@ internal static partial class NonRedundantReadCompilation
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
             !(NameShape(name)||CrossName(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
-        var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
+        var requested=BaselineSingleName(source);
+        var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(requested,
+            SelectionControlDetail.DisplayComparison(source.Source.ControlKind)));
         if(baseline is null||baseline==name||!NameShape(baseline)&&!CrossName(baseline)&&
             !(SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
             return null;
@@ -581,7 +584,11 @@ internal static partial class NonRedundantReadCompilation
             original.Remove("pageId");
             effective.Remove("pageId");
         }
-        var nameChanged = !JsonNode.DeepEquals(original["nameField"], effective["nameField"]);
+        // 原下拉仅改列名拼写时沿用同一字段，空覆盖仍继承表级定义。
+        var effectiveName = effective["nameField"]?.ToString();
+        var nameChanged = source.Source.ControlKind == "List"
+            ? !JavaWhitespace.IsBlank(effectiveName) && !BaselineSingleName(source).Equals(effectiveName, StringComparison.OrdinalIgnoreCase)
+            : !JsonNode.DeepEquals(original["nameField"], effective["nameField"]);
         original.Remove("nameField");
         effective.Remove("nameField");
         if (!JsonNode.DeepEquals(original, effective))

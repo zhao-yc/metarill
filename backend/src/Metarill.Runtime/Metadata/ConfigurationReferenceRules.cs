@@ -141,7 +141,7 @@ internal static class ConfigurationReferenceRules
                         where = ConfigurationListRules.EffectiveWhere(catalog, referenced, definition);
                         AddForm(source, field, where);
                     }
-                    Add(source, field, referenced, "nameField", definition.NameField);
+                    Add(source, field, referenced, "nameField", definition.NameField, caseInsensitiveColumn: true);
                     Add(source, field, referenced, "idField", "id");
                     AddDictionaryQuery(source, field, referenced, where, definition.Order, caseInsensitiveOrder: true);
                     return;

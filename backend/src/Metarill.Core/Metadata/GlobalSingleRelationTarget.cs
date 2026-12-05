@@ -138,7 +138,8 @@ public static class GlobalSingleRelationTarget
         // 发布证明已核对覆盖对象和目标。这里只读取两个控件共用的名称键。
         using var detail=JsonDocument.Parse(overlay!);
         var selected=ReadValue(detail.RootElement,"nameField");
-        if(selected.Length==0||selected==plan.Name.ColumnName||selected=="id")return plan;
+        if(selected.Length==0||selected.Equals(plan.Name.ColumnName,SelectionControlDetail.DisplayComparison(foreign.ControlKind))||
+            selected=="id")return plan;
         var alternate=RealtimePageLabel(catalog,owner,foreign,target,plan.Page,plan.Name,selected)
             ??throw new InvalidOperationException("全局实时名称须是实际字典页已开放的单值标量。");
         return plan with{Name=alternate};
@@ -193,7 +194,8 @@ public static class GlobalSingleRelationTarget
                 throw new InvalidOperationException("全局单选名称覆盖必须使用原发布页和目标表。");
             field=effective.NameField;
         }
-        if(field.Length==0||field==plan.Name.ColumnName||field=="id")return plan;
+        if(field.Length==0||field.Equals(plan.Name.ColumnName,SelectionControlDetail.DisplayComparison(foreign.ControlKind))||
+            field=="id")return plan;
         var display=(plan.RequiresScopedCache
             ?CachedPageLabel(catalog,owner,foreign,target,plan.Page,plan.Name,field,null):null)
             ??throw new InvalidOperationException("全局单值名称必须是目标页已开放的标量，并使用原名称副本。");
@@ -219,7 +221,7 @@ public static class GlobalSingleRelationTarget
         if((joined.ValueKind!=JsonValueKind.True&&joined.ToString()!="1")||
             path!=stem+"."+original.ColumnName&&path!=foreign.ColumnName+"."+original.ColumnName)
             return null;
-        return PublishedPageLabel(catalog,target,page,field,resolving);
+        return PublishedPageLabel(catalog,target,page,foreign.ControlKind,field,resolving);
     }
 
     /// <summary>实时简称沿同一已发布字典页验证，联接字段逐段证明实际目标及类型。</summary>
@@ -230,16 +232,18 @@ public static class GlobalSingleRelationTarget
         if(owner.IsRongyu!=0||!supportedLabel||foreign.ControlKind is not ("List" or "SelectPage")||
             foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;
-        return PublishedPageLabel(catalog,target,page,field,resolving);
+        return PublishedPageLabel(catalog,target,page,foreign.ControlKind,field,resolving);
     }
 
     /// <summary>读取和缓存模式使用同一候选证明。已有物理副本仍由表级名称决定。</summary>
     private static ColumnMetadata? PublishedPageLabel(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
-        string field,ISet<string>? resolving)
+        string kind,string field,ISet<string>? resolving)
     {
+        var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
+        field=BindName(target,columns,kind,field);
         if(GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,field) is {} cross)
             return cross;
-        var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
+        var display=columns.SingleOrDefault(column=>column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         if(display is null||display.ColumnName=="id"||display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType)||
             !catalog.ConfigPageColumns.Any(item=>
@@ -248,6 +252,12 @@ public static class GlobalSingleRelationTarget
         return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,display,
             resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
     }
+
+    /// <summary>原下拉绑定实际物理或派生字段，继续由调用入口证明该名称已公开。</summary>
+    private static string BindName(TableMetadata table,ColumnMetadata[] columns,string kind,string name)=>
+        kind=="List"&&name.Length>0
+            ?SelectionControlDetail.BindDisplayField(kind,name,RelationStorageColumns.Expand(table,columns).Select(column=>column.ColumnName))
+            :name;
 
     /// <summary>带行项目列的自树可以绑定独立项目内父页，关联名称只读取真实父记录。</summary>
     public static GlobalSingleRelationPlan RequireProjectParent(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target)
@@ -507,6 +517,7 @@ public static class GlobalSingleRelationTarget
         var targetStorage=MetadataStoragePolicy.ForTable(catalog,target);
         var nameField=Value("nameField");
         if(nameField.Length==0)nameField="name";
+        nameField=SelectionControlDetail.BindDisplayField(foreign.ControlKind,nameField,expanded.Select(column=>column.ColumnName));
         var selectPage=foreign.ControlKind=="SelectPage"&&page.Extra.GetValueOrDefault("type").ToString()=="1";
         var permitsCrossName=fixedList||!projectParent&&selectPage;
         // 原字典页独立证明表级名称，业务覆盖页不能替原定义开放隐藏的级联层。
@@ -581,7 +592,8 @@ public static class GlobalSingleRelationTarget
                 if(JavaWhitespace.IsBlank(detail))continue;
                 using var overlay=JsonDocument.Parse(detail);
                 var scope=overlay.RootElement;
-                var selectedField=ReadValue(scope,"nameField");
+                var selectedField=SelectionControlDetail.BindDisplayField(foreign.ControlKind,ReadValue(scope,"nameField"),
+                    expanded.Select(column=>column.ColumnName));
                 var crossAlias=fixedList&&CrossTableStorageColumns.IsLogicalPathField(target,targetColumns,selectedField)||
                     selectPage&&!projectParent&&GlobalCrossTableTarget.IsLogicalCrossName(target,targetColumns,selectedField);
                 if(checkCachedCross&&!crossAlias)continue;

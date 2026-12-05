@@ -10,9 +10,26 @@ public sealed class GlobalSingleRelationReadTests
 {
     /// <summary>字符串键使用二进制精确比较；可选目标项目列不改变共享范围或普通目标范围。</summary>
     [Theory][InlineData("string",false)][InlineData("string",true)][InlineData("int64",false)][InlineData("int64",true)]
-    public void Global_scalar_join_keeps_source_and_other_target_scopes(string type,bool noProject)
+    [InlineData("string",false,true)][InlineData("int64",true,true)]
+    public void Global_scalar_join_keeps_source_and_other_target_scopes(string type,bool noProject,bool legacyDisplayCase=false)
     {
-        var c=Catalog(type,noProject);var before=JsonSerializer.Serialize(c);var plan=MySqlNonRedundantReadCompiler.Compile(c,"1",["shared_caption","shared_score","tenant_name"]);var sql=From(plan);Assert.DoesNotContain("r0.`yz_project_id`",sql);Assert.Contains("r0.`delete_no` IS NULL",sql);Assert.Contains("r1.`yz_project_id`=@project_scope_number",sql);if(type=="string")Assert.Contains("BINARY CAST(r0.`id` AS CHAR)=BINARY b.`shared_id`",sql);Assert.Equal("decimal",NonRedundantReads.Compile(c,"1",["shared_score"]).OutputTypes["shared_score"]);Assert.Equal(before,JsonSerializer.Serialize(c));
+        var c=Catalog(type,noProject);
+        if(legacyDisplayCase)
+        {
+            var foreign=c.ConfigColumns.Single(column=>column.Id=="15");
+            foreign.ControlDetail=foreign.ControlDetail.Replace("caption","CAPTION",StringComparison.Ordinal);
+        }
+        var before=JsonSerializer.Serialize(c);
+        var plan=MySqlNonRedundantReadCompiler.Compile(c,"1",["shared_caption","shared_score","tenant_name"]);
+        var sql=From(plan);
+        Assert.DoesNotContain("r0.`yz_project_id`",sql);
+        Assert.Contains("r0.`delete_no` IS NULL",sql);
+        Assert.Contains("r1.`yz_project_id`=@project_scope_number",sql);
+        if(type=="string")
+            Assert.Contains("BINARY CAST(r0.`id` AS CHAR)=BINARY b.`shared_id`",sql);
+        Assert.Equal("string",plan.Types["shared_caption"]);
+        Assert.Equal("decimal",NonRedundantReads.Compile(c,"1",["shared_score"]).OutputTypes["shared_score"]);
+        Assert.Equal(before,JsonSerializer.Serialize(c));
     }
     /// <summary>原项目中间节点可联到全局物理终点，普通读取和固定匹配都保留中间项目范围。</summary>
     [Theory][InlineData(false)][InlineData(true)]
