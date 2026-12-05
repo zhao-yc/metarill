@@ -42,24 +42,49 @@ internal static class FunctionTableCascadeCompilation
     /// <summary>只发布当前详情实际级联写回的字段。隐式层位保持控件的字符串表示。</summary>
     internal static ColumnModel? RuleField(GenerationModel model, TableModel table, PageModel page, string name)
     {
-        if (OriginalVisibilityCompilation.ResolveField(page, name) is not null) return null;
-        var outputs = CascadeTreeReadCompilation.ForPage(model, table, page)
-            .Select(tree => (Field: tree.Source.Source.ColumnName[..^3] + "_name", Source: tree.Source))
-            .Concat(CrossTableReadCompilation.ForPage(model, table, page).SelectMany(path =>
-                path.Levels.SelectMany(level => new[] { level.Prefix + "_id", level.Prefix + "_name" })
-                    .Select(field => (Field: field, Source: path.Source))));
-        var match = outputs.FirstOrDefault(output =>
+        if (OriginalVisibilityCompilation.ResolveField(page, name) is not null ||
+            FindOutput(model, table, page, name) is not { } output) return null;
+        return table.Columns.SingleOrDefault(column => column.Source.ColumnName == output.Field) ??
+            FormField(table, output, useKeyType: false);
+    }
+
+    /// <summary>候选按实际节点键绑定比较，界面收到的长整数仍以字符串回写。</summary>
+    internal static ColumnModel? CandidateField(GenerationModel model, TableModel table, PageModel page, string property) =>
+        FindOutput(model, table, page, property) is { } output && MetadataNames.Camel(output.Field) == property
+            ? FormField(table, output, useKeyType: true) : null;
+
+    private sealed record Output(string Field, ColumnModel Source, ColumnModel? Key = null);
+
+    /// <summary>规则及候选共用实际发布路径，只识别通过原字段回写约束的层位。</summary>
+    private static Output? FindOutput(GenerationModel model, TableModel table, PageModel page, string name)
+    {
+        var trees = CascadeTreeReadCompilation.ForPage(model, table, page).SelectMany(tree => new[]
+        {
+            new Output(tree.Source.Source.ColumnName, tree.Source, tree.Key),
+            new Output(tree.Source.Source.ColumnName[..^3] + "_name", tree.Source)
+        });
+        var paths = CrossTableReadCompilation.ForPage(model, table, page).SelectMany(path =>
+            path.Levels.SelectMany(level => new[]
+            {
+                new Output(level.Prefix + "_id", path.Source,
+                    level.AlternateKey ?? level.Target.Columns.Single(column => column.IsId)),
+                new Output(level.Prefix + "_name", path.Source)
+            }));
+        return trees.Concat(paths).FirstOrDefault(output =>
             (output.Field == name || MetadataNames.Camel(output.Field) == name || MetadataNames.OriginalRuleFieldName(output.Field) == name) &&
             !MetadataNames.IsSystemColumn(output.Field) && !ExactDataManageValues.IsSensitiveField(output.Field) &&
             Reason(model, table, page, output.Source) is null);
-        if (match.Field is null) return null;
+    }
 
-        return table.Columns.SingleOrDefault(column => column.Source.ColumnName == match.Field) ??
-            new ColumnModel(new ColumnMetadata
-            {
-                Id = match.Source.Source.Id + "_" + match.Field, ConfigTableId = table.Source.Id,
-                ColumnName = match.Field, LogicalType = "string", IsVirtualColumn = 1
-            }, MetadataNames.Pascal(match.Field), MetadataNames.Camel(match.Field), "string?");
+    /// <summary>功能表回写字段仅描述当前表单值，标量类型不参与物理表建模。</summary>
+    private static ColumnModel FormField(TableModel table, Output output, bool useKeyType)
+    {
+        var key = useKeyType ? output.Key : null;
+        return new(new ColumnMetadata
+        {
+            Id = output.Source.Source.Id + "_" + output.Field, ConfigTableId = table.Source.Id,
+            ColumnName = output.Field, LogicalType = key?.Source.LogicalType ?? "string", IsVirtualColumn = 1
+        }, MetadataNames.Pascal(output.Field), MetadataNames.Camel(output.Field), key?.Type ?? "string?");
     }
 
     /// <summary>沿用已确认的共享清理，仅清空其他分支受影响的下级。</summary>

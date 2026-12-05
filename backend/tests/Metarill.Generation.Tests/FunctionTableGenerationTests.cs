@@ -1924,6 +1924,54 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("place_name", error.Message);
     }
 
+    /// <summary>原下拉和复选按同一份当前级联回执读取候选，节点键保持实际数据库类型。</summary>
+    [Fact]
+    public async Task Function_candidates_use_published_cascade_values()
+    {
+        var catalog = WithCascades(Catalog());
+        catalog.ConfigColumns.Add(new() { Id = "95", ConfigTableId = "1", ColumnName = "region_id", LogicalType = "int64" });
+        catalog.ConfigColumns.Add(new() { Id = "96", ConfigTableId = "1", ColumnName = "tree_leaf", LogicalType = "string" });
+        const string condition = "remark = @formParameters.summaryForm.areaName AND region_id = @formParameters.countryId" +
+            " AND tree_leaf = @formParameters.summaryForm.treeNodeName";
+        var list = catalog.ConfigColumns.Single(item => item.Id == "24");
+        list.ControlDetail = JsonSerializer.Serialize(new { tableId = "1", nameField = "name", whereSql = condition });
+        var checkbox = catalog.ConfigColumns.Single(item => item.Id == "26");
+        checkbox.ControlDetail = JsonSerializer.Serialize(new { pageId = "101", nameField = "name", whereSql = condition });
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(output, "GeneratedFunctionFormCascadeProbe.mjs", "candidate-rule");
+        await BuildFullAsync(output);
+
+        var context = new AssemblyLoadContext("FunctionCascadeCandidates." + Guid.NewGuid().ToString("N"), isCollectible: true);
+        try
+        {
+            using var file = File.OpenRead(Path.Combine(output, "backend/Application.Host/bin/Debug/net10.0/Application.Host.dll"));
+            var assembly = context.LoadFromStream(file);
+            var service = assembly.GetType("Example.FunctionForm.Generated.Services.SummaryFormService", throwOnError: true)!;
+            const BindingFlags hiddenStatic = BindingFlags.NonPublic | BindingFlags.Static;
+            using var payload = JsonDocument.Parse("""
+                {"summaryForm":{"countryId":"9007199254740994","areaName":"甲区","treeNodeName":"原树叶"}}
+                """);
+            foreach (var name in new[] { "ReadOptionsForm102_24", "ReadCheckboxForm102_26" })
+            {
+                var method = service.GetMethod(name, hiddenStatic)!;
+                var values = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(method.Invoke(null, [payload.RootElement]));
+                Assert.Equal(9007199254740994L, values["formParameters.countryId"]);
+                Assert.Equal("甲区", values["formParameters.summaryForm.areaName"]);
+                Assert.Equal("原树叶", values["formParameters.summaryForm.treeNodeName"]);
+            }
+        }
+        finally { context.Unload(); }
+
+        // 只有仍发布的自树和共享跨表路径能给固定筛选提供原值。
+        var pageField = catalog.ConfigPageColumns.Single(item => item.Id == "10227");
+        pageField.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        pageField.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        var error = Assert.Throws<InvalidOperationException>(() => new ApplicationPackager().Create(
+            catalog, Path.Combine(output, "invalid"), "Example.FunctionForm", SourceRoot()));
+        Assert.Contains("当前页开放的非凭据标量", error.Message);
+    }
+
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
     [Theory]
     [InlineData("只读")]

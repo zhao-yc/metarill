@@ -107,9 +107,10 @@ internal static class DatabaseCheckboxCompilation
     /// <summary>原详情联动从当前实体读取已开启自动回传的字段。其他配置沿用原表单参数来源。</summary>
     internal static IReadOnlyList<RelationFormBinding>? LiveDetailForm(ColumnModel source, DatabaseCheckboxModel? checkbox)
     {
-        if (!GenerationModel.Enabled(source.Source.Extra, "isAutoPostBackQuery"))
-            return null;
         var forms = checkbox?.Conditions?.Forms;
+        // 原级联隐式字段只在当前实例回写，没有单独的缓存回传配置。
+        if (forms?.Any(binding => binding.FromCascade) == true) return forms;
+        if (!GenerationModel.Enabled(source.Source.Extra, "isAutoPostBackQuery")) return null;
         return forms is { Count: > 0 } && forms.All(binding => GenerationModel.Enabled(binding.Column.Source.Extra, "isAutoPostBack"))
             ? forms
             : null;

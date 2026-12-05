@@ -27,8 +27,9 @@ const form = mountGenerated(source, {}, {}, {
 const crossText = process.argv[3] === 'crossText'
 const int32Path = process.argv[3] === 'int32Path'
 const nameRule = process.argv[3] === 'name-rule'
+const candidateRule = process.argv[3] === 'candidate-rule'
 if (nameRule) useOriginalVisibility(form, runtimeDirectory)
-const tree = int32Path ? '101' : crossText || nameRule ? '9007199254740993' : process.argv[3] ?? '9007199254740993'
+const tree = int32Path ? '101' : crossText || nameRule || candidateRule ? '9007199254740993' : process.argv[3] ?? '9007199254740993'
 const lockedTree = '9007199254740999'
 const country = int32Path ? '201' : crossText ? '001' : '9007199254740994'
 const area = int32Path ? '301' : '9007199254740995'
@@ -36,6 +37,11 @@ const place = int32Path ? '2147483647' : crossText ? 'Ab-A' : '9007199254740996'
 const country2 = int32Path ? '202' : crossText ? '1' : '9007199254740997'
 const area2 = int32Path ? '302' : '9007199254740998'
 const answered = new Set()
+const listCalls = part => form.requests.filter(entry => entry.options.url.endsWith('/findNameIdCustomer24/' + part))
+const checkboxCalls = () => form.requests.filter(entry => entry.options.url.endsWith('/findNameIdApproved26'))
+const customer = { id: '9007199254741011', value: '9007199254741011', name: '当前客户', text: '当前客户' }
+const scopedParams = (countryId, areaName) => ({ summaryForm: { countryId, areaName, treeNodeName: '原树叶' } })
+let oldSelected, oldCheckbox
 
 /** 只应答固定原接口。路径、全字段交接和共享变更运行原组件。 */
 async function pump() {
@@ -71,6 +77,14 @@ try {
  const short = trees.find(item => item.leafIdProperty === 'areaId')
  const long = trees.find(item => item.leafIdProperty === 'placeId')
  assert.ok(self && short && long)
+ if (candidateRule) {
+  // 同页旧参数不能替代当前实例尚未选择的级联层位。
+  form.uni.setStorageSync(form.state.formParametersName, scopedParams('1', '旧地区'))
+  form.state.openOriginalRemoteOptions('24')
+  await form.flush()
+  assert.equal(listCalls('page').length, 0)
+  assert.equal(checkboxCalls().length, 0)
+ }
  if (nameRule) {
   await delay(330)
   await form.flush()
@@ -98,6 +112,18 @@ try {
  await pump()
  assert.equal(form.state.entity.placeId, place)
  assert.equal(short.internalValue.areaId, area)
+ if (candidateRule) {
+  form.state.openOriginalRemoteOptions('24')
+  const page = listCalls('page').at(-1)
+  oldCheckbox = checkboxCalls().at(-1)
+  assert.deepEqual(plain(page.options.data.formParameters), scopedParams(country, '甲区'))
+  assert.deepEqual(plain(oldCheckbox.options.data.formParameters), scopedParams(country, '甲区'))
+  form.respond(page, { records: [customer], total: 1, pages: 1 })
+  form.state.customerIdDetailChange(customer)
+  await form.flush()
+  oldSelected = listCalls('selected').at(-1)
+  assert.deepEqual(plain(oldSelected.options.data.formParameters), scopedParams(country, '甲区'))
+ }
  if (nameRule) {
   assert.deepEqual(plain(form.state.visibleDetailGroups).map(group => group.key), ['place'])
   assert.match(source, /name='placeNotes' required/)
@@ -119,6 +145,19 @@ try {
  assert.equal(form.state.entity.areaId, '')
  assert.equal(form.state.entity.placeId, '')
  assert.equal(form.state.entity.placeName, '')
+ if (candidateRule) {
+  const previousList = listCalls('page').length, previousCheckbox = checkboxCalls().length
+  form.state.openOriginalRemoteOptions('24')
+  assert.equal(listCalls('page').length, previousList)
+  assert.equal(checkboxCalls().length, previousCheckbox)
+  assert.equal(oldSelected.aborted, true)
+  form.respond(oldCheckbox, [customer])
+  form.respond(oldSelected, [customer])
+  await form.flush()
+  assert.deepEqual(plain(form.state.customer_list), [])
+  assert.deepEqual(plain(form.state.approvedIdsList), [])
+  assert.equal(form.state.entity.customerId, customer.id)
+ }
  if (nameRule) {
   assert.equal(form.state.customerButtonShow63, false)
   assert.deepEqual(plain(form.state.visibleDetailGroups), [])
@@ -127,6 +166,17 @@ try {
  short.handleOptionSelect({ id: area2, name: '乙区' }, 1)
  await pump()
  assert.equal(long.internalValue.areaId, area2)
+ if (candidateRule) {
+  form.state.openOriginalRemoteOptions('24')
+  const page = listCalls('page').at(-1), selected = listCalls('selected').at(-1), checkbox = checkboxCalls().at(-1)
+  for (const next of [page, selected, checkbox])
+   assert.deepEqual(plain(next.options.data.formParameters), scopedParams(country2, '乙区'))
+  form.respond(page, { records: [customer], total: 1, pages: 1 })
+  form.respond(selected, [customer])
+  form.respond(checkbox, [customer])
+  await form.flush()
+  assert.equal(form.state.approvedIdsList[0].id, customer.id)
+ }
  if (nameRule) assert.equal(form.state.customerButtonShow63, true)
 
  form.state.customerButtonHandler63()

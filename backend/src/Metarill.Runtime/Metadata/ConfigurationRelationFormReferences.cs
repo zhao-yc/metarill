@@ -56,11 +56,11 @@ internal static class ConfigurationRelationFormReferences
 
     /// <summary>按本次实际撤下的字段检查功能详情仍执行的候选条件。</summary>
     internal static async Task RequireUnusedFunctionInputsAsync(SqlRowStore store, long project, long pageId, string tableName,
-        IReadOnlyDictionary<long, Dictionary<string, object?>> fields, IEnumerable<IReadOnlyDictionary<string, object?>> removed,
+        IReadOnlyDictionary<long, Dictionary<string, object?>> fields, IEnumerable<string> removed,
         IEnumerable<IReadOnlyDictionary<string, object?>> active, CancellationToken token)
     {
-        var inputs = removed.Select(field => SqlRowStore.Text(field, "column_name"))
-            .ToLookup(ConfigurationRelationConditions.FormPropertyName, StringComparer.Ordinal);
+        var inputs = removed.ToLookup(ConfigurationRelationConditions.FormPropertyName, StringComparer.Ordinal);
+        if (inputs.Count == 0) return;
         foreach (var mapping in active)
         {
             if (!fields.TryGetValue(SqlRowStore.Id(mapping, "config_column_id"), out var row) ||

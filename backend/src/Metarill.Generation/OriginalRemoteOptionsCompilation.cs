@@ -30,8 +30,15 @@ internal static class OriginalRemoteOptionsCompilation
         {
             var forms = relation.Conditions!.Forms;
             definition["formFields"] = forms.Select(binding => new {field=binding.Column.JsonName,table=GenerationModel.Camel(source.Source.TableName)}).Distinct().ToArray();
+            // 隐式级联槽只存在于当前实例，不从公用缓存恢复旧层级。
+            var cascadeFields = forms.Where(binding => binding.FromCascade).Select(binding => binding.Column.JsonName).Distinct().ToArray();
+            if (!filter && cascadeFields.Length > 0)
+            {
+                definition["formFromEntity"] = true;
+                definition["requiredCascadeFields"] = cascadeFields;
+            }
             // 已声明自动回传且确实显示于详情的固定槽取当前表单，避免同页多开串用缓存。
-            if (!filter && GenerationModel.Enabled(column.Source.Extra, "isAutoPostBackQuery") &&
+            else if (!filter && GenerationModel.Enabled(column.Source.Extra, "isAutoPostBackQuery") &&
                 forms.All(binding => GenerationModel.Enabled(binding.Column.Source.Extra, "isAutoPostBack") &&
                     (relation.FunctionForm || page.DetailColumns.Any(field => field.Source.Id == binding.Column.Source.Id))))
                 definition["formFromEntity"] = true;

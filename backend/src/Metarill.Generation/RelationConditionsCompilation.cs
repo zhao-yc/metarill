@@ -14,8 +14,9 @@ internal sealed record RelationConditionModel(string Definition, FixedConditionP
     internal bool HasLogicalFields=>CrossFields.Count>0||SelfTreeFields.Count>0||JoinedFields.Count>0;
 }
 
-/// <summary>表单变量固定绑定本对象已声明的物理标量，嵌套槽沿用原表名驼峰结构。</summary>
-internal sealed record RelationFormBinding(string Variable,ColumnModel Column,IReadOnlyList<string> Path,IReadOnlyList<string> FallbackPath);
+/// <summary>表单变量使用本页已发布标量，嵌套槽沿用原表名驼峰结构。</summary>
+internal sealed record RelationFormBinding(string Variable, ColumnModel Column, IReadOnlyList<string> Path,
+    IReadOnlyList<string> FallbackPath, bool FromCascade = false);
 
 internal static class RelationConditionsCompilation
 {
@@ -52,10 +53,19 @@ internal static class RelationConditionsCompilation
                 var path=variable[RelationConditionForm.Prefix.Length..].Split('.');
                 if(!RelationConditionForm.MatchesOwner(path,owner.Source.TableName))throw new InvalidOperationException("表单变量必须绑定本对象的明确物理属性或原表名槽。");
                 var column=owner.Columns.SingleOrDefault(column=>column.JsonName==path[^1]);
-                if(column is null||!page.Readable.Concat(page.Writable).Any(field=>field.Source.Id==column.Source.Id)||(!storage.IsPhysical(column.Source)&&owner.Source.IsFunctionTable==0)||column.IsJsonArray||(column.IsSystem&&column.Source.ColumnName!="yz_project_id")||ManagerCredentialCompilation.IsCredential(owner,column))throw new InvalidOperationException("表单依赖必须为当前页开放的非凭据标量。");
+                var published = column is not null && page.Readable.Concat(page.Writable).Any(field => field.Source.Id == column.Source.Id);
+                var cascade = !published && owner.Source.IsFunctionTable == 1
+                    ? FunctionTableCascadeCompilation.CandidateField(model, owner, page, path[^1]) : null;
+                column = published ? column : cascade;
+                if (column is null || (owner.Source.IsFunctionTable == 0 && !storage.IsPhysical(column.Source)) ||
+                    column.IsJsonArray || (column.IsSystem && column.Source.ColumnName != "yz_project_id") ||
+                    ManagerCredentialCompilation.IsCredential(owner, column))
+                    throw new InvalidOperationException("表单依赖必须为当前页开放的非凭据标量。");
                 var targetColumn=target.Columns.Single(column=>column.Source.ColumnName==term.Field);
                 if(!RelationConditionForm.TypesMatch(column.Source.LogicalType,targetColumn.Source.LogicalType))throw new InvalidOperationException("表单依赖与候选字段逻辑类型不一致。");
-                forms.TryAdd(variable,new(variable,column,Array.AsReadOnly(path),Array.AsReadOnly(path.Length==1?new[]{GenerationModel.Camel(owner.Source.TableName),path[0]}:new[]{path[^1]})));continue;
+                var fallback = path.Length == 1 ? new[] { GenerationModel.Camel(owner.Source.TableName), path[0] } : new[] { path[^1] };
+                forms.TryAdd(variable, new(variable, column, Array.AsReadOnly(path), Array.AsReadOnly(fallback), cascade is not null));
+                continue;
             }
             if(Logical(term.Field)&&!(allowLogicalSelectionImport&&crossFields.Contains(term.Field)&&MultiTargetParentScope.IsParameter(variable)))
                 throw new InvalidOperationException("账号、项目或未证明的父级条件必须使用真实物理字段。");

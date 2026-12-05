@@ -64,9 +64,9 @@ internal static class ConfigurationFunctionFormRules
             ConfigurationButtonVisibilityRules.RequireUnused(buttons, new(field));
         }
         RequireUnusedNames(page, lostNames, consumers, buttons);
-        if (removed.Length > 0)
-            await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
-                SqlRowStore.Text(table, "table_name"), fields, removed, active, token);
+        var lostInputs = removed.Select(field => SqlRowStore.Text(field, "column_name")).Concat(LostCascadeInputs(lostNames));
+        await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
+            SqlRowStore.Text(table, "table_name"), fields, lostInputs, active, token);
     }
 
     /// <summary>表级字段变化时，按每页原覆盖重算选择和级联规则依赖。</summary>
@@ -109,10 +109,12 @@ internal static class ConfigurationFunctionFormRules
                 var pageId = SqlRowStore.Id(page);
                 var active = byPage[pageId];
                 var currentNames = DisplayNames(currentFields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
-                var lost = DisplayNames(originalFields, active).Where(field => !currentNames.Contains(field.Name));
+                var lost = DisplayNames(originalFields, active).Where(field => !currentNames.Contains(field.Name)).ToArray();
                 var consumers = active.Select(mapping => currentFields.GetValueOrDefault(SqlRowStore.Id(mapping, "config_column_id")))
                     .OfType<Dictionary<string, object?>>();
                 RequireUnusedNames(page, lost, consumers, buttons[pageId]);
+                await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
+                    SqlRowStore.Text(owner, "table_name"), currentFields, LostCascadeInputs(lost), active, token);
             }
         }
     }
@@ -135,7 +137,7 @@ internal static class ConfigurationFunctionFormRules
             else if (kind == "CascadeTree")
             {
                 foreach (var field in ConfigurationCascadeRules.FunctionFormOutputs(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail))
-                    yield return new(field, "", "string");
+                    yield return new(field, "CascadeTree", "string");
             }
             else if (kind is "List" or "SelectPage" &&
                 SingleDisplayName(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail) is { } alias &&
@@ -167,6 +169,10 @@ internal static class ConfigurationFunctionFormRules
             return null;
         }
     }
+
+    /// <summary>只有已发布的级联标量接入新候选，名称数组继续沿用显示及按钮规则。</summary>
+    private static IEnumerable<string> LostCascadeInputs(IEnumerable<ConditionField> lost) =>
+        lost.Where(field => field.Control == "CascadeTree").Select(field => field.Name);
 
     /// <summary>同一回显可被详情只读、字段显隐或原按钮引用。</summary>
     private static void RequireUnusedNames(IReadOnlyDictionary<string, object?> page, IEnumerable<ConditionField> lost,

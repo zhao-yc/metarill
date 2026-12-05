@@ -926,6 +926,65 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>撤下级联后，剩余原候选仍可取到当前页的条件值才允许保存。</summary>
+    [Theory]
+    [InlineData("List", false)]
+    [InlineData("MultiCheckBoxDatabase", true)]
+    public async Task Function_candidates_require_the_last_cascade_projection(string control, bool overrideSource)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "parent_id"), ("logical_type", "int64"), ("link_config_table_id", 11L)));
+
+        const string cross = """
+            {"sourceMode":"crossTable","levels":[{"table":"department","key":"root","columnPrefix":"country"},
+            {"table":"department","key":"leaf","columnPrefix":"branch","parentField":"parent_id"}]}
+            """;
+        const string self = """{"sourceMode":"selfTree","selfTree":{"table":"department","parentField":"parent_id"}}""";
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "branch_id";
+        source["logical_type"] = "int64";
+        source["is_virtual_column"] = 1;
+        source["is_join_column"] = 0;
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = overrideSource ? self : cross;
+        source["link_config_table_id"] = 11L;
+        AddVisibilityConsumer(f, "id");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        f.Get("config_page_column", 40)["control_detail"] = overrideSource ? cross : null;
+        var candidate = f.Get("config_column", 21);
+        candidate["column_name"] = control == "List" ? "member_id" : "member_ids";
+        candidate["control_kind"] = control;
+        candidate["visible_condition"] = "";
+        candidate["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name","whereSql":"name=@formParameters.countryName"}""";
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var before = f.Snapshot();
+        var hidden = new { id = "40", isInGrid = 1, isInEdit = 0 };
+        await Reject(() => SaveMapping(new() { ["is_in_edit"] = 0 }));
+        await Reject(() => workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { hidden }), fields.Revision));
+        await Reject(() => SaveMapping(new() { ["control_detail"] = self }));
+        if (!overrideSource)
+            await Reject(() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20,
+                RecordMutationOperation.Update, new() { ["control_detail"] = self }));
+
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+            { hidden, new { id = "41", isInGrid = 1, isInEdit = 0 } }), fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 40), "is_in_edit"));
+
+        Task<bool> SaveMapping(Dictionary<string, object?> change) => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update, change);
+        async Task Reject(Func<Task> operation)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(operation);
+            Assert.Contains("正在使用表单字段 country_name", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
     /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
     private static void AddVisibilityConsumer(Fixture f, string path)
     {
