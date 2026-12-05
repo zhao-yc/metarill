@@ -86,7 +86,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalConditions is null&&
                 (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!CoveredByPublished(baseline))||
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
-            !PublishedLabel(original)||!PublishedLabel(value))
+            !MultiNameStorageColumns.IsPrimaryKeyLabel(storage,original)&&!PublishedLabel(original)||!PublishedLabel(value))
             throw new InvalidOperationException("复选名称副本必须使用固定目标页已证明的显示字段。");
         if(sourceParentId is null&&(!storage.IsPhysical(original)||!storage.IsPhysical(value)))
         {

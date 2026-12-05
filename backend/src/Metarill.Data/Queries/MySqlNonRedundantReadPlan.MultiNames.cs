@@ -44,7 +44,7 @@ public static partial class MySqlNonRedundantReadCompiler
             CrossTableStorageColumns.PublishesPageField(catalog,target,dictionary,label.ColumnName);
         var originalPageId=baseline.PageId.Length>0?baseline.PageId:Text(relation,"linkConfigPageId");
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        var validOriginal=IsProjectMultiLabel(owner,relation,target,storage,original)||
+        var validOriginal=MultiNameStorageColumns.IsPrimaryKeyLabel(storage,original)||IsProjectMultiLabel(owner,relation,target,storage,original)||
             catalog.ConfigPages.Any(candidate=>candidate.Id==originalPageId&&PublishedCrossName(candidate,original));
         var validDisplay=PublishedCrossName(page,display)||IsProjectMultiLabel(owner,relation,target,storage,display)&&
             MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,page.Id,display.Id);
@@ -200,7 +200,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 return projectDisplay;
             var original=Column(target,baseline.NameField);
             var label=Column(target,definition.NameField);
-            if(!GlobalCrossTableTarget.Declared(target)&&PhysicalTextMultiLabel(target,original)&&PhysicalTextMultiLabel(target,label))
+            var originalId=MultiNameStorageColumns.IsPrimaryKeyLabel(storage[target.Id],original);
+            if(!GlobalCrossTableTarget.Declared(target)&&PhysicalTextMultiLabel(target,label)&&
+                (PhysicalTextMultiLabel(target,original)||originalId&&selected is not null&&
+                    MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,label.Id)))
                 return label.ColumnName;
             var fixedPage=globalPageId??(baseline.PageId.Length>0?baseline.PageId:Text(relation,"linkConfigPageId"));
             // 全局页已按来源配置重证，冗余字典的实际范围须由物理列提供。
@@ -230,7 +233,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 selected.Id!=fixedPage||exactPage&&!storedParent&&!globalExact||
                 definition.TableId.Length>0&&definition.TableId!=target.Id||
                 definition.Table.Length>0&&definition.Table!=target.TableName||
-                !PublishedLabel(original,defaultGlobalPage??selected)||!PublishedLabel(label,selected)||
+                !originalId&&!PublishedLabel(original,defaultGlobalPage??selected)||!PublishedLabel(label,selected)||
                 !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,label.Id)&&
                 GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selected,label.ColumnName)?.Id!=label.Id)
                 throw new InvalidOperationException("复选页级名称必须沿用实际固定目标页和已发布的单值名称。");

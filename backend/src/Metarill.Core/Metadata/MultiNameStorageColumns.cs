@@ -30,6 +30,10 @@ public static class MultiNameStorageColumns
     public static string NameColumn(string idsColumn,string label) =>
         idsColumn[..^4]+"_"+(label.EndsWith('s')?label:label+"s");
 
+    /// <summary>表级直接显示主键时，只接受真实物理 ID 作为页级名称覆盖的起点。</summary>
+    public static bool IsPrimaryKeyLabel(MetadataStoragePlan storage,ColumnMetadata? column)=>
+        column is {ColumnName:"id",LogicalType:"int64"}&&storage.IsPhysical(column);
+
     /// <summary>辨认由可读控件公开的隐式字段，显式同名字段继续使用自己的页面映射。</summary>
     public static string? ImplicitReadName(TableMetadata table,ColumnMetadata source,IReadOnlyList<ColumnMetadata> declared)
     {

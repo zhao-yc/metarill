@@ -214,9 +214,9 @@ internal static class DatabaseCheckboxCompilation
             var exactTarget=namePage is null?null:ExactDataManageCompilation.Resolve(model,target,namePage);
             var nonRedundantGlobalPhysicalParent=scopedGlobalParentPage&&target.Source.IsRongyu==0;
             var fixedPage=baseline.PageId.Length>0?baseline.PageId:linkedPage;
-            if(!functionForm&&table.Source.IsRongyu==1&&idLabel&&baseline.NameField!="id"&&
+            if(!functionForm&&table.Source.IsRongyu==1&&idLabel!=(baseline.NameField=="id")&&
                 (explicitPage!=fixedPage||!SameConditions(baseline.WhereSql,definition.WhereSql,namePage)))
-                return Gap("主键显示页须沿用表级名称副本的固定候选范围。");
+                return Gap("主键与名称显示页须沿用表级名称副本的固定候选范围。");
             bool UsesProjectStoredScope(PageModel candidate)=>!functionForm&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxPage(model.Catalog,target.Source,candidate.Source);
             var projectStoredScope=namePage is not null&&UsesProjectStoredScope(namePage);
@@ -243,7 +243,9 @@ internal static class DatabaseCheckboxCompilation
                     .Select(setting=>baseline.WithPageOverride(setting.Extra.GetValueOrDefault("controlDetail").ToString()).NameField)
                     .Where(field=>field!="id")
                     .ToHashSet(StringComparer.Ordinal):[];
-            var sharedNamesPage=pageNames.Any(field=>field!=baseline.NameField);
+            var hasPageNameOverride=pageNames.Any(field=>field!=baseline.NameField);
+            // 名称页负责证明派生显示字段，主键页仍需绑定各页共用的物理候选范围。
+            var sharedNamesPage=!idLabel&&hasPageNameOverride;
             // 全称和自动简称共存时，写入和维护必须使用同一个已证明的常量字典页。
             if(sharedNamesPage&&publishedStaticPage&&namePage is not null&&pageNames.Append(baseline.NameField).Any(field=>
                 GlobalCrossTableTarget.PublishedLogicalCrossName(model.Catalog,target.Source,namePage.Source,field) is not null))
@@ -330,7 +332,7 @@ internal static class DatabaseCheckboxCompilation
                     target.Pages.SingleOrDefault(candidate=>candidate.Source.Id==fixedPage):namePage);
                 // 表级全称和页级简称允许各自使用已发布的不同固定联接。
                 if(functionForm||target.IsGlobal&&table.Source.IsRongyu!=1&&!realtimeFixedName&&!publishedCacheName||
-                    baseName is null||!PublishedLabel(baseName,baseNamePage)||
+                    baseName is null||!MultiNameStorageColumns.IsPrimaryKeyLabel(storage,baseName.Source)&&!PublishedLabel(baseName,baseNamePage)||
                     !PublishedLabel(name,namePage)||namePage is not null&&!namePage.Readable.Any(column=>column.Source.Id==name.Source.Id))
                     return Gap("页级名称须沿用同一固定关系，实际目标页必须开放并证明显示字段。");
             }
@@ -415,7 +417,7 @@ internal static class DatabaseCheckboxCompilation
             var scopeAlreadyBound=logicalPage is not null||globalPage is not null&&
                 (!derived||NonRedundantReadCompilation.HasGlobalRowProject(target));
             // 名称页和简称页共用声明的常量、物理父键或已证明的账号条件。
-            var sharedFixedPage=sharedPublishedScope||sharedNamesPage&&!target.IsGlobal&&namePage is not null&&
+            var sharedFixedPage=sharedPublishedScope||hasPageNameOverride&&!target.IsGlobal&&namePage is not null&&
                 (namePage.Condition is {Syntax.Variables.Count:0}||namePage.Condition is null&&namePage.Scopes.Any(scope=>scope.Source=="parent"))&&
                 !FixedPageConditionCompilation.HasLogicalFields(namePage)&&namePage.Scopes.Count(scope=>scope.Source=="parent")<=1;
             // 普通全局派生名称没有行项目列时，固定发布条件由复选查询显式合并。
@@ -646,7 +648,8 @@ internal static class DatabaseCheckboxCompilation
             if (!order.Any(item => item.Column.IsId)) order.Add((target.Columns.Single(column => column.IsId), false));
             var independentCache=table.Source.IsRongyu==1&&usesNameOverride;
             var names=idLabel?null:functionForm?SelectionDisplayFieldCompilation.FunctionFormNames(table,source,name):
-                independentCache?MultiNameStorageCompilation.FindPhysicalName(table,source,name):SelectionDisplayFieldCompilation.Resolve(table,source);
+                independentCache?MultiNameStorageCompilation.FindPhysicalName(table,source,name):
+                SelectionDisplayFieldCompilation.Resolve(table,source,baseline.NameField=="id"?name.Source.ColumnName:null);
             if(!idLabel&&(names is null||!functionForm&&(names.Source.Id==source.Source.Id||names.Type!="string?"||table.Source.IsRongyu==1&&!MultiNameStorageCompilation.Supports(model,table,source,name,names))))return Gap("冗余模式需要已证明的同一关系名称数组缓存，非冗余使用只读联接或自动名称。");
             // 简称列只在来源记录字段对本页开放时需要可读；筛选候选直接读取已证明的字典名称。
             if(independentCache&&names is not null&&!forService&&
@@ -806,7 +809,7 @@ internal static class DatabaseCheckboxCompilation
             if(alternate.Definition is {} changed)
             {
                 var root=Resolve(model,table,alternate.Page,changed.Source,forService:true,rootDefinition:true).Definition;
-                if(root is null||actual.Append(root).Any(definition=>!CanSharePhysicalNames(definition)||
+                if(root is null||actual.Append(root).Any(definition=>definition.Names is not null&&!CanSharePhysicalNames(definition)||
                     definition.Target.Source.Id!=root.Target.Source.Id||FixedCachePage(definition)!=FixedCachePage(root)||
                     FixedCacheParent(definition)!=FixedCacheParent(root)))
                     throw new InvalidOperationException("同一数据库复选的多页名称副本必须采用同一固定候选范围。");
@@ -848,7 +851,9 @@ internal static class DatabaseCheckboxCompilation
             // 页级主键显示只裁剪本页的旧副本；其他页面仍按表级或自己的名称配置读取。
             var idDisplays=byPage[page.Source.Id].Where(definition=>definition.Name.IsId)
                 .Select(definition=>definition.Source.Source.ColumnName[..^4]).Concat(rootIdDisplays).ToHashSet(StringComparer.Ordinal);
-            bool Stale(ColumnModel column)=>column.Source.Extra.GetValueOrDefault("columnFullName").ToString() is {Length:>0} path&&
+            var publishedNames=byPage[page.Source.Id].Select(definition=>definition.Names?.Source.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            bool Stale(ColumnModel column)=>!publishedNames.Contains(column.Source.Id)&&
+                column.Source.Extra.GetValueOrDefault("columnFullName").ToString() is {Length:>0} path&&
                 idDisplays.Any(stem=>path.StartsWith(stem+".",StringComparison.Ordinal));
             IReadOnlyList<ColumnModel> Visible(IEnumerable<ColumnModel> columns)=>All(columns.Where(column=>!Stale(column)));
             return page with

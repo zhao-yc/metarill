@@ -943,7 +943,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 foreach(var multi in columns[table.Id].Values.Where(item=>item.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"&&item.ColumnName.EndsWith("_ids",StringComparison.Ordinal)))
                 {
                     var display=SelectionControlDetail.NormalizeNameField(Value(Definition(multi),"nameField"));if(display.Length==0)display="name";
-                    var auxiliary=multi.ColumnName[..^4]+"_"+(display.EndsWith('s')?display:display+"s");
+                    // 表级显示 ID 时，仅从已发布的复选页证明名称覆盖和相应投影。
+                    if(display=="id"&&multi.ControlKind=="MultiCheckBoxDatabase"&&alias==rootAlias&&
+                        ProjectMultiTargets.ContainsKey(multi.Id)&&name!=multi.ColumnName&&name.StartsWith(multi.ColumnName[..^4]+"_",StringComparison.OrdinalIgnoreCase))
+                        display=ProjectMultiTarget(table,alias,multi,MultiTarget(multi)).Name??display;
+                    var auxiliary=MultiNameStorageColumns.NameColumn(multi.ColumnName,display);
                     if(display=="id"||!name.Equals(auxiliary,StringComparison.OrdinalIgnoreCase))continue;
                     if(matching)throw new NotSupportedException("精确管理匹配不能使用多值派生名称。");
                     if(column is not null&&(Kind(table,alias,column)!=MetadataFieldStorage.Join||Text(column,"columnFullName")!=multi.ColumnName[..^4]+"."+display&&Text(column,"columnFullName")!=multi.ColumnName+"."+display))throw new InvalidOperationException("多值显示字段必须声明同一关系与名称路径。");

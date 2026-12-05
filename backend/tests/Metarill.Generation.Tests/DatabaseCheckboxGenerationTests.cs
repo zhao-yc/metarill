@@ -12,6 +12,106 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class DatabaseCheckboxGenerationTests
 {
+    /// <summary>表级按 ID 显示时，页级名称只由本页发布，并按真实名称生成写入和维护。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public async Task Checkbox_named_page_can_override_the_table_primary_key_display(bool nonRedundant, bool automatic, bool derived = false)
+    {
+        var catalog = derived ? DerivedCheckboxNamesTests.Catalog("relation", automatic) : Published(Catalog(nonRedundant, automatic));
+        if (derived)
+        {
+            catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = nonRedundant ? 0 : 1;
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "28")
+                .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        }
+        var relation = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var whereSql = DatabaseCheckboxDefinition.Parse(relation.ControlDetail).WhereSql;
+        relation.ControlDetail = JsonSerializer.Serialize(new
+        {
+            pageId = "301", nameField = "id", whereSql, orderBy = "id asc"
+        });
+        var page = catalog.ConfigPages.Single(item => item.Id == "201");
+        page.IsImport = page.IsExport = 1;
+        var sibling = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(page))!;
+        sibling.Id = "203";
+        sibling.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        sibling.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+        catalog.ConfigPages.Add(sibling);
+        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == page.Id).ToArray())
+        {
+            var copy = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+            copy.Id = "id_" + field.Id;
+            copy.ConfigPageId = sibling.Id;
+            catalog.ConfigPageColumns.Add(copy);
+            if (field.ConfigColumnId == relation.Id) field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { nameField = "name" });
+        }
+        if (!nonRedundant)
+        {
+            var cache = catalog.ConfigColumns.Single(column => column.Id == "27");
+            cache.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            cache.Extra["columnFullName"] = JsonSerializer.SerializeToElement("target.name");
+        }
+
+        const string ns = "Example.CheckboxPageNamesOnly";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(table => table.Source.Id == "2");
+        var source = table.Columns.Single(column => column.Source.Id == relation.Id);
+        var names = DatabaseCheckboxCompilation.Resolve(model, table, table.Pages.Single(item => item.Source.Id == "201"), source);
+        Assert.True(names.Definition?.Names?.JsonName == "targetNames", names.Reason);
+        var id = DatabaseCheckboxCompilation.Resolve(model, table, table.Pages.Single(item => item.Source.Id == "203"), source);
+        Assert.True(id.Definition?.Name.IsId == true, id.Reason);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-page-names-only");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, output, ns);
+            var detail = Path.Combine(output, "frontend/pages/yzp");
+            Assert.Contains("readonlyDisplayText(entity.targetNames)", File.ReadAllText(Path.Combine(detail, "relation_source-detail-201.vue")));
+            Assert.Contains("readonlyDisplayText(entity.targetIds)", File.ReadAllText(Path.Combine(detail, "relation_source-detail-203.vue")));
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            Assert.NotNull(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage201Vo").GetProperty("TargetNames"));
+            Assert.Null(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage203Vo").GetProperty("TargetNames"));
+            var service = assembly.GetTypes().Single(type => type.Name == "RelationSourceService");
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("Import201Async"));
+            Assert.NotNull(service.GetMethod("Export201Async"));
+            Assert.NotNull(service.GetMethod("Import203Async"));
+            Assert.NotNull(service.GetMethod("Export203Async"));
+            if (!nonRedundant)
+            {
+                Assert.Equal("target_names", Assert.Single(DatabaseCheckboxCompilation.Caches(model, table)).Cache.Source.ColumnName);
+                AssertTargetNameMaintenance(assembly);
+                var generatedService = File.ReadAllText(Path.Combine(output, "Services/RelationSourceService.g.cs"));
+                var start = generatedService.IndexOf("private async Task ValidateCheckbox203_25Async", StringComparison.Ordinal);
+                Assert.True(start >= 0);
+                var write = generatedService[start..generatedService.IndexOf("\n    }", start, StringComparison.Ordinal)];
+                Assert.Contains(derived ? "names[id].CacheName" : "names[id].Name", write);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
+
+        if (nonRedundant && !automatic && !derived)
+        {
+            // 页级名称仍要求目标字典实际开放该列，不能借主键默认值读取隐藏名称。
+            var targetField = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "301" && field.ConfigColumnId == "32");
+            targetField.IsShow = targetField.IsEdit = 0;
+            targetField.Extra.Remove("isInGrid");
+            targetField.Extra.Remove("isInEdit");
+            var restricted = GenerationModel.Create(catalog, ns);
+            var restrictedTable = restricted.Tables.Single(item => item.Source.Id == "2");
+            var unavailable = DatabaseCheckboxCompilation.Resolve(restricted, restrictedTable,
+                restrictedTable.Pages.Single(item => item.Source.Id == "201"), restrictedTable.Columns.Single(column => column.Source.Id == relation.Id));
+            Assert.Null(unavailable.Definition);
+        }
+    }
+
     /// <summary>同一数据库复选按页面显示名称或主键，写入继续维护表级名称副本。</summary>
     [Theory]
     [InlineData(false, false)]
@@ -117,17 +217,7 @@ public sealed class DatabaseCheckboxGenerationTests
                 Assert.Contains("name", Assert.IsAssignableFrom<NonRedundantReadPlan>(service.GetField("DerivedCheckboxPlan203_25",
                     BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)).OutputTypes.Keys);
             if (onlyIdPage)
-            {
-                var maintenance = assembly.GetTypes().Single(type => type.Name == "GeneratedRelationMaintenance")
-                    .GetProperty("Catalog")!.GetValue(null)!;
-                var plans = (System.Collections.IDictionary)maintenance.GetType()
-                    .GetProperty("Plans", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(maintenance)!;
-                var plan = plans["2"]!;
-                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
-                Assert.NotNull(plan.GetType().GetProperty("Read")!.GetValue(plan));
-                var fields = (System.Collections.IEnumerable)plan.GetType().GetProperty("Fields")!.GetValue(plan)!;
-                Assert.Contains(fields.Cast<object>(), field => Equals("target_names", field.GetType().GetProperty("Name")!.GetValue(field)));
-            }
+                AssertTargetNameMaintenance(assembly);
             foreach (var pageId in table.Pages.Where(page => page.Source.Id != "202").Select(page => page.Source.Id))
             {
                 Assert.NotNull(service.GetMethod("Import" + pageId + "Async"));
@@ -148,6 +238,20 @@ public sealed class DatabaseCheckboxGenerationTests
             Assert.Null(unsafeOverride.Definition);
             Assert.Contains("表级名称副本的固定候选范围", unsafeOverride.Reason);
         }
+    }
+
+    /// <summary>装载生成应用的实际维护目录，核对复选名称参与现有回填计划。</summary>
+    private static void AssertTargetNameMaintenance(Assembly assembly)
+    {
+        var maintenance = assembly.GetTypes().Single(type => type.Name == "GeneratedRelationMaintenance")
+            .GetProperty("Catalog")!.GetValue(null)!;
+        var plans = (System.Collections.IDictionary)maintenance.GetType()
+            .GetProperty("Plans", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(maintenance)!;
+        var plan = plans["2"]!;
+        Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+        Assert.NotNull(plan.GetType().GetProperty("Read")!.GetValue(plan));
+        var fields = (System.Collections.IEnumerable)plan.GetType().GetProperty("Fields")!.GetValue(plan)!;
+        Assert.Contains(fields.Cast<object>(), field => Equals("target_names", field.GetType().GetProperty("Name")!.GetValue(field)));
     }
 
     /// <summary>冗余及显式／自动非冗余名称均生成同一原候选路由，不写手工业务或新弹层。</summary>

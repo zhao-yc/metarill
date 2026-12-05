@@ -17,10 +17,10 @@ internal static class SelectionDisplayFieldCompilation
     }
 
     /// <summary>沿用原辅助名规则，显式字段优先。非冗余数组可合成原只读名称。</summary>
-    internal static ColumnModel Resolve(TableModel table,ColumnModel source)
+    internal static ColumnModel Resolve(TableModel table,ColumnModel source,string? display=null)
     {
         if(source.Source.ConfigTableId!=table.Source.Id)throw new ArgumentException("显示字段必须属于当前表。");
-        var display=NameField(table,source);
+        display??=NameField(table,source);
         if(display.Equals("id",StringComparison.OrdinalIgnoreCase))return source;
         var column=source.Source.ColumnName;
         var expected=column.EndsWith("_ids",StringComparison.Ordinal)?MultiNameStorageColumns.NameColumn(column,display):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
