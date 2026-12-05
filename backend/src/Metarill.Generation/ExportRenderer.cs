@@ -139,6 +139,14 @@ internal static class ExportRenderer
             var parent = dependency is null ? context.SameParent ? "request.ParentId" : "null" : dependency.Type == "string?" ? "entity." + dependency.Property : "Convert.ToString(entity." + dependency.Property + ", CultureInfo.InvariantCulture)";
             result.AppendLine($"        string? TargetParent{name}({table.EntityType} entity) => {parent};")
                 .AppendLine($"        var names{name} = new Dictionary<(string? Parent, long Id), string?>();");
+            var formScoped = RelationConditionsCompilation.HasForms(relation);
+            if (formScoped)
+            {
+                // 行投影与候选分组共用同一个键。不能解析父范围时也要生成该键，空关联仍可导出。
+                var fields = relation.Conditions!.Forms.Select(binding => binding.Column).DistinctBy(column => column.Source.Id);
+                var key = string.Join(", ", fields.Select(column => "entity." + column.Property));
+                result.AppendLine($"        string CacheKey{name}({table.EntityType} entity) => JsonSerializer.Serialize(new object?[] {{ TargetParent{name}(entity), {key} }}, JsonOptions);");
+            }
             if (unsupported)
             {
                 // 合理但尚未形成唯一父映射的页面仍可生成，导出名称时明确拒绝，绝不读取宽范围目标。
@@ -146,14 +154,10 @@ internal static class ExportRenderer
                 continue;
             }
             var sourceId = IdExpression(relation.SourceColumn, "entity");
-            if(RelationConditionsCompilation.HasForms(relation))
+            if(formScoped)
             {
-                // 相同FK在不同实际表单依赖下不能借用缓存名称；隐藏依赖不增加导出表头。
-                var fields=relation.Conditions!.Forms.Select(binding=>binding.Column).DistinctBy(column=>column.Source.Id).ToArray();
-                var key=string.Join(", ",fields.Select(column=>"entity."+column.Property));
                 var formScopeAuthorization=relation.ParentBinding?.Binding is not null?", false, false":"";
-                result.AppendLine($"        string CacheKey{name}({table.EntityType} entity) => JsonSerializer.Serialize(new object?[] {{ TargetParent{name}(entity), {key} }}, JsonOptions);")
-                    .AppendLine($"        foreach(var group{name} in entities.Where(entity=>entity.{name} is not null).GroupBy(CacheKey{name}))")
+                result.AppendLine($"        foreach(var group{name} in entities.Where(entity=>entity.{name} is not null).GroupBy(CacheKey{name}))")
                     .AppendLine("        {")
                     .AppendLine($"            var context{name}=group{name}.First();")
                     .AppendLine($"            var ids{name}=group{name}.Select(entity=>{sourceId}).Distinct().ToArray();")

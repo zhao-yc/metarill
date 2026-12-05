@@ -25,3 +25,11 @@
 2026-10-20 冻结验证：本切片初次定向 3/3 通过，扩大回归前曾被原详情页级 `nameField=id` 覆盖丢失目标页阻断，已保留失败记录并集成独立修复，未改合法夹具。完整 Generation 172 项结果为 164 通过、6 失败、2 项 FreshInstall 专属配置跳过；失败中本fixture在安装阶段与程序集并发DDL争用同库唯一结构锁，尚未执行导出。随后只给此fixture加入不与其他collection并发的测试调度，未给产品加重试或放宽结构锁；导出/选项/Multi/独立包HTTP与MySQL的准确非空定向 6/6 通过、零跳过。其余完整回归失败为四项旧精确错误文本断言及独立前端验收脚本调用旧简化 `save()` 方法，已分别交原UI/脚本维护切片处理，完整套件仍需整合后复验。私有证据在 `.local/relation-export/relation-export-generation-full-v1.trx` 和 `relation-export-target-v4.trx`。不将这次定向通过写成完整套件全绿。
 
 计数澄清：上述最终 6/6 是 `GeneratedRelationExportMySqlTests`、`GeneratedContractTests`、`GeneratedRelationOptionsMySqlTests`、`StandaloneExportMySqlTests`、`GeneratedMultiSelectMySqlTests` 及 `ApplicationPackagerTests.Standalone_package_builds_from_its_own_sources...`；最后一项调用 `StandaloneExportHttpProbe`。不包含 `StandaloneFilesMySqlTests`，该类包内前端 HTTP 脚本在完整回归中的旧 `save()` 失败仍待其独立修复。
+
+## B1279 表单条件下拉的目标父范围异常处理
+
+下拉候选同时依赖目标父级和来源行表单值时，来源页可能没有开放父外键，也可能有多个字段指向同一父表。旧生成器会在生成写入校验时中止，导出代码的行投影也会引用未生成的名称查找键。
+
+生成器现在沿用原目标父校验，在每行都没有关联值时正常导出空单元格。一旦包含待导出的关联值，即在读取目标记录前提示父范围无法唯一确定。保存时，新关联、变更候选依赖或变更可能影响目标归属的父字段仍要求有唯一的已发布父范围。完整包继续核对这项配置，普通候选和原页面保留现有规则。
+
+以 `3b78c581` 复现列表与详情两种生成失败。修复后实际编译两种生成 Service，验证空值导出、非空值拒绝、存量关系修改表单值时拒绝，以及多个可能的父字段中修改其中一个时拒绝。完整包审计仍报告目标父配置问题。36 项定向回归及 API、CLI 严格构建通过，两轮 225 份产物一致，24 份手写文件受保护。专项 Web、MySQL 实库和性能留到后续阶段。

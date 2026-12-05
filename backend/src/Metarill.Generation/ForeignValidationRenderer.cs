@@ -196,7 +196,9 @@ internal static class ForeignValidationRenderer
             var knownRelation = column.Source.ControlKind is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" || !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId);
             if (target is null && !knownRelation) continue;
             number++;
-            var constantDependency = constantRelation is null ? null : ControlRenderer.RelationContext(page,constantRelation,false).TargetParentField;
+            var constantContext = constantRelation is null ? null : ControlRenderer.RelationContext(page, constantRelation, false);
+            var unresolvedFormParent = constantContext?.UnresolvedTarget == true && RelationConditionsCompilation.HasForms(constantRelation!);
+            var constantDependency = constantContext?.TargetParentField;
             var constantDependencyColumn = constantDependency is null ? null : table.Columns.Single(field=>field.JsonName==constantDependency);
             var constantTrigger = "creating || submitted.Contains("+Literal(column.Source.ColumnName)+")"+(constantDependencyColumn is null?"":" || submitted.Contains("+Literal(constantDependencyColumn.Source.ColumnName)+")");
             // 两个真实文本父字段中任一字段变化都要重验仍保留的关系。
@@ -205,9 +207,17 @@ internal static class ForeignValidationRenderer
                     constantTrigger+=" || submitted.Contains("+Literal(scope.Column.Source.ColumnName)+")";
             foreach(var dependent in (constantRelation?.Conditions?.Forms.Select(binding=>binding.Column)??[]).DistinctBy(field=>field.Source.Id))
                 if(dependent.Source.Id!=column.Source.Id&&dependent.Source.Id!=constantDependencyColumn?.Source.Id)constantTrigger+=" || submitted.Contains("+Literal(dependent.Source.ColumnName)+")";
+            // 父来源尚不明确时，任何可能改变现有关联范围的父字段写入都不能绕开复核。
+            if (unresolvedFormParent)
+                foreach (var parent in table.Columns.Where(candidate => candidate != column &&
+                    constantRelation!.TargetParents.Any(targetParent => targetParent.Source.Id == candidate.Source.LinkConfigTableId) &&
+                    !constantRelation.Conditions!.Forms.Any(binding => binding.Column == candidate)))
+                    constantTrigger += " || submitted.Contains(" + Literal(parent.Source.ColumnName) + ")";
             result.AppendLine($"        if (({constantTrigger}) && entity.{column.Property} is not null)").AppendLine("        {");
             if (target is null)
                 result.AppendLine($"            throw new InvalidOperationException({Literal("关联目标尚未移植：" + column.Source.Name)});");
+            else if (unresolvedFormParent)
+                result.AppendLine("            throw new InvalidOperationException(\"固定条件写入缺少已证明的目标父上下文。\");");
             else
             {
                 // 数字文本外键与目标主键共用唯一表示；依赖变化触发重验时也登记实际归一化写入。
