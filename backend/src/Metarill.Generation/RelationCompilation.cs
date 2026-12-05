@@ -99,11 +99,7 @@ internal static class RelationCompilation
             var root = Definition(source.Source.ControlDetail);
             var overlay = Definition(field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? "");
             // 仅编译已知映射键，原元数据和未知合法键保持原样；页面非空配置覆盖字段定义。
-            string Mapped(string key, string fallback = "")
-            {
-                var value = Text(overlay, key); if (string.IsNullOrWhiteSpace(value)) value = Text(root, key);
-                return string.IsNullOrWhiteSpace(value) ? fallback : value;
-            }
+            string Mapped(string key, string fallback = "") => MappedValue(root, overlay, key, fallback);
             var tableId = Mapped("tableId", source.Source.LinkConfigTableId); var tableName = Mapped("table");
             // 非冗余单选的弹层、导入/导出与辅助接口必须使用同一已证明目标页。
             var selection=source.Source.ControlKind=="SelectPage"?NonRedundantSelectionCompilation.Resolve(model,owner,page,source):null;
@@ -435,6 +431,15 @@ internal static class RelationCompilation
         return relations;
     }
 
+    /// <summary>读取原下拉的有效名称配置，无需重新编译候选条件。</summary>
+    internal static string ListNameField(GenerationModel model, PageModel page, ColumnModel source)
+    {
+        var field = model.Catalog.ConfigPageColumns.SingleOrDefault(item =>
+            item.ConfigPageId == page.Source.Id && item.ConfigColumnId == source.Source.Id);
+        return SelectionControlDetail.NormalizeNameField(MappedValue(Definition(source.Source.ControlDetail),
+            Definition(field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? ""), "nameField", "name"));
+    }
+
     /// <summary>同一关联的列表和详情从原外键展示主键，名称页继续使用表级辅助属性。</summary>
     internal static bool ListDisplaysId(GenerationModel model, PageModel page, ColumnModel source)
     {
@@ -445,11 +450,7 @@ internal static class RelationCompilation
     /// <summary>列表和服务范围采用相同覆盖键，空页配置继续继承字段。</summary>
     private static bool ListIdSetting(GenerationModel model,PageModel page,ColumnModel source)
     {
-        var field = model.Catalog.ConfigPageColumns.SingleOrDefault(item => item.ConfigPageId == page.Source.Id &&
-            item.ConfigColumnId == source.Source.Id);
-        var selected = Text(Definition(field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? ""), "nameField");
-        if (string.IsNullOrWhiteSpace(selected)) selected = Text(Definition(source.Source.ControlDetail), "nameField");
-        return SelectionControlDetail.NormalizeNameField(selected) == "id";
+        return ListNameField(model, page, source) == "id";
     }
 
     /// <summary>同一业务父表允许中间页从级联取得父键，目标页使用该表的真实物理外键。</summary>
@@ -601,6 +602,14 @@ internal static class RelationCompilation
             throw new InvalidOperationException("关联控件明细必须为无重复键的对象。");
         return JsonNode.Parse(text)!.AsObject();
     }
+    /// <summary>控件和候选使用同一套非空页级覆盖规则。</summary>
+    private static string MappedValue(JsonObject original, JsonObject overlay, string key, string fallback)
+    {
+        var value = Text(overlay, key);
+        if (string.IsNullOrWhiteSpace(value)) value = Text(original, key);
+        return string.IsNullOrWhiteSpace(value) ? fallback : value;
+    }
+
     /// <summary>映射键只接受标量字符串/数字，不把复杂对象转成 SQL。</summary>
     private static string Text(JsonObject source, string key) => source[key] is null ? "" : source[key]!.GetValueKind() is JsonValueKind.String or JsonValueKind.Number
         ? source[key]!.ToString() : throw new InvalidOperationException("关联控件映射字段类型无效。");

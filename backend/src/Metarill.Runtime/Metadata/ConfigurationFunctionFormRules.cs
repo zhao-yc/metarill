@@ -64,7 +64,7 @@ internal static class ConfigurationFunctionFormRules
             ConfigurationButtonVisibilityRules.RequireUnused(buttons, new(field));
         }
         RequireUnusedNames(page, lostNames, consumers, buttons);
-        var lostInputs = removed.Select(field => SqlRowStore.Text(field, "column_name")).Concat(LostCascadeInputs(lostNames));
+        var lostInputs = removed.Select(field => SqlRowStore.Text(field, "column_name")).Concat(LostControlInputs(lostNames));
         await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
             SqlRowStore.Text(table, "table_name"), fields, lostInputs, active, token);
     }
@@ -114,7 +114,7 @@ internal static class ConfigurationFunctionFormRules
                     .OfType<Dictionary<string, object?>>();
                 RequireUnusedNames(page, lost, consumers, buttons[pageId]);
                 await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
-                    SqlRowStore.Text(owner, "table_name"), currentFields, LostCascadeInputs(lost), active, token);
+                    SqlRowStore.Text(owner, "table_name"), currentFields, LostControlInputs(lost), active, token);
             }
         }
     }
@@ -147,7 +147,7 @@ internal static class ConfigurationFunctionFormRules
                 var field = new ConditionField(display);
                 if (!MetadataNames.IsSystemColumn(field.Name) && !ExactDataManageValues.IsSensitiveField(field.Name) &&
                     !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control))
-                    yield return field;
+                    yield return new(field.Name, kind, field.LogicalType);
             }
         }
     }
@@ -155,13 +155,13 @@ internal static class ConfigurationFunctionFormRules
     /// <summary>按控件有效覆盖计算名称属性，主键回显仍直接使用来源 ID。</summary>
     private static string? SingleDisplayName(ColumnMetadata source, string detail)
     {
-        if (!source.ColumnName.EndsWith("_id", StringComparison.Ordinal)) return null;
+        if (source.ControlKind == "SelectPage" && !source.ColumnName.EndsWith("_id", StringComparison.Ordinal)) return null;
         try
         {
             var label = source.ControlKind == "List" ? ConfigurationListRules.ReadDefinition(source, detail)?.NameField :
                 SelectionControlDetail.Resolve(source.ControlDetail, detail).NameField;
             return label is not null && label != "id" && MetadataValidation.IsIdentifier(label)
-                ? source.ColumnName[..^3] + "_" + label : null;
+                ? SelectionControlDetail.DisplayColumnName(source.ColumnName, label) : null;
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
         {
@@ -170,9 +170,9 @@ internal static class ConfigurationFunctionFormRules
         }
     }
 
-    /// <summary>只有已发布的级联标量接入新候选，名称数组继续沿用显示及按钮规则。</summary>
-    private static IEnumerable<string> LostCascadeInputs(IEnumerable<ConditionField> lost) =>
-        lost.Where(field => field.Control == "CascadeTree").Select(field => field.Name);
+    /// <summary>候选可使用单值名称或级联标量，名称数组只参与原表单规则。</summary>
+    private static IEnumerable<string> LostControlInputs(IEnumerable<ConditionField> lost) =>
+        lost.Where(field => field.Control is "CascadeTree" or "List" or "SelectPage").Select(field => field.Name);
 
     /// <summary>同一回显可被详情只读、字段显隐或原按钮引用。</summary>
     private static void RequireUnusedNames(IReadOnlyDictionary<string, object?> page, IEnumerable<ConditionField> lost,

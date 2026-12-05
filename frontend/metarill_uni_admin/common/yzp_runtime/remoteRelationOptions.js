@@ -22,7 +22,7 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
   const targetParentId = parent == null ? null : c.textTargetParent && typeof parent !== 'string' ? '' : keyOf(parent)
   return {
    ...(c.formParameters === undefined ? {} : { formParameters: JSON.parse(JSON.stringify(c.formParameters)) }),
-   ...(c.missingCascadeValue ? { missingCascadeValue: true } : {}),
+   ...(c.missingFormOutput || c.missingCascadeValue ? { missingFormOutput: true } : {}),
    endpoint: c.endpoint || '',
    identity: c.identity || '',
    authenticated: c.authenticated !== false,
@@ -41,7 +41,7 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
   const c = context()
   if (!fixedEndpoint.test(c.endpoint)) return { c, error: '关系候选尚未编译，保留原值。' }
   if (!c.authenticated) return { c, error: '请先登录后读取关联名称。' }
-  if (c.missingCascadeValue) return { c, error: '请先完成关联的级联选择。' }
+  if (c.missingFormOutput) return { c, error: '请先完成用作筛选条件的选择。' }
   if (c.requireParent && !validParent(c.parentId, c.textParent)) return { c, error: '请先保存或选择来源父记录，当前关联保留原值。' }
   if (c.requireTargetParent) {
    if (c.targetParentId === null && c.sameParent) c.targetParentId = c.parentId

@@ -1972,6 +1972,39 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("当前页开放的非凭据标量", error.Message);
     }
 
+    /// <summary>功能表候选可读取原单选和下拉回填的名称，无需另发一个名称字段。</summary>
+    [Theory]
+    [InlineData(false, "physical", "reviewName")]
+    [InlineData(true, "derived", "reviewCountryLabel")]
+    public async Task Function_candidates_use_single_selection_display_values(bool list, string variant, string label)
+    {
+        var catalog = list ? WithFunctionList(Catalog(), variant) : WithSingleSelection(Catalog(), variant);
+        if (list)
+        {
+            // 原 List 也允许不带 _id 后缀的字段，仍沿用其已声明的名称属性。
+            catalog.ConfigColumns.Single(item => item.Id == "39").ColumnName = "review";
+            catalog.ConfigPageColumns.Single(item => item.Id == "10239").Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement("""{"pageId":"103"}""");
+        }
+        var condition = "remark = @formParameters.summaryForm." + label;
+        catalog.ConfigColumns.Single(item => item.Id == "24").ControlDetail = JsonSerializer.Serialize(
+            new { tableId = "1", nameField = "name", whereSql = condition });
+        catalog.ConfigColumns.Single(item => item.Id == "26").ControlDetail = JsonSerializer.Serialize(
+            new { pageId = "101", nameField = "name", whereSql = condition });
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(output, "GeneratedFunctionSelectionCandidatesProbe.mjs", list ? "list" : "single");
+        if (list) await BuildFullAsync(output);
+
+        // 表级名称列仍存在，也不能将只勾选列表的原选择控件当成当前表单回填来源。
+        var source = catalog.ConfigPageColumns.Single(item => item.Id == "10239");
+        source.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        source.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        var error = Assert.Throws<InvalidOperationException>(() => new ApplicationPackager().Create(
+            catalog, Path.Combine(output, "invalid"), "Example.FunctionForm", SourceRoot()));
+        Assert.Contains("当前页开放的非凭据标量", error.Message);
+    }
+
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
     [Theory]
     [InlineData("只读")]

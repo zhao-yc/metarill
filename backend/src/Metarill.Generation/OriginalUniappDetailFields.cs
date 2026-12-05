@@ -245,15 +245,15 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         var fields=forms.Select(binding=>binding.Column).DistinctBy(field=>field.JsonName).ToArray();
         var entries=string.Join(",",fields.Select(field=>Js(field.JsonName)).Select(field=>$"[{field}]:this.entity[{field}]"));
         var nonText=Js(fields.Where(field=>field.Type!="string?").Select(field=>field.JsonName));
-        var cascadeFields = forms.Where(binding => binding.FromCascade).Select(binding => binding.Column.JsonName).Distinct().ToArray();
-        var missingCascade = cascadeFields.Length == 0 ? "" :
-            " ||\n     " + Js(cascadeFields) + ".some(key=>fields[key]==null || typeof fields[key]==='string' && !fields[key].trim())";
+        var outputs = forms.Where(binding => binding.FromFormOutput).Select(binding => binding.Column.JsonName).Distinct().ToArray();
+        var missingOutput = outputs.Length == 0 ? "" :
+            " ||\n     " + Js(outputs) + ".some(key=>fields[key]==null || typeof fields[key]==='string' && !fields[key].trim())";
         c.Methods.AppendLine($$$"""
 {{{method}}}() {
   if(!this.permissionsReady || !this._alive{{{(c.Table.Source.IsFunctionTable==1?"":" || this.readOnlyCondition")}}}) return null;
   const fields={{{{entries}}}};
   if(Object.values(fields).includes(undefined) ||
-     {{{nonText}}}.some(key=>typeof fields[key]==='string' && !fields[key].trim()){{{missingCascade}}}) return null;
+     {{{nonText}}}.some(key=>typeof fields[key]==='string' && !fields[key].trim()){{{missingOutput}}}) return null;
   return JSON.stringify({[{{{table}}}]:fields});
 },
 """);

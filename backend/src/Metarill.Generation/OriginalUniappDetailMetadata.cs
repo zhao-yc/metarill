@@ -162,8 +162,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
             relation.NameColumn.Source.ColumnName.Equals(nameField, comparison) &&
             NonRedundantReadCompilation.PageSingleDisplayOverride(model, table, column, relation.Target, relation.NameColumn) is { } published)
             return published.JsonName;
-        var stem = column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? column.Source.ColumnName[..^4] : column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) ? column.Source.ColumnName[..^3] : column.Source.ColumnName;
-        var expected = stem + "_" + nameField + (column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? "s" : "");
+        var expected = SelectionControlDetail.DisplayColumnName(column.Source.ColumnName, nameField);
         return table.Columns.SingleOrDefault(item => item.Source.ColumnName.Equals(expected, comparison))?.JsonName ??
             (nameField.Equals(SelectionDisplayFieldCompilation.NameField(table,column), comparison)
                 ? SelectionDisplayFieldCompilation.SharedCascadeDisplay(table,column)?.JsonName : null) ??

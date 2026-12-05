@@ -794,6 +794,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("List", "字段")]
     [InlineData("List", "只读")]
     [InlineData("SelectPage", "按钮")]
+    [InlineData("List", "候选")]
+    [InlineData("SelectPage", "候选")]
     public async Task Function_single_relation_names_protect_active_configuration(string control, string use)
     {
         using var f = new Fixture();
@@ -821,6 +823,12 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("visible_rule_json", consumer["visible_condition"])));
         if (use != "字段") consumer["visible_condition"] = "";
         if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "department_name === '锁定'";
+        if (use == "候选")
+        {
+            consumer["column_name"] = control == "List" ? "member_ids" : "member_id";
+            consumer["control_kind"] = control == "List" ? "MultiCheckBoxDatabase" : "List";
+            consumer["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name","whereSql":"name=@formParameters.departmentName"}""";
+        }
 
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var fields = await workbench.PageFieldsAsync("30");
@@ -835,6 +843,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "";
         if (use == "字段") f.Get("config_column", 21)["visible_condition"] = "";
         if (use == "按钮") f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        if (use == "候选") f.Get("config_column", 21)["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name"}""";
         await SaveMapping(new() { ["is_in_edit"] = 0 });
 
         Task<bool> SaveMapping(Dictionary<string, object?> change) => WriteRuleConfigurationFixtureAsync(f,

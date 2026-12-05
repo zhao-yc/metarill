@@ -78,12 +78,12 @@ export function createOriginalRemoteOptionsMixin(definitions = [], owner = 'enti
        : owner === 'filters' && !this.formParametersName ? this.filters : uni.getStorageSync(this.formParametersName),
       definition.formFields)
     } : {}
-    // 原级联清空下级时，当前表单缺少比较值，候选保持原选择并等待重新选择。
-    const missingCascadeValue = definition.requiredCascadeFields?.some(field => {
+    // 上游清空时保留已选项，候选等待当前实例再次回填。旧级联描述继续可用。
+    const missingFormOutput = (definition.requiredFormOutputs ?? definition.requiredCascadeFields)?.some(field => {
      const value = this[owner]?.[field]
      return value == null || typeof value === 'string' && !value.trim()
     })
-    return { ...form, ...(missingCascadeValue ? { missingCascadeValue } : {}), endpoint: definition.endpoint, parentId: this.parent_id || null, targetParentId: definition.targetParentField ? this[owner]?.[definition.targetParentField] ?? '' : definition.sameParent ? this.parent_id || null : undefined, requireParent: definition.requireParent, requireTargetParent: definition.requireTargetParent, textParent: definition.textParent, textTargetParent: definition.textTargetParent, sameParent: definition.sameParent, readonly: !!(definition.readonlyField && this[definition.readonlyField]), authenticated: !!login && ready && this._originalRemoteAlive, identity: JSON.stringify([login || '', uni.getStorageSync('sysParams') || {}, this.parent_id || '', owner === 'entity' ? [this.id || '', this._detailEpoch || 0, ready] : !!this.is_son_page]) }
+    return { ...form, ...(missingFormOutput ? { missingFormOutput } : {}), endpoint: definition.endpoint, parentId: this.parent_id || null, targetParentId: definition.targetParentField ? this[owner]?.[definition.targetParentField] ?? '' : definition.sameParent ? this.parent_id || null : undefined, requireParent: definition.requireParent, requireTargetParent: definition.requireTargetParent, textParent: definition.textParent, textTargetParent: definition.textTargetParent, sameParent: definition.sameParent, readonly: !!(definition.readonlyField && this[definition.readonlyField]), authenticated: !!login && ready && this._originalRemoteAlive, identity: JSON.stringify([login || '', uni.getStorageSync('sysParams') || {}, this.parent_id || '', owner === 'entity' ? [this.id || '', this._detailEpoch || 0, ready] : !!this.is_son_page]) }
    },
    /** 初始化只回读已选；展开后才分页，不预先拉完整候选集合。 */
    loadOriginalRemoteOptions(id) { const definition = definitions.find(item => item.id === id); if (this._originalRemoteAlive && definition) this._originalRemoteControllers.get(id).setValue(this[owner]?.[definition.field]) },

@@ -77,7 +77,7 @@ internal static class OriginalVisibilityCompilation
     }
 
     /// <summary>原下拉和单选会写回已声明的名称属性，即使页面没有另设一个名称输入框。</summary>
-    private static ColumnModel? FunctionFormSingleName(GenerationModel model, TableModel table, PageModel page, string name)
+    internal static ColumnModel? FunctionFormSingleName(GenerationModel model, TableModel table, PageModel page, string name)
     {
         var declared = table.Columns.SingleOrDefault(column => MatchesField(column, name) && !column.IsSystem &&
             !column.IsJsonArray && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.Source.ColumnName));
@@ -93,10 +93,9 @@ internal static class OriginalVisibilityCompilation
                 return OriginalDetailContext.DisplayField(model, table, page, source, selected.Name.Source.ColumnName);
             }
             if (source.Source.ControlKind != "List") return null;
-            var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(mapping =>
-                mapping.ConfigPageId == page.Source.Id && mapping.ConfigColumnId == source.Source.Id);
-            return OriginalDetailContext.ListDisplayField(model, table, page, source,
-                OriginalDetailContext.ControlDetail(source, settings));
+            // 候选编译也会读取回填名称。只取有效名称配置，避免重入同一页的候选编译。
+            var label = RelationCompilation.ListNameField(model, page, source);
+            return label == "id" ? null : OriginalDetailContext.DisplayField(model, table, page, source, label);
         }
     }
 

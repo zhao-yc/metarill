@@ -20,6 +20,14 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     public static string NormalizeNameField(string name) =>
         JavaWhitespace.TrimToEmpty(name).Equals("id", StringComparison.OrdinalIgnoreCase) ? "id" : name;
 
+    /// <summary>原详情辅助名称沿用来源列及原单复数约定。</summary>
+    public static string DisplayColumnName(string column, string label)
+    {
+        if (column.EndsWith("_ids", StringComparison.Ordinal)) return column[..^4] + "_" + label + "s";
+        var stem = column.EndsWith("_id", StringComparison.Ordinal) ? column[..^3] : column;
+        return stem + "_" + label;
+    }
+
     /// <summary>原下拉和弹窗选择按 Java 属性名读取物理列，列名匹配不区分字母大小写。</summary>
     public static StringComparison DisplayComparison(string kind) =>
         kind is "List" or "SelectPage" or "MultiSelectPage" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
