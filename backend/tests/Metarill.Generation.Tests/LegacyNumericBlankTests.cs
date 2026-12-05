@@ -62,15 +62,23 @@ public sealed class LegacyNumericBlankTests
             Assert.Equal(JsonValueKind.Null,updated.GetProperty("ratio").ValueKind);
             Assert.Equal("",updated.GetProperty("remark").GetString());
 
+            // 原数值输入直接提交文本，32 位整数必须像原 DTO 一样接受首尾空白和显式正号。
+            var signed=await Call("Update","""{"id":"1","quantity":" \t+0032 "}""");
+            Assert.Equal(32,signed.GetProperty("quantity").GetInt32());
+            var minimum=await Call("Update","""{"id":"1","quantity":" -2147483648 "}""");
+            Assert.Equal(int.MinValue,minimum.GetProperty("quantity").GetInt32());
+
             var strict=assembly.GetType(ns+".Generated.DTOs.CustomerPage101CreateRequest",true)!;
             foreach(var field in new[]{"quantity","sequenceNo","amount","ratio"})
                 Assert.Throws<JsonException>(()=>JsonSerializer.Deserialize(
                     JsonSerializer.Serialize(new Dictionary<string,string>{{field,"\u00a0"}}),strict,JsonDefaults.Options));
             await Assert.ThrowsAsync<JsonException>(()=>Call("Add","""{"name":"非法数字","quantity":"2.5"}"""));
             await Assert.ThrowsAsync<JsonException>(()=>Call("Add","""{"name":"非法空白","quantity":"\u00a0"}"""));
+            await Assert.ThrowsAsync<JsonException>(()=>Call("Add","""{"name":"非 ASCII 空白","quantity":"\u00a032"}"""));
+            await Assert.ThrowsAsync<JsonException>(()=>Call("Add","""{"name":"溢出","quantity":" +2147483648 "}"""));
             authorization.Deny=true;
             await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Call("Add","""{"name":"无权提交","quantity":""}"""));
-            Assert.Equal(3,run.Trace.Count(step=>step is "write:Insert" or "write:Update"));
+            Assert.Equal(5,run.Trace.Count(step=>step is "write:Insert" or "write:Update"));
 
             async Task<JsonElement> Call(string action,string body)
             {

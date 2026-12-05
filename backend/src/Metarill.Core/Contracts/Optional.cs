@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Core.Contracts;
 
@@ -24,7 +26,7 @@ public sealed class OptionalJsonConverterFactory : JsonConverterFactory
             UnderlyingType == typeof(decimal) || UnderlyingType == typeof(double);
 
         public override bool HandleNull => true;
-        /// <summary>数值清空沿原 Jackson 的 ASCII 空白规则，并保留显式提交。</summary>
+        /// <summary>沿用原表单的空白清空和整数文本输入规则，保留显式提交。</summary>
         public override Optional<T> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
             if (reader.TokenType == JsonTokenType.String && UnderlyingType is not null)
@@ -32,6 +34,12 @@ public sealed class OptionalJsonConverterFactory : JsonConverterFactory
                 var text = reader.GetString()!;
                 var blank = IsNumeric ? text.All(character => character <= ' ') : string.IsNullOrWhiteSpace(text);
                 if (blank) return new(default);
+                // 原数字输入保留文本，32 位整数允许 ASCII 边界空白和正号，仍按实际位宽校验。
+                if (UnderlyingType == typeof(int) &&
+                    (options.NumberHandling & JsonNumberHandling.AllowReadingFromString) != 0 &&
+                    int.TryParse(JavaWhitespace.TrimToEmpty(text), NumberStyles.AllowLeadingSign,
+                        CultureInfo.InvariantCulture, out var integer))
+                    return new((T)(object)integer);
             }
             return new(JsonSerializer.Deserialize<T>(ref reader, options));
         }
