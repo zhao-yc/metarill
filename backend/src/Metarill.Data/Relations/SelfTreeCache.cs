@@ -80,10 +80,15 @@ public static class SelfTreeCache
     /// <summary>实际开放树名称的字典页按固定节点条件检查祖先，项目归属由各自的发布范围处理。</summary>
     public static bool HasPublishedTreeNodeScope(MetadataCatalog catalog,string? pageId,string? valueColumnId)
     {
-        if(pageId is null||valueColumnId is null||
-            catalog.ConfigPages.SingleOrDefault(page=>page.Id==pageId) is not {} page||
-            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==pageId&&field.ConfigColumnId==valueColumnId&&
-                (field.IsVisibleInGrid()||field.IsVisibleInEdit())))return false;
+        if (pageId is null || valueColumnId is null ||
+            catalog.ConfigPages.SingleOrDefault(page => page.Id == pageId) is not { } page)
+            return false;
+        // 生成业务页始终返回真实主键。主键显示也必须继承当前字典的祖先范围。
+        var usesPrimary = catalog.ConfigColumns.Any(column => column.Id == valueColumnId &&
+            column.ConfigTableId == page.ConfigTableId && column.ColumnName == "id" && column.LogicalType == "int64");
+        if (!usesPrimary && !catalog.ConfigPageColumns.Any(field => field.ConfigPageId == pageId &&
+            field.ConfigColumnId == valueColumnId && (field.IsVisibleInGrid() || field.IsVisibleInEdit())))
+            return false;
         var target=catalog.ConfigTables.Single(table=>table.Id==page.ConfigTableId);
         var fields=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         return FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)).Terms
@@ -121,7 +126,7 @@ public static class SelfTreeCache
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(c=>c.ConfigTableId==target.Id));var storage=MetadataStoragePolicy.ForTable(catalog,target);var value=columns.Single(c=>c.ColumnName==Text(tree,"nameField","name"));var parent=columns.Single(c=>c.ColumnName==Text(tree,"parentField",""));
         var derived=!storage.IsPhysical(value);
         var storedName=IsPublishedStoredName(catalog,target,value);
-        if(value.Id==parent.Id||value.ColumnName=="id"||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||(!derived&&!storedName&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||parent.LogicalType is not("string" or "int64")||!Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
+        if(value.Id==parent.Id||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||(!derived&&!storedName&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||parent.LogicalType is not("string" or "int64")||!Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
         // 派生叶子须由同一匹配编译器证明，缓存一律使用原名称文本。
         var global=GlobalCrossTableTarget.Declared(target);
         var globalSource=GlobalCrossTableTarget.Declared(source);
@@ -164,7 +169,7 @@ public static class SelfTreeCache
                     new AccountScopedCrossCache.SourceOwnershipFailure(page.Id,projectScope:true));
             if(scoped||stored||storedNameScope||globalSource||nodeScope||derived&&!global)
             {
-                var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
+                var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true,implicitPrimaryLabel:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
                 // 维护不能用发起者的账号代替记录所属账号，物理范围也要验证来源行归属。
                 if(!scoped&&(stored||storedNameScope||globalSource||nodeScope)&&selected.Condition?.Variables.Count>0)

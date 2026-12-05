@@ -543,29 +543,36 @@ public static class GlobalCrossTableTarget
         var stored=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         var usesStoredLabel=GlobalPhysicalRelationValue.IsPublishedStoredCache(catalog,MetadataStoragePolicy.ForTable(catalog,table),table,name);
         // 普通名称也可按账号限定，前提是实际字典页开放了该名称。
-        var exposesName=catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
-            (field.IsVisibleInGrid()||field.IsVisibleInEdit()));
+        var exposesName=ExposesSelfTreeLabel(catalog,page,name);
         RequirePublishedName(catalog,table,page,name,true,allowAccount:stored.Count>0||usesStoredLabel||exposesName,
-            allowTyped:true,joinedFields:stored,allowStoredProject:exposesName&&IsProjectSinglePage(catalog,table,page,allowListPage:true));
+            allowTyped:true,joinedFields:stored,allowStoredProject:exposesName&&IsProjectSinglePage(catalog,table,page,allowListPage:true),
+            allowPrimaryLabel:true);
     }
 
     /// <summary>实时自树候选的名称与固定级联范围均来自实际发布页。</summary>
     public static void RequireScopedSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
         =>RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,allowSelfTree:true,
             joinedFields:PageJoinedConditionFields(catalog,table,page),
-            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true)&&
-                catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
-                    (field.IsVisibleInGrid()||field.IsVisibleInEdit())));
+            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true)&&ExposesSelfTreeLabel(catalog,page,name),
+            allowPrimaryLabel:true);
+
+    /// <summary>字典自树的真实主键已有原节点用途，普通名称仍按页面显式字段证明。</summary>
+    private static bool ExposesSelfTreeLabel(MetadataCatalog catalog, PageMetadata page, ColumnMetadata name) =>
+        name.ConfigTableId == page.ConfigTableId && name.ColumnName == "id" && name.LogicalType == "int64" ||
+        catalog.ConfigPageColumns.Any(field => field.ConfigPageId == page.Id && field.ConfigColumnId == name.Id &&
+            (field.IsVisibleInGrid() || field.IsVisibleInEdit()));
 
     /// <summary>名称资格与页条件共用原完整证明，存储模式资格由调用用途限定。</summary>
     private static void RequirePublishedName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowR0,
         bool allowAccount=false,bool allowLogical=false,bool allowTyped=false,bool allowSelfTree=false,IReadOnlySet<string>? joinedFields=null,
-        bool allowStoredProject=false)
+        bool allowStoredProject=false,bool allowPrimaryLabel=false)
     {
         RequireTarget(catalog,table,page,allowR0,allowAccount,allowLogical,allowSelfTree:allowSelfTree,joinedFields:joinedFields,
             allowStoredProject:allowStoredProject);
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
-        if(name.LogicalType!="string"&&!(name.ColumnName!="id"&&allowTyped&&MultiValueLabel.IsTyped(name.LogicalType)))
+        var typedLabel=allowTyped&&MultiValueLabel.IsTyped(name.LogicalType)&&
+            (name.ColumnName!="id"||allowPrimaryLabel&&name.LogicalType=="int64");
+        if(name.LogicalType!="string"&&!typedLabel)
             throw new NotSupportedException("全局目标名称的类型超出当前用途。");
         if(GlobalPhysicalRelationValue.IsScalar(storage,table,name))return;
         if(!GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,table,name,page))throw new NotSupportedException("全局跨表名称缺少完整物理或受管缓存证明。");

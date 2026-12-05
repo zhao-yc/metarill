@@ -875,13 +875,17 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>按原级联选择唯一读页，再用实际发布字段编译账号及固定条件。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan? Condition) CascadeLabelPage(
-        MetadataCatalog catalog, TableMetadata target, string name, string parent,bool allowSelfTree=false)
+        MetadataCatalog catalog, TableMetadata target, string name, string parent,bool allowSelfTree=false,bool implicitPrimaryLabel=false)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var nameColumn=columns.Single(column=>column.ColumnName==name);
         var parentColumn=parent.Length==0?null:columns.Single(column=>column.ColumnName==parent);
-        var required=parentColumn is null?new[]{nameColumn.Id}:new[]{nameColumn.Id,parentColumn.Id};
+        // 生成页已公开真实主键作为节点键，自树将该列用作名称时继续校验父字段可见性。
+        var exposesPrimary = implicitPrimaryLabel && nameColumn.ColumnName == "id" &&
+            nameColumn.LogicalType == "int64" && GlobalPhysicalRelationValue.IsScalar(storage, target, nameColumn);
+        string[] required = parentColumn is null ? [nameColumn.Id] :
+            exposesPrimary ? [parentColumn.Id] : [nameColumn.Id, parentColumn.Id];
         var allFields=columns.Select(column=>column.ColumnName).ToArray();
         var candidates=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
             required.All(id=>catalog.ConfigPageColumns.Any(column=>column.ConfigPageId==page.Id&&column.ConfigColumnId==id&&

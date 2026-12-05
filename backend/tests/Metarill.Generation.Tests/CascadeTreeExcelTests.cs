@@ -242,6 +242,100 @@ public sealed class CascadeTreeExcelTests
         finally{if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>自树以实体主键为显示名，所有名称解析沿原字典页和权限范围。</summary>
+    [Theory]
+    [InlineData(0,0,false)]
+    [InlineData(1,1,false)]
+    [InlineData(0,1,true)]
+    [InlineData(1,0,true)]
+    public async Task Self_tree_primary_id_can_be_the_display_name(int sourceStorage,int targetStorage,bool globalTarget)
+    {
+        const string ns = "Example.PrimaryTreeLabel";
+        var catalog = RedundantMultiNameCacheTests.Published(Catalog("primary_label", "int64", "int64"));
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        var target = catalog.ConfigTables.Single(table => table.Id == "3");
+        source.IsRongyu = sourceStorage;
+        target.IsRongyu = targetStorage;
+        foreach (var page in catalog.ConfigPages.Where(page => page.ConfigTableId == source.Id))
+            page.Extra.Remove("type");
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "201");
+        sourcePage.IsExport = 1;
+        var targetPage = catalog.ConfigPages.Single(page => page.Id == "301");
+        if (globalTarget)
+        {
+            target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            targetPage.WhereSql = "status=1";
+        }
+        var field = catalog.ConfigColumns.Single(column => column.Id == "25");
+        field.ControlDetail = field.ControlDetail.Replace("\"nameField\":\"name\"", "\"nameField\":\"id\"", StringComparison.Ordinal);
+        var targetId = catalog.ConfigColumns.Single(column => column.ConfigTableId == target.Id && column.ColumnName == "id");
+        if (globalTarget && targetStorage == 0)
+        {
+            // 独立全局非冗余字典的父控件绑定自身已发布的自树。
+            var parent = catalog.ConfigColumns.Single(column => column.Id == "35");
+            parent.ControlKind = "CascadeTree";
+            parent.ControlDetail = field.ControlDetail;
+        }
+        // 保留原隐式 ID 投影，字典无需重复配置只读主键列。
+        catalog.ConfigPageColumns.RemoveAll(column => column.ConfigPageId == targetPage.Id && column.ConfigColumnId == targetId.Id);
+
+        var model = GenerationModel.Create(catalog, ns);
+        var owner = model.Tables.Single(table => table.Source.Id == source.Id);
+        var pageModel = owner.Pages.Single(page => page.Source.Id == sourcePage.Id);
+        var tree = CascadeTreeReadCompilation.Resolve(model, owner, pageModel, owner.Columns.Single(column => column.Source.Id == field.Id));
+        Assert.True(tree.Definition?.Name.IsId == true, tree.Reason);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-tree-primary-label");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, output, ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(ns + ".Generated.Services.PrimaryLabelSourceService", true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("CascadePath201_25Async"));
+            Assert.NotNull(service.GetMethod("Import202Async"));
+            Assert.NotNull(service.GetMethod("Export201Async"));
+
+            using var runtime = new SharedExcelReadTransport(assembly, ns, "PrimaryLabelSource");
+            const long root = 9007199254740993L, leaf = 9007199254740995L, hidden = 9007199254740997L;
+            const string path = "9007199254740993/9007199254740995";
+            Seed(root, null);
+            Seed(leaf, root);
+            Seed(hidden, root, 0);
+            var header = ImportRenderer.Header(owner.Columns.Single(column => column.Source.Id == field.Id));
+            Assert.Equal("9007199254740995", (await runtime.Parse(new() { [header] = path }))["treeId"].GetString());
+            await Assert.ThrowsAsync<PageImportException>(() =>
+                runtime.Parse(new() { [header] = "9007199254740993/9007199254740997" }));
+            if (sourceStorage == 1)
+            {
+                var binding = Assert.Single(SelfTreePropagationCompilation.ForTable(model, owner));
+                Assert.Equal("id", binding.Value.Source.ColumnName);
+                Assert.Equal("301", binding.SelfTreePageId);
+                runtime.Add("PrimaryLabelSource", new Dictionary<string, object?>
+                {
+                    ["Id"] = 101L, ["Name"] = "来源", ["YzProjectId"] = catalog.YzProjectId, ["TreeId"] = leaf,
+                    ["TreeName"] = "9007199254740995"
+                });
+                var locksBeforeExport = runtime.Reads.Count(read => read.StartsWith("lock:", StringComparison.Ordinal));
+                Assert.True(locksBeforeExport > 0);
+                Assert.Contains(path, Assert.Single((await runtime.Export()).Rows));
+                Assert.Equal(locksBeforeExport, runtime.ExportLockCount);
+            }
+
+            void Seed(long id, long? parent, int status = 1) =>
+                runtime.Add("PrimaryLabelTree", new Dictionary<string, object?>
+                {
+                    ["Id"] = id, ["Name"] = "实际名称", ["YzProjectId"] = catalog.YzProjectId,
+                    ["Status"] = status, ["ParentPrimaryLabelTreeId"] = parent
+                });
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>原控件使用同一个物理字段作节点键和显示名，父键仍独立。</summary>
     private static void UseBusinessKeyAsLabel(Metarill.Core.Metadata.MetadataCatalog catalog)
     {

@@ -87,8 +87,11 @@ public sealed class DerivedSelfTreeTests
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         if (sourceStorage == 1)
         {
-            var relations = derived ? RelationPropagationCompilation.DerivedBindings(model) : RelationPropagationCompilation.Bindings(model);
-            Assert.Contains(relations,binding => binding.Source.Source.Id == "2" && binding.Cache.Type == "string?");
+            // 物理名称的字典也可能要求检查祖先，此时原副本登记在统一回填计划。
+            var relations = RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model));
+            var cache = Assert.Single(relations, binding => binding.Source.Source.Id == source.Id && binding.Foreign.Source.Id == "25");
+            Assert.Equal("string?", cache.Cache.Type);
+            Assert.Equal("tree_name", cache.Cache.Source.ColumnName);
             var maint = MixedRelationPropagationCompilation.ForModel(model);
             var plans = (System.Collections.IDictionary)typeof(Metarill.Data.Relations.RelationMaintenanceCatalog)
                 .GetProperty("Plans",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.GetValue(maint)!;

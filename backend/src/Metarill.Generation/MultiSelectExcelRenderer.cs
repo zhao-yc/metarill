@@ -73,9 +73,10 @@ internal static class MultiSelectExcelRenderer
     /// <summary>按业务字段类型生成原名称反查的强类型参数。</summary>
     internal static string ParseLabel(ColumnModel label,string input,string result)
     {
-        if(label.Type is not ("int?" or "long?"))
-            return $"var {result}=({label.Type.TrimEnd('?')})MultiValueLabel.Parse({Literal(label.Source.LogicalType)},{input});";
-        var type=label.Type=="int?"?"int":"long";
+        var type = label.Type.TrimEnd('?');
+        // 实体主键也是整数显示值，沿用精确整数解析和原关联错误提示。
+        if (type is not ("int" or "long"))
+            return $"var {result}=({type})MultiValueLabel.Parse({Literal(label.Source.LogicalType)},{input});";
         return $"var label={input};if(!{type}.TryParse(label,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var {result})||{result}.ToString(CultureInfo.InvariantCulture)!=label)throw PageImportException.Input(PageImportError.Relation);";
     }
     /// <summary>名称以文本传输，保持整数、十进制及日历值的精度。</summary>
