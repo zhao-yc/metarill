@@ -29,9 +29,8 @@ internal static class ConfigurationSelectionRules
         IReadOnlySet<string> names, CancellationToken token) => type is 1 or 2
         ? RequireUnreferencedPagesAsync(store, project, [pageId], [type == 1 ? "SelectPage" : "MultiSelectPage"],
             deleting: false, deletedTable: null, displayName: null, token,
-            queryReference: definition => (type == 1
-                ? names.Contains(definition.NameField, StringComparer.OrdinalIgnoreCase)
-                : names.Contains(definition.NameField)) ? $"该选择页的显示字段 {definition.NameField}" : null)
+            queryReference: definition => names.Contains(definition.NameField, StringComparer.OrdinalIgnoreCase)
+                ? $"该选择页的显示字段 {definition.NameField}" : null)
         : Task.CompletedTask;
 
     /// <summary>合并实际提交标志，普通保存和字段工作台共用目标页可读判定。</summary>

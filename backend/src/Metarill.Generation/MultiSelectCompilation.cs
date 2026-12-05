@@ -114,7 +114,8 @@ internal static class MultiSelectCompilation
                 root.PageId.Length > 0 && !target.Pages.Any(candidate => candidate.Source.Id == root.PageId))
                 return Gap("目标页与声明关联表不一致。");
             if (!target.IsGlobal && !target.Columns.Any(column => column.Source.ColumnName == "yz_project_id")) return Gap("目标未声明项目归属或明确全局范围。");
-            var name = target.Columns.SingleOrDefault(column => column.Source.ColumnName == effective.NameField);
+            var comparison = SelectionControlDetail.DisplayComparison(source.Source.ControlKind);
+            var name = target.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(effective.NameField, comparison));
             // R1全局名称副本必须通过完整发布证明，普通物理Join与任意缓存继续拒绝。
             var globalCachedName=name is not null&&target.IsGlobal&&NonRedundantReadCompilation.Physical(model,target,name)&&
                 GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source);
@@ -127,7 +128,7 @@ internal static class MultiSelectCompilation
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var changedName=root.NameField!=name.Source.ColumnName;
+            var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
             var globalExactRead=(table.Source.IsRongyu==0&&(table.IsGlobal||changedName)||
                 table.Source.IsRongyu==1&&target.Source.IsRongyu==0)&&
@@ -263,11 +264,12 @@ internal static class MultiSelectCompilation
             ColumnModel? names = null;
             if (!name.IsId)
             {
-                var auxiliary = MultiNameStorageColumns.NameColumn(source.Source.ColumnName, name.Source.ColumnName);
+                var auxiliary = MultiNameStorageColumns.CacheColumn(source.Source, name.Source.ColumnName);
                 // 表级没有名称数组时，仅为实际显示名称的页面生成辅助字段。
                 names = table.Source.IsRongyu==0
                     ? SelectionDisplayFieldCompilation.Resolve(table,source,root.NameField=="id"?name.Source.ColumnName:null)
-                    : table.Columns.SingleOrDefault(column => column.Source.ColumnName == auxiliary && column.Type == "string?" && !column.IsSystem);
+                    : table.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(auxiliary, comparison) &&
+                        column.Type == "string?" && !column.IsSystem);
                 if(names is not null&&table.Source.IsRongyu==0&&(names.Source.Id==source.Source.Id||names.Type!="string?"||!GenerationModel.Enabled(names.Source.Extra,"isJoinColumn")))return Gap("非冗余名称必须为只读联接或自动派生属性。");
                 if (names is null) return Gap((table.Source.IsRongyu==0?"非冗余名称联接列尚未明确声明：":"冗余名称辅助列尚未明确声明：") + auxiliary);
                 if(table.Source.IsRongyu==1&&!MultiNameStorageCompilation.Supports(model,table,source,name,names))return Gap("冗余名称缓存没有绑定同一来源ID和目标标量路径。");
@@ -283,7 +285,7 @@ internal static class MultiSelectCompilation
                 usesNameOverride=changedName&&!name.IsId;
                 if(usesNameOverride&&!target.IsGlobal)
                 {
-                    var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==root.NameField);
+                    var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(root.NameField,comparison));
                     var targetStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
                     // 联接名称继续由已编译的实际字典页证明终点，表级名称数组仍由当前关系所有。
                     bool PageLabel(ColumnModel label)=>PhysicalTextLabel(model,target,label)||

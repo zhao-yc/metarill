@@ -70,7 +70,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var name=Value(Definition(relation),"nameField");
                 if(name.Length==0)name="name";
-                var display=relation.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");
+                var display=MultiNameStorageColumns.NameColumn(relation,name);
                 var readsIds=field.Equals(relation.ColumnName,StringComparison.OrdinalIgnoreCase);
                 if(!readsIds&&(name=="id"||!field.Equals(display,StringComparison.OrdinalIgnoreCase)))continue;
                 // 名称可单独用于展示或筛选。筛选列仅可用于查询依赖，名称映射也不能开放 ID 投影。
@@ -159,7 +159,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var proof=GlobalMultipleRelationTarget.RequirePage(catalog,table,relation,target,source);
                     if(!binding.ApplyPageScope||binding.ApplyControlScope||selected?.Id!=proof.Page.Id)
                         throw new InvalidOperationException("全局多选名称与当前页的实际候选配置不一致。");
-                    return(source,selected,true,null,proof.Name.ColumnName==baseline.NameField?null:proof.Name.ColumnName);
+                    return(source,selected,true,null,proof.Name.ColumnName.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase)
+                        ?null:proof.Name.ColumnName);
                 }
                 // 名称回显与原弹层使用同一份继承定义，避免空白覆盖切换已发布的字典页。
                 var effective=SelectionControlDetail.Resolve(relation.ControlDetail,overlay,linkedPage);
@@ -244,7 +245,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private string? PageMultiNameOverride(TableMetadata table,ColumnMetadata relation,TableMetadata target,PageMetadata? selected,
             string baseline,string label)
         {
-            if(label==baseline)return null;
+            if(label.Equals(baseline,StringComparison.OrdinalIgnoreCase))return null;
             var targetStorage=storage[target.Id];
             var original=Column(target,baseline);
             var display=Column(target,label);
@@ -256,7 +257,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 (originalId||!PhysicalTextMultiLabel(target,display))&&(selected is null||
                     !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,display.Id)))
                 throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量或固定单值联接。");
-            return label;
+            return display.ColumnName;
         }
 
         /// <summary>仅允许可信声明的普通物理文本进入名称投影。</summary>

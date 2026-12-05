@@ -1127,6 +1127,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("MultiSelectPage", 2, "deleted")]
     [InlineData("MultiSelectPage", 2, "virtual")]
     [InlineData("SelectPage", 1, "hidden", true)]
+    [InlineData("MultiSelectPage", 2, "hidden", true)]
     public async Task Selection_configuration_requires_readable_target_labels(string kind, int pageType, string shape,
         bool legacyDisplayCase = false)
     {
@@ -1490,6 +1491,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("List", 0, false, true)]
     [InlineData("SelectPage", 1, false, false, true)]
     [InlineData("SelectPage", 1, true, false, true)]
+    [InlineData("MultiSelectPage", 2, true, false, true)]
     public async Task Selection_display_projection_cannot_be_removed_while_referenced(string kind, int mode, bool overlay, bool linkedPage,
         bool legacyDisplayCase = false)
     {

@@ -65,7 +65,7 @@ internal static class DerivedMultipleCacheProof
         var pageId=Text("pageId",foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString());
         var page=catalog.ConfigPages.SingleOrDefault(p=>p.Id==pageId&&p.ConfigTableId==target.Id);
         if(page is null||page.Extra.GetValueOrDefault("type").ToString()!="2"||
-            (globalPage is null?Text("nameField","name")!=value.ColumnName&&
+            (globalPage is null?!Text("nameField","name").Equals(value.ColumnName,StringComparison.OrdinalIgnoreCase)&&
                 !ProjectPageNameOverride(catalog,source,foreign,target,page,value):globalPage.Id!=page.Id)||
             new[]{"sql","where"}.Any(k=>root.TryGetProperty(k,out _))||
             Text("tableId") is {Length:>0} tableId&&tableId!=target.Id||
@@ -73,7 +73,8 @@ internal static class DerivedMultipleCacheProof
         var published=catalog.ConfigPageColumns.Any(f=>f.ConfigPageId==page.Id&&f.ConfigColumnId==value.Id)||
             CrossTableStorageColumns.PublishesPageField(catalog,target,page,value.ColumnName);
         if(!published||page.YzProjectId.Length>0&&page.YzProjectId!=catalog.YzProjectId||foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString() is{Length:>0} link&&link!=page.Id)throw Invalid();
-        var stem=foreign.ColumnName[..^4];if(cache.ColumnName!=stem+"_"+(value.ColumnName.EndsWith('s')?value.ColumnName:value.ColumnName+"s"))throw Invalid();
+        if(!cache.ColumnName.Equals(MultiNameStorageColumns.CacheColumn(foreign,value.ColumnName),StringComparison.OrdinalIgnoreCase))
+            throw Invalid();
         // 控件条件属于 Excel 名称反查。重算按已存 ID 和实际发布页读取，不绑定导入本行或操作人。
         var importFilter=Text("whereSql");
         if(importFilter.Length>0)
@@ -101,7 +102,7 @@ internal static class DerivedMultipleCacheProof
             field.Extra.ContainsKey("controlDetail")))
         {
             var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,field.Extra["controlDetail"].ToString(),linked);
-            if(effective.PageId==dictionary.Id&&effective.NameField==value.ColumnName&&
+            if(effective.PageId==dictionary.Id&&effective.NameField.Equals(value.ColumnName,StringComparison.OrdinalIgnoreCase)&&
                 baseline.MatchesTarget(foreign,effective,target))return true;
         }
         return false;

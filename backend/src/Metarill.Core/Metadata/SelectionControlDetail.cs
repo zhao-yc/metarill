@@ -20,9 +20,9 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     public static string NormalizeNameField(string name) =>
         JavaWhitespace.TrimToEmpty(name).Equals("id", StringComparison.OrdinalIgnoreCase) ? "id" : name;
 
-    /// <summary>原单值控件按 Java 属性名读取物理列，列名匹配不区分字母大小写。</summary>
+    /// <summary>原下拉和弹窗选择按 Java 属性名读取物理列，列名匹配不区分字母大小写。</summary>
     public static StringComparison DisplayComparison(string kind) =>
-        kind is "List" or "SelectPage" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        kind is "List" or "SelectPage" or "MultiSelectPage" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>绑定目录中的实际名称。未声明名称留给调用方按原入口拒绝。</summary>
     public static string BindDisplayField(string kind, string requested, IEnumerable<string> declared) =>

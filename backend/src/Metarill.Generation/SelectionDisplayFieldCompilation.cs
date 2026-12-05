@@ -23,7 +23,7 @@ internal static class SelectionDisplayFieldCompilation
         display??=NameField(table,source);
         if(display.Equals("id",StringComparison.OrdinalIgnoreCase))return source;
         var column=source.Source.ColumnName;
-        var expected=column.EndsWith("_ids",StringComparison.Ordinal)?MultiNameStorageColumns.NameColumn(column,display):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
+        var expected=column.EndsWith("_ids",StringComparison.Ordinal)?MultiNameStorageColumns.NameColumn(source.Source,display):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
         var declared=table.Columns.SingleOrDefault(candidate=>candidate.Source.ColumnName.Equals(expected,
             SelectionControlDetail.DisplayComparison(source.Source.ControlKind)));
         if(declared is not null)return declared;
@@ -50,7 +50,7 @@ internal static class SelectionDisplayFieldCompilation
     internal static ColumnModel FunctionFormNames(TableModel table, ColumnModel source, ColumnModel name)
     {
         var field = name.Source.ColumnName;
-        var alias = source.Source.ColumnName[..^4] + "_" + (field.EndsWith('s') ? field : field + "s");
+        var alias = MultiNameStorageColumns.CacheColumn(source.Source, field);
         MetadataValidation.RequireIdentifier(alias);
         var declared = table.Columns.SingleOrDefault(column => column.JsonName == GenerationModel.Camel(alias));
         if (declared is not null)

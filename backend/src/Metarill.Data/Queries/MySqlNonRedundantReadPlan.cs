@@ -947,10 +947,14 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(display=="id"&&alias==rootAlias&&
                         ProjectMultiTargets.ContainsKey(multi.Id)&&name!=multi.ColumnName&&name.StartsWith(multi.ColumnName[..^4]+"_",StringComparison.OrdinalIgnoreCase))
                         display=ProjectMultiTarget(table,alias,multi,MultiTarget(multi)).Name??display;
-                    var auxiliary=MultiNameStorageColumns.NameColumn(multi.ColumnName,display);
+                    var auxiliary=MultiNameStorageColumns.NameColumn(multi,display);
                     if(display=="id"||!name.Equals(auxiliary,StringComparison.OrdinalIgnoreCase))continue;
                     if(matching)throw new NotSupportedException("精确管理匹配不能使用多值派生名称。");
-                    if(column is not null&&(Kind(table,alias,column)!=MetadataFieldStorage.Join||Text(column,"columnFullName")!=multi.ColumnName[..^4]+"."+display&&Text(column,"columnFullName")!=multi.ColumnName+"."+display))throw new InvalidOperationException("多值显示字段必须声明同一关系与名称路径。");
+                    var comparison=SelectionControlDetail.DisplayComparison(multi.ControlKind);
+                    if(column is not null&&(Kind(table,alias,column)!=MetadataFieldStorage.Join||
+                        !Text(column,"columnFullName").Equals(multi.ColumnName[..^4]+"."+display,comparison)&&
+                        !Text(column,"columnFullName").Equals(multi.ColumnName+"."+display,comparison)))
+                        throw new InvalidOperationException("多值显示字段必须声明同一关系与名称路径。");
                     return MultiDisplay(table,alias,multi,display);
                 }
                 if(InferredSingleDisplay(table,name,alias,column) is {} inferred)
@@ -1095,6 +1099,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var (sourcePage,overridden,applyPageScope,control,nameOverride)=ProjectMultiTarget(table,owner,relation,target);
             display=nameOverride??display;
             var value=Column(target,display);
+            if(relation.ControlKind=="MultiSelectPage")display=value.ColumnName;
             if(checkboxSourceParentId is not null)
             {
                 var (page,targetParent,sourceParent)=MySqlPublishedRelationCondition.RequireProjectCheckboxParent(

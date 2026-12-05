@@ -55,7 +55,8 @@ public static class GenerationMetadataPublisher
             var target=published.ConfigTables.Single(table=>table.Id==targetPage.ConfigTableId);
             var scoped=Metarill.Data.Queries.NonRedundantReads.HasScopedMultiPage(published,target,field);
             if(target.IsRongyu!=0&&(GlobalCrossTableTarget.Declared(target)||!scoped))continue;
-            var value=published.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==definition.NameField);
+            var value=published.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&
+                column.ColumnName.Equals(definition.NameField,StringComparison.OrdinalIgnoreCase));
             if(value is null||MetadataStoragePolicy.ForTable(published,target).IsPhysical(value)&&!scoped)continue;
             if(!multiProof.TryGetValue(pageId,out var names))multiProof[pageId]=names=new(StringComparer.Ordinal);
             names.Add(value.Id);

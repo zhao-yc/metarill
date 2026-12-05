@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
@@ -54,8 +55,10 @@ public sealed class NonRedundantMultiSelectionTests
     [InlineData(false, 0, "string", "string", "baseline")]
     [InlineData(false, 0, "string", "string", "display")]
     [InlineData(true, 0, "string", "decimal", "display")]
+    [InlineData(false, 1, "string", "string", "", true)]
+    [InlineData(true, 0, "string", "string", "display", true)]
     public async Task Multi_page_override_keeps_the_original_name_array(bool automatic,int targetStorage,
-        string baselineType,string displayType,string derived="")
+        string baselineType,string displayType,string derived="",bool legacyNameCase=false)
     {
         var catalog=derived.Length==0?Catalog():DerivedLabelCatalog(derived);
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetStorage;
@@ -77,7 +80,15 @@ public sealed class NonRedundantMultiSelectionTests
         catalog.ConfigPageColumns.Add(new(){Id="3009",ConfigPageId="301",ConfigColumnId="39",IsShow=1});
         var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25");
         settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
-        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement(legacyNameCase
+            ? """{"nameField":"SHORT_NAME"}""" : """{"nameField":"short_name"}""");
+        if(legacyNameCase)
+        {
+            var relationColumn=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            var definition=JsonNode.Parse(relationColumn.ControlDetail)!.AsObject();
+            definition["nameField"]="NAME";
+            relationColumn.ControlDetail=definition.ToJsonString();
+        }
         var source=catalog.ConfigPages.Single(page=>page.Id=="201");source.IsImport=1;source.IsExport=1;
         if(automatic)
         {

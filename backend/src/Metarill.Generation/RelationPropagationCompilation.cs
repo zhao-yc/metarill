@@ -293,7 +293,7 @@ internal static class RelationPropagationCompilation
                     var root=SelectionControlDetail.Resolve(relation.Source.ControlDetail,null,
                         relation.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString());
                     var value=target.Columns.Single(column=>column.Source.Id==definition.ValueColumnId);
-                    if(root.NameField==value.Source.ColumnName||
+                    if(root.NameField.Equals(value.Source.ColumnName,StringComparison.OrdinalIgnoreCase)||
                         NonRedundantReadCompilation.Physical(model,target,value)&&
                         !Metarill.Data.Queries.NonRedundantReads.HasScopedMultiPage(model.Catalog,target.Source,relation.Source))continue;
                     pageId=root.PageId;

@@ -9,9 +9,13 @@ public sealed class MultiNameStorageColumnsTests
 {
     /// <summary>两类根声明生成稳定物理文本数组缓存，输入和原页面配置保持原样。</summary>
     [Theory][InlineData("MultiSelectPage","name","target_names")][InlineData("MultiSelectPage","status","target_status")][InlineData("MultiCheckBoxDatabase","name","target_names")]
+    [InlineData("MultiSelectPage","NAME","target_names")]
+    [InlineData("MultiSelectPage","STATUS","target_statuss")]
     public void Redundant_cache_is_deterministic_physical_nullable_text_without_metadata_writeback(string kind,string label,string expected)
     {
         var catalog=Catalog(kind,label);var saved=JsonSerializer.Serialize(catalog);var table=catalog.ConfigTables[0];var expanded=RelationStorageColumns.Expand(table,catalog.ConfigColumns);var cache=Assert.Single(expanded,column=>column.ColumnName==expected);Assert.StartsWith(MultiNameStorageColumns.ReservedIdPrefix,cache.Id);Assert.Equal("max",cache.ColumnLength);Assert.Equal("string",cache.LogicalType);Assert.Equal(0,cache.IsDbNotNull);Assert.Equal("target."+label,cache.Extra["columnFullName"].GetString());
+        Assert.Equal(expected,MetadataStoragePolicy.Auxiliary(catalog.ConfigColumns[1]));
+        Assert.Equal(expected,MultiNameStorageColumns.CacheColumn(catalog.ConfigColumns[1],label.ToLowerInvariant()));
         Assert.Equal(cache.Id,RelationStorageColumns.Expand(table,catalog.ConfigColumns).Single(column=>column.ColumnName==expected).Id);Assert.Equal(cache.Id,RelationStorageColumns.Expand(table,expanded).Single(column=>column.ColumnName==expected).Id);var plan=MetadataStoragePolicy.ForTable(catalog,table);Assert.True(plan.IsPhysical(cache));var schema=MySqlSchemaPlanner.Compile(catalog,"test");Assert.Contains(schema.Tables[0].Columns,column=>column.Name==expected&&column.Nullable);Assert.Equal(saved,JsonSerializer.Serialize(catalog));Assert.Empty(catalog.ConfigPageColumns);
     }
     /// <summary>显式名称列包括虚拟/错误类型/大小写冲突都保留，不借自动规则绕过配置缺口。</summary>

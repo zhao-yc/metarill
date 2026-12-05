@@ -119,7 +119,7 @@ public static class MetadataStoragePolicy
         if(column.ControlKind is "List" or "SelectPage" or "MultiSelectPage"){var declared=Value(Definition(column),"nameField");if(!JavaWhitespace.IsBlank(declared))name=declared;}
         if(SelectionControlDetail.NormalizeNameField(name)=="id")return "";MetadataValidation.RequireIdentifier(name);
         if(column.ColumnName.EndsWith("_id",StringComparison.Ordinal))return column.ColumnName[..^3]+"_"+name;
-        if(column.ColumnName.EndsWith("_ids",StringComparison.Ordinal))return column.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");return "";
+        if(column.ColumnName.EndsWith("_ids",StringComparison.Ordinal))return MultiNameStorageColumns.NameColumn(column,name);return "";
     }
     /// <summary>级联名称只读派生；selfTree只存节点ID，有效跨表按层级稀疏存所选ID，逻辑祖先仍从目标恢复。</summary>
     private static IEnumerable<string> CascadeNames(ColumnMetadata column)

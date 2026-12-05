@@ -17,7 +17,7 @@ public static class MultiNameStorageColumns
         {
             var label=Label(source);if(label is null or "id")continue;
             var stem=source.ColumnName[..^4];if(stem.Length==0)continue;
-            var name=NameColumn(source.ColumnName,label);MetadataValidation.RequireIdentifier(name);
+            var name=NameColumn(source,label);MetadataValidation.RequireIdentifier(name);
             if(result.Any(column=>column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)))continue;
             var id=ReservedIdPrefix+Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{table.Id,source.Id,source.ColumnName,name}))));
             if(result.Any(column=>column.Id==id))throw new InvalidOperationException("多值派生名称标识与显式配置冲突。");
@@ -30,6 +30,22 @@ public static class MultiNameStorageColumns
     public static string NameColumn(string idsColumn,string label) =>
         idsColumn[..^4]+"_"+(label.EndsWith('s')?label:label+"s");
 
+    /// <summary>原多选先按原声明的结尾追加 s，再生成忽略字母大小写的辅助属性。</summary>
+    public static string NameColumn(ColumnMetadata source,string label) =>
+        source.ControlKind=="MultiSelectPage"
+            ?source.ColumnName[..^4]+"_"+MultiSelectSuffix(label)
+            :NameColumn(source.ColumnName,label);
+
+    /// <summary>表级值继续沿原辅助名，实际页面额外维护的简称使用目标列名。</summary>
+    public static string CacheColumn(ColumnMetadata source,string actualLabel)
+    {
+        var declared=source.ControlKind=="MultiSelectPage" ? SelectionControlDetail.DeclaredNameField(source.ControlDetail) : actualLabel;
+        return NameColumn(source,declared.Equals(actualLabel,StringComparison.OrdinalIgnoreCase)?declared:actualLabel);
+    }
+
+    private static string MultiSelectSuffix(string label) =>
+        (label.EndsWith('s')?label:label+"s").ToLowerInvariant();
+
     /// <summary>表级直接显示主键时，只接受真实物理 ID 作为页级名称覆盖的起点。</summary>
     public static bool IsPrimaryKeyLabel(MetadataStoragePlan storage,ColumnMetadata? column)=>
         column is {ColumnName:"id",LogicalType:"int64"}&&storage.IsPhysical(column);
@@ -41,10 +57,10 @@ public static class MultiNameStorageColumns
             table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)||!IsNameSource(source))return null;
         var label=Label(source);
         if(label is null or "id")return null;
-        var name=NameColumn(source.ColumnName,label);
+        var name=NameColumn(source,label);
         if(declared.Any(column=>column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)))return null;
         return declared.Any(column=>column.Id!=source.Id&&IsNameSource(column)&&Label(column) is {} other&&
-            other!="id"&&NameColumn(column.ColumnName,other).Equals(name,StringComparison.OrdinalIgnoreCase))?null:name;
+            other!="id"&&NameColumn(column,other).Equals(name,StringComparison.OrdinalIgnoreCase))?null:name;
     }
 
     private static bool IsNameSource(ColumnMetadata column)=>

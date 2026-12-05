@@ -1,3 +1,5 @@
+using Metarill.Core.Metadata;
+
 namespace Metarill.Generation;
 
 /// <summary>多值名称物理缓存只允许同一来源ID与目标标量，不能借联接标记放行任意派生写入。</summary>
@@ -14,7 +16,8 @@ internal static class MultiNameStorageCompilation
     internal static ColumnModel? FindPhysicalName(TableModel table,ColumnModel source,ColumnModel value)
     {
         var name=CacheName(source,value);
-        return table.Columns.SingleOrDefault(column=>column.Source.ColumnName==name);
+        return table.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(name,
+            SelectionControlDetail.DisplayComparison(source.Source.ControlKind)));
     }
 
     /// <summary>普通名称列沿既有合同；联接列必须声明同一来源别名的原两段路径。</summary>
@@ -24,13 +27,15 @@ internal static class MultiNameStorageCompilation
         var stem=source.Source.ColumnName.EndsWith("_ids",StringComparison.Ordinal)?source.Source.ColumnName[..^4]:"";
         if(stem.Length==0)return false;
         var field=value.Source.ColumnName;var expected=CacheName(source,value);
-        if(cache.Source.ColumnName!=expected||cache.Source.ControlKind is not("" or "TextArea")||cache.Source.LinkConfigTableId.Length>0||cache.Source.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0)return false;
+        var comparison=SelectionControlDetail.DisplayComparison(source.Source.ControlKind);
+        if(!cache.Source.ColumnName.Equals(expected,comparison)||cache.Source.ControlKind is not("" or "TextArea")||cache.Source.LinkConfigTableId.Length>0||cache.Source.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0)return false;
         if(!GenerationModel.Enabled(cache.Source.Extra,"isJoinColumn"))return true;
         var path=cache.Source.Extra.GetValueOrDefault("columnFullName");
-        return path.ValueKind==System.Text.Json.JsonValueKind.String&&(path.GetString()==stem+"."+field||path.GetString()==source.Source.ColumnName+"."+field);
+        return path.ValueKind==System.Text.Json.JsonValueKind.String&&
+            (string.Equals(path.GetString(),stem+"."+field,comparison)||string.Equals(path.GetString(),source.Source.ColumnName+"."+field,comparison));
     }
 
     /// <summary>末尾已有 s 的名称遵循原规则直接拼接。</summary>
     private static string CacheName(ColumnModel source,ColumnModel value) =>
-        source.Source.ColumnName[..^4]+"_"+(value.Source.ColumnName.EndsWith('s')?value.Source.ColumnName:value.Source.ColumnName+"s");
+        MultiNameStorageColumns.CacheColumn(source.Source,value.Source.ColumnName);
 }

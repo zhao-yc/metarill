@@ -259,7 +259,8 @@ public static class GlobalMultipleRelationTarget
                     field!.Extra.GetValueOrDefault("controlKind").ToString() is {Length:>0} kind&&kind!=foreign.ControlKind)
                     throw new InvalidOperationException("全局多选页面覆盖必须沿用表级目标和控件。");
                 var label=Value(definition,"nameField");
-                if(Pick("nameField") is {Length:>0} overrideName&&overrideName!=(label.Length==0?"name":label))
+                if(Pick("nameField") is {Length:>0} overrideName&&!overrideName.Equals(label.Length==0?"name":label,
+                    SelectionControlDetail.DisplayComparison(foreign.ControlKind)))
                     pageName=overrideName;
                 if(Pick("pageId") is {Length:>0} overridePage)
                 {
@@ -379,6 +380,7 @@ public static class GlobalMultipleRelationTarget
         // 实际发布页、候选和缓存使用同一个原主键判定，普通名称仍须匹配原字段。
         var nameField=SelectionControlDetail.NormalizeNameField(pageName??Value(definition,"nameField"));
         if(nameField.Length==0)nameField="name";
+        nameField=SelectionControlDetail.BindDisplayField(foreign.ControlKind,nameField,expanded.Select(column=>column.ColumnName));
         var crossName=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,nameField);
         var name=crossName??columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var idLabel=name is not null&&name.ColumnName=="id"&&name.LogicalType=="int64"&&name.IsDbNotNull==1&&Scalar(name);

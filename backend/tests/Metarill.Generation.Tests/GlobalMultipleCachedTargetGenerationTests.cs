@@ -279,9 +279,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     [InlineData(1,true,false)]
     [InlineData(1,true,false,true)]
     [InlineData(0,true,true)]
-    public Task Stored_multiselect_keeps_each_published_name_cache(int targetStorage,bool globalSource,bool derivedShortName,bool projectScoped=false)=>
+    [InlineData(1,true,false,true,true)]
+    public Task Stored_multiselect_keeps_each_published_name_cache(int targetStorage,bool globalSource,bool derivedShortName,
+        bool projectScoped=false,bool legacyNameCase=false)=>
         VerifyPublishedGlobalMultiselect(1,targetStorage,false,"string",globalSource:globalSource,
-            projectScoped:projectScoped,shortName:derivedShortName?"global_target_name":"short_caption");
+            projectScoped:projectScoped,shortName:derivedShortName?"global_target_name":"short_caption",legacyNameCase:legacyNameCase);
 
     /// <summary>两个名称副本均使用该条业务行的账号归属，跨页换名后不能放宽。</summary>
     [Theory]
@@ -344,7 +346,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     private static async Task VerifyPublishedGlobalMultiselect(int mode,int targetStorage,bool derivedName,string? projectType,
         bool unfiltered=false,bool globalSource=false,bool projectScoped=false,string? accountField=null,
         bool exact=false,bool alternateDictionary=false,string? shortName=null,bool dictionaryProjectColumn=true,
-        string? labelType=null)
+        string? labelType=null,bool legacyNameCase=false)
     {
         const string application="Example.GlobalTextDictionary";
         var names=derivedName?"global_source_global_target_names":"global_source_captions";
@@ -413,7 +415,15 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 catalog.ConfigPageColumns.Add(new(){Id="14019",ConfigPageId=labelPage,ConfigColumnId=label.Id,
                     YzProjectId="100",IsShow=1});
             var control=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="31"&&field.ConfigColumnId=="34");
-            control.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new{pageId=labelPage,nameField=shortName});
+            control.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new{pageId=labelPage,
+                nameField=legacyNameCase?shortName.ToUpperInvariant():shortName});
+            if(legacyNameCase)
+            {
+                var field=catalog.ConfigColumns.Single(column=>column.Id=="34");
+                var settings=JsonSerializer.Deserialize<Dictionary<string,string>>(field.ControlDetail)!;
+                settings["nameField"]=settings["nameField"].ToUpperInvariant();
+                field.ControlDetail=JsonSerializer.Serialize(settings);
+            }
             // 原多选名称筛选与直接筛选同一联接列使用同一个请求键。
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="31"&&field.ConfigColumnId=="35")
                 .Extra.Remove("isSearch");
