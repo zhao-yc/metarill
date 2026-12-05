@@ -47,8 +47,10 @@ internal static class ConfigurationFunctionFormRules
         var lost = previous.Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).Where(id => !retained.Contains(id)).ToHashSet();
         var fields = columns.Where(row => !MetadataNames.IsSystemColumn(SqlRowStore.Text(row, "column_name")))
             .ToDictionary(row => SqlRowStore.Id(row));
-        var removed = lost.Where(fields.ContainsKey).Select(id => fields[id]).ToArray();
-        var lostNames = DisplayNames(fields, previous).Except(DisplayNames(fields, active), StringComparer.Ordinal).ToArray();
+        var names = DisplayNames(fields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+        var removed = lost.Where(fields.ContainsKey).Select(id => fields[id])
+            .Where(field => !names.Contains(SqlRowStore.Text(field, "column_name"))).ToArray();
+        var lostNames = DisplayNames(fields, previous).Where(field => !names.Contains(field.Name)).ToArray();
         if (removed.Length == 0 && lostNames.Length == 0) return;
 
         var consumers = retained.Where(fields.ContainsKey).Select(id => fields[id]).ToArray();
@@ -71,22 +73,15 @@ internal static class ConfigurationFunctionFormRules
         long columnId, IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?>? replacement,
         CancellationToken token)
     {
-        if (SqlRowStore.Text(original, "control_kind") is not ("MultiSelectPage" or "MultiCheckBoxDatabase") ||
-            replacement is not null && new[] { "column_name", "logical_type", "column_type", "control_kind", "control_detail" }
-                .All(field => SqlRowStore.Text(original, field) == SqlRowStore.Text(replacement, field)))
+        if (replacement is not null && new[] { "column_name", "logical_type", "column_type", "control_kind", "control_detail" }
+            .All(field => SqlRowStore.Text(original, field) == SqlRowStore.Text(replacement, field)))
             return;
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>(scope)
             { ["id"] = tableId }, token)).SingleOrDefault();
         if (owner is null || !ConfigurationPageDefaults.IsFunctionTable(owner)) return;
-        var sourceMappings = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>(scope)
-            { ["config_column_id"] = columnId }, token);
-        var pageIds = sourceMappings.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping))
-            .Select(mapping => SqlRowStore.Id(mapping, "config_page_id")).Distinct().ToArray();
-        if (pageIds.Length == 0) return;
-
-        var rows = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(scope)
-            { ["config_table_id"] = tableId }, token);
+        var tableScope = new Dictionary<string, object?>(scope) { ["config_table_id"] = tableId };
+        var rows = await store.ReadForUpdateAsync("config_column", tableScope, token);
         var originalFields = rows.ToDictionary(row => SqlRowStore.Id(row));
         if (!originalFields.TryGetValue(columnId, out var source)) return;
         var currentFields = new Dictionary<long, Dictionary<string, object?>>(originalFields);
@@ -98,19 +93,22 @@ internal static class ConfigurationFunctionFormRules
             currentFields[columnId] = next;
         }
 
+        // 名称列可能没有页面映射，仍须检查回写该列的实际选择控件。
+        var pages = await store.ReadForUpdateAsync("config_page", tableScope, token);
+        var pageIds = pages.Select(page => SqlRowStore.Id(page)).ToArray();
         var buttons = await ConfigurationButtonVisibilityRules.ReadAsync(store, project, pageIds, token);
-        foreach (var ids in pageIds.Chunk(1000))
+        foreach (var group in pages.Chunk(1000))
         {
-            var pages = await store.ReadForUpdateByIdsAsync("config_page", "id", ids, scope, token);
+            var ids = group.Select(page => SqlRowStore.Id(page)).ToArray();
             var mappings = await store.ReadForUpdateByIdsAsync("config_page_column", "config_page_id", ids, scope, token);
             var byPage = mappings.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping))
                 .ToLookup(mapping => SqlRowStore.Id(mapping, "config_page_id"));
-            foreach (var page in pages)
+            foreach (var page in group)
             {
                 var pageId = SqlRowStore.Id(page);
                 var active = byPage[pageId];
-                var allNames = DisplayNames(currentFields, active);
-                var lost = DisplayNames(originalFields, active).Except(allNames, StringComparer.Ordinal);
+                var currentNames = DisplayNames(currentFields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+                var lost = DisplayNames(originalFields, active).Where(field => !currentNames.Contains(field.Name));
                 var consumers = active.Select(mapping => currentFields.GetValueOrDefault(SqlRowStore.Id(mapping, "config_column_id")))
                     .OfType<Dictionary<string, object?>>();
                 RequireUnusedNames(page, lost, consumers, buttons[pageId]);
@@ -118,29 +116,59 @@ internal static class ConfigurationFunctionFormRules
         }
     }
 
-    /// <summary>按实际详情映射和覆盖选出原控件生成的名称属性。</summary>
-    private static IEnumerable<string> DisplayNames(IReadOnlyDictionary<long, Dictionary<string, object?>> fields,
+    /// <summary>按原详情实际发布的控件声明识别字段回写。单值的辅助名需有表级定义。</summary>
+    private static IEnumerable<ConditionField> DisplayNames(IReadOnlyDictionary<long, Dictionary<string, object?>> fields,
         IEnumerable<IReadOnlyDictionary<string, object?>> mappings)
     {
         foreach (var mapping in mappings)
         {
-            if (!fields.TryGetValue(SqlRowStore.Id(mapping, "config_column_id"), out var column) ||
-                SqlRowStore.Text(column, "control_kind") is not ("MultiSelectPage" or "MultiCheckBoxDatabase"))
+            if (!fields.TryGetValue(SqlRowStore.Id(mapping, "config_column_id"), out var column))
                 continue;
-            if (MultiNameStorageColumns.FunctionFormReadName(MetadataRepository.DecodeRow<ColumnMetadata>(column),
-                SqlRowStore.Text(mapping, "control_detail")) is { } name)
-                yield return name;
+            var kind = SqlRowStore.Text(column, "control_kind");
+            var detail = SqlRowStore.Text(mapping, "control_detail");
+            if (kind is "MultiSelectPage" or "MultiCheckBoxDatabase")
+            {
+                if (MultiNameStorageColumns.FunctionFormReadName(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail) is { } name)
+                    yield return new(name, kind, "string");
+            }
+            else if (kind is "List" or "SelectPage" &&
+                SingleDisplayName(MetadataRepository.DecodeRow<ColumnMetadata>(column), detail) is { } alias &&
+                fields.Values.SingleOrDefault(field => SqlRowStore.Text(field, "column_name")
+                    .Equals(alias, StringComparison.OrdinalIgnoreCase)) is { } display)
+            {
+                var field = new ConditionField(display);
+                if (!MetadataNames.IsSystemColumn(field.Name) && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field.Name) &&
+                    !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control))
+                    yield return field;
+            }
         }
     }
 
-    /// <summary>同一回显数组可被详情只读、字段显隐或原按钮引用。</summary>
-    private static void RequireUnusedNames(IReadOnlyDictionary<string, object?> page, IEnumerable<string> lost,
+    /// <summary>按控件有效覆盖计算名称属性，主键回显仍直接使用来源 ID。</summary>
+    private static string? SingleDisplayName(ColumnMetadata source, string detail)
+    {
+        if (!source.ColumnName.EndsWith("_id", StringComparison.Ordinal)) return null;
+        try
+        {
+            var label = source.ControlKind == "List" ? ConfigurationListRules.ReadDefinition(source, detail)?.NameField :
+                SelectionControlDetail.Resolve(source.ControlDetail, detail).NameField;
+            return label is not null && label != "id" && MetadataValidation.IsIdentifier(label)
+                ? source.ColumnName[..^3] + "_" + label : null;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            // 历史无效控件仍可修订或移除，正式候选定义继续由配置校验处理。
+            return null;
+        }
+    }
+
+    /// <summary>同一回显可被详情只读、字段显隐或原按钮引用。</summary>
+    private static void RequireUnusedNames(IReadOnlyDictionary<string, object?> page, IEnumerable<ConditionField> lost,
         IEnumerable<IReadOnlyDictionary<string, object?>> consumers,
         IEnumerable<ConfigurationButtonVisibilityRules.Definition> buttons)
     {
-        foreach (var name in lost)
+        foreach (var field in lost)
         {
-            var field = new ConditionField(name, "MultiSelectPage", "string");
             ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, field);
             ConfigurationFieldVisibilityRules.RequireUnusedMapping(page, field, consumers);
             ConfigurationButtonVisibilityRules.RequireUnused(buttons, field);

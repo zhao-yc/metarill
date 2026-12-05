@@ -33,10 +33,11 @@ internal static class OriginalVisibilityCompilation
             ? field : null;
     }
 
-    /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
+    /// <summary>只允许原详情实际发布的关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
-        if (table.Source.IsFunctionTable == 1) return FunctionFormArrayName(model, table, page, name);
+        if (table.Source.IsFunctionTable == 1)
+            return FunctionFormArrayName(model, table, page, name) ?? FunctionFormSingleName(model, table, page, name);
         // 自树叶名随已发布控件进入详情，已存在的受管列也可能没有对应页面字段。
         var treeNames=CascadeTreeViewRenderer.ImplicitNames(model,table,page);
         if(table.Source.IsRongyu==1&&!NonRedundantReadCompilation.Requires(model,table))
@@ -59,7 +60,7 @@ internal static class OriginalVisibilityCompilation
     }
 
     /// <summary>功能表只登记原多选和复选在当前详情回写的实际名称数组。</summary>
-    internal static ColumnModel? FunctionFormArrayName(GenerationModel model, TableModel table, PageModel page, string name)
+    private static ColumnModel? FunctionFormArrayName(GenerationModel model, TableModel table, PageModel page, string name)
     {
         var details = page.DetailColumns;
         var names = MultiSelectCompilation.ForPage(model, table, page)
@@ -72,6 +73,30 @@ internal static class OriginalVisibilityCompilation
             !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(candidate.Source.ColumnName))
             .DistinctBy(candidate => candidate.Source.Id).SingleOrDefault();
         return column is null ? null : column with { IsManagedMultiNames = true };
+    }
+
+    /// <summary>原下拉和单选会写回已声明的名称属性，即使页面没有另设一个名称输入框。</summary>
+    private static ColumnModel? FunctionFormSingleName(GenerationModel model, TableModel table, PageModel page, string name)
+    {
+        var declared = table.Columns.SingleOrDefault(column => MatchesField(column, name) && !column.IsSystem &&
+            !column.IsJsonArray && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.Source.ColumnName));
+        if (declared is null) return null;
+        return page.DetailColumns.Any(source => source.Source.Id != declared.Source.Id &&
+            SourceDisplayField(source) == declared.JsonName) ? declared : null;
+
+        string? SourceDisplayField(ColumnModel source)
+        {
+            if (source.Source.ControlKind == "SelectPage")
+            {
+                var selected = FunctionTableSelectionCompilation.Resolve(model, table, page, source);
+                return OriginalDetailContext.DisplayField(model, table, page, source, selected.Name.Source.ColumnName);
+            }
+            if (source.Source.ControlKind != "List") return null;
+            var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(mapping =>
+                mapping.ConfigPageId == page.Source.Id && mapping.ConfigColumnId == source.Source.Id);
+            return OriginalDetailContext.ListDisplayField(model, table, page, source,
+                OriginalDetailContext.ControlDetail(source, settings));
+        }
     }
 
     /// <summary>日期及月份取日期部分，其他明确日历类型保留时分秒。普通文本继续按原文字规则。</summary>

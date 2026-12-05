@@ -111,6 +111,17 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("原详情" + kind + "配置必须为对象。"); return document.RootElement.Clone();
     }
     internal static string Property(JsonElement value, string key, string fallback = "") => value.TryGetProperty(key, out var item) && item.ValueKind != JsonValueKind.Null ? item.ToString() : fallback;
+    /// <summary>功能表按下拉候选实际发表的名称回写，匹配规则编译时使用的属性。</summary>
+    internal static string ListDisplayField(GenerationModel model, TableModel table, PageModel page, ColumnModel column, string detail)
+    {
+        var actual = table.Source.IsFunctionTable == 1
+            ? RelationCompilation.ForPage(model, page, scopeSourceId: column.Source.Id).SingleOrDefault()?.NameColumn.Source.ColumnName
+            : null;
+        var label = actual ?? (string.IsNullOrWhiteSpace(detail) || !detail.TrimStart().StartsWith("{", StringComparison.Ordinal)
+            ? "name" : Property(Object(detail, "关联"), "nameField", "name"));
+        return DisplayField(model, table, page, column, label);
+    }
+
     /// <summary>名称列采用现有元数据或已证明目录的计算别名；普通关系缺辅助列仍沿用原ID。</summary>
     internal string DisplayField(ColumnModel column, string nameField = "name") => DisplayField(Model, Table, Page, column, nameField);
 

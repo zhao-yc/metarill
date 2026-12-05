@@ -788,6 +788,64 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>原下拉和单选的显示值仍被规则引用时保护源控件和实际名称列。</summary>
+    [Theory]
+    [InlineData("List", "字段")]
+    [InlineData("List", "只读")]
+    [InlineData("SelectPage", "按钮")]
+    public async Task Function_single_relation_names_protect_active_configuration(string control, string use)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        var relation = f.Get("config_column", 20);
+        relation["column_name"] = "department_id";
+        relation["logical_type"] = "int64";
+        relation["column_type"] = "bigint";
+        relation["is_virtual_column"] = 1;
+        relation["is_join_column"] = 0;
+        relation["link_config_table_id"] = 11L;
+        relation["control_kind"] = control;
+        relation["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "department_name"), ("logical_type", "string"), ("column_type", "nvarchar"),
+            ("is_virtual_column", 1), ("is_join_column", 0), ("control_kind", "")));
+        AddVisibilityConsumer(f, "departmentName");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        f.Get("config_page_column", 40)["control_detail"] = null;
+        var consumer = f.Get("config_column", 21);
+        if (use == "按钮")
+            f.Add("config_button", Row(("id", 81L), ("yz_project_id", 1L), ("config_page_id", 30L),
+                ("name", "原功能按钮"), ("place", "Edit"), ("visible_scheme", "AlwaysVisible"),
+                ("visible_rule_json", consumer["visible_condition"])));
+        if (use != "字段") consumer["visible_condition"] = "";
+        if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "department_name === '锁定'";
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var before = f.Snapshot();
+        await Reject(() => SaveMapping(new() { ["is_in_edit"] = 0 }));
+        await Reject(() => workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+            { new { id = "40", isInGrid = 1, isInEdit = 0 } }), fields.Revision));
+        await Reject(() => SaveMapping(new() { ["control_detail"] = """{"pageId":"32","nameField":"id"}""" }));
+        await Reject(() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 22,
+            RecordMutationOperation.Update, new() { ["column_name"] = "department_label" }));
+
+        if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "";
+        if (use == "字段") f.Get("config_column", 21)["visible_condition"] = "";
+        if (use == "按钮") f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        await SaveMapping(new() { ["is_in_edit"] = 0 });
+
+        Task<bool> SaveMapping(Dictionary<string, object?> change) => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update, change);
+        async Task Reject(Func<Task> operation)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(operation);
+            Assert.Contains("department_name", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
     /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
     private static void AddVisibilityConsumer(Fixture f, string path)
     {

@@ -1830,6 +1830,56 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("customer", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>详情按原选择写回的名称控制分组、只读和按钮，无需单独显示名称输入框。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Function_single_relation_names_drive_detail_rules(bool list, bool inheritsName)
+    {
+        var catalog = list ? WithFunctionList(Catalog(), inheritsName ? "derived" : "physical") :
+            WithSingleSelection(Catalog(), "physical");
+        var source = catalog.ConfigPageColumns.Single(item => item.Id == "10239");
+        if (inheritsName) source.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"103"}""");
+        var display = inheritsName ? "review_country_label" : "review_name";
+        string NameRule(string field) => JsonSerializer.Serialize(new
+        {
+            conditions = new[] { new { field, @operator = "eq", value = "当前候选" } }
+        });
+        var page = catalog.ConfigPages.Single(item => item.Id == "102");
+        page.Extra["detailLayout"] = JsonSerializer.SerializeToElement(
+            """{"version":1,"mode":"tabs","groups":[{"key":"selection","name":"选择说明"}]}""");
+        page.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(display + " === '只读候选'");
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "97", ConfigTableId = "2", YzProjectId = "100", ColumnName = "review_notes", Name = "备注",
+            LogicalType = "string", IsVirtualColumn = 1,
+            Extra = new() { ["visibleCondition"] = JsonSerializer.SerializeToElement(NameRule(MetadataNames.Camel(display))) }
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "197", ConfigPageId = "102", ConfigColumnId = "97",
+            IsEdit = 1, IsRequired = 1, Extra = new() { ["detailGroupKey"] = JsonSerializer.SerializeToElement("selection") } });
+        catalog.ConfigButtons.Clear();
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "63", configPageId = "102", configTableId = "2", yzProjectId = "100", name = "汇总",
+            place = "Edit", actionType = 1, sql = "/admin/custom/report/preview", visibleScheme = "AlwaysVisible",
+            saveOption = "Save", isNeedConfirm = 1,
+            visibleRuleJson = NameRule(display)
+        }));
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(output, list ? "GeneratedFunctionListProbe.mjs" : "GeneratedFunctionSingleProbe.mjs",
+            inheritsName ? "name-rule-derived" : "name-rule");
+        if (inheritsName) await BuildFullAsync(output);
+
+        // 只保留名称表级定义并不会发布原回显。撤下唯一来源时，生成必须指出正在使用的名称。
+        source.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        source.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        var error = Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog,
+            Path.Combine(output, "hidden-source"), "Example.FunctionForm"));
+        Assert.Contains("review", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
     [Theory]
     [InlineData("只读")]

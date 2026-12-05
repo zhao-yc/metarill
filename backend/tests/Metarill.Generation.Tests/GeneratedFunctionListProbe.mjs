@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { mountGenerated, plain, useOriginalVisibility } from './GeneratedOriginalVueHarness.mjs'
 
 const frontend = join(process.argv[2], 'frontend')
 const global = process.argv[3] === 'global'
 const businessText = ['logicalText', 'logicalGlobalText'].includes(process.argv[3])
 const int32Parent = process.argv[3] === 'logicalGlobalInt32Business'
 const businessParent = businessText || int32Parent || ['logicalIntegerBusiness', 'logicalGlobalIntegerBusiness'].includes(process.argv[3])
-const label = process.argv[3] === 'derived' ? 'reviewCountryLabel' : 'reviewName'
+const label = ['derived', 'name-rule-derived'].includes(process.argv[3]) ? 'reviewCountryLabel' : 'reviewName'
 const source = await readFile(join(frontend, 'pages/yzp/summary_form-detail-102.vue'), 'utf8')
 assert.match(source, /<zxz-uni-data-select v-model='entity.reviewId'/)
-const form = mountGenerated(source, {}, {}, { runtimeDirectory: join(frontend, 'common/yzp_runtime') })
+const runtimeDirectory = join(frontend, 'common/yzp_runtime')
+const form = mountGenerated(source, {}, {}, { runtimeDirectory })
+const nameRule = process.argv[3]?.startsWith('name-rule') === true
+if (nameRule) useOriginalVisibility(form, runtimeDirectory)
 const [parentA, parentB] = businessText ? ['0007-Ab', '0008-aB'] :
  int32Parent ? ['2147483646', '2147483647'] : ['9007199254742000', '9007199254742001']
 const id = '9007199254740997'
@@ -63,6 +67,21 @@ try {
  assert.deepEqual(plain(selected.options.data.selectedIds), [id])
  if (!global) assert.equal(selected.options.data.formParameters.summaryForm.title, '第二次范围')
  form.respond(selected, [row('当前候选')])
+ if (nameRule) {
+  await delay(330)
+  await form.flush()
+  assert.deepEqual(plain(form.state.visibleDetailGroups).map(group => group.key), ['selection'])
+  assert.match(source, /name='reviewNotes' required/)
+  assert.equal(form.state.customerButtonShow63, true)
+  assert.equal(form.state.readOnlyCondition, false)
+  form.state.reviewIdDetailChange(row('只读候选'))
+  await form.flush()
+  assert.equal(form.state.readOnlyCondition, true)
+  assert.equal(form.state.customerButtonShow63, false)
+  assert.deepEqual(plain(form.state.visibleDetailGroups), [])
+  form.state.entity[label] = '当前候选'
+  await form.flush()
+ }
 
  form.state.customerButtonHandler63()
  form.dialogs.at(-1).success({ confirm: true })

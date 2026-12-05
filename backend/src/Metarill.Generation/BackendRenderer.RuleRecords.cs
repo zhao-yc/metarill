@@ -72,7 +72,7 @@ internal static partial class BackendRenderer
             var fields = RuleRecordRoots(model, table, page);
             var bindings = table.Source.IsFunctionTable == 1
                 ? fields.Select(field => field.Split('.', 2)[0]).Distinct(StringComparer.Ordinal)
-                    .Select(alias => (Alias: alias, Column: OriginalVisibilityCompilation.FunctionFormArrayName(model, table, page, alias)))
+                    .Select(alias => (Alias: alias, Column: OriginalVisibilityCompilation.ImplicitDetailName(model, table, page, alias)))
                     .Where(binding => binding.Column is not null).Select(binding => (binding.Alias, binding.Column!))
                 : ImplicitRuleRecordFields(model, table, page, fields)
                     .Concat(ExplicitRuleArrayFields(model, table, page, fields));

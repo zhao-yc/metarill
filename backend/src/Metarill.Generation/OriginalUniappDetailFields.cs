@@ -124,7 +124,7 @@ internal static class OriginalUniappDetailFields
                 return Choice(ro, $"entity.{name}Show", kind == "ConstList" ? $"<uni-data-checkbox :disabled='{ro}' v-model='entity.{name}' :localdata='{name}Range' />" : $"<zxz-uni-data-select v-model='entity.{name}' :localdata='{name}Range' filterable :disabled='{ro}' />");
             case "CheckBox": return Choice(ro, $"(($checkboxRange || [])[entity.{name}==null?0:entity.{name}] || {{}}).text || ''", $"<uni-data-checkbox :disabled='{ro}' v-model='entity.{name}' :localdata='$checkboxRange' />");
             case "List":
-                var list = Stem(column) + "_list"; var handler = FixedOptionCatalogCompilation.Resolve(c.Model,c.Page,column).Definition is not null ? Stem(column) + "SelectChange" : name + "DetailChange"; var display = c.DisplayField(column, string.IsNullOrWhiteSpace(f.Detail) || !f.Detail.TrimStart().StartsWith("{",StringComparison.Ordinal) ? "name" : Property(Object(f.Detail,"关联"),"nameField","name"));
+                var list = Stem(column) + "_list"; var handler = FixedOptionCatalogCompilation.Resolve(c.Model,c.Page,column).Definition is not null ? Stem(column) + "SelectChange" : name + "DetailChange"; var display = ListDisplayField(c.Model, c.Table, c.Page, column, f.Detail);
                 c.Data.Append(list).Append(":[],");
                 var remote = OriginalRemoteOptionsCompilation.Definition(c.Model,c.Page,column,list,false);
                 if(remote is null)InitList(c,f,list,false);

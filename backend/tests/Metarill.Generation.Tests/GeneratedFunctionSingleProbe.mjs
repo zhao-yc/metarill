@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { mountGenerated, plain, useOriginalVisibility } from './GeneratedOriginalVueHarness.mjs'
 
 const frontend=join(process.argv[2],'frontend')
 const runtimeDirectory=join(frontend,'common/yzp_runtime')
@@ -11,6 +12,8 @@ const targetImport=detail.match(/import OriginalSelection39 from ['"]@\/pages\/y
 assert.ok(targetImport)
 const listing=await load(targetImport[1])
 const form=mountGenerated(detail,{},{},{runtimeDirectory})
+const nameRule=process.argv[3]==='name-rule'
+if (nameRule) useOriginalVisibility(form, runtimeDirectory)
 const textParent=process.argv[3]==='text-parent'
 const parentA=textParent?'0007-Ab':'9007199254742000',parentB=textParent?'0008-aB':'9007199254742001'
 const value='9007199254740997'
@@ -57,6 +60,25 @@ try {
  assert.equal(form.state.entity.reviewId,value)
  const label=selectedNameField==='countryLabel'?'reviewCountryLabel':'reviewName'
  assert.equal(form.state.entity[label],'当前候选')
+ if (nameRule) {
+  // 等待原详情启用字段显隐，首次有效回显后分组可见且必填提示进入原表单。
+  await delay(330)
+  await form.flush()
+  assert.deepEqual(plain(form.state.visibleDetailGroups).map(group=>group.key),['selection'])
+  assert.match(detail, /name='reviewNotes' required/)
+  assert.equal(form.state.customerButtonShow63,true)
+  assert.equal(form.state.readOnlyCondition,false)
+  form.state.openSelect39()
+  await form.flush()
+  form.targets.at(-1).confirm({id:value,name:'只读候选'})
+  await form.flush()
+  assert.equal(form.state.readOnlyCondition,true)
+  assert.equal(form.state.customerButtonShow63,false)
+  assert.deepEqual(plain(form.state.visibleDetailGroups),[])
+  // 还原选中回显，继续原按钮请求契约检查。
+  form.state.entity[label]='当前候选'
+  await form.flush()
+ }
 
  form.state.customerButtonHandler63()
  form.dialogs.at(-1).success({confirm:true})
