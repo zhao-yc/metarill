@@ -18,7 +18,7 @@ function fixture() {
 	const state = { ...options.data(), entity: { configColumnId: '字段甲', controlDetail: '' }, controlKind: '', columnName: '', columnType: '', $nextTick: callback => callback() }
 	for (const [name, method] of Object.entries(options.methods)) state[name] = method.bind(state)
 	for (const [name, getter] of Object.entries(options.computed)) Object.defineProperty(state, name, { get: () => getter.call(state) })
-	return { state, requests }
+	return { state, requests, options }
 }
 
 test('字段继承使用专用认证接口和明确 id，不放宽标准页面父范围', () => {
@@ -40,9 +40,9 @@ test('原控件明细字节保持，继承条件继续进入真实编辑表单�
 	assert.equal(state.fetchedColumnMeta.controlDetail, definition)
 	assert.equal(state.resolvedFieldTitle, '目标字段')
 	state.syncFromEntity()
-	const payload = JSON.parse(state.buildListPayload())
-	assert.equal(payload.whereSql, 'is_enabled = 1')
-	assert.equal(payload.orderBy, 'sort_no asc,id desc')
+	assert.equal(state.listForm.whereSql, 'is_enabled = 1')
+	assert.equal(state.listForm.orderBy, 'sort_no asc,id desc')
+	assert.deepEqual(JSON.parse(state.buildListPayload()), {})
 	state.ensureConfigColumnMeta('字段甲')
 	// 同一字段命中缓存；syncFromEntity 只会另发已选表元信息请求。
 	assert.equal(requests.filter(request => request.url.endsWith('/control_metadata')).length, 1)
@@ -65,9 +65,7 @@ test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧�
 	pending.success({ code: 200, data: { supported: true, fields: [{ value: 'alias', text: '别名' }] } })
 	assert.equal(state.listOptionFieldsSupported, true)
 	assert.equal(state.listForm.optionDetailField, 'alias')
-	assert.deepEqual(JSON.parse(state.buildListPayload()), {
-		optionDetailField: 'alias', pageId: '301', tableId: '300', table: '', nameField: 'title', whereSql: 'enabled=1', orderBy: ''
-	})
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { optionDetailField: 'alias', pageId: '301', orderBy: '' })
 	state.listForm.optionDetailField = ''
 	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '' })
 	state.entity.controlDetail = '{"pageId":"301","orderBy":""}'
@@ -137,6 +135,94 @@ test('编辑原下拉辅助字段时按字符串保存历史长 ID，保留未�
 	state.loadListOptionFields(state.listOptionFieldsRequestKey)
 	assert.equal(requests.at(-1).data.tableId, '9223372036854775807')
 	assert.equal(JSON.parse(requests.at(-1).data.pageControlDetail).pageId, '9007199254740993')
+})
+
+test('页级下拉调整排序与条件时只保存改动，并继续跟随字段配置', () => {
+	const { state, requests, options } = fixture()
+	const saved = []
+	state.$emit = (event, value) => {
+		if (event === 'receive') saved.push(value.controlDetail)
+	}
+	state.entity.controlDetail = '{"pageId":9007199254740993,"optionDetailField":"alias","future":{"mode":"dynamic"}}'
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List',
+		controlDetail: '{"tableId":9223372036854775807,"nameField":"title","whereSql":"enabled=1","orderBy":"id desc"}'
+	} })
+	state.syncFromEntity()
+	const tableRequest = requests.find(request => request.url.endsWith('/detail/9223372036854775807'))
+	assert.ok(tableRequest)
+	tableRequest.success({ code: 200, data: { tableName: 'department' } })
+	assert.equal(state.listForm.table, 'department')
+	assert.equal(state.listForm.tableId, '9223372036854775807')
+	assert.equal(state.listForm.whereSql, 'enabled=1')
+	state.listForm.orderBy = ''
+	options.watch.listForm.handler.call(state)
+	const [reordered] = saved
+	assert.equal(state.entity.controlDetail, reordered)
+	assert.deepEqual(JSON.parse(reordered), {
+		pageId: '9007199254740993', optionDetailField: 'alias', future: { mode: 'dynamic' }, orderBy: ''
+	})
+
+	state.entity.controlDetail = reordered
+	state.fetchedColumnMeta.controlDetail = '{"tableId":9223372036854775807,"table":"department","nameField":"new_title","whereSql":"enabled=2","orderBy":"id asc"}'
+	state.syncFromEntity()
+	assert.equal(state.listForm.whereSql, 'enabled=2')
+	assert.equal(state.listForm.nameField, 'new_title')
+	assert.equal(state.listForm.orderBy, '')
+	state.listForm.whereSql = 'enabled=3'
+	assert.deepEqual(JSON.parse(state.buildListPayload()), {
+		pageId: '9007199254740993', optionDetailField: 'alias', future: { mode: 'dynamic' }, orderBy: '', whereSql: 'enabled=3'
+	})
+})
+
+test('页级下拉显式换表保存目标和配套表名，其他设置继续继承', () => {
+	const { state, requests, options } = fixture()
+	state.entity.controlDetail = '{"optionDetailField":"alias"}'
+	state.$emit = () => {}
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List',
+		controlDetail: '{"tableId":"300","table":"old_table","nameField":"title","whereSql":"enabled=1","orderBy":"id desc"}'
+	} })
+	state.syncFromEntity()
+	const requestCount = requests.length
+	state.onListTableChange({ id: '300' })
+	assert.equal(requests.length, requestCount)
+	assert.equal(state.listForm.optionDetailField, 'alias')
+	assert.deepEqual(JSON.parse(state.entity.controlDetail), { optionDetailField: 'alias' })
+	state.listForm.tableId = '400'
+	state.onListTableChange({ id: '400' })
+	options.watch.listForm.handler.call(state)
+	const target = requests.find(request => request.url.endsWith('/detail/400'))
+	assert.ok(target)
+	target.success({ code: 200, data: { tableName: 'new_table' } })
+	assert.deepEqual(JSON.parse(state.entity.controlDetail), { tableId: '400', table: 'new_table' })
+})
+
+test('表字段下拉保持原保存合同并忽略页级辅助显示', () => {
+	const { state } = fixture()
+	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"tableId":"800","table":"dict","nameField":"name","whereSql":"flag=1","orderBy":"id asc","optionDetailField":"obsolete","future":{"keep":true}}' }
+	state.syncFromEntity()
+	state.listForm.nameField = 'title'
+	assert.deepEqual(JSON.parse(state.buildListPayload()), {
+		tableId: '800', table: 'dict', nameField: 'title', whereSql: 'flag=1', orderBy: 'id asc', future: { keep: true }
+	})
+})
+
+test('修改页级显示字段时保留其他明确覆盖及缺省继承', () => {
+	const { state, requests } = fixture()
+	state.entity.controlDetail = '{"tableId":9223372036854775807,"pageId":null,"orderBy":null,"optionDetailField":null,"future":{"keep":true}}'
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List',
+		controlDetail: '{"tableId":"300","table":"base_table","nameField":"title","whereSql":"enabled=1","orderBy":"id desc"}'
+	} })
+	state.syncFromEntity()
+	state.listForm.nameField = 'code'
+	assert.deepEqual(JSON.parse(state.buildListPayload()), {
+		tableId: '9223372036854775807', pageId: null, orderBy: null, optionDetailField: null, future: { keep: true }, nameField: 'code'
+	})
 })
 
 test('继承的历史数字表 ID 用完整字符串查询，辅助字段编辑不复制目标声明', () => {

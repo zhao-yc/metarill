@@ -988,7 +988,7 @@ export default {
 					this.$nextTick(() => {
 						this.isSyncing = false
 						if (shouldEmit && this.isListControl) {
-							this.emitEntity(this.buildListPayload())
+							this.emitEntity(this.buildListPayload(true))
 						}
 					})
 				}
@@ -996,6 +996,7 @@ export default {
 		},
 		onListTableChange(event) {
 			const value = event && event.id ? event.id : ''
+			if (value && this.resolvedConfigColumnId && String(value) === this.parseListForm(this.entity?.controlDetail).tableId) return
 			this.listForm.optionDetailField = ''
 			if (value) {
 				this.listForm.table = ''
@@ -1010,7 +1011,7 @@ export default {
 			this.$nextTick(() => {
 				this.isSyncing = false
 				if (this.isListControl) {
-					this.emitEntity(this.buildListPayload())
+					this.emitEntity(this.buildListPayload(true))
 				}
 			})
 		},
@@ -1293,16 +1294,26 @@ export default {
 			payload.labels = Object.fromEntries(labels)
 			return payload
 		},
-		buildListPayload() {
+		buildListPayload(targetTableChanged = false) {
 			const current = this.entity?.controlDetail
 			const payload = readRelationDefinition(current)
 			const { optionDetailField, ...nextOptions } = JSON.parse(this.serializeListFormForCompare(this.listForm))
-			const { optionDetailField: previous, ...existingOptions } = JSON.parse(this.serializeListFormForCompare(this.parseListForm(current)))
-			delete payload.optionDetailField
-			if (optionDetailField) payload.optionDetailField = optionDetailField
-			// 单独修改辅助字段时，只修改页面覆盖这一键，保留目标条件和排序的继承。
-			if (optionDetailField !== previous && JSON.stringify(nextOptions) === JSON.stringify(existingOptions)) return JSON.stringify(payload)
-			return JSON.stringify({ ...payload, ...nextOptions })
+			if (!this.resolvedConfigColumnId) {
+				delete payload.optionDetailField
+				return JSON.stringify({ ...payload, ...nextOptions })
+			}
+			// 页面只保存实际改动，保留原覆盖值以及仍从表字段继承的配置。
+			const existing = this.parseListForm(current)
+			const saveTableName = targetTableChanged || nextOptions.tableId !== existing.tableId
+			for (const [key, value] of Object.entries(nextOptions)) {
+				// 仅在换表时保存配套表名，普通回显查询不产生页面覆盖。
+				if ((key !== 'table' || saveTableName) && value !== existing[key]) payload[key] = value
+			}
+			if ((optionDetailField || '') !== existing.optionDetailField) {
+				if (optionDetailField) payload.optionDetailField = optionDetailField
+				else delete payload.optionDetailField
+			}
+			return JSON.stringify(payload)
 		},
 		buildSelectPagePayload() {
 			const current = this.entity?.controlDetail
