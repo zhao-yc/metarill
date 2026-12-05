@@ -263,8 +263,9 @@ internal static class RelationPropagationCompilation
                 var rank=Array.FindIndex(levels,level=>(level.TryGetProperty("key",out var key)?key.GetString():null)
                     is { Length:>0 } declared?declared==definition.CrossTableLevelKey:level.GetProperty("table").GetString()==definition.CrossTableLevelKey);
                 if(rank<0)throw new InvalidOperationException("辅助下拉缺少已发布的级联层位。");
-                var parentId=rank==0?null:model.Catalog.ConfigColumns.Single(column=>
-                    column.ConfigTableId==definition.TargetTableId&&column.ColumnName==levels[rank].GetProperty("parentField").GetString()).Id;
+                // 与字典候选按同一列标识规则解析，维护目录保留实际物理父字段的稳定 ID。
+                var parentId=rank==0?null:model.Catalog.ConfigColumns.Single(column=>column.ConfigTableId==definition.TargetTableId&&
+                    string.Equals(column.ColumnName,levels[rank].GetProperty("parentField").GetString(),StringComparison.OrdinalIgnoreCase)).Id;
                 foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId))
                     fields.Add((page.Id,definition.ForeignColumnId));
                 foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.TargetTableId))

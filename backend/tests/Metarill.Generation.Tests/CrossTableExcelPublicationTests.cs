@@ -1010,9 +1010,11 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData("list",1,true,true,false,true,false,"List",true)]
     [InlineData("list",1,true,true,false,true,false,"MiddleList",true)]
     [InlineData("edit",0,false,true,false,true,false,"MiddleList",true)]
+    [InlineData("list",1,true,true,false,true,false,"MiddleList",true,true)]
+    [InlineData("edit",1,false,true,false,true,false,"MiddleList",false,true)]
     public async Task Cross_ancestor_export_validates_the_same_workbook_context(
         string mode,int redundant,bool shared,bool includeRoot,bool includePath,bool linked,bool fixedRoot=false,
-        string auxiliaryKind="",bool repeatsPage=false)
+        string auxiliaryKind="",bool repeatsPage=false,bool legacyParentCase=false)
     {
         const string prefix="aux_round",ns="Example.CrossAuxiliaryRoundTrip";
         var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
@@ -1043,6 +1045,18 @@ public sealed class CrossTableExcelPublicationTests
             page.WhereSql+=" AND country_id=@parent_id";
         }
         AddColumn("282","area_id","地区",linked?"4":"",2);
+        if (legacyParentCase)
+        {
+            var actualParent = catalog.ConfigColumns.Single(column => column.ConfigTableId == "4" &&
+                column.ColumnName == prefix + "_country_id");
+            foreach (var column in catalog.ConfigColumns.Where(column => column.ConfigTableId == "2" && column.ControlKind == "CascadeTree"))
+            {
+                var detail = JsonNode.Parse(column.ControlDetail)!.AsObject();
+                var level = detail["levels"]!.AsArray().Single(item => item!["table"]!.GetValue<string>() == prefix + "_area")!;
+                level["parentField"] = actualParent.ColumnName.ToUpperInvariant();
+                column.ControlDetail = detail.ToJsonString();
+            }
+        }
         var model=GenerationModel.Create(catalog,ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
