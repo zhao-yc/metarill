@@ -225,7 +225,7 @@ internal static partial class ConfigurationCascadeRules
     {
         if (!crossTable) return source.ColumnName;
         var prefix = StringValue(level, "columnPrefix");
-        return (string.IsNullOrWhiteSpace(prefix) ? targetName : prefix) + "_id";
+        return (JavaWhitespace.IsBlank(prefix) ? targetName : prefix) + "_id";
     }
 
     /// <summary>保存现有物理 INT 父列前，锁定实际自树或跨表定义并复核其所有上一级键。</summary>

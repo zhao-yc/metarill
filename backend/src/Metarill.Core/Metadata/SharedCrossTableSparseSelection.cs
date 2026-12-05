@@ -133,7 +133,7 @@ public sealed class SharedCrossTableSparseSelection
     private static string Text(JsonElement value,string key,string fallback)
     {
         var text=value.TryGetProperty(key,out var field)?field.GetString():null;
-        return string.IsNullOrWhiteSpace(text)?fallback:text;
+        return JavaWhitespace.IsBlank(text)?fallback:text!;
     }
     /// <summary>只沿原整数／布尔开关语义读取联接标志。</summary>
     private static bool Enabled(ColumnMetadata column,string key)=>column.Extra.TryGetValue(key,out var value)&&(value.ValueKind==JsonValueKind.True||value.ToString()=="1");

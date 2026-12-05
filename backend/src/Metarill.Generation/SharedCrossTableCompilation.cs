@@ -131,7 +131,7 @@ internal static class SharedCrossTableCompilation
             return levels.EnumerateArray().Select(level=>
             {
                 var prefix=Property(level,"columnPrefix");
-                return string.IsNullOrWhiteSpace(prefix)?Property(level,"table"):prefix;
+                return JavaWhitespace.IsBlank(prefix)?Property(level,"table"):prefix;
             })
                 .OfType<string>().Where(prefix=>!string.IsNullOrWhiteSpace(prefix)).ToHashSet(StringComparer.Ordinal);
         }

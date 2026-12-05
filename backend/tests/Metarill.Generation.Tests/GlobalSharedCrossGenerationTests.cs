@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Data.Relations;
 using Xunit;
@@ -31,11 +32,30 @@ public sealed class GlobalSharedCrossGenerationTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task Shared_primary_key_publishes_its_fixed_maintenance_scope(bool global, bool derived)
+    [InlineData(true, false, true)]
+    [InlineData(true, false, false, true)]
+    public async Task Shared_primary_key_publishes_its_fixed_maintenance_scope(bool global, bool derived,
+        bool legacyGlobalRole = false, bool legacySharedPrefix = false)
     {
         const string ns = "Example.SharedFixedScope";
         var catalog = derived ? CrossTableExcelSharedGenerationTests.Catalog("derived-r1") :
             Catalog("int64", "int64", shorter: false, mask: global ? 2 : 0, noProject: global);
+        if (legacyGlobalRole || legacySharedPrefix)
+        {
+            if (legacySharedPrefix) catalog.ConfigTables.Single(table => table.Id == "3").TableName = "country";
+            foreach (var control in catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
+            {
+                var detail = JsonNode.Parse(control.ControlDetail)!;
+                if (legacyGlobalRole) detail["levels"]![1]!["key"] = "\u2007";
+                if (legacySharedPrefix)
+                {
+                    // 原 Java 空前缀沿用目标表名，两条共享路径仍引用同一个 country_id。
+                    detail["levels"]![0]!["table"] = "country";
+                    detail["levels"]![0]!["columnPrefix"] = "\u001c";
+                }
+                control.ControlDetail = detail.ToJsonString();
+            }
+        }
         var area = catalog.ConfigTables.Single(table => table.Id == "4");
         var page = catalog.ConfigPages.Single(row => row.ConfigTableId == area.Id);
         page.WhereSql = "status=1";
@@ -47,8 +67,14 @@ public sealed class GlobalSharedCrossGenerationTests
         var bindings = derived ? RelationPropagationCompilation.DerivedBindings(model) : RelationPropagationCompilation.Bindings(model);
         var cache = Assert.Single(bindings, binding =>
             binding.Source.Source.Id == source.Source.Id && binding.Target.Source.Id == area.Id);
-        Assert.Equal(page.Id, RelationMutationPlan.PublishedStoredCrossPageId(catalog,
-            Assert.Single(RelationPropagationCompilation.Definitions([cache]))));
+        var definition = Assert.Single(RelationPropagationCompilation.Definitions([cache]));
+        Assert.Equal(page.Id, RelationMutationPlan.PublishedStoredCrossPageId(catalog, definition));
+        if (legacyGlobalRole)
+        {
+            Assert.Equal("\u2007", definition.CrossTableLevelKey);
+            Assert.Equal(page.Id, Assert.Single(definition.CrossTableGlobalPages!).Value);
+            Assert.Equal(page.Id, definition.CrossTableGlobalPages!.GetValueOrDefault("\u2007"));
+        }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-shared-physical-scope");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

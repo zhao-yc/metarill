@@ -396,7 +396,7 @@ public static class RedundantSharedParents
     /// <summary>固定定义不接受附加查询或动态页面。</summary>
     private static bool Extra(JsonElement value)=>new[]{"whereSql","where","sql","pageId","filterMatchMode"}.Any(k=>value.TryGetProperty(k,out _));
     /// <summary>标识符只接收文本，不将对象或数值隐式转换。</summary>
-    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var item)||item.ValueKind==JsonValueKind.Null?fallback:item.ValueKind==JsonValueKind.String?string.IsNullOrWhiteSpace(item.GetString())?fallback:item.GetString()!:throw Unsupported();
+    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var item)||item.ValueKind==JsonValueKind.Null?fallback:item.ValueKind==JsonValueKind.String?JavaWhitespace.IsBlank(item.GetString())?fallback:item.GetString()!:throw Unsupported();
     /// <summary>联接标志仅采用原布尔及整数语义。</summary>
     private static bool Join(ColumnMetadata column)=>column.Extra.TryGetValue("isJoinColumn",out var value)&&(value.ValueKind==JsonValueKind.True||value.ToString()=="1");
     /// <summary>不适用的旧路径返回只读空计划，不开放新用途。</summary>

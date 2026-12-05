@@ -135,7 +135,7 @@ public static class MetadataStoragePolicy
         var sparse=CrossTableStorageColumns.LevelPrefixes(column).Count>0;
         foreach(var level in levels.EnumerateArray())
         {
-            if(level.ValueKind!=JsonValueKind.Object)throw new InvalidOperationException("级联层级必须是对象。");var prefix=Value(level,"columnPrefix");if(string.IsNullOrWhiteSpace(prefix))prefix=Value(level,"table");MetadataValidation.RequireIdentifier(prefix);if(!prefixes.Add(prefix))throw new InvalidOperationException("级联层级前缀重复。");leaf=prefix+"_id";if(!sparse)yield return leaf;yield return prefix+"_name";
+            if(level.ValueKind!=JsonValueKind.Object)throw new InvalidOperationException("级联层级必须是对象。");var prefix=Value(level,"columnPrefix");if(JavaWhitespace.IsBlank(prefix))prefix=Value(level,"table");MetadataValidation.RequireIdentifier(prefix);if(!prefixes.Add(prefix))throw new InvalidOperationException("级联层级前缀重复。");leaf=prefix+"_id";if(!sparse)yield return leaf;yield return prefix+"_name";
         }
         if(leaf!=column.ColumnName)throw new InvalidOperationException("级联末级前缀必须和源字段一致。");
     }

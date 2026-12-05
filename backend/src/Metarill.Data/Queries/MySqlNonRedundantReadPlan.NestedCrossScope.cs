@@ -830,7 +830,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var name=Value(levels[index],"table");
                 var prefix=Value(levels[index],"columnPrefix");
-                if((string.IsNullOrWhiteSpace(prefix)?name:prefix)+"_id"!=field)continue;
+                if((JavaWhitespace.IsBlank(prefix)?name:prefix)+"_id"!=field)continue;
                 if(name!=parent.Parent.TableName)throw new InvalidOperationException("多值全局父的层位与发布表不符。");
                 return binding.Levels[index].PageId;
             }
