@@ -17,8 +17,10 @@ internal static class OriginalUniappDetailRenderer
 """;
     private const string ReadOnlyArrayLength="""
     // 数组控件可能回显旧 JSON 文本。实际对象、坏数据及缺失值不能伪装成空数组。
-    originalReadOnlyArrayLength(field) {
+    originalReadOnlyArrayLength(field, unselectedIsEmpty) {
       let value = this.entity[field];
+      // 功能表的选择名称在第一次选择前尚未回写，此时没有已选项。
+      if (unselectedIsEmpty && (value == null || value === '')) return 0;
       if (typeof value === 'string') {
         try { value = JSON.parse(value); } catch { return undefined; }
       }
@@ -90,7 +92,8 @@ internal static class OriginalUniappDetailRenderer
             c.Mixins.Insert(0, "createDetailLayoutMixin(" + layout.GetRawText() + "," + Js(layoutFields) + ")");
         }
         var custom=OriginalUniappDetailButtons.Render(c);var position=Integer(page.Source.Extra,"detailPageButtonsPosition",0);if(position is not(0 or 1))throw new InvalidOperationException("原详情按钮位置仅支持0（固定底部）或1（子表前）。");
-        var readOnly=PageReadOnlyCompilation.Compile(page,name=>OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,name));
+        var readOnly=PageReadOnlyCompilation.Compile(page,name=>OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,name),
+            functionForm:table.Source.IsFunctionTable==1);
         if(readOnly?.UsesObjectPaths==true)c.Methods.AppendLine(ReadOnlyObjectPath);
         if(readOnly?.UsesArrayLengths==true)c.Methods.AppendLine(ReadOnlyArrayLength);
         if (readOnly?.UsesBooleanOptions == true) c.Methods.AppendLine(ReadOnlyBooleanOption);

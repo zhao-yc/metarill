@@ -1777,6 +1777,59 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("attachments.length", error.Message);
     }
 
+    /// <summary>原多选和复选写入的当前名称数组可供按钮、显隐和只读条件共同使用。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Function_form_rules_use_names_from_actual_selection_controls(bool declaredDisplay)
+    {
+        var catalog = WithScopedCheckbox(WithCascades(Catalog()), 1);
+        var page = catalog.ConfigPages.Single(item => item.Id == "102");
+        if (declaredDisplay)
+        {
+            catalog.ConfigColumns.Add(new() { Id = "96", ConfigTableId = "2", YzProjectId = "100",
+                ColumnName = "customer_names", LogicalType = "string", IsVirtualColumn = 1 });
+            catalog.ConfigPageColumns.Add(new() { Id = "196", ConfigPageId = "102", ConfigColumnId = "96", IsEdit = 1 });
+        }
+        page.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("customer_names.length > 2");
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "97", ConfigTableId = "2", YzProjectId = "100", ColumnName = "derived_notes", Name = "选择说明",
+            LogicalType = "string", IsVirtualColumn = 1,
+            Extra = new() { ["visibleCondition"] = JsonSerializer.SerializeToElement(
+                """{"conditions":[{"field":"customerNames.length","operator":"eq","value":2}]}""") }
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "197", ConfigPageId = "102", ConfigColumnId = "97", IsEdit = 1 });
+        catalog.ConfigButtons.Clear();
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "63", configPageId = "102", configTableId = "2", yzProjectId = "100",
+            name = "汇总", place = "Edit", actionType = 1, sql = "/admin/custom/report/preview",
+            visibleScheme = "AlwaysVisible", saveOption = "Save", isNeedConfirm = 1,
+            visibleRuleJson = """
+                {"conditions":[{"field":"customer_names.length","operator":"eq","value":2},
+                {"field":"approvedNames.length","operator":"eq","value":1}]}
+                """
+        }));
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(output, "GeneratedFunctionFormProbe.mjs", "name-rule");
+
+        var generated = Path.Combine(output, "rule-proof");
+        new CSharpGenerator().Generate(catalog, Path.Combine(generated, "generated"), "Example.FormRuleProof");
+        var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(generated);
+        var catalogForHost = Metarill.Runtime.Agent.AgentHostCatalog.ForApplication(catalog, assembly);
+        Assert.NotNull(catalogForHost.FindButton("63"));
+
+        // 页面撤下源控件后，表级列和保留的显示字段不构成原选择回显的发布证明。
+        var source = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == page.Id && item.ConfigColumnId == "25");
+        source.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        source.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        var error = Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog,
+            Path.Combine(output, "hidden-source"), "Example.FunctionForm"));
+        Assert.Contains("customer", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
     [Theory]
     [InlineData("只读")]

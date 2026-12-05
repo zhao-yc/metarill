@@ -43,6 +43,28 @@ public static class MultiNameStorageColumns
         return NameColumn(source,declared.Equals(actualLabel,StringComparison.OrdinalIgnoreCase)?declared:actualLabel);
     }
 
+    /// <summary>功能表的名称随详情控件生成。按有效名称计算回显属性，主键显示直接使用 ID 数组。</summary>
+    public static string? FunctionFormReadName(ColumnMetadata source, string? pageDetail)
+    {
+        if (source.ControlKind is not ("MultiSelectPage" or "MultiCheckBoxDatabase") ||
+            !ArrayFieldControl.UsesJsonArray(source.LogicalType, source.ControlKind) ||
+            source.ColumnName.Length <= 4 || !source.ColumnName.EndsWith("_ids", StringComparison.Ordinal))
+            return null;
+        try
+        {
+            var label = source.ControlKind == "MultiSelectPage"
+                ? SelectionControlDetail.Resolve(source.ControlDetail, pageDetail).NameField
+                : DatabaseCheckboxDefinition.Parse(source.ControlDetail).WithPageOverride(pageDetail).NameField;
+            return !label.Equals("id", StringComparison.OrdinalIgnoreCase) && MetadataValidation.IsIdentifier(label)
+                ? CacheColumn(source, label) : null;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or JsonException)
+        {
+            // 不让历史无效控件锁住规则修订，实际控件保存和生成仍校验完整定义。
+            return null;
+        }
+    }
+
     private static string MultiSelectSuffix(string label) =>
         (label.EndsWith('s')?label:label+"s").ToLowerInvariant();
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
+import { mountGenerated, plain, useOriginalVisibility } from './GeneratedOriginalVueHarness.mjs'
 
 const require = createRequire(new URL('../../../frontend/metarill_uni_admin/package.json', import.meta.url))
 const Vue = require('vue')
@@ -62,21 +62,10 @@ const form = mountGenerated(source, {}, {}, {
 let failure
 try {
  if (arrayRule) {
-  const runtime = join(frontend, 'common/yzp_runtime')
-  const utils = { isBlank: value => value == null || typeof value === 'string' && !value.trim() }
-  const rules = (await readFile(join(runtime, 'buttonVisibleRule.js'), 'utf8'))
-   .replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '')
-  const evaluate = new Function('utils', rules + ';return evaluateRule')(utils)
-  const source = await readFile(join(runtime, 'yzp-runtime.js'), 'utf8')
-  const buttonStart = source.indexOf('\tisButtonVisible(')
-  const buttonEnd = source.indexOf('\n\tisColumnVisible(', buttonStart)
-  assert(buttonStart >= 0 && buttonEnd > buttonStart)
-  form.yzp.isButtonVisible = new Function('utils', 'evaluateButtonVisibleRuleCore',
-   'return ({' + source.slice(buttonStart, buttonEnd) + '}).isButtonVisible')(utils, evaluate)
+  useOriginalVisibility(form, join(frontend, 'common/yzp_runtime'))
   form.state.entity.customerIds = [selectedId, uploadedId]
   form.state.entity.approvedIds = [selectedId]
   form.state.entity.rulePayload = '{"items":["项目"]}'
-  form.state.permissionVersion++
  }
  await form.flush()
  if (arrayRule) assert.equal(form.state.customerButtonShow63, false)

@@ -275,7 +275,13 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
             ? current : null;
         var keepsDisplay = wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId;
-        if (keepsDisplay && (!ConfigurationFieldVisibilityRules.Edits(original) || ConfigurationFieldVisibilityRules.Edits(current))) return;
+        if (keepsDisplay && (!ConfigurationFieldVisibilityRules.Edits(original) || ConfigurationFieldVisibilityRules.Edits(current)))
+        {
+            if (ConfigurationFieldVisibilityRules.Edits(original) && validation.SubmittedFields.Contains("control_detail") &&
+                SqlRowStore.Text(original, "control_detail") != SqlRowStore.Text(current, "control_detail"))
+                await ConfigurationFunctionFormRules.CheckMappingAsync(store, project, pageId, validation.RecordId, replacement, token);
+            return;
+        }
         if (wasVisible)
         {
             var functionForm = await ConfigurationFunctionFormRules.CheckMappingAsync(store, project, pageId, validation.RecordId, replacement, token);
@@ -441,6 +447,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         // 同一锁定字段和页面形状用于只读、按钮、显示和条件必填规则。
         async Task RetainFormRulesAsync(IReadOnlyDictionary<string, object?>? replacement, bool removeConsumer)
         {
+            await ConfigurationFunctionFormRules.RequireRetainedColumnNamesAsync(store, project, tableId,
+                validation.RecordId, original, replacement, token);
             await ConfigurationPageReadOnlyRules.RequireRetainedColumnAsync(store, project, tableId,
                 validation.RecordId, original, replacement, token);
             await ConfigurationFieldVisibilityRules.RequireRetainedColumnAsync(store, project, tableId,

@@ -21,14 +21,22 @@ internal static class OriginalVisibilityCompilation
             column.Source.ControlKind is "ConstList" or "ConstDownList");
 
     /// <summary>规则可依赖实际发布的数组计数，普通文本和未发布字段不能通过 length 获得额外回显。</summary>
-    internal static ColumnModel? ResolveArrayLengthField(PageModel page, string path, Func<string, ColumnModel?>? implicitName) =>
-        ButtonVisibilityRule.ArrayLengthRoot(path) is { } root &&
-        (ResolveField(page, root) ?? implicitName?.Invoke(root)) is { IsJsonArray: true } field &&
-        !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field.Source.ColumnName) ? field : null;
+    internal static ColumnModel? ResolveArrayLengthField(PageModel page, string path,
+        Func<string, ColumnModel?>? implicitName, bool functionForm = false)
+    {
+        if (ButtonVisibilityRule.ArrayLengthRoot(path) is not { } root) return null;
+        var field = ResolveField(page, root);
+        // 功能表显式名称列的数组标志来自控件。其它页有同名列也必须独立证明源控件实际发布。
+        if (functionForm && field is { IsManagedMultiNames: true }) field = implicitName?.Invoke(root);
+        else field ??= implicitName?.Invoke(root);
+        return field is { IsJsonArray: true } && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field.Source.ColumnName)
+            ? field : null;
+    }
 
     /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
+        if (table.Source.IsFunctionTable == 1) return FunctionFormArrayName(model, table, page, name);
         // 自树叶名随已发布控件进入详情，已存在的受管列也可能没有对应页面字段。
         var treeNames=CascadeTreeViewRenderer.ImplicitNames(model,table,page);
         if(table.Source.IsRongyu==1&&!NonRedundantReadCompilation.Requires(model,table))
@@ -50,6 +58,22 @@ internal static class OriginalVisibilityCompilation
             ? candidate : null;
     }
 
+    /// <summary>功能表只登记原多选和复选在当前详情回写的实际名称数组。</summary>
+    internal static ColumnModel? FunctionFormArrayName(GenerationModel model, TableModel table, PageModel page, string name)
+    {
+        var details = page.DetailColumns;
+        var names = MultiSelectCompilation.ForPage(model, table, page)
+            .Where(relation => details.Any(column => column.Source.Id == relation.Source.Source.Id))
+            .Select(relation => relation.Names)
+            .Concat(DatabaseCheckboxCompilation.ForPage(model, table, page)
+                .Where(relation => details.Any(column => column.Source.Id == relation.Source.Source.Id))
+                .Select(relation => relation.Names));
+        var column = names.OfType<ColumnModel>().Where(candidate => MatchesField(candidate, name) &&
+            !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(candidate.Source.ColumnName))
+            .DistinctBy(candidate => candidate.Source.Id).SingleOrDefault();
+        return column is null ? null : column with { IsManagedMultiNames = true };
+    }
+
     /// <summary>日期及月份取日期部分，其他明确日历类型保留时分秒。普通文本继续按原文字规则。</summary>
     internal static bool? CalendarDateOnly(ColumnModel column) =>
         column.Type!="DateTime?"?null:CalendarColumnDefault.RuleDateOnly(column.Source.LogicalType,column.Source.ControlKind);
@@ -60,7 +84,7 @@ internal static class OriginalVisibilityCompilation
 
     /// <summary>只发布规则实际引用的别名、布尔控件、日期时间及已声明 JSON 对象。</summary>
     private static Dictionary<string, object> Options(PageModel page, string rule, bool forDetail = false,
-        Func<string,ColumnModel?>? implicitName = null, bool requireBoundFields = false)
+        Func<string,ColumnModel?>? implicitName = null, bool requireBoundFields = false, bool functionForm = false)
     {
         var options = new Dictionary<string, object>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(rule)) return options;
@@ -81,7 +105,7 @@ internal static class OriginalVisibilityCompilation
             var nested = names.Length == 2;
             var jsonRoot = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : null;
             var column = nested
-                ? jsonRoot ?? ResolveArrayLengthField(page, path, implicitName)
+                ? jsonRoot ?? ResolveArrayLengthField(page, path, implicitName, functionForm)
                 : ResolveField(page, names[0]);
             if (column is null && !nested && forDetail && ResolveConstantDisplayField(page, names[0]) is { } constant)
             {
@@ -122,7 +146,7 @@ internal static class OriginalVisibilityCompilation
     /// <summary>字段与分组使用同一已发布的详情别名。</summary>
     internal static Dictionary<string,object> DetailOptions(GenerationModel model,TableModel table,PageModel page,string rule) =>
         Options(page,rule,forDetail:true,implicitName:name=>ImplicitDetailName(model,table,page,name),
-            requireBoundFields:table.Source.IsFunctionTable==1);
+            requireBoundFields:table.Source.IsFunctionTable==1,functionForm:table.Source.IsFunctionTable==1);
 
     /// <summary>列表与详情按钮共用原规则参数，记录授权继续由原入口执行。</summary>
     internal static Dictionary<string, object> Button(GenerationModel model,TableModel table,PageModel page, string id, string scheme, string rule)
@@ -130,7 +154,8 @@ internal static class OriginalVisibilityCompilation
         var config = new Dictionary<string, object> { ["buttonId"] = id, ["visibleScheme"] = scheme, ["visibleRuleJson"] = rule };
         // OnlyDeve 由原运行时直接隐藏，保留其暂未启用的规则配置。
         foreach (var (key, value) in Options(page,rule,implicitName:name=>ImplicitDetailName(model,table,page,name),
-            requireBoundFields:table.Source.IsFunctionTable==1&&scheme is ("" or "Normal" or "AlwaysVisible" or "VisibleWhenWritable")))
+            requireBoundFields:table.Source.IsFunctionTable==1&&scheme is ("" or "Normal" or "AlwaysVisible" or "VisibleWhenWritable"),
+            functionForm:table.Source.IsFunctionTable==1))
             config.Add(key, value);
         return config;
     }

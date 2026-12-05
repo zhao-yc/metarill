@@ -8,7 +8,7 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
     IReadOnlySet<string> ConstantDisplays,IReadOnlySet<string> ImplicitColumns)
 {
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
-    internal static PageReadOnlyCompilation? Compile(PageModel page,Func<string,ColumnModel?>? implicitName=null)
+    internal static PageReadOnlyCompilation? Compile(PageModel page,Func<string,ColumnModel?>? implicitName=null,bool functionForm=false)
     {
         if(!page.Source.Extra.TryGetValue("readOnlyCondition",out var value)||value.ValueKind==JsonValueKind.Null)return null;
         if(value.ValueKind!=JsonValueKind.String)throw new InvalidOperationException("页面只读条件必须为字符串："+page.Source.Id);
@@ -38,10 +38,13 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         {
             var parts = field.Split('.');
             var column = columns[parts[0]];
-            var arrayLength = column.IsJsonArray && parts.Length == 2 && parts[1] == "length";
+            var arrayLength = column.IsJsonArray && parts.Length == 2 && parts[1] == "length" &&
+                (!functionForm || !column.IsManagedMultiNames || implicitName?.Invoke(parts[0])?.Source.Id == column.Source.Id);
             if (displays.Contains(parts[0]) || !arrayLength && (column.IsJsonArray || !column.Source.LogicalType.Equals("json",StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("只读条件的点路径必须引用 JSON 对象属性或已声明数组的 length："+page.Source.Id);
-            return (Field:field, Local:"path"+index, Column:column, Keys:parts[1..], ArrayLength:arrayLength);
+            var unselectedIsEmpty = functionForm && column.IsManagedMultiNames && arrayLength;
+            return (Field:field, Local:"path"+index, Column:column, Keys:parts[1..], ArrayLength:arrayLength,
+                UnselectedIsEmpty:unselectedIsEmpty);
         }).ToArray();
         var booleans = rule.Fields.Where(field => !field.Contains('.') && !displays.Contains(field) && BackendRenderer.UsesBooleanOptionWireFormat(columns[field]))
             .Select((field, index) => (Field: field, Local: "booleanOption" + index)).ToArray();
@@ -93,7 +96,7 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             var parameters=string.Join(",",paths.Select(path=>path.Local));
             var missing=string.Join(" || ",paths.Select(path=>path.Local+" === undefined"));
             var bindings=paths.Select(path => path.ArrayLength
-                ? "this.originalReadOnlyArrayLength("+JsonSerializer.Serialize(path.Column.JsonName)+")"
+                ? "this.originalReadOnlyArrayLength("+JsonSerializer.Serialize(path.Column.JsonName)+(path.UnselectedIsEmpty?",true":"")+")"
                 : "this.originalReadOnlyPath("+JsonSerializer.Serialize(path.Column.JsonName)+","+JsonSerializer.Serialize(path.Keys)+")");
             javascript="(("+parameters+") => (Boolean(this.id) && ("+missing+")) || ("+javascript+"))("+string.Join(",",bindings)+")";
         }

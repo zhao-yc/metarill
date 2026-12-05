@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { mountGenerated, plain, useOriginalVisibility } from './GeneratedOriginalVueHarness.mjs'
 
 const frontend = join(process.argv[2], 'frontend')
 const source = await readFile(join(frontend, 'pages/yzp/summary_form-detail-102.vue'), 'utf8')
@@ -24,6 +25,9 @@ const app = mountGenerated(source, {}, {}, {
 })
 const ids = ['9007199254740993', '9007199254740994']
 const names = ['客户甲', '客户乙']
+const nameRule = process.argv[3] === 'name-rule'
+const notesPresent = node => node.props.name === 'derivedNotes' || node.children.some(notesPresent)
+if (nameRule) useOriginalVisibility(app, join(frontend, 'common/yzp_runtime'))
 const textParent = process.argv[3] === 'text-parent'
 const businessParent = textParent || process.argv[3] === 'business-parent'
 const parents = textParent ? ['0007-Ab', '0008-aB'] :
@@ -57,6 +61,14 @@ try {
  await app.flush()
  assert.deepEqual(plain(app.state.approvedIdsSelectAll), [])
  assert.deepEqual(plain(app.state.entity.approvedNames), [names[1]])
+ if (nameRule) {
+  // 等待原详情模板完成初始渲染后启用字段显隐。
+  await delay(330)
+  await app.flush()
+  assert.equal(app.state.loadEntitySuccess, true)
+  assert.equal(app.state.customerButtonShow63, false, '尚未选客户时按钮隐藏')
+  assert.equal(notesPresent(app.tree), false, '名称不足时原字段隐藏')
+ }
 
  // 独立父字段只使用旧 parentId。旧请求迟到时不能把新范围的候选覆盖回去。
  const scopedRequests = () => app.requests.filter(entry => entry.options.url.endsWith('/findNameIdScoped38'))
@@ -101,6 +113,25 @@ try {
  await app.flush()
  assert.deepEqual(plain(app.state.entity.customerIds), ids)
  assert.deepEqual(plain(app.state.entity.customerNames), names)
+ if (nameRule) {
+  assert.equal(app.state.customerButtonShow63, true)
+  assert.equal(notesPresent(app.tree), true)
+  all.change({ detail: { value: ['1'] } })
+  await app.flush()
+  assert.equal(app.state.customerButtonShow63, false, '复选名称数量变化会收起按钮')
+  items.change({ detail: { value: [ids[1]] } })
+  await app.flush()
+  assert.equal(app.state.customerButtonShow63, true)
+  app.state.openSelect25()
+  await app.flush()
+  app.targets.at(-1).confirm([...ids.map((id, index) => ({ id, name: names[index] })), { id: '7', name: '客户丙' }])
+  await app.flush()
+  assert.equal(app.state.readOnlyCondition, true, '实际名称数量满足条件后进入只读')
+  app.state.entity.customerIds = ids
+  app.state.entity.customerNames = names
+  await app.flush()
+  assert.equal(app.state.readOnlyCondition, false)
+ }
 
  app.state.openSelect25()
  await app.flush()

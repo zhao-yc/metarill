@@ -8,6 +8,22 @@ const require=createRequire(path.join(sourceRoot,'frontend/metarill_uni_admin/pa
 const Vue=require('vue'),{parse}=require('@vue/compiler-sfc')
 const defaultRuntime=path.join(sourceRoot,'frontend/metarill_uni_admin/common/yzp_runtime')
 export const plain=value=>JSON.parse(JSON.stringify(value))
+
+/** 使用包内原规则及权限方法，探针只替代后端通信。 */
+export function useOriginalVisibility(harness, runtimeDirectory = defaultRuntime) {
+ const utils = { isBlank: value => value == null || typeof value === 'string' && !value.trim() }
+ const rules = readFileSync(path.join(runtimeDirectory, 'buttonVisibleRule.js'), 'utf8')
+  .replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '')
+ const evaluate = new Function('utils', rules + ';return evaluateRule')(utils)
+ const source = readFileSync(path.join(runtimeDirectory, 'yzp-runtime.js'), 'utf8')
+ const start = source.indexOf('\tisButtonVisible(')
+ const end = source.indexOf('\n\tshowUploadSuccess:', start)
+ assert(start >= 0 && end > start)
+ Object.assign(harness.yzp, new Function('utils', 'evaluateButtonVisibleRuleCore',
+  'return ({' + source.slice(start, end) + '})')(utils, evaluate))
+ harness.state.permissionVersion++
+}
+
 /** 真实Vue3解析、编译并挂载生成页面；仅网络和外部控件底层渲染受控，不复制生成逻辑。 */
 export function mountGenerated(source,props={},route,{components={},runtimeDirectory=defaultRuntime,storage={loginStateId:'测试身份',sysParams:{yzProjectId:'100'}},project={},globalData={readOnly:false}}={}){
  const runtime=runtimeDirectory // 完整包探针可使用包内原运行时，既有探针保持原默认路径。

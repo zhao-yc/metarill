@@ -66,13 +66,17 @@ internal static partial class BackendRenderer
     private static string RuleRecordAliases(GenerationModel model)
     {
         var result=new StringBuilder();
-        foreach(var table in model.Tables.Where(table=>table.Source.IsFunctionTable==0))
+        foreach(var table in model.Tables)
         foreach(var page in table.Pages)
         {
             var fields = RuleRecordRoots(model, table, page);
-            var bindings = ImplicitRuleRecordFields(model, table, page, fields)
-                .Concat(ExplicitRuleArrayFields(model, table, page, fields)).OrderBy(binding => binding.Alias, StringComparer.Ordinal);
-            foreach (var (alias, column) in bindings)
+            var bindings = table.Source.IsFunctionTable == 1
+                ? fields.Select(field => field.Split('.', 2)[0]).Distinct(StringComparer.Ordinal)
+                    .Select(alias => (Alias: alias, Column: OriginalVisibilityCompilation.FunctionFormArrayName(model, table, page, alias)))
+                    .Where(binding => binding.Column is not null).Select(binding => (binding.Alias, binding.Column!))
+                : ImplicitRuleRecordFields(model, table, page, fields)
+                    .Concat(ExplicitRuleArrayFields(model, table, page, fields));
+            foreach (var (alias, column) in bindings.OrderBy(binding => binding.Alias, StringComparer.Ordinal))
             {
                 var calendar=OriginalVisibilityCompilation.CalendarDateOnly(column) is { } dateOnly
                     ?",CalendarType="+Literal(dateOnly?"date":"datetime"):"";
