@@ -24,14 +24,8 @@ public sealed class PublicFilePreviewTests
     [InlineData(false, HttpStatusCode.ServiceUnavailable)]
     public async Task Public_file_read_failure_returns_the_original_empty_status(bool missing, HttpStatusCode status)
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseTestServer();
-        builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly);
-        builder.Services.AddSingleton<IFileLibraryResolver>(new PublicObject("text/plain",
+        await using var app = CreateApplication(new PublicObject("text/plain",
             new FileObjectReadException(missing, new IOException("仅存储端诊断信息"))));
-        await using var app = builder.Build();
-        app.MapControllers();
         await app.StartAsync();
         using var client = app.GetTestClient();
 
@@ -48,6 +42,60 @@ public sealed class PublicFilePreviewTests
         }
     }
 
+    /// <summary>原 V8 对无效单段、多段和空文件范围返回空正文 416，并提供当前对象长度。</summary>
+    [Theory]
+    [InlineData("bytes=0-1,5-6", false)]
+    [InlineData("bytes=999999999999999999999999-", false)]
+    [InlineData("bytes=999-", false)]
+    [InlineData("bytes=5-2", false)]
+    [InlineData("bytes=-0", false)]
+    [InlineData("bytes=-", false)]
+    [InlineData("items=0-1", false)]
+    [InlineData("bytes=0-1", true)]
+    public async Task Public_file_rejects_an_invalid_range_without_serving_content(string range, bool empty)
+    {
+        var fixture = new PublicObject("text/plain", content: empty ? [] : Content);
+        await using var app = CreateApplication(fixture);
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var request = new HttpRequestMessage(method, Url);
+            Assert.True(request.Headers.TryAddWithoutValidation("Range", range));
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, response.StatusCode);
+            Assert.Equal(new ContentRangeHeaderValue(empty ? 0 : Content.Length), response.Content.Headers.ContentRange);
+            Assert.Null(response.Content.Headers.ContentDisposition);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+            Assert.False(Assert.IsAssignableFrom<Stream>(fixture.LastOpenedStream).CanRead);
+        }
+    }
+
+    /// <summary>合法的开放结尾、后缀以及超出文件结尾的单段保留原 GET 和 HEAD 语义。</summary>
+    [Theory]
+    [InlineData("bytes=3-", 3, false)]
+    [InlineData("bytes=-3", 3, true)]
+    [InlineData("bytes=4-9999999", 4, false)]
+    public async Task Public_file_preserves_legal_single_ranges(string range, int number, bool suffix)
+    {
+        await using var app = CreateApplication(new PublicObject("text/plain"));
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        var start = suffix ? Content.Length - number : number;
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var request = new HttpRequestMessage(method, Url);
+            Assert.True(request.Headers.TryAddWithoutValidation("Range", range));
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+            Assert.Equal(new ContentRangeHeaderValue(start, Content.Length - 1, Content.Length), response.Content.Headers.ContentRange);
+            Assert.Equal(Content.Length - start, response.Content.Headers.ContentLength);
+            Assert.Equal(method == HttpMethod.Head ? [] : Content[start..], await response.Content.ReadAsByteArrayAsync());
+        }
+    }
+
     /// <summary>执行原公开内容动作和实际 MVC 文件结果，核对浏览器预览、原文件名及字节范围。</summary>
     [Theory]
     [InlineData("application/pdf", true)]
@@ -60,13 +108,7 @@ public sealed class PublicFilePreviewTests
     [InlineData("image/svg+xml", false)]
     public async Task Public_file_preview_preserves_inline_media_and_the_download_boundary(string contentType, bool inline)
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseTestServer();
-        builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly);
-        builder.Services.AddSingleton<IFileLibraryResolver>(new PublicObject(contentType));
-        await using var app = builder.Build();
-        app.MapControllers();
+        await using var app = CreateApplication(new PublicObject(contentType));
         await app.StartAsync();
         using var client = app.GetTestClient();
         var tag = new EntityTagHeaderValue($"\"{Digest}\"");
@@ -120,9 +162,24 @@ public sealed class PublicFilePreviewTests
         }
     }
 
-    /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
-    private sealed class PublicObject(string contentType, FileObjectReadException? readError = null) : IFileLibraryResolver
+    /// <summary>使用实际 MVC 和控制器执行公开流的 HTTP 合同。</summary>
+    private static WebApplication CreateApplication(PublicObject fixture)
     {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly);
+        builder.Services.AddSingleton<IFileLibraryResolver>(fixture);
+        var app = builder.Build();
+        app.MapControllers();
+        return app;
+    }
+
+    /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
+    private sealed class PublicObject(string contentType, FileObjectReadException? readError = null, byte[]? content = null) : IFileLibraryResolver
+    {
+        public Stream? LastOpenedStream { get; private set; }
+
         public FileLibraryService RequireCurrent() => throw new InvalidOperationException("公开预览不能依赖登录项目。");
 
         public Task<FileContentHandle> OpenPublicAsync(long id, string? projectId, CancellationToken token)
@@ -130,7 +187,10 @@ public sealed class PublicFilePreviewTests
             Assert.Equal(17, id);
             Assert.Equal("19", projectId);
             if (readError is not null) throw readError;
-            return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, Digest.ToUpperInvariant())
+            var bytes = content ?? Content;
+            var stream = new MemoryStream(bytes);
+            LastOpenedStream = stream;
+            return Task.FromResult(new FileContentHandle(stream, contentType, "原附件名称", bytes.Length, bytes.Length == 0 ? "" : Digest.ToUpperInvariant())
             {
                 LastModified = Modified.AddMilliseconds(429)
             });

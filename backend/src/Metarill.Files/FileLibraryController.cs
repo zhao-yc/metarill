@@ -78,10 +78,14 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
         }
         catch (FileObjectReadException error)
         {
-            // 内容动作沿用原裸状态码，避免 MVC 为读取故障生成 JSON 正文。
-            Response.Headers.CacheControl = "private, no-store";
-            Response.StatusCode = error.IsMissing ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable;
-            return new EmptyResult();
+            return EmptyContentError(error.IsMissing ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable);
+        }
+        if (IsInvalidRange(Request.Headers.Range.ToString(), handle.Length))
+        {
+            // 长度来自已通过权限及对象校验的文件，拒绝后不再交给 MVC 输出文件。
+            await handle.Stream.DisposeAsync();
+            Response.GetTypedHeaders().ContentRange = new ContentRangeHeaderValue(handle.Length);
+            return EmptyContentError(StatusCodes.Status416RangeNotSatisfiable);
         }
         Response.Headers["X-Content-Type-Options"]="nosniff";
         Response.Headers.CacheControl="private, no-store";
@@ -99,6 +103,27 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
         if (FileValidation.TryNormalizeDigest(handle.Sha256, out var digest) && digest is not null)
             response.EntityTag = new EntityTagHeaderValue($"\"{digest}\"");
         return response;
+    }
+
+    /// <summary>内容动作沿用原空正文状态，避免 MVC 为读取故障生成 JSON。</summary>
+    private IActionResult EmptyContentError(int status)
+    {
+        Response.Headers.CacheControl = "private, no-store";
+        Response.StatusCode = status;
+        return new EmptyResult();
+    }
+
+    /// <summary>沿用原 V8 的 bytes 单段范围，合法区间仍交给框架截断及输出。</summary>
+    private static bool IsInvalidRange(string range, long length)
+    {
+        if (string.IsNullOrWhiteSpace(range)) return false;
+        if (length <= 0 || !range.StartsWith("bytes=", StringComparison.Ordinal) ||
+            range.AsSpan("bytes=".Length).IndexOfAnyExcept("0123456789-") >= 0 ||
+            !RangeHeaderValue.TryParse(range, out var parsed) || parsed.Ranges.Count != 1)
+            return true;
+
+        var item = parsed.Ranges.Single();
+        return item.From is { } start ? start >= length : item.To is null or <= 0;
     }
 
     /// <summary>仅允许已知的浏览器预览类型内联，HTML、SVG 和其余对象继续下载。</summary>
