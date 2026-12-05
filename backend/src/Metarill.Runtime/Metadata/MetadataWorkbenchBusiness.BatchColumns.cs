@@ -32,14 +32,12 @@ public sealed partial class MetadataWorkbenchBusiness
             var scope=await ReadTableScopeAsync(input.TableId,cancellationToken);
             var (preview, maximum) = await PrepareColumnsAsync(scope, input.Content, cancellationToken);
             if (!preview.Valid) throw new BatchColumnValidationException(preview);
-            var actor=authorization.RequireAdministrator();var added=new List<string>();
-            foreach(var row in preview.Rows)
-            {
-                maximum += BatchColumnSortStep;
-                var id = await InsertBatchColumnAsync(scope, row, maximum, actor, cancellationToken);
-                added.Add(id.ToString(CultureInfo.InvariantCulture));
-            }
-            return new{savedCount=added.Count,columnIds=added,configuration="saved",database="pending",generation="pending"};
+            var actor = authorization.RequireAdministrator();
+            var added = await InsertBatchColumnsAsync(
+                preview.Rows.Select((row, index) => (scope, row, maximum + (index + 1) * BatchColumnSortStep)),
+                actor, cancellationToken);
+            return new { savedCount = added.Count, columnIds = added.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray(),
+                configuration = "saved", database = "pending", generation = "pending" };
         },cancellationToken);
     }
     /// <summary>原字段工作台读取当前表配置，不能按任意客户端SQL查询。</summary>
@@ -56,29 +54,36 @@ public sealed partial class MetadataWorkbenchBusiness
     private static (long TableId,string Content) BatchRequest(JsonElement request)
     {MetadataWorkbenchRules.Object(request,"config_table_id","content");return(MetadataWorkbenchRules.Id(request,"config_table_id"),MetadataWorkbenchRules.Text(request,"content"));}
 
-    /// <summary>网页和 MCP 共用字段保存与新增联动。客户端只有解析过的字段配置选项可以进入写入。</summary>
-    private async Task<long> InsertBatchColumnAsync(TableScope scope, BatchColumnPreviewRow row, int sortNo, RuntimeActor actor,
-        CancellationToken token)
+    /// <summary>先写入整批字段配置，再执行新增联动，同批引用可在任意顺序下由同一事务读到。</summary>
+    private async Task<IReadOnlyList<long>> InsertBatchColumnsAsync(
+        IEnumerable<(TableScope Scope, BatchColumnPreviewRow Row, int SortNo)> rows, RuntimeActor actor, CancellationToken token)
     {
-        var id = ids.NextId();
-        var now = BusinessCalendar.Now;
-        var values = new Dictionary<string, object?>
+        var project = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        var staged = new List<(long Id, Dictionary<string, object?> Values)>();
+        foreach (var (scope, row, sortNo) in rows)
         {
-            ["id"] = id, ["config_table_id"] = SqlRowStore.Id(scope.Table), ["config_table_name"] = SqlRowStore.Text(scope.Table, "name"),
-            ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
-            ["name"] = row.Name, ["column_name"] = row.ColumnName, ["column_type"] = row.ColumnType, ["logical_type"] = row.LogicalType,
-            ["column_length"] = row.ColumnLength,
-            ["control_kind"] = row.ControlKind, ["control_detail"] = row.ControlDetail, ["join_table"] = row.JoinTable,
-            ["link_config_table_id"] = row.LinkTableId, ["precision"] = row.Precision, ["scale"] = row.Scale, ["sort_no"] = sortNo,
-            ["insert_time"] = now, ["update_time"] = now, ["insert_manager_id"] = actor.AccountId, ["update_manager_id"] = actor.AccountId
-        };
-        if (row.McpOptions is { } options)
-            foreach (var (key, value) in options) values[key] = value;
-        ConfigurationColumnDefaults.Fill(values, registry.Platform);
-        await store.InsertAsync("config_column", values, token);
-        await configurationMutations.BeforeCommitAsync(new RecordMutationContext("6217715532627968", "config_column", id,
-            actor.ProjectId, values, false, store.Session.CurrentTransaction!, true), token);
-        return id;
+            var id = ids.NextId();
+            var now = BusinessCalendar.Now;
+            var values = new Dictionary<string, object?>
+            {
+                ["id"] = id, ["config_table_id"] = SqlRowStore.Id(scope.Table), ["config_table_name"] = SqlRowStore.Text(scope.Table, "name"),
+                ["yz_project_id"] = project,
+                ["name"] = row.Name, ["column_name"] = row.ColumnName, ["column_type"] = row.ColumnType, ["logical_type"] = row.LogicalType,
+                ["column_length"] = row.ColumnLength,
+                ["control_kind"] = row.ControlKind, ["control_detail"] = row.ControlDetail, ["join_table"] = row.JoinTable,
+                ["link_config_table_id"] = row.LinkTableId, ["precision"] = row.Precision, ["scale"] = row.Scale, ["sort_no"] = sortNo,
+                ["insert_time"] = now, ["update_time"] = now, ["insert_manager_id"] = actor.AccountId, ["update_manager_id"] = actor.AccountId
+            };
+            if (row.McpOptions is { } options)
+                foreach (var (key, value) in options) values[key] = value;
+            ConfigurationColumnDefaults.Fill(values, registry.Platform);
+            await store.InsertAsync("config_column", values, token);
+            staged.Add((id, values));
+        }
+        foreach (var (id, values) in staged)
+            await configurationMutations.BeforeCommitAsync(new RecordMutationContext("6217715532627968", "config_column", id,
+                actor.ProjectId, values, false, store.Session.CurrentTransaction!, true), token);
+        return staged.Select(column => column.Id).ToArray();
     }
 
     private static bool HasPhysicalSchema(TableScope scope) => SqlRowStore.Id(scope.Table, "is_view") == 0 &&
@@ -90,11 +95,14 @@ public sealed partial class MetadataWorkbenchBusiness
     {
         var rows = BatchColumnParser.Parse(SqlRowStore.Id(scope.Table), content, HasPhysicalSchema(scope),
             ConfigurationPageDefaults.IsFunctionTable(scope.Table), checkInt32ParentsInScope: true);
-        return await PrepareColumnsAsync(scope, rows, appendSortNumbers: true, cancellationToken);
+        var maximum = await PrepareColumnsAsync(scope, rows, appendSortNumbers: true, cancellationToken);
+        var owner = MetadataRepository.DecodeRow<TableMetadata>(scope.Table);
+        await ValidateInt32ParentFieldsAsync(rows.Select(row => (row, owner)), SqlRowStore.Id(scope.Project), cancellationToken);
+        return (BatchColumnParser.Preview(rows), maximum);
     }
 
     /// <summary>统一解析既有字段、目标表和表单上下文。仅网页工作台自动追加排序号。</summary>
-    private async Task<(BatchColumnPreview Preview, int MaximumSortNo)> PrepareColumnsAsync(
+    private async Task<int> PrepareColumnsAsync(
         TableScope scope, IReadOnlyList<BatchColumnPreviewRow> rows, bool appendSortNumbers, CancellationToken cancellationToken,
         List<Dictionary<string, object?>>? lockedTables = null)
     {
@@ -166,8 +174,6 @@ public sealed partial class MetadataWorkbenchBusiness
             if(!columns.Any(column=>SqlRowStore.Text(column,"column_name")==nameField&&SqlRowStore.Text(column,"yz_project_id")==actor.ProjectId)){BatchColumnParser.Error(row,"controlDetail","INVALID_RELATION","关联显示字段不存在于当前项目目标表");continue;}
             row.LinkTableId=id;row.JoinTable=SqlRowStore.Text(target,"table_name");
         }
-        if (HasPhysicalSchema(scope))
-            await ValidateInt32ParentFieldsAsync(owner, rows, projectId, cancellationToken);
         await ValidateBatchCascadeColumnsAsync(scope.Columns, rows, owner,
             HasPhysicalSchema(scope), cancellationToken);
 
@@ -177,24 +183,26 @@ public sealed partial class MetadataWorkbenchBusiness
         var remaining = (int)(((long)int.MaxValue - maximum) / BatchColumnSortStep);
         if (appendSortNumbers && rows.All(row => row.Errors.Count == 0) && rows.Count > remaining)
             BatchColumnParser.Error(rows[remaining], "sortNo", "INVALID_ORDER", "字段排序号已达到上限，请先调整排序");
-        return (BatchColumnParser.Preview(rows), maximum);
+        return maximum;
     }
 
-    /// <summary>解析阶段保留显式 INT，进入实际项目后逐列校验真实的上一级节点键。</summary>
-    private async Task ValidateInt32ParentFieldsAsync(TableMetadata owner, IReadOnlyList<BatchColumnPreviewRow> rows,
+    /// <summary>用同批已通过校验的各表字段补充锁定目录，核对 INT 父列的实际节点键。</summary>
+    private async Task ValidateInt32ParentFieldsAsync(IEnumerable<(BatchColumnPreviewRow Row, TableMetadata Owner)> rows,
         long project, CancellationToken token)
     {
-        var candidates = rows.Where(row => row.Errors.Count == 0 && row.LogicalType == "int32" &&
-            row.ColumnName.EndsWith("_id", StringComparison.Ordinal)).ToDictionary(row => row, row =>
-            {
-                var field = DraftColumn(owner, row);
-                field.Id = "batch-parent-" + row.RowNumber.ToString(CultureInfo.InvariantCulture);
-                return field;
-            });
-        if (candidates.Count == 0) return;
-        var proven = await ConfigurationCascadeRules.ProvenNewInt32ParentsAsync(store, project, candidates.Values, token);
-        foreach (var (row, field) in candidates)
-            if (!proven.Contains(field.Id))
+        var valid = rows.Where(input => input.Row.Errors.Count == 0).ToArray();
+        var candidates = valid.Where(input => input.Owner is { IsView: 0, IsFunctionTable: 0 } &&
+            input.Row.LogicalType == "int32" && input.Row.ColumnName.EndsWith("_id", StringComparison.Ordinal)).ToArray();
+        if (candidates.Length == 0) return;
+        var drafts = valid.ToDictionary(input => input.Row, input =>
+        {
+            var field = DraftColumn(input.Owner, input.Row);
+            field.Id = $"batch-field-{input.Owner.Id}-{input.Row.RowNumber.ToString(CultureInfo.InvariantCulture)}";
+            return field;
+        });
+        var proven = await ConfigurationCascadeRules.ProvenNewInt32ParentsAsync(store, project, drafts.Values, token);
+        foreach (var (row, _) in candidates)
+            if (!proven.Contains(drafts[row].Id))
                 BatchColumnParser.Error(row, "columnType", "INVALID_TYPE", "INT 标识列须对应实际级联的 INT 节点键。");
     }
 

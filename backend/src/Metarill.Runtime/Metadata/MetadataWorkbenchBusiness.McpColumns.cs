@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Metadata;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
@@ -17,12 +18,12 @@ public sealed partial class MetadataWorkbenchBusiness
         if (!preview.Valid) throw new BatchColumnValidationException(preview);
         var actor = authorization.RequireAdministrator();
         var projectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        var columnIds = await InsertBatchColumnsAsync(preview.Rows.Select(row => (scopes[row.ConfigTableId], row, 0)), actor, token);
         var saved = new List<Dictionary<string, object?>>();
-        foreach (var row in preview.Rows)
+        for (var index = 0; index < columnIds.Count; index++)
         {
-            var scope = scopes[row.ConfigTableId];
-            var id = await InsertBatchColumnAsync(scope, row, 0, actor, token);
-            saved.Add(await ConfigurationMetadataReader.ReadCreatedColumnAsync(store, id, projectId, scope.Project, scope.Table, token));
+            var scope = scopes[preview.Rows[index].ConfigTableId];
+            saved.Add(await ConfigurationMetadataReader.ReadCreatedColumnAsync(store, columnIds[index], projectId, scope.Project, scope.Table, token));
         }
         return saved;
     }, token);
@@ -56,6 +57,10 @@ public sealed partial class MetadataWorkbenchBusiness
                 await ValidateMcpColumnTargetAsync(row, declaredTargets[row], ownedTables, pageTables, projectId, token);
             scopes.Add(group.Key, scope);
         }
+        var owners = scopes.ToDictionary(pair => pair.Key, pair => MetadataRepository.DecodeRow<TableMetadata>(pair.Value.Table),
+            StringComparer.Ordinal);
+        await ValidateInt32ParentFieldsAsync(rows.Where(row => row.ConfigTableId.Length > 0)
+            .Select(row => (row, owners[row.ConfigTableId])), projectId, token);
         return (BatchColumnParser.Preview(rows), scopes);
     }
 

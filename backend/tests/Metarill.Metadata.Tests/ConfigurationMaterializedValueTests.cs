@@ -5014,6 +5014,73 @@ public sealed partial class ConfigurationMaterializedValueTests
             : workbench.SaveBatchColumnsAsync(Body(input));
     }
 
+    /// <summary>同批新增控件和父列时，两种顺序以及跨表工具调用共用完整配置。</summary>
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    public async Task Batch_can_add_an_int32_parent_and_its_cascade_control_together(bool mcp, bool crossTable, bool parentFirst)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "department")));
+        f.Add("config_page", Row(("id", 33L), ("config_table_id", 12L), ("yz_project_id", 1L), ("yz_admin_type_id", 90L)));
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"), ("is_db_not_null", 1)));
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        var parentTable = crossTable ? "12" : "11";
+        var sourceTable = crossTable ? "10" : "11";
+        const string parentName = "upper_code_id";
+        const string controlName = "selected_department_id";
+        var detail = crossTable
+            ? """{"levels":[{"table":"country","columnPrefix":"branch_country","idField":"node_code"},{"table":"department","columnPrefix":"selected_department","parentField":"upper_code_id"}]}"""
+            : """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"upper_code_id"}}""";
+        var parent = Row(("name", "上一级编码"), ("columnName", parentName), ("columnType", "int"));
+        var control = Row(("name", "级联选择"), ("columnName", controlName), ("columnType", "bigint"),
+            ("controlKind", "CascadeTree"), ("controlDetail", detail));
+        if (mcp)
+        {
+            parent["configTableId"] = parentTable;
+            control["configTableId"] = sourceTable;
+        }
+        var content = JsonSerializer.Serialize(parentFirst ? new[] { parent, control } : new[] { control, parent });
+        var body = JsonSerializer.SerializeToElement(new { config_table_id = parentTable, content });
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var preview = mcp ? await workbench.PreviewMcpColumnsAsync(parentTable, content, default)
+            : await workbench.PreviewBatchColumnsAsync(body);
+        Assert.All(preview.Rows, row => Assert.Empty(row.Errors));
+        Assert.Equal("int32", Assert.Single(preview.Rows, row => row.ColumnName == parentName).LogicalType);
+        Assert.Equal(before, f.Snapshot());
+
+        var writes = 0;
+        f.Provider.SkipWrite = (sql, _) => sql.StartsWith("INSERT INTO `config_page_column` ", StringComparison.Ordinal) &&
+            ++writes == 2;
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(Save);
+        Assert.Equal(2, writes);
+        Assert.Equal(before, f.Snapshot());
+        f.Provider.SkipWrite = null;
+        await Save();
+        var savedParent = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == parentName);
+        var savedControl = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == controlName);
+        Assert.Equal(parentTable, SqlRowStore.Text(savedParent, "config_table_id"));
+        Assert.Equal(sourceTable, SqlRowStore.Text(savedControl, "config_table_id"));
+        Assert.Equal("int32", savedParent["logical_type"]);
+        Assert.Equal(detail, savedControl["control_detail"]);
+        Assert.Equal(parentFirst, SqlRowStore.Id(savedParent) < SqlRowStore.Id(savedControl));
+        Assert.Contains(f.Provider.Rows["config_page_column"], row =>
+            SqlRowStore.Id(row, "config_column_id") == SqlRowStore.Id(savedParent));
+        Assert.Contains(f.Provider.Rows["config_page_column"], row =>
+            SqlRowStore.Id(row, "config_column_id") == SqlRowStore.Id(savedControl));
+
+        Task Save() => mcp ? workbench.SaveMcpColumnsAsync(parentTable, content, default)
+            : workbench.SaveBatchColumnsAsync(body);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

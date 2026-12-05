@@ -143,7 +143,8 @@ internal static partial class ConfigurationCascadeRules
     {
         var candidates = fields.Where(IsInt32ParentCandidate).ToArray();
         var catalog = await ReadConditionCatalogAsync(store, project, token);
-        catalog.ConfigColumns.AddRange(candidates);
+        // 本批已通过字段校验的控件可以引用同批父列，预检不依赖提交顺序。
+        catalog.ConfigColumns.AddRange(fields);
         return candidates.Where(field => SupportsInt32Parent(catalog, field)).Select(field => field.Id).ToHashSet(StringComparer.Ordinal);
     }
 
