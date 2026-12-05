@@ -26,6 +26,7 @@ internal static class DatabaseCheckboxExcelRenderer
             result.AppendLine("        if(cell.ValueKind==JsonValueKind.String){try{cell=JsonSerializer.Deserialize<JsonElement>(cell.GetString()!);}catch(JsonException error){throw PageImportException.Input(PageImportError.Array,inner:error);}}")
                 .AppendLine("        if(cell.ValueKind!=JsonValueKind.Array||cell.GetArrayLength()>DatabaseCheckboxValue.MaximumItems)throw PageImportException.Input(PageImportError.Array);");
             // 原名称数组使用文本；整数反查绑定强类型值，拒绝溢出、前导零和浮点写法。
+            var textName=def.Name.Source.LogicalType=="string";
             var parseLabel=def.Name.IsId
                 ?"long name;try{name=DatabaseCheckboxValue.ReadId(item);}catch(ArgumentException error){throw PageImportException.Input(PageImportError.Relation,inner:error);}"
                 :def.TypedLabel?MultiSelectExcelRenderer.ParseLabel(def.Name,"item.ToString()","name"):"var name=item.GetString();";
@@ -38,14 +39,22 @@ internal static class DatabaseCheckboxExcelRenderer
                 result.AppendLine($"        var targetParentId=relationContext[{Literal(parent.JsonName)}] is {{ValueKind:not JsonValueKind.Null}} parentCell?parentCell.ToString():null;")
                     .AppendLine("        if(cell.GetArrayLength()==0&&string.IsNullOrWhiteSpace(targetParentId))return JsonSerializer.SerializeToElement(Array.Empty<string>());");
             }
+            var physicalMatch=textName?MultiSelectExcelRenderer.ExactTextQuery("currentScope",def.Name,"name!",suffix):
+                $"currentScope.Where(row=>row.{def.Name.Property}==name)";
+            const string readIds=".OrderBy(row=>row.Id).Limit(2).ToListAsync(row=>new{row.Id},cancellationToken)";
             result.AppendLine($"        _=await CheckboxScope{suffix}Async({targetParent},actor,{form},true,cancellationToken);")
                 .AppendLine("        var selected=new List<string>();")
                 .AppendLine("        foreach(var item in cell.EnumerateArray())")
                 .AppendLine("        {")
                 .AppendLine($"            if({MultiSelectExcelRenderer.InvalidLabelKind(def.Name,def.TypedLabel&&!def.IntegerLabel)})throw PageImportException.Input(PageImportError.Relation);"+parseLabel)
                 .Append(def.DerivedName?"":$"            var currentScope=await CheckboxScope{suffix}Async({targetParent},actor,{form},true,cancellationToken);\n")
-                .AppendLine(def.DerivedName?$"            var matches=await DerivedCheckboxRows{suffix}Async({targetParent},actor,{form},null,name,true,2,true,cancellationToken);":$"            var matches=await currentScope.Where(row=>row.{def.Name.Property}==name).OrderBy(row=>row.Id).Limit(2).ToListAsync(row=>new{{row.Id}},cancellationToken);")
-                .AppendLine("            if(matches.Count!=1)throw PageImportException.Input(PageImportError.Relation);")
+                .AppendLine(def.DerivedName?$"            var matches=await DerivedCheckboxRows{suffix}Async({targetParent},actor,{form},null,name,true,2,true,cancellationToken);":
+                    $"            var matches=await {physicalMatch}{readIds};");
+            if(textName)
+                result.AppendLine(def.DerivedName
+                    ?$"            if(matches.Count==0)matches=await DerivedCheckboxRows{suffix}Async({targetParent},actor,{form},null,name,true,2,true,cancellationToken,exactName:false);"
+                    :$"            if(matches.Count==0){{var legacyScope=await CheckboxScope{suffix}Async({targetParent},actor,{form},true,cancellationToken);matches=await legacyScope.Where(row=>row.{def.Name.Property}==name){readIds};}}");
+            result.AppendLine("            if(matches.Count!=1)throw PageImportException.Input(PageImportError.Relation);")
                 .AppendLine("            var id=matches[0].Id.ToString(CultureInfo.InvariantCulture);if(selected.Contains(id))throw PageImportException.Input(PageImportError.Relation);selected.Add(id);")
                 .AppendLine("        }")
                 .AppendLine("        return JsonSerializer.SerializeToElement(selected);");
@@ -61,8 +70,10 @@ internal static class DatabaseCheckboxExcelRenderer
         var parent=pageParent?"parentId":DatabaseCheckboxRenderer.ParentValue(def,"entity");
         // 未设置表单父且没有选项时，只保留原 null 或空数组，无需候选查询。
         var emptyParent=def.FormParentField is null?"":$"            if(selected.Length==0&&string.IsNullOrWhiteSpace({DatabaseCheckboxRenderer.ParentValue(def,"entity")})){{values[entity.Id]=entity.{def.Source.Property} is null?null:\"[]\";continue;}}\n";
+        var nameQuery=def.Name.Source.LogicalType=="string"?MultiSelectExcelRenderer.ExactTextQuery("nameScope",def.Name,"name!",suffix):
+            $"nameScope.Where(row=>row.{def.Name.Property}==name)";
         return $$"""
-    /// <summary>源行及候选共用读取快照，名字按数据库真实比较规则唯一性核验。</summary>
+    /// <summary>源行及候选共用读取快照，文本名称按原文核验能否还原原 ID。</summary>
     private async Task<IReadOnlyDictionary<long,string?>> ExportCheckbox{{suffix}}Async(IReadOnlyList<{{table.EntityType}}> entities,RuntimeActor actor,{{(pageParent?"string? parentId,":"")}}CancellationToken cancellationToken)
     {
         if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException("复选导出要求真实身份。");
@@ -79,7 +90,7 @@ internal static class DatabaseCheckboxExcelRenderer
             foreach(var id in selected)
             {
                 var name=names[id];var nameScope=await CheckboxScope{{suffix}}Async({{parent}},actor,{{DatabaseCheckboxRenderer.EntityForm(def,"entity")}},false,cancellationToken);
-                {{(def.DerivedName?"var matches=await DerivedCheckboxRows"+suffix+"Async("+parent+",actor,"+DatabaseCheckboxRenderer.EntityForm(def,"entity")+",null,name,true,2,false,cancellationToken);":"var matches=await nameScope.Where(row=>row."+def.Name.Property+"==name).Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);")}}
+                {{(def.DerivedName?"var matches=await DerivedCheckboxRows"+suffix+"Async("+parent+",actor,"+DatabaseCheckboxRenderer.EntityForm(def,"entity")+",null,name,true,2,false,cancellationToken);":"var matches=await "+nameQuery+".Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);")}}
                 if(matches.Count!=1||matches[0].Id!=id)throw new InvalidOperationException("复选名称导出存在歧义，名称数组不能唯一还原原ID。");
             }
             values[entity.Id]=entity.{{def.Source.Property}} is null?null:JsonSerializer.Serialize(selected.Select(id=>{{DatabaseCheckboxRenderer.LabelText(def,"names[id]")}}).ToArray());

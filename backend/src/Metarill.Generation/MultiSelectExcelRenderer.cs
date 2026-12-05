@@ -36,9 +36,10 @@ internal static class MultiSelectExcelRenderer
             result.AppendLine(SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId"));
         else if(multi.TargetParents.Count>0)result.AppendLine($"        var targetParentId={targetParent};if(!long.TryParse(targetParentId,NumberStyles.None,CultureInfo.InvariantCulture,out var parentKey)||parentKey<=0)throw PageImportException.Input(PageImportError.Relation);");
         result.Append(ImportConditionBinding(multi,suffix));
-        result.AppendLine("        foreach(var item in cell.EnumerateArray())").AppendLine("        {")
-            .AppendLine($"            if({InvalidLabelKind(multi.Name,true)})throw PageImportException.Input(PageImportError.Relation);")
-            .AppendLine($"            var query=session.Select<{multi.Target.EntityType}>();");
+        var textName=multi.Name.Source.LogicalType=="string";
+        if(textName)result.AppendLine($"        ISelect<{multi.Target.EntityType}> NameScope()").AppendLine("        {");
+        else BeginItems();
+        result.AppendLine($"            var query=session.Select<{multi.Target.EntityType}>();");
         if(multi.Target.Columns.Any(column=>column.Source.ColumnName=="delete_no"))result.AppendLine("            query=query.Where(row=>row.DeleteNo==null);");
         if(multi.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName=="yz_project_id") is {} project&&(!multi.Target.IsGlobal||multi.TargetPage.Scopes.Any(scope=>scope.Source=="project")))result.AppendLine($"            query=query.Where(row=>row.{project.Property}=={Scope(project,"actor.ProjectId")});");
         foreach(var scope in multi.TargetPage.Scopes.Where(scope=>scope.Source=="parent"))
@@ -49,18 +50,34 @@ internal static class MultiSelectExcelRenderer
             .Append(MultiSelectFieldRenderer.ExactQuery(model,multi,"multiImportExact"));
         if(multi.ImportCondition is not null)
             result.AppendLine($"            query=importCondition.ApplyConstants(query,session,\"multi_control_import_{suffix}\");");
-        if(multi.Name.IsId)result.AppendLine("            if(!long.TryParse(item.ToString(),NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0)throw PageImportException.Input(PageImportError.Relation);query=query.Where(row=>row.Id==key);");
-        else if(multi.TypedLabel)
+        const string readIds=".OrderBy(row=>row.Id).ForUpdate().Limit(2).ToListAsync(row=>new{row.Id},cancellationToken)";
+        if(textName)
         {
-            result.AppendLine("            "+ParseLabel(multi.Name,"item.ToString()","key"))
-                .AppendLine($"            query=query.Where(row=>row.{multi.Name.Property}==key);");
+            result.AppendLine("            return query;").AppendLine("        }");
+            BeginItems();
+            result.AppendLine("            var name=item.ToString();")
+                .AppendLine($"            var matches=await {ExactTextQuery("NameScope()",multi.Name,"name",suffix)}{readIds};")
+                .AppendLine($"            if(matches.Count==0)matches=await NameScope().Where(row=>row.{multi.Name.Property}==name){readIds};");
         }
-        else result.AppendLine($"            var name=item.ToString();query=query.Where(row=>row.{multi.Name.Property}==name);");
-        result.AppendLine("            var matches=await query.OrderBy(row=>row.Id).ForUpdate().Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);")
-            .AppendLine("            if(matches.Count!=1)throw PageImportException.Input(PageImportError.Relation);")
+        else
+        {
+            if(multi.Name.IsId)result.AppendLine("            if(!long.TryParse(item.ToString(),NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0)throw PageImportException.Input(PageImportError.Relation);query=query.Where(row=>row.Id==key);");
+            else result.AppendLine("            "+ParseLabel(multi.Name,"item.ToString()","key"))
+                .AppendLine($"            query=query.Where(row=>row.{multi.Name.Property}==key);");
+            result.AppendLine($"            var matches=await query{readIds};");
+        }
+        result.AppendLine("            if(matches.Count!=1)throw PageImportException.Input(PageImportError.Relation);")
             .AppendLine("            var value=matches[0].Id.ToString(CultureInfo.InvariantCulture);if(selected.Contains(value))throw PageImportException.Input(PageImportError.Relation);selected.Add(value);")
-            .AppendLine("        }").AppendLine("        return JsonSerializer.SerializeToElement(selected);").AppendLine("    }");return result.ToString();
+            .AppendLine("        }").AppendLine("        return JsonSerializer.SerializeToElement(selected);").AppendLine("    }");
+        return result.ToString();
+
+        void BeginItems()=>result.AppendLine("        foreach(var item in cell.EnumerateArray())").AppendLine("        {")
+            .AppendLine($"            if({InvalidLabelKind(multi.Name,true)})throw PageImportException.Input(PageImportError.Relation);");
     }
+
+    /// <summary>已发布的物理名称先按原文绑定参数，旧排序规则查询由同一候选范围重新建立。</summary>
+    internal static string ExactTextQuery(string query,ColumnModel name,string value,string suffix)=>
+        $"Metarill.Data.Queries.TextCascadeTreeSql.Match({query},session,{Literal(name.Source.ColumnName)},{Literal("mt_excel_label_"+suffix)},[{value}])";
     /// <summary>只绑定来源导入事务已解析的整行值、实际目标父及真实账号身份。</summary>
     internal static string ImportConditionBinding(MultiSelectModel multi,string suffix)
     {

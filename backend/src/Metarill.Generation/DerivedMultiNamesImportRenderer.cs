@@ -21,6 +21,11 @@ internal static class DerivedMultiNamesImportRenderer
             $"            filters.Add({MultiSelectFieldRenderer.FixedScopeFilter(multi,scope.Column,scope.Source)});");
         var exact=multi.ExactTarget is {} proof
             ?ExactDataManageCompilation.ReadFilter(multi.TargetPage,proof,Literal("list"),"multiImportExact","filters"):"";
+        var nameColumn=Literal(multi.Name.Source.ColumnName);
+        var nameFilter=typed?$"new({nameColumn},FixedReadComparison.Equal,name)":$"FixedReadFilter.ForTextLabel({nameColumn},item.ToString())";
+        var readMatches=$"await new NonRedundantReader(session).PageAsync({readPlan}.BindAccount(actor),filters,[new(\"id\")],1,2,cancellationToken,projectId:actor.ProjectId{(condition is null?"":",condition:"+condition)},currentRead:true)";
+        var retry=typed?"":
+            $"            if(matches.Records.Count==0){{filters[0]=new({nameColumn},FixedReadComparison.Equal,item.ToString());matches={readMatches};}}\n";
         var validateParent=multi.SharedTextParent is not null
             ?multi.LogicalSourceParent?NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"parentId"):
                 SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId")
@@ -42,10 +47,10 @@ internal static class DerivedMultiNamesImportRenderer
             if({{MultiSelectExcelRenderer.InvalidLabelKind(multi.Name,true)}})throw PageImportException.Input(PageImportError.Relation);
 {{(typed?"            "+MultiSelectExcelRenderer.ParseLabel(multi.Name,"item.ToString()","name"):"")}}
 {{(multi.Name.IsId?"            if(name<=0)throw PageImportException.Input(PageImportError.Relation);":"")}}
-            var filters=new List<FixedReadFilter>{new({{Literal(multi.Name.Source.ColumnName)}},FixedReadComparison.Equal,{{(typed?"name":"item.ToString()")}})};
+            var filters=new List<FixedReadFilter>{ {{nameFilter}} };
 {{string.Join("\n",scopes)}}
-{{exact}}            var matches=await new NonRedundantReader(session).PageAsync({{readPlan}}.BindAccount(actor),filters,[new("id")],1,2,cancellationToken,projectId:actor.ProjectId{{(condition is null?"":",condition:"+condition)}},currentRead:true);
-            if(matches.Records.Count!=1)throw PageImportException.Input(PageImportError.Relation);
+{{exact}}            var matches={{readMatches}};
+{{retry}}            if(matches.Records.Count!=1)throw PageImportException.Input(PageImportError.Relation);
             var value=NonRedundantReads.Value<long>(matches.Records[0],"id").ToString(CultureInfo.InvariantCulture);if(selected.Contains(value))throw PageImportException.Input(PageImportError.Relation);selected.Add(value);
         }
         return JsonSerializer.SerializeToElement(selected);

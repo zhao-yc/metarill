@@ -6,7 +6,7 @@ public enum FixedReadComparison { Equal, NotEqual, Greater, GreaterOrEqual, Less
 public sealed record FixedReadFilter(string Field,FixedReadComparison Comparison,object? Value=null)
 {
     internal bool SharedExact {get;private init;}
-    internal bool ExactParentText {get;private init;}
+    internal bool ExactTextEquality {get;private init;}
     internal bool ExactTextTree {get;private init;}
 
     /// <summary>固定级联计划按原文本筛选节点键或 Excel 可还原的名称，数据库排序规则不参与等值比较。</summary>
@@ -23,7 +23,11 @@ public sealed record FixedReadFilter(string Field,FixedReadComparison Comparison
 
     /// <summary>发布页确认使用文本业务键时，保留原字节和前导零。</summary>
     public static FixedReadFilter ForTextParent(string field,string parentId,bool businessKey)=>
-        new(field,FixedReadComparison.Equal,RequireTextParent(parentId,businessKey)){ExactParentText=true};
+        new(field,FixedReadComparison.Equal,RequireTextParent(parentId,businessKey)){ExactTextEquality=true};
+
+    /// <summary>名称单元格允许原有的空文本，按字节比较且不套用非空父键规则。</summary>
+    public static FixedReadFilter ForTextLabel(string field,string label)=>
+        new(field,FixedReadComparison.Equal,label){ExactTextEquality=true};
 
     /// <summary>固定读取和 ORM 共用已发布的文本父键协议。</summary>
     internal static string RequireTextParent(string value,bool businessKey)
@@ -393,8 +397,8 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
             return filter with { Value = selected };
         }
         var type = plan.Types[filter.Field];
-        if(filter.ExactParentText&&(type!="string"||filter.Comparison!=FixedReadComparison.Equal||value is not string))
-            throw new InvalidOperationException("文本父键筛选缺少实际的文本字段或值。");
+        if(filter.ExactTextEquality&&(type!="string"||filter.Comparison!=FixedReadComparison.Equal||value is not string))
+            throw new InvalidOperationException("精确文本筛选缺少实际的文本字段或值。");
         if(filter.ExactTextTree&&(type!="string"||filter.Comparison switch
         {
             FixedReadComparison.IsNull=>value is not null,
@@ -494,7 +498,7 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
         if(filter.Comparison==FixedReadComparison.TypedLabelContains)
             return MySqlMultiValueLabel.Text(expression,plan.Types[filter.Field])+" LIKE "+parameter+" ESCAPE '!'";
         if(value is null)return filter.Comparison switch{FixedReadComparison.Equal=>expression+" IS NULL",FixedReadComparison.NotEqual=>expression+" IS NOT NULL",_=>throw new InvalidOperationException("范围比较不能使用null。")};
-        if(filter.ExactParentText||filter.Field==plan.RequiredMultiParent&&filter.Comparison==FixedReadComparison.Equal&&value is string)
+        if(filter.ExactTextEquality||filter.Field==plan.RequiredMultiParent&&filter.Comparison==FixedReadComparison.Equal&&value is string)
             return "BINARY ("+expression+")=BINARY "+parameter;
         return compare+(filter.Comparison switch{FixedReadComparison.Equal=>"=",FixedReadComparison.NotEqual=>"<>",FixedReadComparison.Greater=>">",FixedReadComparison.GreaterOrEqual=>">=",FixedReadComparison.Less=>"<",FixedReadComparison.LessOrEqual=>"<=",_=>throw new InvalidOperationException("未知固定筛选操作。")})+MatchParameter(plan,filter,parameter);
     }

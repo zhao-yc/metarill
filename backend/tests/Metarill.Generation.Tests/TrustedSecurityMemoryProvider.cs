@@ -41,7 +41,16 @@ internal sealed class TrustedSecurityMemoryProvider:IDatabaseProvider
     }
     private sealed class MemoryCommand(TrustedSecurityMemoryProvider provider,MemoryConnection connection):DbCommand
     {
-        private readonly MySqlCommand parameters=new();[System.Diagnostics.CodeAnalysis.AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;public override void Cancel(){}public override void Prepare(){}protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override object? ExecuteScalar()=>throw new NotSupportedException();public override int ExecuteNonQuery()=>provider.Write(CommandText,Parameters,DbTransaction is not null);protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>provider.Read(CommandText,Parameters);
+        private readonly MySqlCommand parameters=new();[System.Diagnostics.CodeAnalysis.AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;public override void Cancel(){}public override void Prepare(){}protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override int ExecuteNonQuery()=>provider.Write(CommandText,Parameters,DbTransaction is not null);protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>provider.Read(CommandText,Parameters);
+
+        /// <summary>只允许明确配置的分页计数替身处理标量查询。</summary>
+        public override object? ExecuteScalar()
+        {
+            if(provider.QueryRows is null||!CommandText.StartsWith("SELECT COUNT(*)",StringComparison.Ordinal))
+                throw new NotSupportedException();
+            using var reader=provider.Read(CommandText,Parameters);
+            return reader.Read()?reader.GetValue(0):null;
+        }
     }
 }
 public class TrustedForbiddenOrm:DispatchProxy{protected override object? Invoke(MethodInfo? method,object?[]? arguments)=>method!.Name=="Dispose"?null:throw new InvalidOperationException("认证模板离线测试禁止ORM或联网");}

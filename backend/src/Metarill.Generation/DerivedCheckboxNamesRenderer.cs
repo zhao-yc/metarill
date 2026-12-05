@@ -28,6 +28,10 @@ internal static class DerivedCheckboxNamesRenderer
         var call=DerivedCheckboxNamesCompilation.PlanCall(model,def,dependencies,cachedLabels);
         // 按 ID 选档时结果为非空主键，但普通候选没有按名称匹配的输入值。
         var matchType=def.Name.IsId?"long?":def.Name.Type;
+        var textName=def.Name.Source.LogicalType=="string";
+        var nameColumn=Literal(def.Name.Source.ColumnName);
+        var nameFilter=textName?$"exactName?FixedReadFilter.ForTextLabel({nameColumn},name!):new({nameColumn},FixedReadComparison.Equal,name)":
+            $"new({nameColumn},FixedReadComparison.Equal,name)";
         // 排序专用联接不能进入原名称、导入匹配及当前写入读。
         var order = def.CandidateOrderTargets is null ? DatabaseCheckboxRenderer.FixedOrder(def) : "[new(\"id\")]";
         var exact=def.ExactTarget is {} scope?ExactDataManageCompilation.ReadFilter(def.NameTargetPage!,scope,
@@ -37,14 +41,14 @@ internal static class DerivedCheckboxNamesRenderer
     private static readonly NonRedundantReadPlan DerivedCheckboxPlan{{suffix}}=global::{{model.Namespace}}.Generated.GeneratedNonRedundantReadCatalog.{{call}};
     private sealed record DerivedCheckboxRow{{suffix}}(long Id,{{def.Name.Type}} Name{{labelMembers}});
     /// <summary>父存在性和来源身份沿原入口验证；名称条件不读取IsIgnore实体属性。</summary>
-    private async Task<IReadOnlyList<DerivedCheckboxRow{{suffix}}>> DerivedCheckboxRows{{suffix}}Async(string? parentId,RuntimeActor actor,IReadOnlyDictionary<string,object?> formValues,long[]? ids,{{matchType}} name,bool matchName,int limit,bool locking,CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<DerivedCheckboxRow{{suffix}}>> DerivedCheckboxRows{{suffix}}Async(string? parentId,RuntimeActor actor,IReadOnlyDictionary<string,object?> formValues,long[]? ids,{{matchType}} name,bool matchName,int limit,bool locking,CancellationToken cancellationToken{{(textName?",bool exactName=true":"")}})
     {
         _=await CheckboxScope{{suffix}}Async(parentId,actor,formValues,locking,cancellationToken);
 
         var filters=new List<FixedReadFilter>();
 {{string.Join("\n",scopes)}}
 {{exact}}        if(ids is not null){if(ids.Length==0)return [];filters.Add(new("id",FixedReadComparison.In,ids.Select(id=>(object?)id).ToArray()));}
-        if(matchName)filters.Add(new({{Literal(def.Name.Source.ColumnName)}},FixedReadComparison.Equal,name));
+        if(matchName)filters.Add({{nameFilter}});
         var condition={{(def.Conditions is null?"(FixedConditionSqlPlan?)null":"CheckboxCondition"+suffix+".BindVariables(new Dictionary<string,object?>{"+variables+"})")}};
 {{pageCondition}}
         var rows=await new NonRedundantReader(session).PageAsync(DerivedCheckboxPlan{{suffix}}.BindAccount(actor),filters,{{order}},1,limit,cancellationToken,projectId:actor.ProjectId,condition:condition,currentRead:locking);
