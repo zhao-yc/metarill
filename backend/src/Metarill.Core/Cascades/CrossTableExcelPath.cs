@@ -75,16 +75,7 @@ public static class CrossTableExcelPath
     /// <summary>重叠分隔符可能同时属于名称和层间边界。合并到达同一位置的分法，发现第二种有效分法即拒绝。</summary>
     private static bool HasAmbiguousSplit(string text, string joiner, int partCount, bool explicitDepth)
     {
-        if (joiner.Length == 1) return false;
-        var previous = text.IndexOf(joiner, StringComparison.Ordinal);
-        while (previous >= 0)
-        {
-            var next = text.IndexOf(joiner, previous + 1, StringComparison.Ordinal);
-            if (next < 0) return false;
-            if (next - previous < joiner.Length) break;
-            previous = next;
-        }
-        if (previous < 0) return false;
+        if (!HasOverlappingSeparators(text, joiner)) return false;
 
         var states = new Dictionary<(int Start, bool EmptySuffix), int> { [(0, false)] = 1 };
         var complete = 0;
@@ -119,6 +110,21 @@ public static class CrossTableExcelPath
         bool ValidPart(int start, int end, bool emptySuffix) => start == end
             ? explicitDepth && start != 0
             : !emptySuffix && ValidName(text[start..end], joiner);
+    }
+
+    /// <summary>自树与跨表共用重叠检查，原单字符分隔符不进入额外解析。</summary>
+    internal static bool HasOverlappingSeparators(string text, string joiner)
+    {
+        if (joiner.Length <= 1) return false;
+        var previous = text.IndexOf(joiner, StringComparison.Ordinal);
+        while (previous >= 0)
+        {
+            var next = text.IndexOf(joiner, previous + 1, StringComparison.Ordinal);
+            if (next < 0) return false;
+            if (next - previous < joiner.Length) return true;
+            previous = next;
+        }
+        return false;
     }
 
     /// <summary>固定层数及分隔符只来自生成计划，不从Excel请求决定。</summary>

@@ -21,11 +21,47 @@ public sealed class CascadeTreeExcelTests
         Assert.Throws<InvalidOperationException>(()=>CascadeTreeExcelPath.Format(path,"/"));Assert.Throws<InvalidOperationException>(()=>CascadeTreeExcelPath.Format(null,"/"));
         Assert.Throws<InvalidOperationException>(()=>CascadeTreeExcelPath.Format(new([new("1"," 空白 ")],""),"/"));
     }
+    /// <summary>重叠分隔符不能让 Excel 路径落到另一棵树。整数键和文本键在查询前执行同样的校验。</summary>
+    [Fact]
+    public async Task Overlapping_self_tree_separator_rejects_two_paths_before_lookup()
+    {
+        const string joiner = ">>";
+        const string ambiguous = "根甲>>>叶";
+        var left = new CascadeTreePath([new("1", "根甲"), new("2", ">叶")], ambiguous);
+        var right = new CascadeTreePath([new("3", "根甲>"), new("4", "叶")], ambiguous);
+        var nodes = new CascadeTreeNode[] { new(1, "根甲", null), new(2, ">叶", "1"), new(3, "根甲>", null), new(4, "叶", "3"), new(5, ">", null) };
+        var lookups = 0;
+        Task<IReadOnlyList<CascadeTreeNode>> Find(string name, long? parent, CancellationToken token)
+        {
+            lookups++;
+            return Task.FromResult<IReadOnlyList<CascadeTreeNode>>(nodes.Where(node => node.Name == name && node.ParentId == parent?.ToString()).ToArray());
+        }
+        Task<IReadOnlyList<TextCascadeTreeNode>> FindText(string name, string? parent, CancellationToken token)
+        {
+            lookups++;
+            return Task.FromResult<IReadOnlyList<TextCascadeTreeNode>>(nodes.Where(node => node.Name == name && node.ParentId == parent)
+                .Select(node => new TextCascadeTreeNode(node.Id.ToString(), node.Id, node.Name, node.ParentId)).ToArray());
+        }
+
+        await Assert.ThrowsAsync<PageImportException>(() => CascadeTreeExcelPath.ResolveAsync(ambiguous, joiner, Find));
+        await Assert.ThrowsAsync<PageImportException>(() => CascadeTreeExcelPath.ResolveTextAsync(ambiguous, joiner, FindText));
+        Assert.Equal(0, lookups);
+        Assert.Throws<InvalidOperationException>(() => CascadeTreeExcelPath.Format(left, joiner));
+        Assert.Throws<InvalidOperationException>(() => CascadeTreeExcelPath.Format(right, joiner));
+
+        Assert.Equal(4, await CascadeTreeExcelPath.ResolveAsync(" >> 根甲> >> 叶 >> ", joiner, Find));
+        Assert.Equal("2", await CascadeTreeExcelPath.ResolveTextAsync("根甲 > >叶", " > ", FindText));
+        Assert.Equal(5, await CascadeTreeExcelPath.ResolveAsync(">>>", joiner, Find));
+    }
+
     /// <summary>只读导出必须拒绝同父同名路径，并允许不同父节点下的相同名称。</summary>
     [Theory]
     [InlineData("list", true, false)]
     [InlineData("edit", false, true)]
-    public async Task Self_tree_export_requires_its_path_to_restore_the_same_node(string mode, bool imports, bool textKey)
+    [InlineData("list", true, false, true)]
+    [InlineData("edit", true, true, true)]
+    public async Task Self_tree_export_requires_its_path_to_restore_the_same_node(string mode, bool imports, bool textKey,
+        bool overlappingSeparator = false)
     {
         const string ns = "Example.TreeExcelRoundTrip";
         var catalog = Catalog("roundtree", textKey ? "string" : "int64", textKey ? "string" : "int64");
@@ -33,9 +69,16 @@ public sealed class CascadeTreeExcelTests
         page.IsExport = 1;
         page.IsImport = imports ? 1 : 0;
         page.Extra["exportMethod"] = JsonSerializer.SerializeToElement(mode);
+        var field = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var separator = overlappingSeparator ? ">>" : "/";
+        if (overlappingSeparator)
+        {
+            var definition = JsonNode.Parse(field.ControlDetail)!.AsObject();
+            definition["displayJoiner"] = separator;
+            field.ControlDetail = definition.ToJsonString();
+        }
         if (textKey)
         {
-            var field = catalog.ConfigColumns.Single(column => column.Id == "25");
             field.ControlDetail = field.ControlDetail.Replace("\"idField\":\"id\"", "\"idField\":\"node_key\"", StringComparison.Ordinal);
             catalog.ConfigColumns.Add(new() { Id = "38", ConfigTableId = "3", ColumnName = "node_key",
                 LogicalType = "string", ColumnLength = "48", IsDbNotNull = 1 });
@@ -60,8 +103,30 @@ public sealed class CascadeTreeExcelTests
             Seed(21, "同名叶", "Leaf-02", textKey ? "Root-02" : 2L);
             Seed(13, "同名叶", "Hidden-01", textKey ? "Root-01" : 1L, status: 0);
             var file = await runtime.Export();
-            Assert.Contains("根甲/同名叶", Assert.Single(file.Rows));
+            Assert.Contains($"根甲{separator}同名叶", Assert.Single(file.Rows));
             Assert.Equal(0, runtime.ExportLockCount);
+            if (overlappingSeparator)
+            {
+                using var overwrite = new SharedExcelReadTransport(assembly, ns, "RoundtreeSource", pageId: "202", mysqlDialect: true);
+                overwrite.Add("RoundtreeSource", new Dictionary<string, object?> { ["Id"] = 101L, ["Name"] = "来源",
+                    ["YzProjectId"] = project, ["TreeId"] = textKey ? "Leaf-01" : 11L });
+                var input = new Dictionary<string, object?> { ["记录名"] = "来源", ["树路径"] = "根甲>>>同名叶" };
+                Seed(14, ">同名叶", "Leaf-04", textKey ? "Root-01" : 1L);
+                Seed(3, "根甲>", "Root-03");
+                Seed(31, "同名叶", "Leaf-31", textKey ? "Root-03" : 3L);
+                var readCount = runtime.ReadCalls.Count;
+                await Assert.ThrowsAsync<PageImportException>(() => runtime.Import([input]));
+                await Assert.ThrowsAsync<PageImportException>(() => overwrite.Import([input]));
+                Assert.DoesNotContain(runtime.ReadCalls.Skip(readCount), call => call.Entity == "RoundtreeTree");
+                Assert.DoesNotContain(overwrite.ReadCalls, call => call.Entity == "RoundtreeTree");
+
+                // 实际导出记录指向重叠路径的左侧，原版反查恰好能够通过，仍必须拒绝生成歧义单元格。
+                runtime.Add("RoundtreeSource", new Dictionary<string, object?> { ["Id"] = 102L, ["Name"] = "歧义来源",
+                    ["YzProjectId"] = project, ["TreeId"] = textKey ? "Leaf-04" : 14L });
+                var overlapError = await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.Export());
+                Assert.Contains("不能唯一还原原节点", overlapError.Message);
+                return;
+            }
             Seed(12, "同名叶", "Leaf-03", textKey ? "Root-01" : 1L);
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.Export());
             Assert.Contains("不能唯一还原原节点", error.Message);
