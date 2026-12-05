@@ -887,6 +887,22 @@ public sealed class CrossTableExcelLosslessGenerationTests
             Assert.Contains("binary:PlaceId",reads);
             Assert.Contains("binary:BusinessKey",reads);
             Assert.Contains("binary:PathexcelCountryId",reads);
+            if(legacyWhitespace)
+            {
+                AddSource(104,"只选国家",rootKey,null,"\u001f");
+                var partial=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!
+                    .Invoke(service,[new PageRequest{ParentId=parentKey},actor,100,CancellationToken.None])!;
+                Assert.Equal(2,partial.Rows.Count);
+                Assert.Contains(partial.Rows,row=>Equals(row[partial.Headers.ToList().IndexOf("级联")],"国甲//"));
+                var restored=await Parse(new Dictionary<string,object?>{{"级联","国甲//"}},parent:parentKey);
+                Assert.Equal(rootKey,Text(restored["countryId"]));
+                Assert.Null(Text(restored["placeId"]));
+
+                AddSource(105,"缺少地区",rootKey,null,leafKey);
+                var broken=await Assert.ThrowsAsync<InvalidOperationException>(()=>(Task<PageExportRequest>)type.GetMethod("Export201Async")!
+                    .Invoke(service,[new PageRequest{ParentId=parentKey},actor,100,CancellationToken.None])!);
+                Assert.Contains("空洞",broken.Message);
+            }
             Assert.Empty(transport.Commands);
         }
 

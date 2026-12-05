@@ -7,6 +7,8 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Core.Persistence;
 using Metarill.Testing;
+using ClosedXML.Excel;
+using Metarill.Runtime.Exports;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -526,10 +528,11 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData(0, "OnlyNew", true, true, false, "List")]
     [InlineData(0, "OnlyNew", true, true, false, "MiddleList")]
     [InlineData(1, "OverWriteByFirstColumn", false, true, false, "MiddleList")]
-    [InlineData(1, "OverWriteByFirstColumn", false, true, true, "Text", true)]
+    [InlineData(1, "OverWriteByFirstColumn", false, true, true, "Text", true, "list")]
+    [InlineData(1, "OverWriteByFirstColumn", false, true, true, "Text", true, "edit")]
     [InlineData(0, "OverWriteByFirstColumn", false, false, true, "TextArea", true)]
     [InlineData(0, "OverWriteByFirstColumn", false, true, true, "TextArea", true)]
-    public async Task Explicit_cross_ancestors_import_with_original_headers(int redundant,string mode,bool shared,bool rootLinked,bool textRoot=false,string auxiliaryKind="",bool legacyWhitespace=false)
+    public async Task Explicit_cross_ancestors_import_with_original_headers(int redundant,string mode,bool shared,bool rootLinked,bool textRoot=false,string auxiliaryKind="",bool legacyWhitespace=false,string exportMode="")
     {
         const string ns = "Example.CrossAuxiliaryImport", prefix = "aux_import";
         const long root = 9007199254740995L;
@@ -564,6 +567,13 @@ public sealed class CrossTableExcelPublicationTests
             new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1,SortNo=1},
             new(){Id="201282",ConfigPageId="201",ConfigColumnId="282",IsEdit=1,SortNo=2}
         ]);
+        if(exportMode.Length>0)
+        {
+            settings.IsExport=1;
+            settings.Extra["exportMethod"]=JsonSerializer.SerializeToElement(exportMode);
+            foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="201"))
+                field.IsShow=field.IsEdit;
+        }
 
         if(textRoot)
         {
@@ -595,7 +605,8 @@ public sealed class CrossTableExcelPublicationTests
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
-            using var runtime=new SharedExcelReadTransport(assembly,ns,"AuxImportSource",guard:guard,mysqlDialect:true);
+            var actor=new RuntimeActor(901,"级联Excel验收",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"AuxImportSource",actor:actor,guard:guard,mysqlDialect:true);
             object rootKey=textRoot?(legacyWhitespace?"\u00a0":"001"):root;
             object otherKey=textRoot?"1":root+1;
             Seed("Country",root,"国甲");
@@ -669,13 +680,50 @@ public sealed class CrossTableExcelPublicationTests
             if(redundant==1||mode=="OnlyNew"||legacyWhitespace)
             {
                 if(mode=="OverWriteByFirstColumn")
-                    runtime.Add("AuxImportSource",new Dictionary<string,object?>{["Id"]=51L,["YzProjectId"]=catalog.YzProjectId,
-                        ["CountryId"]=rootKey,["AreaId"]=redundant==0?null:21L,["PlaceId"]=redundant==0?null:31L,["Name"]="旧记录"});
+                {
+                    var stored=new Dictionary<string,object?>
+                    {
+                        ["Id"]=51L,["YzProjectId"]=catalog.YzProjectId,["CountryId"]=rootKey,
+                        ["AreaId"]=redundant==0?null:21L,["PlaceId"]=redundant==0?null:31L,["Name"]="旧记录"
+                    };
+                    if(exportMode.Length>0)
+                    {
+                        stored["CountryName"]="国甲";
+                        stored["AreaName"]="同名区";
+                        stored["PlaceName"]="城甲";
+                    }
+                    runtime.Add("AuxImportSource",stored);
+                }
                 var reached=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([new(){["国家"]=upper}]));
                 Assert.Same(guard.Stop,reached);
                 Assert.Equal(mode=="OnlyNew"?RecordMutationOperation.Create:RecordMutationOperation.Update,guard.Validation!.Operation);
                 if(legacyWhitespace)Assert.Equal(51L,guard.Validation.RecordId);
                 if(legacyWhitespace&&redundant==1)Assert.Contains("binary:CountryId",runtime.Reads);
+                if(exportMode.Length>0)
+                {
+                    // 旧记录的真实空白节点仍应导出空格，另一个有效文本键必须能从导出的工作簿还原。
+                    runtime.Add("AuxImportSource",new Dictionary<string,object?>
+                    {
+                        ["Id"]=52L,["YzProjectId"]=catalog.YzProjectId,["CountryId"]="\u001c",["Name"]="未选择"
+                    });
+                    var export=await runtime.Export();
+                    Assert.Equal(new[]{"国家","地区","城市路径"},export.Headers);
+                    Assert.Equal(2,export.Rows.Count);
+                    Assert.Contains(export.Rows,row=>row.All(cell=>cell is null or ""));
+                    Assert.Contains(export.Rows,row=>row.SequenceEqual(new[]{"国甲","同名区","国甲/同名区/城甲"}));
+                    var exports=new ExcelPageExportService(new(){RootDirectory=Path.Combine(directory,"exports")});
+                    var ticket=await exports.CreateAsync(export,actor);
+                    var content=await exports.OpenAsync(ticket,actor);
+                    await using var stream=content.Stream;
+                    using var workbook=new XLWorkbook(stream);
+                    var sheet=workbook.Worksheet(1);
+                    var data=Assert.Single(sheet.RowsUsed().Skip(1).Where(row=>row.Cell(1).GetString().Length!=0));
+                    var imported=export.Headers.Select((title,index)=>(title,value:(object?)data.Cell(index+1).GetString()))
+                        .ToDictionary(cell=>cell.title,cell=>cell.value,StringComparer.Ordinal);
+                    var reimport=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([imported]));
+                    Assert.Same(guard.Stop,reimport);
+                    Assert.Equal(51L,guard.Validation.RecordId);
+                }
                 if(mode=="OnlyNew")
                 {
                     Assert.Contains("place_id",guard.Validation.SubmittedFields);

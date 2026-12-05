@@ -219,7 +219,7 @@ internal static class CrossTableExcelRenderer
             .AppendLine($"        var crossExcel{name}=new Dictionary<long,string?>();var crossExcelCache{name}=new Dictionary<(int Depth,{key} Id),Metarill.Core.Cascades.CrossTablePath>();")
             .AppendLine($"        var crossExcelSelections{name}=new Dictionary<long,(int Depth,{key} Id,string?[] Ancestors)>();")
             .AppendLine("        foreach(var entity in entities){")
-            .AppendLine($"            var ids=new string?[]{{{string.Join(",",plan.Levels.Select(level=>$"Convert.ToString(entity.{level.Id.Property},CultureInfo.InvariantCulture)"))}}};")
+            .AppendLine($"            var ids=new string?[]{{{string.Join(",",plan.Levels.Select(StoredKey))}}};")
             .AppendLine("            var deepest=-1;for(var index=0;index<ids.Length;index++)if(!string.IsNullOrEmpty(ids[index]))deepest=index;")
             .AppendLine($"            if(deepest<0){{crossExcel{name}[entity.Id]=null;continue;}}")
             .AppendLine(plan.Read.HasTextKeys?"            var selected=ids[deepest]!;":
@@ -298,6 +298,7 @@ internal static class CrossTableExcelRenderer
             // 显式下拉按当前授权读取原导出名称，往返校验使用实际写入工作簿的同一值。
             var label=relationCells.GetValueOrDefault(id)??(labels.TryGetValue(id,out var display)
                 ?$"entity.{display.Property}":$"Convert.ToString(entity.{column.Property},CultureInfo.InvariantCulture)");
+            var originalKey=StoredKey(auxiliary.Plan.Levels[auxiliary.Index]);
             var parent=auxiliary.Index==0?"null":$"context.TryGetValue({L(auxiliary.Plan.Levels[auxiliary.Index-1].Id.JsonName)},out var ancestor)&&ancestor.ValueKind!=JsonValueKind.Null?ancestor.ToString():null";
             result.AppendLine("                {")
                 .AppendLine($"                    var cell={label};var context=inputs.Merge(declared);")
@@ -307,13 +308,21 @@ internal static class CrossTableExcelRenderer
                 .AppendLine($"                        restored=await ImportCrossAuxiliary{page.Source.Id}_{id}Async(JsonSerializer.SerializeToElement(cell),context,actor,cancellationToken,locking:false);")
                 .AppendLine($"                        crossAuxCache{id}.Add(cacheKey,restored);")
                 .AppendLine("                    }")
-                .AppendLine($"                    if(restored[{key}].ToString()!=(Convert.ToString(entity.{column.Property},CultureInfo.InvariantCulture)??string.Empty))throw new InvalidOperationException(\"跨表导出上级列不能唯一还原原节点。\");")
+                .AppendLine($"                    if(restored[{key}].ToString()!=({originalKey}??string.Empty))throw new InvalidOperationException(\"跨表导出上级列不能唯一还原原节点。\");")
                 .AppendLine($"                    inputs.Add({L(ImportRenderer.Header(column))},restored,restored[{key}].ValueKind==JsonValueKind.Null,fixedPath);")
                 .AppendLine("                }");
         }
         return result.AppendLine("                _=inputs.Merge(declared);")
             .AppendLine("            }catch(PageImportException error)when(error.IsInputError){throw new InvalidOperationException(\"跨表导出上级列不能唯一还原原节点。\",error);}")
             .AppendLine("        }").ToString();
+    }
+
+    /// <summary>仅把原 Java 空白文本键视为未选择，有效键不修剪，混合路径里的数字保留原转换。</summary>
+    private static string StoredKey(CrossTableWriteLevel level)
+    {
+        var value=$"entity.{level.Id.Property}";
+        return level.Read.TextKey?$"({CrossTableWriteRenderer.BlankCheck(true)}({value})?null:{value})":
+            $"Convert.ToString({value},CultureInfo.InvariantCulture)";
     }
 
     private static string NodeType(CrossTableReadModel plan)=>"Metarill.Core.Cascades."+(plan.HasTextKeys?"TextCascadeTreeNode":"CascadeTreeNode");
