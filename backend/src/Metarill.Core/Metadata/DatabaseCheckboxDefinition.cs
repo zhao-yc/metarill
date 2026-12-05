@@ -37,7 +37,10 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
                 if(value.ValueKind==JsonValueKind.Null)return "";
                 return value.ValueKind==JsonValueKind.String?value.GetString()!:value.ValueKind==JsonValueKind.Number&&name is "tableId" or "pageId"&&value.TryGetInt64(out var id)?id.ToString(System.Globalization.CultureInfo.InvariantCulture):throw new InvalidOperationException("数据库复选已知配置字段必须为文本。");
             }
-            var label=Read("nameField",NameField);if(label.Length==0)label="name";MetadataValidation.RequireIdentifier(label);
+            // 主键显示沿用原配置写法，普通显示字段仍须通过标识符及发布范围校验。
+            var label = SelectionControlDetail.NormalizeNameField(Read("nameField", NameField));
+            if (label.Length == 0) label = "name";
+            MetadataValidation.RequireIdentifier(label);
             if(Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(label))throw new NotSupportedException("数据库复选名称不能读取凭据。");
             var table=Read("table",Table);if(table.Length>0)MetadataValidation.RequireIdentifier(table);
             return new(Read("tableId",TableId),table,Read("pageId",PageId),Read("whereSql",WhereSql),

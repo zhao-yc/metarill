@@ -19,7 +19,9 @@ public sealed class DatabaseCheckboxGenerationTests
     [InlineData(true, true)]
     [InlineData(false, false, true)]
     [InlineData(true, true, true)]
-    public async Task Checkbox_named_page_can_override_the_table_primary_key_display(bool nonRedundant, bool automatic, bool derived = false)
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, false, true)]
+    public async Task Checkbox_named_page_can_override_the_table_primary_key_display(bool nonRedundant, bool automatic, bool derived = false, bool legacyId = false)
     {
         var catalog = derived ? DerivedCheckboxNamesTests.Catalog("relation", automatic) : Published(Catalog(nonRedundant, automatic));
         if (derived)
@@ -32,7 +34,7 @@ public sealed class DatabaseCheckboxGenerationTests
         var whereSql = DatabaseCheckboxDefinition.Parse(relation.ControlDetail).WhereSql;
         relation.ControlDetail = JsonSerializer.Serialize(new
         {
-            pageId = "301", nameField = "id", whereSql, orderBy = "id asc"
+            pageId = "301", nameField = legacyId ? " \tID\r " : "id", whereSql, orderBy = "id asc"
         });
         var page = catalog.ConfigPages.Single(item => item.Id == "201");
         page.IsImport = page.IsExport = 1;
@@ -122,7 +124,9 @@ public sealed class DatabaseCheckboxGenerationTests
     [InlineData(false, false, false, true)]
     [InlineData(false, true, false, true)]
     [InlineData(false, true, true, true)]
-    public async Task Checkbox_id_only_page_keeps_the_table_name_projection(bool nonRedundant, bool automatic, bool derived = false, bool onlyIdPage = false)
+    [InlineData(false, true, true, true, true)]
+    [InlineData(true, true, false, false, true)]
+    public async Task Checkbox_id_only_page_keeps_the_table_name_projection(bool nonRedundant, bool automatic, bool derived = false, bool onlyIdPage = false, bool legacyId = false)
     {
         var catalog = derived ? DerivedCheckboxNamesTests.Catalog("relation", automatic) : Published(Catalog(nonRedundant, automatic));
         if (derived)
@@ -145,7 +149,7 @@ public sealed class DatabaseCheckboxGenerationTests
             var copy = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
             copy.Id = "id_" + field.Id;
             copy.ConfigPageId = idPage.Id;
-            if (copy.ConfigColumnId == "25") copy.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { nameField = "id" });
+            if (copy.ConfigColumnId == "25") copy.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { nameField = legacyId ? " \tID\r " : "id" });
             catalog.ConfigPageColumns.Add(copy);
         }
         if (!nonRedundant && !automatic)
