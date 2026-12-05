@@ -95,9 +95,7 @@ internal static class OriginalUniappDetailRenderer
         if(readOnly?.UsesArrayLengths==true)c.Methods.AppendLine(ReadOnlyArrayLength);
         if (readOnly?.UsesBooleanOptions == true) c.Methods.AppendLine(ReadOnlyBooleanOption);
         if (readOnly?.UsesLogicalOperands == true) c.Methods.AppendLine(ReadOnlyLogicalOperands);
-        if (readOnly is { UsesExactNumbers: true } or { UsesBooleanOptions: true } or
-            { UsesTemporalFields: true } or { UsesLogicalOperands: true })
-            c.Methods.AppendLine(ReadOnlyEvaluationGuard);
+        if (readOnly?.GuardsEvaluation == true) c.Methods.AppendLine(ReadOnlyEvaluationGuard);
         c.Computed.AppendLine($$"""
 parentId() { return this.parent_id || ''; },
 originalChildrenReady() { return this.recordReady && this.permissionsReady && Boolean(this.id) && originalRecordId(this.entity.id)===this.id; },

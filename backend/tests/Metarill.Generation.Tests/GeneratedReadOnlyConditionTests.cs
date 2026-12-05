@@ -391,6 +391,42 @@ public sealed class GeneratedReadOnlyConditionTests
         }
     }
 
+    /// <summary>没有显式数值的文本、布尔和空值规则也须与服务端判定一致。</summary>
+    [Theory]
+    [InlineData("name == locked", """{"name":" １ ","locked":true}""", true, false, false)]
+    [InlineData("name == locked", """{"name":"待审","locked":true}""", true, true, false)]
+    [InlineData("name <= null", """{"name":"0x10"}""", true, true, false)]
+    [InlineData("name >= null", """{"name":"待审"}""", true, true, false)]
+    [InlineData("name >= null", """{"name":""}""", true, false, true)]
+    [InlineData("name < approvalState", """{"name":"2","approvalState":"10"}""", false, false, false)]
+    [InlineData("(locked && name) == approvalState", """{"locked":false,"name":"其他","approvalState":"０"}""", true, false, false)]
+    [InlineData("name === locked", """{"name":"1","locked":true}""", false, false, false)]
+    public async Task Scalar_rules_without_numeric_fields_match_server_for_saved_details(
+        string expression, string recordJson, bool expected, bool invalid, bool expectedDraft)
+    {
+        var catalog = Catalog();
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(expression);
+        using var record = JsonDocument.Parse(recordJson);
+        var stored = record.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => (object?)item.Value);
+        var serverRule = Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression);
+        if (invalid) Assert.Throws<ArgumentException>(() => serverRule.IsReadOnly(stored));
+        else Assert.Equal(expected, serverRule.IsReadOnly(stored));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-readonly-scalar-rules");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.ReadonlyScalarRules");
+            await File.WriteAllTextAsync(Path.Combine(output, "numeric-rule-probe.json"),
+                JsonSerializer.Serialize(new { recordJson, expected, expectedDraft }));
+            await Probe(output, "numeric-value");
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>原布尔控件回显 0／1，详情只读规则仍按其声明的布尔类型求值。</summary>
     [Theory]
     [InlineData("CheckBox")]

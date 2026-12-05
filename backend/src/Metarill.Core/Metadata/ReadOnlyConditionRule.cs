@@ -116,7 +116,13 @@ public sealed partial class ReadOnlyConditionRule
 
     /// <summary>详情生成器可以绑定同一逻辑表达式的已存记录和新建表单求值方式。</summary>
     public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime,
-        Func<string,bool>? isNativeNumberField, Func<string,string,bool,string>? renderLogical)
+        Func<string,bool>? isNativeNumberField, Func<string,string,bool,string>? renderLogical) =>
+        ToJavaScript(bindField, bindExactField, numberRuntime, isNativeNumberField, renderLogical, null);
+
+    /// <summary>详情也可绑定未声明精确类型的比较，使已存记录执行原服务端的标量转换。</summary>
+    public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime,
+        Func<string,bool>? isNativeNumberField, Func<string,string,bool,string>? renderLogical,
+        Func<string,string,string,string>? renderScalarComparison)
     {
         var expression = Render(root);
         return UsesTypedOperand(root) ? $"{numberRuntime}.truth({expression})" : expression;
@@ -161,7 +167,10 @@ public sealed partial class ReadOnlyConditionRule
                     UsesTypedOperand(comparison.Right, isNativeNumberField is not null):
                     return $"{numberRuntime}.compare({JsonSerializer.Serialize(comparison.Operation)},{Render(comparison.Left, true)},{Render(comparison.Right, true)})";
                 case Binary comparison:
-                    return $"({Render(comparison.Left)} {comparison.Operation} {Render(comparison.Right)})";
+                    var leftValue = Render(comparison.Left);
+                    var rightValue = Render(comparison.Right);
+                    return renderScalarComparison?.Invoke(comparison.Operation, leftValue, rightValue) ??
+                        $"({leftValue} {comparison.Operation} {rightValue})";
                 default:
                     throw Invalid();
             }
