@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Metarill.Generation;
 
-internal sealed record ChildModel(string Id, PageModel Parent, TableModel Table, PageModel Page, int SortNo, int OpenType, ColumnModel? ParentBusinessKey)
+internal sealed record ChildModel(string Id, PageModel Parent, TableModel Table, PageModel Page, int? SortNo, int OpenType, ColumnModel? ParentBusinessKey)
 {
     public string Component => "ChildList" + Id;
 }
@@ -56,9 +56,9 @@ internal static class ChildrenCompilation
             if (parentKey is not null && (!OriginalDetailContext.EmitsPage(parent.Page.Source) ||
                 !parent.Page.Readable.Any(column => column.Source.Id == parentKey.Source.Id)))
                 throw new InvalidOperationException("子页面业务父键必须由父详情页明确开放读取：" + id);
-            var openType = Integer(source, "childPageOpenType", 1);
+            var openType = OptionalInteger(source, "childPageOpenType") ?? 1;
             if (openType is not (1 or 2)) throw new InvalidOperationException("子页面打开方式仅支持 1（新页面）和 2（PC 弹出层）：" + id);
-            children.Add(new(id, parent.Page, child.Table, child.Page, Integer(source, "sortNo", 0), openType, parentKey));
+            children.Add(new(id, parent.Page, child.Table, child.Page, OptionalInteger(source, "sortNo"), openType, parentKey));
         }
         if (children.Select(child => child.Id).Distinct(StringComparer.Ordinal).Count() != children.Count || children.GroupBy(child => (child.Parent.Source.Id, child.Page.Source.Id)).Any(group => group.Count() > 1)) throw new InvalidOperationException("子页面定义重复。");
         var active = new HashSet<string>(StringComparer.Ordinal); var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -69,7 +69,9 @@ internal static class ChildrenCompilation
             active.Remove(pageId); visited.Add(pageId);
         }
         foreach (var parent in children.Select(child => child.Parent.Source.Id).Distinct(StringComparer.Ordinal)) Visit(parent);
-        return children.OrderBy(child => child.SortNo).ThenBy(child => child.Id, StringComparer.Ordinal).ToArray();
+        // 原详情将未填顺序的子表放在末尾。显式整数值（包括 0）保持正常排序。
+        return children.OrderBy(child => child.SortNo is null).ThenBy(child => child.SortNo)
+            .ThenBy(child => child.Id, StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>只从实际范围编译器取得父键，不从页面字段名或目标名称猜测 ID。</summary>
@@ -96,11 +98,11 @@ internal static class ChildrenCompilation
     private static string Text(JsonElement source, string name) => source.TryGetProperty(name, out var value) ? Text(value) : "";
     private static string Text(JsonElement value) => value.ValueKind switch { JsonValueKind.Null => "", JsonValueKind.String => value.GetString()!.Trim(), _ => throw new InvalidOperationException("子页面标识及配置必须为字符串。") };
     /// <summary>兼容旧排序字符串及整数元数据，拒绝浮点、布尔和非整数配置。</summary>
-    private static int Integer(JsonElement source, string name, int fallback) => source.TryGetProperty(name, out var value) ? Integer(value, fallback) : fallback;
-    private static int Integer(IReadOnlyDictionary<string, JsonElement> source, string name, int fallback) => source.TryGetValue(name, out var value) ? Integer(value, fallback) : fallback;
-    private static int Integer(JsonElement value, int fallback)
+    private static int? OptionalInteger(JsonElement source, string name) => source.TryGetProperty(name, out var value) ? Integer(value) : null;
+    private static int Integer(IReadOnlyDictionary<string, JsonElement> source, string name, int fallback) => source.TryGetValue(name, out var value) ? Integer(value) ?? fallback : fallback;
+    private static int? Integer(JsonElement value)
     {
-        if (value.ValueKind == JsonValueKind.Null) return fallback;
+        if (value.ValueKind == JsonValueKind.Null) return null;
         if (value.ValueKind is JsonValueKind.String or JsonValueKind.Number && int.TryParse(value.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)) return number;
         throw new InvalidOperationException("子页面排序或打开方式必须为整数。");
     }

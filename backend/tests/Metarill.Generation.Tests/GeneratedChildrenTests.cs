@@ -60,6 +60,40 @@ public sealed class GeneratedChildrenTests
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
 
+    /// <summary>原子表的空排序号排在已配置的号码之后，页签和顺排使用同一顺序。</summary>
+    [Theory]
+    [InlineData("Tab", false)]
+    [InlineData("Tab", true)]
+    [InlineData("OneWithMany", false)]
+    [InlineData("OneWithMany", true)]
+    public void Missing_child_sort_order_follows_numbered_children(string place, bool omitSort)
+    {
+        var catalog = Catalog();
+        catalog.ConfigPages[0].Extra["childPlace"] = JsonSerializer.SerializeToElement(place);
+        // 故意先放空值，覆盖空号误当 0 和用最大整数作为空值哨兵的两种情况。
+        var first = JsonNode.Parse(catalog.ConfigChildren[0].GetRawText())!.AsObject();
+        if (omitSort) first.Remove("sortNo");
+        else first["sortNo"] = null;
+        catalog.ConfigChildren[0] = JsonSerializer.SerializeToElement(first);
+        var last = JsonNode.Parse(catalog.ConfigChildren[1].GetRawText())!.AsObject();
+        last["sortNo"] = int.MaxValue;
+        catalog.ConfigChildren[1] = JsonSerializer.SerializeToElement(last);
+        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "c0", parentConfigPageId = "101", childConfigPageId = "204", sortNo = 0, yzProjectId = "100"
+        }));
+        var model = GenerationModel.Create(catalog, "Example.ChildOrder");
+        var parent = model.Tables.Single(table => table.Source.Id == "1");
+        var ordered = ChildrenCompilation.Compile(model);
+        var page = OriginalUniappDetailRenderer.Render(model, parent, parent.Pages.Single(), ordered);
+        var childZero = page.IndexOf("<ChildListc0 ", StringComparison.Ordinal);
+        var childA = page.IndexOf("<ChildListcA ", StringComparison.Ordinal);
+        var childZ = page.IndexOf("<ChildListcZ ", StringComparison.Ordinal);
+        var childB = page.IndexOf("<ChildListcB ", StringComparison.Ordinal);
+        Assert.True(childZero >= 0 && childZero < childA && childA < childZ && childZ < childB, "子表须按整数排序，未填写的排序号放在最后。");
+        if (place == "Tab") Assert.Contains("""sonPageIds:["204","203","202","201"]""", page);
+    }
+
     /// <summary>未知配置、父范围错表、跨项目、循环和重复定义都在落盘前拒绝。</summary>
     [Theory]
     [InlineData("openType")] [InlineData("openFloat")] [InlineData("sort")] [InlineData("unknownProperty")]
