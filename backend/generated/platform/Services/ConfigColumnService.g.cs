@@ -516,6 +516,7 @@ public partial class ConfigColumnService
             ["is_virtual_column"] = entity.IsVirtualColumn,
             ["logical_type"] = entity.LogicalType,
             ["precision"] = entity.Precision,
+            ["is_db_not_null"] = entity.IsDbNotNull,
             ["scale"] = entity.Scale,
         }) : EmptyMutationScope;
     private static readonly IReadOnlyDictionary<string, object?> EmptyMutationScope = new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());

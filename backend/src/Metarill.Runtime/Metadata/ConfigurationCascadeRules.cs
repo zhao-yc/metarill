@@ -64,27 +64,47 @@ internal static partial class ConfigurationCascadeRules
     /// <summary>索引聚合改动须为原来可解析的业务节点键保留至少一个合格唯一索引。</summary>
     internal static Task RequireRetainedNodeIndexesAsync(SqlRowStore store, long project, TableMetadata target,
         MetadataCatalog previous, MetadataCatalog updated, CancellationToken token) =>
-        ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
-            Task.FromResult(LostNodeIndex(source, overlay ?? source.ControlDetail, target, previous, updated)), token, requireActivePageOwner: true);
+        RequireRetainedNodeKeyAsync(store, project, target, "唯一索引",
+            key => HasProvenNodeKey(previous, target, key) && !HasProvenNodeKey(updated, target, key), token);
 
-    private static string? LostNodeIndex(ColumnMetadata source, string detail, TableMetadata target,
-        MetadataCatalog previous, MetadataCatalog updated)
+    /// <summary>字段保存时保护原来可解析的业务节点键，仍在配置中的字段可继续编辑。</summary>
+    internal static async Task RequireNonNullableNodeKeyAsync(SqlRowStore store, long project, long tableId,
+        string field, CancellationToken token)
+    {
+        if (field == "id") return;
+        var catalog = await ReadConditionCatalogAsync(store, project, token);
+        var id = tableId.ToString(CultureInfo.InvariantCulture);
+        var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == id);
+        if (target is null || !HasProvenNodeKey(catalog, target, field)) return;
+        await RequireRetainedNodeKeyAsync(store, project, target, "非空约束", key => key == field, token);
+    }
+
+    /// <summary>表级级联和启用的页面覆盖共用节点引用检查。</summary>
+    private static Task RequireRetainedNodeKeyAsync(SqlRowStore store, long project, TableMetadata target,
+        string requirement, Func<string, bool> losesProof, CancellationToken token) =>
+        ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
+            Task.FromResult(LostNodeKey(source, overlay ?? source.ControlDetail, target, requirement, losesProof)),
+            token, requireActivePageOwner: true);
+
+    private static string? LostNodeKey(ColumnMetadata source, string detail, TableMetadata target,
+        string requirement, Func<string, bool> losesProof)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return null;
         foreach (var node in parsed.Nodes)
         {
             if (StringValue(node, "table") != target.TableName ||
                 StringValue(node, "idField") is not { Length: > 0 } key || key == "id") continue;
-            if (HasIndex(previous, key) && !HasIndex(updated, key))
-                return $"级联节点键 {target.TableName}.{key} 的唯一索引";
+            if (losesProof(key))
+                return $"级联节点键 {target.TableName}.{key} 的{requirement}";
         }
         return null;
+    }
 
-        bool HasIndex(MetadataCatalog catalog, string key)
-        {
-            try { return CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key).IndexId is not null; }
-            catch (NotSupportedException) { return false; } // 仍在配置中的节点键可按原工作台修复。
-        }
+    /// <summary>沿用生成时对实际存储、非空、类型及唯一索引的完整判断。</summary>
+    private static bool HasProvenNodeKey(MetadataCatalog catalog, TableMetadata target, string key)
+    {
+        try { return CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key).IndexId is not null; }
+        catch (NotSupportedException) { return false; } // 仍在配置中的节点键可按原工作台修复。
     }
 
     private static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,

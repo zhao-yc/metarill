@@ -67,7 +67,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "is_join_column" or "precision" or "scale" or "column_length") ||
+                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "is_join_column" or "precision" or "scale" or "column_length" or "is_db_not_null") ||
                     JoinPlanFields.Any(validation.SubmittedFields.Contains))) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
@@ -374,6 +374,16 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
         if (!deleting && !isVirtual)
         {
+            if (validation.SubmittedFields.Contains("is_db_not_null"))
+            {
+                // 只有当前仍可生成的节点键才受保护，普通显示字段可继续允许空值。
+                if (!original.TryGetValue("is_db_not_null", out var previousNullability) ||
+                    !current.TryGetValue("is_db_not_null", out var newNullability))
+                    throw new InvalidOperationException("缺少同事务的字段非空快照，请重新生成平台服务。");
+                if (MetadataWorkbenchRules.StoredFlag(previousNullability) == 1 &&
+                    MetadataWorkbenchRules.StoredFlag(newNullability) != 1)
+                    await ConfigurationCascadeRules.RequireNonNullableNodeKeyAsync(store, project, tableId, name, token);
+            }
             await ValidateChangedColumnTypeAsync(validation, project, tableId, token);
             await ValidateJoinPlanChangeAsync(validation, project, token);
         }

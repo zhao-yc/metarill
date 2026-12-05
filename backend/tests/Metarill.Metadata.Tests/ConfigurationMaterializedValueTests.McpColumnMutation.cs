@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Persistence;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
@@ -114,6 +116,85 @@ public sealed partial class ConfigurationMaterializedValueTests
     }
 
     private static JsonElement Patch(string json) => JsonSerializer.Deserialize<JsonElement>(json);
+
+    /// <summary>原普通字段保存与 MCP 均按实际引用保留业务节点键的非空约束。</summary>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    public async Task Cascade_node_key_preserves_not_null_on_column_update(bool selfTree, bool mcp, bool overlay)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var cascade = f.Get("config_column", 20);
+        cascade["control_kind"] = "CascadeTree";
+        cascade["control_detail"] = Detail(overlay ? "other_dictionary" : "country");
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = Detail("country");
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("column_type", "bigint"), ("logical_type", "int64"),
+            ("control_kind", "Text"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "parent_code"), ("logical_type", "int64"), ("column_type", "bigint")));
+        var label = f.Get("config_column", 62);
+        label["column_type"] = "varchar";
+        label["control_kind"] = "Text";
+        label["name"] = "显示名称";
+        label["is_db_not_null"] = 1;
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "yzp_uk_node"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        var writer = McpColumnWriter(f);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization,
+                new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                    new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(63, 0));
+        Assert.Contains("级联节点键 country.node_code", error.Message);
+        Assert.Contains("非空约束", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 显示名称可以为空。解除节点引用后也可按原规则修改该字段。
+        await Save(62, 0);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_column", 62), "is_db_not_null"));
+        f.Get("config_column", 20)["control_kind"] = "Text";
+        await Save(63, 0);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_column", 63), "is_db_not_null"));
+
+        string Detail(string target) => selfTree
+            ? JsonSerializer.Serialize(new { sourceMode = "selfTree",
+                selfTree = new { table = target, idField = "node_code", parentField = "parent_code" } })
+            : JsonSerializer.Serialize(new
+            {
+                levels = new[] { new { table = target, idField = "node_code", parentField = "" },
+                    new { table = "department", idField = "id", parentField = "country_id" } }
+            });
+
+        Task Save(long id, int notNull) => mcp
+            ? writer.UpdateAsync(id.ToString(CultureInfo.InvariantCulture),
+                JsonSerializer.SerializeToElement(new { isDbNotNull = notNull }), null, default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                const string page = "6217715532627968";
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                var original = new Dictionary<string, object?>(f.Get("config_column", id));
+                original.TryAdd("is_virtual_column", 0);
+                original.TryAdd("is_join_column", 0);
+                var current = new Dictionary<string, object?>(original) { ["is_db_not_null"] = notNull };
+                var patch = Row(("is_db_not_null", notNull));
+                await guard.BeforeMutationAsync(new(page, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(page, "config_column", operation, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", id, patch));
+                await f.Observer.BeforeCommitAsync(f.Context("config_column", id, patch));
+                return true;
+            });
+    }
 
     /// <summary>测试复用正式事务守卫及元数据观察器。</summary>
     private static McpColumnMutationBusiness McpColumnWriter(Fixture f)

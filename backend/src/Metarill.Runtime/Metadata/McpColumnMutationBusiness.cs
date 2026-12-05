@@ -15,7 +15,7 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
     private const string Page = "6217715532627968";
     private const string Table = "config_column";
     private static readonly string[] ScopeKeys = ["config_table_id", "yz_project_id", "column_name", "column_type", "column_length",
-        "control_kind", "is_virtual_column", "is_join_column", "logical_type", "precision", "scale",
+        "control_kind", "is_virtual_column", "is_join_column", "logical_type", "precision", "scale", "is_db_not_null",
         "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id"];
 
     /// <summary>以当前读合并局部配置。空补丁只检查真实权限和记录归属，保留原审计值。</summary>
