@@ -534,6 +534,15 @@ public sealed class NonRedundantGeneratedReadTests
         Single_id_display_preserves_exact_web_filter_and_excel(storage,targetStorage,global:true,fieldId:fieldId,
             globalSource:true,rowProject:rowProject,legacyId:true);
 
+    /// <summary>项目内单选的原页面覆盖可继续用旧主键写法，保留已有名称副本。</summary>
+    [Theory]
+    [InlineData(0,0)]
+    [InlineData(0,1)]
+    [InlineData(1,0)]
+    [InlineData(1,1)]
+    public Task Project_single_legacy_id_preserves_web_filter_and_excel(int storage,int targetStorage) =>
+        Single_id_display_preserves_exact_web_filter_and_excel(storage,targetStorage,legacyId:true);
+
     /// <summary>原单选用 ID 显示时，原筛选和 Excel 使用物理外键并保留独立目标父范围。</summary>
     [Theory]
     [InlineData(0,1)]

@@ -709,7 +709,7 @@ public static class ProjectScopedSingleRelationTarget
         return JavaWhitespace.IsBlank(detail)?null:JsonDocument.Parse(detail!);
     }
 
-    /// <summary>固定页和名称沿用原控件的空白判断，缓存证明只接受已存固定标量。</summary>
+    /// <summary>固定标量沿用原空白判断和主键显示语义，名称副本证明使用相同的表级和页面字段。</summary>
     private static string Value(JsonElement definition,string key)
     {
         if(definition.ValueKind!=JsonValueKind.Object||definition.EnumerateObject().Select(field=>field.Name).Distinct(StringComparer.Ordinal).Count()!=definition.EnumerateObject().Count())
@@ -718,7 +718,8 @@ public static class ProjectScopedSingleRelationTarget
         return value.ValueKind switch
         {
             JsonValueKind.Undefined or JsonValueKind.Null=>"",
-            JsonValueKind.String when !JavaWhitespace.IsBlank(value.GetString())=>value.GetString()!,
+            JsonValueKind.String when !JavaWhitespace.IsBlank(value.GetString())=>key=="nameField"
+                ?SelectionControlDetail.NormalizeNameField(value.GetString()!):value.GetString()!,
             JsonValueKind.String=>"",
             JsonValueKind.Number when key is "tableId" or "pageId"=>value.ToString(),
             _=>throw Invalid()
