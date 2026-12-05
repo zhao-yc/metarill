@@ -89,7 +89,7 @@ public sealed partial class MetadataWorkbenchBusiness
         TableScope scope, string content, CancellationToken cancellationToken)
     {
         var rows = BatchColumnParser.Parse(SqlRowStore.Id(scope.Table), content, HasPhysicalSchema(scope),
-            ConfigurationPageDefaults.IsFunctionTable(scope.Table));
+            ConfigurationPageDefaults.IsFunctionTable(scope.Table), checkInt32ParentsInScope: true);
         return await PrepareColumnsAsync(scope, rows, appendSortNumbers: true, cancellationToken);
     }
 
@@ -166,6 +166,8 @@ public sealed partial class MetadataWorkbenchBusiness
             if(!columns.Any(column=>SqlRowStore.Text(column,"column_name")==nameField&&SqlRowStore.Text(column,"yz_project_id")==actor.ProjectId)){BatchColumnParser.Error(row,"controlDetail","INVALID_RELATION","关联显示字段不存在于当前项目目标表");continue;}
             row.LinkTableId=id;row.JoinTable=SqlRowStore.Text(target,"table_name");
         }
+        if (HasPhysicalSchema(scope))
+            await ValidateInt32ParentFieldsAsync(owner, rows, projectId, cancellationToken);
         await ValidateBatchCascadeColumnsAsync(scope.Columns, rows, owner,
             HasPhysicalSchema(scope), cancellationToken);
 
@@ -176,6 +178,24 @@ public sealed partial class MetadataWorkbenchBusiness
         if (appendSortNumbers && rows.All(row => row.Errors.Count == 0) && rows.Count > remaining)
             BatchColumnParser.Error(rows[remaining], "sortNo", "INVALID_ORDER", "字段排序号已达到上限，请先调整排序");
         return (BatchColumnParser.Preview(rows), maximum);
+    }
+
+    /// <summary>解析阶段保留显式 INT，进入实际项目后逐列校验真实的上一级节点键。</summary>
+    private async Task ValidateInt32ParentFieldsAsync(TableMetadata owner, IReadOnlyList<BatchColumnPreviewRow> rows,
+        long project, CancellationToken token)
+    {
+        var candidates = rows.Where(row => row.Errors.Count == 0 && row.LogicalType == "int32" &&
+            row.ColumnName.EndsWith("_id", StringComparison.Ordinal)).ToDictionary(row => row, row =>
+            {
+                var field = DraftColumn(owner, row);
+                field.Id = "batch-parent-" + row.RowNumber.ToString(CultureInfo.InvariantCulture);
+                return field;
+            });
+        if (candidates.Count == 0) return;
+        var proven = await ConfigurationCascadeRules.ProvenNewInt32ParentsAsync(store, project, candidates.Values, token);
+        foreach (var (row, field) in candidates)
+            if (!proven.Contains(field.Id))
+                BatchColumnParser.Error(row, "columnType", "INVALID_TYPE", "INT 标识列须对应实际级联的 INT 节点键。");
     }
 
     /// <summary>批量保存补齐已核实的目标表，保留原 pageId、排序和清空键。</summary>

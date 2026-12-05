@@ -132,9 +132,29 @@ internal static partial class ConfigurationCascadeRules
         ColumnMetadata field, CancellationToken token)
     {
         // 只保留现有逻辑类型，避免原界面回传的 int 把 BIGINT 外键静默缩窄。
-        if (field.LogicalType != "int32" || !field.ColumnName.EndsWith("_id", StringComparison.Ordinal) ||
-            field.IsVirtualColumn != 0 || IsJoinColumn(field)) return false;
+        if (!IsInt32ParentCandidate(field)) return false;
         var catalog = await ReadConditionCatalogAsync(store, project, token);
+        return SupportsInt32Parent(catalog, field);
+    }
+
+    /// <summary>批量预检把候选列加入本次锁定的目录，沿用实际保存时的父列与节点键证明。</summary>
+    internal static async Task<IReadOnlySet<string>> ProvenNewInt32ParentsAsync(SqlRowStore store, long project,
+        IEnumerable<ColumnMetadata> fields, CancellationToken token)
+    {
+        var candidates = fields.Where(IsInt32ParentCandidate).ToArray();
+        var catalog = await ReadConditionCatalogAsync(store, project, token);
+        catalog.ConfigColumns.AddRange(candidates);
+        return candidates.Where(field => SupportsInt32Parent(catalog, field)).Select(field => field.Id).ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static bool IsInt32ParentCandidate(ColumnMetadata field) =>
+        field.LogicalType == "int32" && field.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
+        !IndexWorkbenchRules.SystemColumn(field.ColumnName.ToLowerInvariant()) &&
+        field.IsVirtualColumn == 0 && !IsJoinColumn(field);
+
+    /// <summary>只有持久化父列的所有有效引用都匹配已索引的 INT 节点键，才能保留声明类型。</summary>
+    private static bool SupportsInt32Parent(MetadataCatalog catalog, ColumnMetadata field)
+    {
         var owner = catalog.ConfigTables.SingleOrDefault(table => table.Id == field.ConfigTableId);
         var original = catalog.ConfigColumns.SingleOrDefault(column => column.Id == field.Id &&
             column.ConfigTableId == field.ConfigTableId);
@@ -145,10 +165,11 @@ internal static partial class ConfigurationCascadeRules
         if (tables[owner.TableName].Count() != 1) return false;
         var pages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
         var overrides = catalog.ConfigPageColumns.ToLookup(column => column.ConfigColumnId, StringComparer.Ordinal);
+        var activeTables = catalog.ConfigTables.Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
         var referenced = false;
         foreach (var source in catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
         {
-            if (!catalog.ConfigTables.Any(table => table.Id == source.ConfigTableId)) continue;
+            if (!activeTables.Contains(source.ConfigTableId)) continue;
             if (!ValidParents(source, source.ControlDetail)) return false;
             foreach (var overlay in overrides[source.Id])
             {

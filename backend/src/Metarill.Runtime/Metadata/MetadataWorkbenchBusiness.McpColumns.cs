@@ -49,7 +49,8 @@ public sealed partial class MetadataWorkbenchBusiness
             var scope = new TableScope(project, table, columns);
             var inputs = group.Where(row => row.McpOptions is not null).ToArray();
             var declaredTargets = inputs.ToDictionary(row => row, row => row.LinkTableId);
-            BatchColumnParser.ValidateMcpRows(inputs, HasPhysicalSchema(scope), ConfigurationPageDefaults.IsFunctionTable(scope.Table));
+            BatchColumnParser.ValidateMcpRows(inputs, HasPhysicalSchema(scope), ConfigurationPageDefaults.IsFunctionTable(scope.Table),
+                checkInt32ParentsInScope: true);
             await PrepareColumnsAsync(scope, inputs, appendSortNumbers: false, token, tables);
             foreach (var row in inputs.Where(row => row.Errors.Count == 0))
                 await ValidateMcpColumnTargetAsync(row, declaredTargets[row], ownedTables, pageTables, projectId, token);

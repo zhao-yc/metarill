@@ -4950,6 +4950,70 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>原批量入口用实际级联定义校验尚未落库的 INT 父列，预检和保存共用证明。</summary>
+    [Theory]
+    [InlineData(true, false, 1)]
+    [InlineData(true, true, 0)]
+    [InlineData(false, false, 0)]
+    [InlineData(false, true, 1)]
+    public async Task Configured_int32_cascade_parent_can_be_added_through_batch_configuration(bool selfTree, bool mcp, int redundant)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_table", 11)["is_rongyu"] = redundant;
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "department"), ("is_rongyu", redundant)));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "CascadeTree";
+        var definition = selfTree
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"parent_id"}}"""
+            : """{"levels":[{"table":"country","idField":"node_code"},{"table":"department","parentField":"country_id"}]}""";
+        source["control_detail"] = definition;
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"), ("is_db_not_null", 1)));
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var tableId = selfTree ? "11" : "12";
+        var fieldName = selfTree ? "parent_id" : "country_id";
+        var content = Content(fieldName);
+        var before = f.Snapshot();
+        var preview = Assert.Single((await Preview(content)).Rows);
+        Assert.Empty(preview.Errors);
+        Assert.Equal("int32", preview.LogicalType);
+        Assert.Equal(before, f.Snapshot());
+
+        var unrelated = Assert.Single((await Preview(Content("unrelated_id"))).Rows);
+        Assert.Contains(unrelated.Errors, error => error.Field == "columnType");
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => Save(Content(fieldName, "unrelated_id")));
+        Assert.Equal(before, f.Snapshot());
+        // 离线仓储回滚会替换行对象，模拟配置变更前须读取恢复后的源字段。
+        f.Get("config_column", 20)["control_detail"] = definition.Replace("node_code", "id", StringComparison.Ordinal);
+        var wide = f.Snapshot();
+        Assert.Contains(Assert.Single((await Preview(content)).Rows).Errors, error => error.Field == "columnType");
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => Save(content));
+        Assert.Equal(wide, f.Snapshot());
+
+        // 取消宽键引用后，按原批量入口实际新增并核对回读的物理类型。
+        f.Get("config_column", 20)["control_detail"] = definition;
+        await Save(content);
+        var field = Assert.Single(f.Provider.Rows["config_column"], row =>
+            SqlRowStore.Text(row, "config_table_id") == tableId && SqlRowStore.Text(row, "column_name") == fieldName);
+        Assert.Equal("int32", field["logical_type"]);
+        Assert.Equal("int", field["column_type"]);
+
+        static string Content(params string[] columnNames) => JsonSerializer.Serialize(columnNames.Select(columnName =>
+            new { name = columnName, columnName, columnType = "int" }));
+        JsonElement Body(string input) => JsonSerializer.SerializeToElement(new { config_table_id = tableId, content = input });
+        Task<BatchColumnPreview> Preview(string input) => mcp
+            ? workbench.PreviewMcpColumnsAsync(tableId, input, default)
+            : workbench.PreviewBatchColumnsAsync(Body(input));
+        Task Save(string input) => mcp
+            ? workbench.SaveMcpColumnsAsync(tableId, input, default)
+            : workbench.SaveBatchColumnsAsync(Body(input));
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

@@ -81,11 +81,12 @@ internal static partial class BatchColumnParser
     }
 
     /// <summary>类型与重复项按真实所属表校验，复用工作台的字段定义规则。</summary>
-    internal static void ValidateMcpRows(IReadOnlyList<BatchColumnPreviewRow> rows, bool hasPhysicalSchema, bool functionForm = false)
+    internal static void ValidateMcpRows(IReadOnlyList<BatchColumnPreviewRow> rows, bool hasPhysicalSchema,
+        bool functionForm = false, bool checkInt32ParentsInScope = false)
     {
         foreach (var row in rows)
         {
-            Validate(row, hasPhysicalSchema, functionForm);
+            Validate(row, hasPhysicalSchema, functionForm, checkInt32ParentsInScope);
             if (row.McpOptions?.GetValueOrDefault("visible_condition") is not string definition) continue;
             try { ConfigurationFieldVisibilityRules.RequireDefinition(row.ColumnName, definition); }
             catch (BusinessRuleException error) { Error(row, "visibleCondition", "INVALID_RULE", error.Message); }

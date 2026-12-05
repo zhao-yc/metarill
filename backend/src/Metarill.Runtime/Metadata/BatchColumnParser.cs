@@ -35,7 +35,8 @@ internal static partial class BatchColumnParser
 {
     private static readonly HashSet<string> JsonFields=["name","columnName","columnType","columnLength","controlKind","controlDetail","joinTable"];
     /// <summary>保留原始行号；500行和1MB限制与原工作台一致。</summary>
-    internal static List<BatchColumnPreviewRow> Parse(long tableId, string? content, bool hasPhysicalSchema = true, bool functionForm = false)
+    internal static List<BatchColumnPreviewRow> Parse(long tableId, string? content, bool hasPhysicalSchema = true,
+        bool functionForm = false, bool checkInt32ParentsInScope = false)
     {
         var rows=new List<BatchColumnPreviewRow>();
         BatchColumnPreviewRow Row(int number,string? source)=>new(){RowNumber=number,SourceLine=source,ConfigTableId=tableId.ToString(CultureInfo.InvariantCulture)};
@@ -61,7 +62,7 @@ internal static partial class BatchColumnParser
                         if(property.Value.ValueKind!=JsonValueKind.String&&!(property.Name=="controlDetail"&&property.Value.ValueKind==JsonValueKind.Object))Error(row,property.Name,"INVALID_FORMAT","配置参数须为文本；控件明细也可使用JSON对象");
                     }
                     ReadJsonRow(row, item);
-                    Validate(row, hasPhysicalSchema, functionForm);
+                    Validate(row, hasPhysicalSchema, functionForm, checkInt32ParentsInScope);
                 }
             }
         }
@@ -75,7 +76,7 @@ internal static partial class BatchColumnParser
                 if(rows.Count>500){Error(row,"content","TOO_MANY_ROWS","一次最多创建500个字段");break;}
                 var values=Regex.Split(line.Trim(),@"\s+");
                 if(values.Length!=2){Error(row,"content","INVALID_FORMAT","每行必须填写字段名称和数据库字段名，以空格或制表符分隔");continue;}
-                row.Name=values[0];row.ColumnName=values[1];ApplyTextDefaults(row);Validate(row, hasPhysicalSchema, functionForm);
+                row.Name=values[0];row.ColumnName=values[1];ApplyTextDefaults(row);Validate(row, hasPhysicalSchema, functionForm, checkInt32ParentsInScope);
             }
         }
         MarkDuplicates(rows);
@@ -116,7 +117,7 @@ internal static partial class BatchColumnParser
         else if(row.ColumnName=="sort_no"||row.ColumnName.EndsWith("count",StringComparison.Ordinal)||row.ColumnName.EndsWith("status",StringComparison.Ordinal)){row.ColumnType="int";row.ColumnLength="";}
     }
     /// <summary>使用平台字段类型词表，逐行返回类型、容量及声明错误。</summary>
-    private static void Validate(BatchColumnPreviewRow row, bool hasPhysicalSchema, bool functionForm)
+    private static void Validate(BatchColumnPreviewRow row, bool hasPhysicalSchema, bool functionForm, bool checkInt32ParentsInScope)
     {
         if(string.IsNullOrWhiteSpace(row.Name)||row.Name.Length>50)Error(row,"name","INVALID_NAME","字段名称不能为空且不能超过50字符");
         var validIdentifier = MetadataValidation.IsIdentifier(row.ColumnName);
@@ -171,19 +172,19 @@ internal static partial class BatchColumnParser
         if (validIdentifier && row.LogicalType.Length > 0 && row.Errors.All(error => error.Field != "columnType"))
         {
             if (row.ControlKind == "List") row.LogicalType = "int64";
-            ValidateType(row, functionForm);
+            ValidateType(row, functionForm, hasPhysicalSchema && checkInt32ParentsInScope);
         }
     }
 
     /// <summary>兼容旧下拉的类型归一，其他字段复用单字段配置的类型规则。</summary>
-    private static void ValidateType(BatchColumnPreviewRow row, bool functionForm)
+    private static void ValidateType(BatchColumnPreviewRow row, bool functionForm, bool checkInt32ParentsInScope)
     {
 
         try
         {
             MetadataColumnTypePolicy.Resolve(row.ColumnName, row.LogicalType, row.ColumnType,
                 creating: true, logicalSubmitted: true, physicalSubmitted: true, allowTextCascadeLeaf: row.ControlKind == "CascadeTree",
-                allowInt32FormParameter: functionForm);
+                allowInt32FormParameter: functionForm, allowInt32CascadeParent: checkInt32ParentsInScope);
         }
         catch (ArgumentException error)
         {
