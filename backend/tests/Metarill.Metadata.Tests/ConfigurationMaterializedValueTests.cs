@@ -4774,6 +4774,87 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>仍使用文本节点键时，父列和来源选择位的改型应整笔回滚。</summary>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true, true)]
+    public async Task Text_cascade_storage_cannot_be_changed_to_bigint_while_it_keeps_a_text_key(
+        bool selfTree, bool editSelection, bool mcp, bool nonRedundant = false)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        if (nonRedundant) f.Get("config_table", 10)["is_rongyu"] = 0;
+        var leaf = f.Get("config_column", 20);
+        leaf["control_kind"] = "CascadeTree";
+        leaf["control_detail"] = selfTree
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"parent_code"}}"""
+            : """{"levels":[{"table":"country","idField":"node_code"},{"table":"district","columnPrefix":"department","parentField":"country_code"}]}""";
+        var root = f.Get("config_column", 21);
+        root["control_kind"] = "Text";
+        var selection = selfTree ? leaf : root;
+        selection["name"] = "选择编码";
+        selection["logical_type"] = "string";
+        selection["column_type"] = "varchar";
+        selection["column_length"] = "32";
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "district")));
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("logical_type", "string"), ("column_type", "varchar"), ("column_length", "32"),
+            ("control_kind", "Text"), ("is_db_not_null", 1)));
+        var parent = selfTree ? "parent_code" : "country_code";
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", selfTree ? 11L : 12L), ("yz_project_id", 1L),
+            ("column_name", parent), ("name", "上级编码"), ("logical_type", "string"), ("column_type", "varchar"),
+            ("column_length", "32"), ("control_kind", "Text")));
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        var field = editSelection ? SqlRowStore.Id(selection) : 64;
+        var repository = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await repository.LoadProjectAsync("1");
+        Assert.Equal("101", CascadeTreeStorageColumns.ResolveNodeKey(catalog,
+            catalog.ConfigTables.Single(table => table.Id == "11"), "node_code").IndexId);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, repository),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Change);
+        Assert.Contains("country.node_code", error.Message);
+        Assert.Contains("文本", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        f.Get("config_column", 63)["logical_type"] = "int64";
+        f.Get("config_column", 63)["column_type"] = "bigint";
+        await Change();
+        Assert.Equal("int64", f.Get("config_column", field)["logical_type"]);
+
+        Task Change() => mcp
+            ? api.UpdateAsync(field.ToString(CultureInfo.InvariantCulture),
+                JsonSerializer.SerializeToElement(new { columnType = "bigint" }), null, default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                var original = new Dictionary<string, object?>(f.Get("config_column", field));
+                original.TryAdd("is_virtual_column", 0);
+                original.TryAdd("is_join_column", 0);
+                var patch = Row(("column_type", "bigint"));
+                var current = new Dictionary<string, object?>(original) { ["column_type"] = "bigint" };
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                await guard.BeforeMutationAsync(new(page.Id, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(page.Id, "config_column", operation, field,
+                    actor, original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", field, patch));
+                await f.Observer.BeforeCommitAsync(new(page.Id, "config_column", field, actor.ProjectId, patch, false, transaction));
+                return true;
+            });
+    }
+
     /// <summary>仍有 INT 父列或功能表参数时，节点键改型必须整体回滚。</summary>
     [Theory]
     [InlineData("self-parent", false)]

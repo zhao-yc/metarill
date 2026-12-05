@@ -62,6 +62,9 @@ internal static partial class ConfigurationCascadeRules
     internal static Task RequireCompatibleTargetTypeAsync(SqlRowStore store, long project, long tableId,
         string columnName, string previous, string current, CancellationToken token)
     {
+        // 两种类型都可用于级联，但 BIGINT 无法承载原文本键及其有意义的前导零。
+        if (previous == "string" && current == "int64")
+            return RequireRetainedTextCascadeStorageAsync(store, project, tableId, columnName, token);
         var losesKey = previous is ("string" or "int64") && current is not ("string" or "int64");
         var losesInt32Key = previous == "int32" && current is not ("string" or "int64" or "int32");
         var losesName = IsDisplayType(previous) && !IsDisplayType(current);
@@ -76,6 +79,55 @@ internal static partial class ConfigurationCascadeRules
             losesName && ReferencesName(node, columnName));
 
         static bool IsDisplayType(string type) => type == "string" || MultiValueLabel.IsTyped(type);
+    }
+
+    /// <summary>按实际层位保护文本节点键的物理父字段和冗余／非冗余选值字段。</summary>
+    private static async Task RequireRetainedTextCascadeStorageAsync(SqlRowStore store, long project, long tableId,
+        string field, CancellationToken token)
+    {
+        var catalog = await ReadConditionCatalogAsync(store, project, token);
+        var ownerId = tableId.ToString(CultureInfo.InvariantCulture);
+        var owner = catalog.ConfigTables.SingleOrDefault(table => table.Id == ownerId);
+        if (owner is not { IsView: 0, IsFunctionTable: 0 }) return;
+        var stored = catalog.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == owner.Id &&
+            string.Equals(column.ColumnName, field, StringComparison.OrdinalIgnoreCase));
+        if (stored is null || stored.IsVirtualColumn != 0 || IsJoinColumn(stored) ||
+            ArrayFieldControl.UsesJsonArray(stored.LogicalType, stored.ControlKind)) return;
+
+        var tables = catalog.ConfigTables.ToLookup(table => table.TableName, StringComparer.Ordinal);
+        var activeTables = catalog.ConfigTables.Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
+        await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
+            Task.FromResult(TextKeyReference(source, overlay ?? source.ControlDetail)), token, requireActivePageOwner: true);
+
+        string? TextKeyReference(ColumnMetadata source, string detail)
+        {
+            if (!activeTables.Contains(source.ConfigTableId) || ReadTargetNodes(detail, source) is not { } path) return null;
+            for (var index = 0; index < path.Nodes.Length; index++)
+            {
+                var node = path.Nodes[index];
+                if (StringValue(node, "table") is not { Length: > 0 } targetName ||
+                    StringValue(node, "idField") is not { Length: > 0 } key || key == "id") continue;
+                // 跨表的物理父字段属于下一级，选值字段属于控件来源表的同一级。
+                var child = path.CrossTable ? path.Nodes.ElementAtOrDefault(index + 1) : node;
+                var parent = child is not null && StringValue(child, "table") == owner.TableName &&
+                    string.Equals(StringValue(child, "parentField"), field, StringComparison.OrdinalIgnoreCase);
+                var selection = source.ConfigTableId == owner.Id &&
+                    string.Equals(SelectionStorageName(source, path.CrossTable, node, targetName), field, StringComparison.OrdinalIgnoreCase);
+                if ((!parent && !selection) || tables[targetName].Count() != 1) continue;
+                try
+                {
+                    var binding = CascadeTreeStorageColumns.ResolveNodeKey(catalog, tables[targetName].Single(), key);
+                    if (binding.Key.LogicalType == "string" &&
+                        (selection || MetadataStoragePolicy.ForTable(catalog, owner).IsPhysical(stored)))
+                        return $"级联文本节点键 {targetName}.{binding.Key.ColumnName}，{owner.TableName}.{field} 需要保留文本类型";
+                }
+                catch (NotSupportedException)
+                {
+                    // 未能用于生成的历史定义继续交由配置入口修复。
+                }
+            }
+            return null;
+        }
     }
 
     /// <summary>数值节点键改型前，按原定义保护已能容纳该键的父列、存储槽及功能表参数。</summary>
@@ -108,10 +160,7 @@ internal static partial class ConfigurationCascadeRules
                 // 自树的父列在同一级定义，跨表须检查下一层引用该节点的实际父列。
                 var child = parsed.CrossTable ? parsed.Nodes.ElementAtOrDefault(index + 1) : node;
                 if (child is not null && LosesParentKeyRange(child)) return true;
-                var prefix = StringValue(node, "columnPrefix");
-                var slot = parsed.CrossTable
-                    ? (string.IsNullOrWhiteSpace(prefix) ? target.TableName : prefix) + "_id"
-                    : source.ColumnName;
+                var slot = SelectionStorageName(source, parsed.CrossTable, node, target.TableName);
                 if (columns[owner.Id].Any(column => column.ColumnName == slot && Incompatible(column) &&
                     (owner.IsFunctionTable == 1 || MetadataStoragePolicy.ForTable(catalog, owner).IsPhysical(column))))
                     return true;
@@ -134,6 +183,14 @@ internal static partial class ConfigurationCascadeRules
         bool Incompatible(ColumnMetadata column) =>
             CascadeTreeStorageColumns.CanStoreParentKey(column.LogicalType, previous) &&
             !CascadeTreeStorageColumns.CanStoreParentKey(column.LogicalType, current);
+    }
+
+    /// <summary>自树保存控件字段，跨表层级按原前缀约定保存独立选值。</summary>
+    private static string SelectionStorageName(ColumnMetadata source, bool crossTable, JsonObject level, string targetName)
+    {
+        if (!crossTable) return source.ColumnName;
+        var prefix = StringValue(level, "columnPrefix");
+        return (string.IsNullOrWhiteSpace(prefix) ? targetName : prefix) + "_id";
     }
 
     /// <summary>保存现有物理 INT 父列前，锁定实际自树或跨表定义并复核其所有上一级键。</summary>
