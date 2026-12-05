@@ -67,6 +67,102 @@ public sealed class CrossTableExcelLosslessGenerationTests
         }
     }
 
+    /// <summary>根和叶按真实主键显示，中间层仍由原名称和父范围还原。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public async Task Cross_table_levels_can_display_their_primary_ids(int sourceStorage,bool globalRoot)
+    {
+        const string ns = "Example.CrossPrimaryLabels";
+        var catalog = CrossTableExcelImportColumnsTests.Catalog("primarycross", "string");
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        source.IsRongyu = sourceStorage;
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "201");
+        var configured = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == sourcePage.Id && field.ConfigColumnId == "25");
+        configured.IsShow = 1;
+        var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var detail = JsonNode.Parse(control.ControlDetail)!;
+        var levels = detail["levels"]!.AsArray();
+        levels[0]!["nameField"] = "id";
+        levels[2]!["nameField"] = "id";
+        control.ControlDetail = detail.ToJsonString();
+        if (globalRoot)
+        {
+            var root = catalog.ConfigTables.Single(table => table.Id == "3");
+            root.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page => page.ConfigTableId == root.Id).WhereSql = "status=1";
+        }
+        RedundantMultiNameCacheTests.Published(catalog);
+
+        var model = GenerationModel.Create(catalog, ns);
+        var owner = model.Tables.Single(table => table.Source.Id == "2");
+        var page = owner.Pages.Single(page => page.Source.Id == sourcePage.Id);
+        var read = Assert.Single(CrossTableReadCompilation.ForPage(model, owner, page));
+        Assert.Equal(new[] { "id", "name", "id" }, read.Levels.Select(level => level.Name.Source.ColumnName));
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-primary-labels");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, output, ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(ns + ".Generated.Services.PrimarycrossSourceService", true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("CrossOptions201_25Async"));
+            Assert.NotNull(service.GetMethod("CrossPath201_25Async"));
+            var code = await File.ReadAllTextAsync(Path.Combine(output, "Services/PrimarycrossSourceService.g.cs"));
+            var excelRead = code.Split(" CrossExcelFind201_25Async(int index", 2)[1];
+            Assert.Contains("long.TryParse(text", excelRead);
+            if (sourceStorage == 0)
+            {
+                var plan = Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                    service.GetField("ReadPlan201", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
+                Assert.Contains("country_name", plan.OutputTypes.Keys);
+                Assert.Contains("place_name", plan.OutputTypes.Keys);
+                return;
+            }
+
+            var names = RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model));
+            Assert.Equal(2, names.Count(binding => binding.Source.Source.Id == "2" && binding.Value.IsId));
+            const long country = 9007199254740993, other = 9007199254740994, city = 9007199254740995;
+            const string path = "9007199254740993/城区/9007199254740995";
+            var actor = new RuntimeActor(901, "跨表主键回显", false, catalog.YzProjectId, sourcePage.YzAdminTypeId);
+            using var runtime = new SharedExcelReadTransport(assembly, ns, "PrimarycrossSource", actor: actor);
+            Add("Country", country, "国家");
+            Add("Country", other, "不可用", status: 0);
+            Add("Area", 21L, "城区", "PrimarycrossCountryId", country);
+            Add("Place", city, "城市", "PrimarycrossAreaId", 21L);
+            var parsed = await runtime.Parse(new() { ["级联"] = path });
+            Assert.Equal("9007199254740993", parsed["countryId"].GetString());
+            Assert.Equal("9007199254740995", parsed["placeId"].GetString());
+            await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(new() { ["级联"] = "9007199254740994//" }));
+            runtime.Add("PrimarycrossSource", new Dictionary<string, object?>
+            {
+                ["Id"] = 101L, ["Name"] = "业务记录", ["YzProjectId"] = catalog.YzProjectId, ["Status"] = 1,
+                ["CountryId"] = country, ["AreaId"] = 21L, ["PlaceId"] = city
+            });
+            var locks = runtime.Reads.Count(item => item.StartsWith("lock:", StringComparison.Ordinal));
+            Assert.Contains(path, Assert.Single((await runtime.Export()).Rows));
+            Assert.Equal(locks, runtime.ExportLockCount);
+
+            void Add(string level, long id, string name, string? parentField = null, long? parent = null, int status = 1)
+            {
+                var values = new Dictionary<string, object?>
+                {
+                    ["Id"] = id, ["Name"] = name, ["YzProjectId"] = catalog.YzProjectId, ["Status"] = status
+                };
+                if (parentField is not null) values[parentField] = parent;
+                runtime.Add("Primarycross" + level, values);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>固定路径按名称原文还原，数据库默认排序规则不能把不同大小写的名称当作重名。</summary>
     [Theory]
     [InlineData(1)]

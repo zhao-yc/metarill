@@ -862,7 +862,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var name=Value(level,"nameField");
             if(name.Length==0)name="name";
             var parent=index==0?"":Value(level,"parentField");
-            var (page,condition)=CascadeLabelPage(catalog,target,name,parent,allowSelfTree:true);
+            var (page,condition)=CascadeLabelPage(catalog,target,name,parent,allowSelfTree:true,implicitPrimaryLabel:true);
             scopes.Add(new(page.Id,condition));
         }
         return new(source.Id,scopes.ToArray());
@@ -881,11 +881,11 @@ public static partial class MySqlNonRedundantReadCompiler
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var nameColumn=columns.Single(column=>column.ColumnName==name);
         var parentColumn=parent.Length==0?null:columns.Single(column=>column.ColumnName==parent);
-        // 生成页已公开真实主键作为节点键，自树将该列用作名称时继续校验父字段可见性。
+        // 主键是业务页已有的投影，级联仍按实际字典核对父字段和发布范围。
         var exposesPrimary = implicitPrimaryLabel && nameColumn.ColumnName == "id" &&
             nameColumn.LogicalType == "int64" && GlobalPhysicalRelationValue.IsScalar(storage, target, nameColumn);
-        string[] required = parentColumn is null ? [nameColumn.Id] :
-            exposesPrimary ? [parentColumn.Id] : [nameColumn.Id, parentColumn.Id];
+        var required = new[] { exposesPrimary ? null : nameColumn, parentColumn }
+            .OfType<ColumnMetadata>().Select(column => column.Id).ToArray();
         var allFields=columns.Select(column=>column.ColumnName).ToArray();
         var candidates=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
             required.All(id=>catalog.ConfigPageColumns.Any(column=>column.ConfigPageId==page.Id&&column.ConfigColumnId==id&&

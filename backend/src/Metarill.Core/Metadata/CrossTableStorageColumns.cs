@@ -103,10 +103,14 @@ public static class CrossTableStorageColumns
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)).ToArray();
         var parent=columns.SingleOrDefault(column=>column.ColumnName==parentField);
         if(parentField.Length>0&&parent is null)return null;
-        var readable=ReadablePages(name.Id);
-        if(parent is not null)readable.IntersectWith(ReadablePages(parent.Id));
+        // 实体主键本来就由生成页返回，仍按本层实际父字段确定唯一候选页。
+        var primaryLabel = name.ColumnName == "id" && name.LogicalType == "int64" &&
+            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog, target), target, name);
+        var namePages = primaryLabel ? null : ReadablePages(name.Id);
+        var parentPages = parent is null ? null : ReadablePages(parent.Id);
         var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&
-            readable.Contains(page.Id)&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
+            namePages?.Contains(page.Id)!=false&&parentPages?.Contains(page.Id)!=false&&
+            page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
             !FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName)).Variables.Any(variable=>
                 variable.Equals("parent_id",StringComparison.OrdinalIgnoreCase)||
                 variable.Equals("parentId",StringComparison.OrdinalIgnoreCase))).ToArray();
@@ -130,7 +134,7 @@ public static class CrossTableStorageColumns
             source.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId||
             targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
             GlobalCrossTableTarget.Declared(source)||global&&target.IsRongyu is not(0 or 1)||
-            target.IsFunctionTable!=0||target.IsView!=0||name.ColumnName=="id"||
+            target.IsFunctionTable!=0||target.IsView!=0||
             (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||
             name.IsVirtualColumn!=0||
             ArrayFieldControl.UsesJsonArray(name.LogicalType,name.ControlKind)||ExactDataManageValues.IsSensitiveField(name.ColumnName))return false;

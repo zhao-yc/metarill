@@ -99,18 +99,17 @@ internal static class CrossTableExcelRenderer
                 var lookup="text";
                 var textName=level.Name.Type=="string?";
                 var nameColumn=level.Name.Source.ColumnName;
-                if(level.Name.Type is "int?" or "long?")
+                var labelType = level.Name.Type.TrimEnd('?');
+                if(labelType is "int" or "long")
                 {
-                    // 旧简写会尝试每个层；非整数只表示本层无匹配，仍须检查其它字符串层。
-                    var type=level.Name.Type=="int?"?"int":"long";
-                    result.AppendLine($"            if(!{type}.TryParse(text,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var key)||key.ToString(CultureInfo.InvariantCulture)!=text)return [];");
+                    // 旧简写也匹配主键名称，无效整数仅表示当前层没有匹配。
+                    result.AppendLine($"            if(!{labelType}.TryParse(text,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var key)||key.ToString(CultureInfo.InvariantCulture)!=text)return [];");
                     lookup="key";
                 }
                 else if(MultiValueLabel.IsTyped(level.Name.Source.LogicalType))
                 {
                     // 旧短写可以匹配其他层，当前层的类型错误只结束该层反查。
-                    var type=level.Name.Type.TrimEnd('?');
-                    result.AppendLine($"            {type} key;try{{key=({type})MultiValueLabel.Parse({L(level.Name.Source.LogicalType)},text);}}catch(PageImportException error) when(error.IsInputError){{return [];}}")
+                    result.AppendLine($"            {labelType} key;try{{key=({labelType})MultiValueLabel.Parse({L(level.Name.Source.LogicalType)},text);}}catch(PageImportException error) when(error.IsInputError){{return [];}}")
                         .AppendLine($"            if(MultiValueLabel.Text({L(level.Name.Source.LogicalType)},key)!=text)return [];");
                     lookup="key";
                 }

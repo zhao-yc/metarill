@@ -112,7 +112,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     var alternate=CrossTableStorageColumns.AlternateLevelKey(catalog,target,entry);
                     var global=GlobalCrossTableTarget.Declared(target);if(!global&&(!columns[target.Id].TryGetValue("yz_project_id",out var project)||!storage[target.Id].IsPhysical(project)))throw new InvalidOperationException("跨表目标缺少真实物理项目范围。");
                     var display=Column(target,Value(entry,"nameField") is {Length:>0} field?field:"name");
-                    if(display.ColumnName=="id"||(display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))||ExactDataManageValues.IsSensitiveField(display.ColumnName))
+                    if((display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))||ExactDataManageValues.IsSensitiveField(display.ColumnName))
                         throw new NotSupportedException("跨表名称须为已证明的非凭据单值。");
                     var selfTreeFields=PublishedSelfTreeConditionFields(catalog,target,page,columns[target.Id].Values.ToArray());
                     var joined=PublishedCascadeJoinedFields(catalog,target,page);

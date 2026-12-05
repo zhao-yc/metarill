@@ -46,7 +46,7 @@ internal static class CrossTableCacheProof
     internal static (PageMetadata Page,FixedConditionSqlPlan? Condition) NamePage(MetadataCatalog catalog,
         TableMetadata target,ColumnMetadata name,RelationCacheDefinition definition)
         =>MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,ScopeName(catalog,target,name,definition).ColumnName,
-            ParentField(catalog,definition),allowSelfTree:true);
+            ParentField(catalog,definition),allowSelfTree:true,implicitPrimaryLabel:true);
 
     /// <summary>普通标量复用层级的显示名来证明实际页，不能借标量另选同表页面。</summary>
     private static ColumnMetadata ScopeName(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,RelationCacheDefinition definition)
@@ -133,7 +133,7 @@ internal static class CrossTableCacheProof
             var name=columns.SingleOrDefault(x=>x.ColumnName==field);
             var global=GlobalCrossTableTarget.Declared(node);
             // 全局名称资格由本层实际发布页证明，避免对同一条联接提前执行无页面的证明。
-            if(node.IsRongyu is not(0 or 1)||node.IsFunctionTable!=0||node.IsView!=0||name is null||name.ColumnName=="id"||
+            if(node.IsRongyu is not(0 or 1)||node.IsFunctionTable!=0||node.IsView!=0||name is null||
                 (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||name.IsVirtualColumn!=0||
                 ExactDataManageValues.IsSensitiveField(name.ColumnName)||
                 name.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList")

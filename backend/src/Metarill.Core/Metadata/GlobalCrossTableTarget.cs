@@ -182,7 +182,7 @@ public static class GlobalCrossTableTarget
         if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,
             joinedFields:scopedFields,allowStoredProject:project);
         else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,
-            joinedFields:scopedFields,allowStoredProject:project);
+            joinedFields:scopedFields,allowStoredProject:project,allowPrimaryLabel:true);
     }
 
     /// <summary>全局下拉条件只解析实际发布页上的联接标量，逐段核对非凭据终点与来源页。</summary>
@@ -525,15 +525,14 @@ public static class GlobalCrossTableTarget
         if(project)RequirePublishedCrossLevel(catalog,table,page,name);
         RequirePublishedName(catalog,table,page,name,true,allowAccount,allowTyped:true,
             joinedFields:GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page),
-            allowStoredProject:project);
+            allowStoredProject:project,allowPrimaryLabel:true);
     }
 
     /// <summary>显式项目层必须是本目录实际发布且开放本层名称的字典。</summary>
     private static void RequirePublishedCrossLevel(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
     {
         RequirePublishedSinglePage(catalog,table,page);
-        if(!catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
-            (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
+        if(!ExposesCascadeLabel(catalog,page,name))
             throw new NotSupportedException("全局跨表项目层必须开放本层字典名称。");
     }
 
@@ -543,7 +542,7 @@ public static class GlobalCrossTableTarget
         var stored=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         var usesStoredLabel=GlobalPhysicalRelationValue.IsPublishedStoredCache(catalog,MetadataStoragePolicy.ForTable(catalog,table),table,name);
         // 普通名称也可按账号限定，前提是实际字典页开放了该名称。
-        var exposesName=ExposesSelfTreeLabel(catalog,page,name);
+        var exposesName=ExposesCascadeLabel(catalog,page,name);
         RequirePublishedName(catalog,table,page,name,true,allowAccount:stored.Count>0||usesStoredLabel||exposesName,
             allowTyped:true,joinedFields:stored,allowStoredProject:exposesName&&IsProjectSinglePage(catalog,table,page,allowListPage:true),
             allowPrimaryLabel:true);
@@ -553,11 +552,11 @@ public static class GlobalCrossTableTarget
     public static void RequireScopedSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
         =>RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,allowSelfTree:true,
             joinedFields:PageJoinedConditionFields(catalog,table,page),
-            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true)&&ExposesSelfTreeLabel(catalog,page,name),
+            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true)&&ExposesCascadeLabel(catalog,page,name),
             allowPrimaryLabel:true);
 
-    /// <summary>字典自树的真实主键已有原节点用途，普通名称仍按页面显式字段证明。</summary>
-    private static bool ExposesSelfTreeLabel(MetadataCatalog catalog, PageMetadata page, ColumnMetadata name) =>
+    /// <summary>级联字典的真实主键由业务页提供，普通名称仍按页面显式字段证明。</summary>
+    private static bool ExposesCascadeLabel(MetadataCatalog catalog, PageMetadata page, ColumnMetadata name) =>
         name.ConfigTableId == page.ConfigTableId && name.ColumnName == "id" && name.LogicalType == "int64" ||
         catalog.ConfigPageColumns.Any(field => field.ConfigPageId == page.Id && field.ConfigColumnId == name.Id &&
             (field.IsVisibleInGrid() || field.IsVisibleInEdit()));
