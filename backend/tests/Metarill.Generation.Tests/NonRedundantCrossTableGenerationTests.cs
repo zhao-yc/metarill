@@ -1,5 +1,12 @@
+using System.Data;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Metarill.Core.Cascades;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Metarill.Data.Queries;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -27,6 +34,139 @@ public sealed class NonRedundantCrossTableGenerationTests
         Assert.Single(CrossTableWriteCompilation.ForService(model,table,page));
         Assert.Empty(GenerationCapabilityAudit.Collect(model));new FrontendPackager().Validate(catalog);
     }
+
+    /// <summary>候选和路径用实际页的标识，Excel 与逻辑条件仍按原稀疏存储层位解析。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task R0_page_role_aliases_keep_sparse_path_and_original_excel(bool shared)
+    {
+        const string app = "Example.R0PageRoles";
+        var catalog = shared ? CrossTableExcelSharedGenerationTests.Catalog("shared-r0") :
+            RedundantMultiNameCacheTests.Published(Catalog("role_sparse", "string", "int64"));
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        control.Name = "主路径";
+        control.SortNo = -10_000;
+        var original = catalog.ConfigPages.Single(page => page.Id == "201");
+        original.Extra.Remove("type");
+        original.IsImport = 1;
+        original.IsExport = 1;
+        var alternate = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(original))!;
+        alternate.Id = "290";
+        alternate.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+        alternate.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        catalog.ConfigPages.Add(alternate);
+        var roles = new[] { "page-country", "page-area", "page-place" };
+        var detail = JsonNode.Parse(control.ControlDetail)!.AsObject();
+        for (var index = 0; index < roles.Length; index++)
+            detail["levels"]![index]!["key"] = roles[index];
+        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == original.Id).ToArray())
+        {
+            var clone = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+            clone.Id = alternate.Id + "_" + field.Id;
+            clone.ConfigPageId = alternate.Id;
+            if (clone.ConfigColumnId == control.Id)
+            {
+                clone.IsShow = clone.IsEdit = 1;
+                clone.Extra["controlDetail"] = JsonSerializer.SerializeToElement(detail.ToJsonString());
+            }
+            catalog.ConfigPageColumns.Add(clone);
+        }
+        var model = GenerationModel.Create(catalog, app);
+        var table = model.Tables.Single(table => table.Source.Id == source.Id);
+        var page = table.Pages.Single(item => item.Source.Id == alternate.Id);
+        var definition = CrossTableWriteCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == control.Id));
+        Assert.True(definition.Definition is not null, definition.Reason);
+        var plan = definition.Definition!;
+        Assert.Equal(roles, plan.Read.Levels.Select(level => level.Key));
+        Assert.Equal(new[] { "country_id", "area_id", "place_id" }, plan.Levels.Select(level => level.Id.Source.ColumnName));
+        Assert.False(MetadataStoragePolicy.ForTable(catalog, source).IsPhysical(plan.Levels[0].Name.Source));
+        var membership = NonRedundantReads.CompilePageMembership(catalog, source, alternate, ["country_name"],
+            new HashSet<string> { "country_name" }, new HashSet<string>());
+        Assert.Equal("int64", membership.OutputTypes["id"]);
+        new FrontendPackager().Validate(catalog);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-r0-page-roles");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var full = Path.Combine(directory, "full");
+            var package = new ApplicationPackager().Create(catalog, full, app, NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var detailPage = await File.ReadAllTextAsync(Path.Combine(full, "frontend/pages/yzp", source.TableName + "-detail-290.vue"));
+            Assert.All(roles, role => Assert.Contains(role, detailPage));
+            var replay = Path.Combine(directory, "replay");
+            new CSharpGenerator().Generate(catalog, Path.Combine(replay, "generated"), app);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(replay);
+            var actor = new RuntimeActor(901, "非冗余页级角色", false, catalog.YzProjectId, "5");
+            using var runtime = new SharedExcelReadTransport(assembly, app, table.Name, pageId: "290",
+                actor: actor, authorization: new RoleAuthorization(actor));
+            var ids = new[] { 11L, 21L, 31L };
+            var names = new[] { "国甲", "区甲", "城甲" };
+            for (var index = 0; index < plan.Read.Levels.Count; index++)
+            {
+                var level = plan.Read.Levels[index];
+                var values = new Dictionary<string, object?> { ["Id"] = ids[index], ["Name"] = names[index],
+                    ["YzProjectId"] = catalog.YzProjectId, ["Status"] = 1 };
+                if (level.Parent is { } parentColumn) values[parentColumn.Property] = ids[index - 1];
+                runtime.Add(level.Target.Name, values);
+            }
+            var option = Assert.Single(await runtime.CrossOptions("25", new CascadeTreeOptionsRequest { LevelKey = roles[0] }));
+            Assert.Equal(("11", "国甲"), (option.Value, option.Name));
+            await Assert.ThrowsAsync<ArgumentException>(() => runtime.CrossOptions("25",
+                new CascadeTreeOptionsRequest { LevelKey = plan.Read.Levels[0].StorageRoleKey }));
+            var request = new CascadeTreePathRequest { LeafId = JsonSerializer.SerializeToElement("31") };
+            var path = await (Task<CrossTablePath>)runtime.GeneratedService.GetType().GetMethod("CrossPath290_25Async")!
+                .Invoke(runtime.GeneratedService, [request, actor, CancellationToken.None])!;
+            Assert.Equal(roles, path.Path.Select(node => node.LevelKey));
+
+            object storedPlace = plan.Levels[^1].Id.Source.LogicalType == "string" ? "31" : 31L;
+            runtime.Transport.QueryRows = (sql, _) =>
+            {
+                var projectionEnd = sql.IndexOf($" FROM `{source.TableName}`", StringComparison.Ordinal);
+                if (projectionEnd < 0) return null;
+                var projection = sql[..projectionEnd].Replace("`", "", StringComparison.Ordinal);
+                var row = new Dictionary<string, object?> { ["id"] = 51L, ["name"] = "记录",
+                    ["country_id"] = 11L, ["country_name"] = "国甲", ["area_id"] = 21L, ["area_name"] = "区甲",
+                    ["place_id"] = 31L, ["place_name"] = "城甲", ["warehouse_id"] = null, ["warehouse_name"] = null };
+                var receipt = new DataTable();
+                var values = new List<object>();
+                foreach (var pair in row.Where(pair => Regex.IsMatch(projection, $@"\bAS {pair.Key}\b")))
+                    Add(pair.Key, pair.Value);
+                foreach (Match input in Regex.Matches(projection, @"b\.(\w+) AS (metarill_cross_input_\d+)"))
+                    Add(input.Groups[2].Value, input.Groups[1].Value == "place_id" ? storedPlace : null);
+                foreach (Match valid in Regex.Matches(projection, @" AS (metarill_cross_valid_\d+)"))
+                    Add(valid.Groups[1].Value, 1);
+                receipt.Rows.Add(values.ToArray());
+                return receipt;
+
+                void Add(string column, object? value)
+                {
+                    receipt.Columns.Add(column, typeof(object));
+                    values.Add(value ?? DBNull.Value);
+                }
+            };
+            var export = await runtime.Export();
+            var row = export.Headers.Zip(Assert.Single(export.Rows)).ToDictionary(pair => pair.First, pair => pair.Second);
+            Assert.Equal("国甲/区甲/城甲", row["主路径"]);
+            var parsed = await runtime.Parse(row);
+            Assert.Equal(ids.Select(id => id.ToString()), new[] { "countryId", "areaId", "placeId" }.Select(field => parsed[field].ToString()));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>本测试按实际来源及字典页验证原读取权限。</summary>
+    private sealed class RoleAuthorization(RuntimeActor actor) : IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor() => actor;
+        public void RequirePagePermission(string pageId, string operation)
+        {
+            if (pageId == "290") Assert.Contains(operation, new[] { "list", "import", "export" });
+            else { Assert.Equal("list", operation); Assert.Contains(pageId, new[] { "301", "401", "501", "801" }); }
+        }
+    }
+
     /// <summary>隐藏控件的固定链仍完整证明，Full可装配但不能扩大只读投影。</summary>
     [Fact]
     public async Task Hidden_proven_cross_keeps_Full_package_and_generation_without_exposing_ids()

@@ -260,17 +260,16 @@ public static class CrossTableStorageColumns
     public static bool KeepsDefinition(string tableDetail, string? pageDetail) =>
         KeepsDefinition(tableDetail, pageDetail, allowPageRoleAliases: false);
 
-    /// <summary>冗余实体可单独证明页面角色改名，其他用途仍按表级角色比较。</summary>
+    /// <summary>实体可单独证明页面角色改名，其他用途仍按表级角色比较。</summary>
     public static bool KeepsDefinition(string tableDetail, string? pageDetail, bool allowPageRoleAliases)
     {
         if (string.IsNullOrWhiteSpace(pageDetail))
             return true;
-        if (allowPageRoleAliases)
-            return PageRoleStorageKeys(tableDetail, pageDetail) is not null;
         if (JsonNode.Parse(tableDetail) is not JsonObject baseline ||
             JsonNode.Parse(pageDetail) is not JsonObject effective)
             return false;
-        return KeepsDefinition(baseline, effective);
+        return KeepsDefinition(baseline, effective) ||
+            (allowPageRoleAliases && PageRoleStorageKeys(tableDetail, pageDetail) is not null);
     }
 
     /// <summary>只有同一物理路径可把页面角色映射到表级角色，节点、父字段与缓存槽都须一致。</summary>
@@ -282,22 +281,31 @@ public static class CrossTableStorageColumns
             baseline["levels"] is not JsonArray storedLevels || effective["levels"] is not JsonArray pageLevels ||
             storedLevels.Count != pageLevels.Count || storedLevels.Count < 2)
             return null;
-        ApplyLegacyLevelDefaults(baseline);
-        ApplyLegacyLevelDefaults(effective);
         var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
         var storage = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < storedLevels.Count; index++)
         {
             if (storedLevels[index] is not JsonObject stored || pageLevels[index] is not JsonObject page ||
-                stored["key"] is not JsonValue storedRole || !storedRole.TryGetValue<string>(out var storedKey) ||
-                page["key"] is not JsonValue pageRole || !pageRole.TryGetValue<string>(out var pageKey) ||
-                string.IsNullOrWhiteSpace(storedKey) || string.IsNullOrWhiteSpace(pageKey) ||
+                ReadLevelRole(stored) is not { } storedKey || ReadLevelRole(page) is not { } pageKey ||
                 !storage.Add(storedKey) || !mapping.TryAdd(pageKey, storedKey))
                 return null;
             stored.Remove("key");
             page.Remove("key");
         }
         return KeepsDefinition(baseline, effective) ? mapping : null;
+
+        // 旧元数据可省略 key，原级联读取会按目标表名定位该层。
+        static string? ReadLevelRole(JsonObject level)
+        {
+            if (level["table"] is not JsonValue table || !table.TryGetValue<string>(out var tableName) ||
+                string.IsNullOrWhiteSpace(tableName))
+                return null;
+            if (level["key"] is null)
+                return tableName;
+            if (level["key"] is not JsonValue role || !role.TryGetValue<string>(out var key))
+                return null;
+            return string.IsNullOrWhiteSpace(key) ? tableName : key;
+        }
     }
 
     /// <summary>从解析副本清除约定的展示属性，再比较全部剩余定义。</summary>

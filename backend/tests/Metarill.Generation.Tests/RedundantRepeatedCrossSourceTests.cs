@@ -37,7 +37,7 @@ public sealed class RedundantRepeatedCrossSourceTests
         try{new CSharpGenerator().Generate(c,Path.Combine(directory,"generated"),model.Namespace);await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);var code=await File.ReadAllTextAsync(Path.Combine(directory,"generated/Services/RrPhysicalSourceService.g.cs"));Assert.Contains("跨表来源结构外键在存储后",code);using var caps=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory,"generated/generation-capabilities.json")));var cap=Assert.Single(caps.RootElement.GetProperty("supportedControlSubsets").EnumerateArray(),x=>x.TryGetProperty("sourceMode",out var mode)&&mode.GetString()=="crossTable");Assert.True(cap.GetProperty("repeatedSourceRolesSupported").GetBoolean());Assert.True(cap.GetProperty("renamePropagationSupported").GetBoolean());Assert.True(cap.GetProperty("fullApplicationAccepted").GetBoolean());Assert.Equal(before,JsonSerializer.Serialize(c));}
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
-    /// <summary>不把真实父字段、名称、页级角色或来源条件与受管槽位混用。</summary>
+    /// <summary>拒绝受管槽位冲突，以及真正改变字段映射的页级覆盖。</summary>
     [Theory][InlineData("managedParent")][InlineData("managedName")][InlineData("global")][InlineData("nonredundantTarget")][InlineData("pageOverride")][InlineData("sourceCondition")]
     public void Unproven_role_or_cache_overlap_keeps_the_write_gap(string kind)
     {
@@ -47,7 +47,7 @@ public sealed class RedundantRepeatedCrossSourceTests
         if(kind=="global")c.ConfigTables.Single(x=>x.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(kind=="nonredundantTarget")c.ConfigTables.Single(x=>x.Id=="5").IsRongyu=0;
         if(kind=="sourceCondition")c.ConfigPages.Single(x=>x.Id=="201").WhereSql+=" AND country_id='9007199254745001'";
-        control.ControlDetail=json.ToJsonString();if(kind=="pageOverride"){json["levels"]![0]!["key"]="changed-root";c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="25").Extra["controlDetail"]=JsonSerializer.SerializeToElement(json.ToJsonString());}
+        control.ControlDetail=json.ToJsonString();if(kind=="pageOverride"){json["levels"]![0]!["columnPrefix"]="changed_country";c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="25").Extra["controlDetail"]=JsonSerializer.SerializeToElement(json.ToJsonString());}
         var model=GenerationModel.Create(c,"Example.RepeatedReject");var table=model.Tables.Single(x=>x.Source.Id=="2");Assert.Null(CrossTableWriteCompilation.Resolve(model,table,Assert.Single(table.Pages),table.Columns.Single(x=>x.Source.Id=="25")).Definition);
     }
     /// <summary>沿原R0角色目录只改存储模式；可为每个来源角色声明独立物理名称，原业务name保留。</summary>

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Data;
 using Metarill.Runtime.Files;
@@ -9,6 +10,31 @@ namespace Metarill.Files.Tests;
 /// <summary>文件父范围不能将隐式祖先当物理外键，编译和坏存储拒绝均不连接数据库。</summary>
 public sealed class FileCrossParentScopeTests
 {
+    /// <summary>页级层标识只用于控件，附件解析仍按固定的独立或共享父键还原路径。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void File_parent_scope_accepts_page_roles_with_the_same_storage_path(bool shared)
+    {
+        var catalog = shared ? FileSharedCrossParentScopeTests.Catalog("string", "int64") :
+            Catalog("file_role", "string", "int64");
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        var page = catalog.ConfigPages.Single(item => item.Id == "101");
+        var control = catalog.ConfigColumns.Single(column => column.Id == "15");
+        var before = Assert.Single(FileReferenceScope.CompilePage(catalog, source, page).Crosses);
+        var relation = JsonNode.Parse(control.ControlDetail)!.AsObject();
+        relation["levels"]![0]!["key"] = "page-root";
+        var pageColumn = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == page.Id && field.ConfigColumnId == control.Id);
+        pageColumn.Extra["controlDetail"] = JsonSerializer.SerializeToElement(relation.ToJsonString());
+        var after = Assert.Single(FileReferenceScope.CompilePage(catalog, source, page).Crosses);
+        Assert.Equal((before.SourceId, before.Level, shared), (after.SourceId, after.Level, after.IsShared));
+        Assert.Equal(before.StorageNames.ToArray(), after.StorageNames.ToArray());
+
+        relation["levels"]![0]!["columnPrefix"] = "other_country";
+        pageColumn.Extra["controlDetail"] = JsonSerializer.SerializeToElement(relation.ToJsonString());
+        Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
+    }
+
     /// <summary>四种来源／父键类型冻结为逻辑范围，原目录变化不污染已发布路径。</summary>
     [Theory][InlineData("string","string")][InlineData("string","int64")][InlineData("int64","string")][InlineData("int64","int64")]
     public void Published_file_scope_has_frozen_logical_path_instead_of_fake_physical_parent(string type,string parentType)

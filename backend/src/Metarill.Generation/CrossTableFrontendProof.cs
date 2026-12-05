@@ -17,7 +17,7 @@ internal static class CrossTableFrontendProof
     internal static bool KeepsStorageDefinition(GenerationModel model, PageModel page, ColumnModel source) =>
         CrossTableStorageColumns.KeepsDefinition(source.Source.ControlDetail, PageOverride(model, page, source),
             allowPageRoleAliases: model.Tables.Single(table => table.Source.Id == page.Source.ConfigTableId)
-                .Source is { IsRongyu: 1, IsFunctionTable: 0 });
+                .Source is { IsRongyu: 0 or 1, IsFunctionTable: 0 });
 
     /// <summary>原详情与筛选使用原 Java 的有效模式、缺省层位、标题及分隔符，只改生成时的副本。</summary>
     internal static JsonElement ComponentDefinition(JsonElement definition)

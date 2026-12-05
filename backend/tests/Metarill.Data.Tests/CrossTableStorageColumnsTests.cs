@@ -120,6 +120,25 @@ public sealed class CrossTableStorageColumnsTests
         Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline,overlay.ToJsonString()));
     }
 
+    /// <summary>旧表级定义以目标表名补齐层标识，页级改名仍须逐层唯一。</summary>
+    [Fact]
+    public void Page_role_aliases_keep_implicit_table_roles_unique()
+    {
+        var baseline = Catalog().ConfigColumns[2].ControlDetail;
+        var page = JsonNode.Parse(baseline)!;
+        page["levels"]![0]!["key"] = "page-country";
+        page["levels"]![1]!["key"] = " ";
+        var roles = CrossTableStorageColumns.PageRoleStorageKeys(baseline, page.ToJsonString());
+        Assert.NotNull(roles);
+        Assert.Equal("country", roles["page-country"]);
+        Assert.Equal("area", roles["area"]);
+        Assert.Equal("place", roles["place"]);
+        page["levels"]![2]!["key"] = "page-country";
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(), allowPageRoleAliases: true));
+        page["levels"]![2]!["key"] = 42;
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(), allowPageRoleAliases: true));
+    }
+
     /// <summary>存储层只需要来源表及结构定义，目标访问权限留给固定生成计划。</summary>
     private static MetadataCatalog Catalog(string type="string")
     {

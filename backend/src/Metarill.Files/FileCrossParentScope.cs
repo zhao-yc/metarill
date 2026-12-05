@@ -77,7 +77,7 @@ internal sealed class FileCrossParentScope
     {
         var overlay = catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigPageId == page.Id && field.ConfigColumnId == source.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
-        if (!CrossTableStorageColumns.KeepsDefinition(source.ControlDetail, overlay))
+        if (!CrossTableStorageColumns.KeepsDefinition(source.ControlDetail, overlay, allowPageRoleAliases: true))
             throw new NotSupportedException("文件跨表页覆盖不能改变固定存储链。");
         if(!allowExactSource&&page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&exact.ValueKind!=JsonValueKind.Null&&!string.IsNullOrWhiteSpace(exact.ToString()))throw new NotSupportedException("文件跨表精确权限尚需独立证明。");
         using var definition=JsonDocument.Parse(source.ControlDetail);var bindings=new List<NonRedundantCrossTableTargetScope>();var targets=new List<Target>();

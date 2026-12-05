@@ -645,7 +645,8 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)
                 ?.Extra.GetValueOrDefault("controlDetail").ToString();
-            if(!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail,overlay))
+            // 逻辑条件按表字段及稀疏槽编译。同一存储链允许原页面使用独立的层标识。
+            if(!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail,overlay,allowPageRoleAliases:true))
                 throw new NotSupportedException("固定页面范围不能忽略级联页覆盖引起的路径变化。");
             return CascadeLabelScope(catalog,column);
         }).ToArray();
