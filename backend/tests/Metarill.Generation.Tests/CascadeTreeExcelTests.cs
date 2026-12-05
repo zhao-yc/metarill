@@ -143,6 +143,40 @@ public sealed class CascadeTreeExcelTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>自树首列经名称路径解析后，按发布的文本业务键精确覆盖原记录。</summary>
+    [Fact]
+    public async Task Self_tree_first_column_matches_the_resolved_text_key_by_bytes()
+    {
+        const string application="Example.FirstTextTree";
+        const string key="\u202f";
+        var catalog=Catalog("firsttree","string","string");
+        catalog.ConfigColumns.Single(column=>column.Id=="25").SortNo=-1;
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","string");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-self-tree-first-key");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),application);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+            using var runtime=new SharedExcelReadTransport(assembly,application,"FirsttreeSource",pageId:"202",guard:guard,mysqlDialect:true);
+            runtime.Add("FirsttreeTree",new Dictionary<string,object?>
+            {
+                ["Id"]=11L,["YzProjectId"]=catalog.YzProjectId,["Name"]="根",["Status"]=1,["NodeBusinessKey"]=key
+            });
+            runtime.Add("FirsttreeSource",new Dictionary<string,object?>
+            {
+                ["Id"]=51L,["YzProjectId"]=catalog.YzProjectId,["Name"]="旧行",["TreeId"]=key
+            });
+            var stopped=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([new(){["树路径"]="根",["记录名"]="更新"}]));
+            Assert.Same(guard.Stop,stopped);
+            Assert.Equal(51L,guard.Validation!.RecordId);
+            Assert.Equal(Metarill.Core.Persistence.RecordMutationOperation.Update,guard.Validation.Operation);
+            Assert.Contains("binary:TreeId",runtime.Reads);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
     /// <summary>真实生成服务在数据库排序规则忽略大小写时，仍按原名称读取每级节点。</summary>
     [Theory]
     [InlineData(false, "list")]

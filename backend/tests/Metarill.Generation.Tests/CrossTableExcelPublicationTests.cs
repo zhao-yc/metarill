@@ -526,7 +526,10 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData(0, "OnlyNew", true, true, false, "List")]
     [InlineData(0, "OnlyNew", true, true, false, "MiddleList")]
     [InlineData(1, "OverWriteByFirstColumn", false, true, false, "MiddleList")]
-    public async Task Explicit_cross_ancestors_import_with_original_headers(int redundant,string mode,bool shared,bool rootLinked,bool textRoot=false,string auxiliaryKind="")
+    [InlineData(1, "OverWriteByFirstColumn", false, true, true, "Text", true)]
+    [InlineData(0, "OverWriteByFirstColumn", false, false, true, "TextArea", true)]
+    [InlineData(0, "OverWriteByFirstColumn", false, true, true, "TextArea", true)]
+    public async Task Explicit_cross_ancestors_import_with_original_headers(int redundant,string mode,bool shared,bool rootLinked,bool textRoot=false,string auxiliaryKind="",bool legacyWhitespace=false)
     {
         const string ns = "Example.CrossAuxiliaryImport", prefix = "aux_import";
         const long root = 9007199254740995L;
@@ -582,8 +585,9 @@ public sealed class CrossTableExcelPublicationTests
         Assert.Equal(fullConfigured?new[]{"国家","地区","城市路径"}:new[]{"国家","地区"},headers.Order(StringComparer.Ordinal));
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
+        var matchPlan=NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page));
         if(mode=="OverWriteByFirstColumn"&&redundant==0)
-            Assert.Equal("country_id",NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page))?.Key.Source.ColumnName);
+            Assert.Equal("country_id",matchPlan?.Key.Source.ColumnName);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-aux-import");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
@@ -592,19 +596,19 @@ public sealed class CrossTableExcelPublicationTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
             using var runtime=new SharedExcelReadTransport(assembly,ns,"AuxImportSource",guard:guard,mysqlDialect:true);
+            object rootKey=textRoot?(legacyWhitespace?"\u00a0":"001"):root;
+            object otherKey=textRoot?"1":root+1;
             Seed("Country",root,"国甲");
             Seed("Country",root+1,"国乙");
-            object rootKey=textRoot?"001":root;
-            object otherKey=textRoot?"1":root+1;
             Seed("Area",21,"同名区","AuxImportCountryId",rootKey);
             Seed("Area",22,"同名区","AuxImportCountryId",otherKey);
             Seed("Place",31,"城甲","AuxImportAreaId",21);
             Seed("Place",32,"城乙","AuxImportAreaId",22);
 
-            var upper=rootLinked?"国甲":root.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var other=rootLinked?"国乙":(root+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var upper=rootLinked?"国甲":Convert.ToString(rootKey,System.Globalization.CultureInfo.InvariantCulture)!;
+            var other=rootLinked?"国乙":Convert.ToString(otherKey,System.Globalization.CultureInfo.InvariantCulture)!;
             var middle=await runtime.Parse(new(){["地区"]="同名区",["国家"]=upper});
-            Assert.Equal(textRoot?"001":"9007199254740995",middle["countryId"].GetString());
+            Assert.Equal(Convert.ToString(rootKey,System.Globalization.CultureInfo.InvariantCulture),middle["countryId"].GetString());
             Assert.Equal("21",middle["areaId"].GetString());
             Assert.Equal(JsonValueKind.Null,middle["placeId"].ValueKind);
             if(shared)Assert.Equal(JsonValueKind.Null,middle["warehouseId"].ValueKind);
@@ -626,14 +630,52 @@ public sealed class CrossTableExcelPublicationTests
             }
             if(shared)
                 Assert.Null(assembly.GetType(ns+".Generated.DTOs.AuxImportSourcePage201UpdateRequest",true)!.GetProperty("WarehouseId"));
-            if(redundant==1||mode=="OnlyNew")
+            if(legacyWhitespace&&redundant==0)
+            {
+                // 使用真实 R0 读取计划，夹具只提供锁定查询返回的业务行。
+                runtime.Transport.QueryRows=(sql,parameters)=>
+                {
+                    var query=sql.Replace(((char)96).ToString(),"",StringComparison.Ordinal);
+                    if(!query.Contains("FROM aux_import_source",StringComparison.Ordinal))return null;
+                    Assert.Contains("FOR UPDATE",query,StringComparison.OrdinalIgnoreCase);
+                    var keyParameter=Assert.Single(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(parameter.Value,rootKey));
+                    Assert.Contains("BINARY @"+keyParameter.ParameterName.TrimStart('@'),query,StringComparison.Ordinal);
+                    var projection=query[..query.IndexOf(" FROM ",StringComparison.Ordinal)];
+                    var rows=new DataTable();
+                    var values=new List<object?>();
+                    foreach(var field in matchPlan!.Outputs)
+                        Column(field,field switch
+                        {
+                            "id"=>51L,
+                            "country_id"=>rootKey,
+                            "area_id"=>null,
+                            _=>throw new InvalidOperationException("首列覆盖夹具缺少字段："+field)
+                        });
+                    foreach(Match input in Regex.Matches(projection,@"b\.(\w+) AS (metarill_cross_input_\d+)"))
+                        Column(input.Groups[2].Value,input.Groups[1].Value=="country_id"?rootKey:null);
+                    foreach(Match valid in Regex.Matches(projection,@" AS (metarill_cross_valid_\d+)"))
+                        Column(valid.Groups[1].Value,1);
+                    rows.Rows.Add(values.ToArray());
+                    return rows;
+
+                    void Column(string key,object? value){rows.Columns.Add(key,typeof(object));values.Add(value??DBNull.Value);}
+                };
+            }
+            if(legacyWhitespace&&!rootLinked)
+            {
+                var blank=await Assert.ThrowsAsync<PageImportException>(()=>runtime.Import([new(){["国家"]="\u001c"}]));
+                Assert.Equal(PageImportError.MissingOverwriteKey,blank.Code);
+            }
+            if(redundant==1||mode=="OnlyNew"||legacyWhitespace)
             {
                 if(mode=="OverWriteByFirstColumn")
                     runtime.Add("AuxImportSource",new Dictionary<string,object?>{["Id"]=51L,["YzProjectId"]=catalog.YzProjectId,
-                        ["CountryId"]=rootKey,["AreaId"]=21L,["PlaceId"]=31L,["Name"]="旧记录"});
+                        ["CountryId"]=rootKey,["AreaId"]=redundant==0?null:21L,["PlaceId"]=redundant==0?null:31L,["Name"]="旧记录"});
                 var reached=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([new(){["国家"]=upper}]));
                 Assert.Same(guard.Stop,reached);
                 Assert.Equal(mode=="OnlyNew"?RecordMutationOperation.Create:RecordMutationOperation.Update,guard.Validation!.Operation);
+                if(legacyWhitespace)Assert.Equal(51L,guard.Validation.RecordId);
+                if(legacyWhitespace&&redundant==1)Assert.Contains("binary:CountryId",runtime.Reads);
                 if(mode=="OnlyNew")
                 {
                     Assert.Contains("place_id",guard.Validation.SubmittedFields);
@@ -645,7 +687,7 @@ public sealed class CrossTableExcelPublicationTests
             {
                 var fields=new Dictionary<string,object?>{["Id"]=id,["YzProjectId"]=catalog.YzProjectId,["Name"]=label,["Status"]=1};
                 if(parent is not null)fields[parent]=parentId;
-                if(textRoot&&target=="Country")fields["NodeKey"]=id==root?"001":"1";
+                if(textRoot&&target=="Country")fields["NodeKey"]=id==root?rootKey:otherKey;
                 runtime.Add("AuxImport"+target,fields);
             }
         }

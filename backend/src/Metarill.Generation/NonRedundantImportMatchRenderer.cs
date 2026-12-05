@@ -39,12 +39,10 @@ internal static class NonRedundantImportMatchRenderer
         $"    private sealed record ImportExistingContext{page.Source.Id}("+string.Join(",",plan.Context.Select(column=>$"{column.Type} {column.Property}"))+");\n"+
         $"    private static ImportExistingContext{page.Source.Id} ImportContext{page.Source.Id}(IReadOnlyDictionary<string,object?> row)=>new("+string.Join(",",plan.Context.Select(column=>$"NonRedundantReads.Value<{column.Type}>(row,{L(column.Source.ColumnName)})"))+");\n");
     /// <summary>逻辑当前读负责歧义判断，再按主键锁定并核验物理范围。标准更新负责完整读写。</summary>
-    internal static string Match(GenerationModel model,TableModel table,PageModel page,NonRedundantImportMatchPlan plan,PageImportError ambiguity)
+    internal static string Match(GenerationModel model,TableModel table,PageModel page,NonRedundantImportMatchPlan plan,PageImportError ambiguity,bool textKey)
     {
         var field=L(plan.Key.Source.ColumnName);
-        var text=CrossTableWriteCompilation.ForService(model,table,page).SelectMany(path=>path.Levels)
-            .Any(level=>level.Id.Source.Id==plan.Key.Source.Id&&level.Read.TextKey);
-        var filter=text?$"FixedReadFilter.ForTextTree({field},[key!])":$"new({field},FixedReadComparison.Equal,key)";
+        var filter=textKey?$"FixedReadFilter.ForTextTree({field},[key!])":$"new({field},FixedReadComparison.Equal,key)";
         return $$"""
                 var importFilters=ReadFilters{{page.Source.Id}}(new PageRequest{ParentId=request.ParentId},actor{{ExactDataManageCompilation.Argument(page,"\"import\"")}});
                 importFilters.Add({{filter}});

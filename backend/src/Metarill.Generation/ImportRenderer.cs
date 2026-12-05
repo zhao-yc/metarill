@@ -163,11 +163,17 @@ public sealed partial class {{page.Name}}ImportRequest
         result.AppendLine($"                var {parsed} = await ParseImport{page.Source.Id}Async(row, request.ParentId, actor{initialContext}{fixedCrossParameter}{initializedArgument}, cancellationToken);");
         if (overwriteKey is { } first)
         {
+            var textKey=plans.SelectMany(plan=>plan.Levels).Any(level=>level.Id.Source.Id==first.Source.Id&&level.Read.TextKey)||
+                first.Source.ControlKind=="CascadeTree"&&CascadeTreeReadCompilation.Resolve(model,table,page,first).Definition is {TextKey:true};
+            var rawTextKey=textKey&&auxiliaries.TryGetValue(first.Source.Id,out var auxiliary)&&!auxiliary.UsesName;
+            // 单元格可能是名称路径。只有直接填入的业务键与解析后的文本键使用原 Java 空白规则。
+            var inputBlank=CrossTableWriteRenderer.BlankCheck(rawTextKey);
+            var keyBlank=CrossTableWriteRenderer.BlankCheck(textKey);
             var missingKey = requireExplicitKey
-                ? $"!row.TryGetProperty({Literal(Header(first))}, out var keyCell) || keyCell.ValueKind == JsonValueKind.Null || keyCell.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(keyCell.GetString()) || "
+                ? $"!row.TryGetProperty({Literal(Header(first))}, out var keyCell) || keyCell.ValueKind == JsonValueKind.Null || keyCell.ValueKind == JsonValueKind.String && {inputBlank}(keyCell.GetString()) || "
                 : "";
             var blankKey = requireExplicitKey && first.Type == "string?"
-                ? " || matchValue.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(matchValue.GetString())"
+                ? $" || matchValue.ValueKind == JsonValueKind.String && {keyBlank}(matchValue.GetString())"
                 : "";
             // 缺失或歧义属于可修正的首列输入错误，驱动故障仍交给原事务与异常处理。
             var title = Literal(Header(first));
@@ -175,15 +181,13 @@ public sealed partial class {{page.Name}}ImportRequest
                 ? PageImportError.AmbiguousOverwrite : PageImportError.AmbiguousPageOverwrite;
             result.AppendLine($"                if ({missingKey}!{parsed}.TryGetValue({Literal(first.JsonName)}, out var matchValue) || matchValue.ValueKind == JsonValueKind.Null{blankKey}) throw PageImportException.Input(PageImportError.MissingOverwriteKey, columnName: {title});")
                 .AppendLine($"                var key = matchValue.Deserialize<{first.BoundaryType}>(JsonOptions);");
-            if(logicalMatch is not null)result.Append(NonRedundantImportMatchRenderer.Match(model,table,page,logicalMatch,ambiguity));
+            if(logicalMatch is not null)result.Append(NonRedundantImportMatchRenderer.Match(model,table,page,logicalMatch,ambiguity,textKey));
             else
             {
                 var query=$"Scope{page.Source.Id}(actor, request.ParentId{ExactDataManageCompilation.Argument(page,"\"import\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)})";
-                var textKey=CrossTableWriteCompilation.Resolve(model,table,page,first).Definition?.Levels[^1].Read.TextKey==true||
-                    auxiliaries.TryGetValue(first.Source.Id,out var firstAuxiliary)&&firstAuxiliary.Plan.Levels[firstAuxiliary.Index].Read.TextKey;
                 query=first.IsPoint
                     ? $"global::Metarill.Data.MySqlPointSql.WhereEqual({query}, entity => entity.{first.Property}, key)"
-                    : crossOverwrite&&textKey
+                    : textKey
                     ?$"global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent({query},session,{Literal(first.Source.ColumnName)},key!,businessKey:true)"
                     :$"{query}.Where(entity => entity.{first.Property} == key)";
                 result.AppendLine($"                var existing = await {query}.ForUpdate().Limit(2).ToListAsync({OverwriteMatchProjection(table,page,dependency)}, cancellationToken);")
