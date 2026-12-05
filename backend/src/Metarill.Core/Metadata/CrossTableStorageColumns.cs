@@ -75,7 +75,7 @@ public static class CrossTableStorageColumns
                 return null;
 
             var field = root.TryGetProperty("nameField", out var name) ? name.ToString() : "";
-            if (string.IsNullOrWhiteSpace(field)) field = "name";
+            field = string.IsNullOrWhiteSpace(field) ? "name" : SelectionControlDetail.NormalizeNameField(field);
             var order = root.TryGetProperty("orderBy", out var sort) ? sort.ToString() : "";
             _ = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(root, null, fixedQuery: true);
             return MetadataValidation.IsIdentifier(field) && MetadataValidation.IsSortExpression(order) ? field : null;

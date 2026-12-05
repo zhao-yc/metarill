@@ -2464,8 +2464,11 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("implicit", false, true, true)]
     [InlineData("directOnly", true, true, true)]
     [InlineData("foreignAdmin", true, true, true)]
+    [InlineData("auxiliary", false, false, false, true)]
+    [InlineData("auxiliary", true, false, false, true)]
+    [InlineData("auxiliary", true, true, true, true)]
     public async Task Candidate_display_keeps_published_cross_table_mapping(string entry, bool overlay, bool checkbox = false,
-        bool global = false)
+        bool global = false, bool legacyAuxiliaryId = false)
     {
         using var f = new Fixture();
         var storage = global || checkbox && entry != "move" ? 0 : overlay ? 1 : 0;
@@ -2487,9 +2490,15 @@ public sealed partial class ConfigurationMaterializedValueTests
         if (entry == "implicit") f.Get("config_page", 37)["delete_no"] = DateTime.UtcNow;
         if (entry == "auxiliary")
         {
+            if (legacyAuxiliaryId)
+                f.Get("config_column", 63)["control_detail"] =
+                    """{"sourceMode":"crossTable","levels":[{"table":"country","nameField":"id"},{"table":"office","parentField":"parent_id"}]}""";
+            var auxiliaryDetail = legacyAuxiliaryId
+                ? JsonSerializer.Serialize(new { tableId = "13", pageId = "36", nameField = " \tID\r " })
+                : """{"tableId":"13","pageId":"36"}""";
             f.Add("config_column", Row(("id", 83L), ("yz_project_id", 1L), ("config_table_id", 11L),
                 ("column_name", "country_id"), ("logical_type", "int64"), ("control_kind", "List"),
-                ("link_config_table_id", 13L), ("control_detail", """{"tableId":"13","pageId":"36"}""")));
+                ("link_config_table_id", 13L), ("control_detail", auxiliaryDetail)));
             AddSelectionProjection(f, 84, 32, 83);
         }
         if (entry == "directOnly")
@@ -2557,6 +2566,12 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             await ChangeProjection(revision);
             Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+            if (legacyAuxiliaryId)
+            {
+                // 只保留辅助下拉时，重新保存引用也必须识别实际开放的层名。
+                await SaveDisplay(displayName);
+                Assert.Equal(Detail(displayName), SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
+            }
             var remainingRevision = (await workbench.PageFieldsAsync("32")).Revision;
             var lastProjection = JsonSerializer.SerializeToElement(new[] { new { id = "84", isInGrid = 0 } });
             var beforeAuxiliary = f.Snapshot();

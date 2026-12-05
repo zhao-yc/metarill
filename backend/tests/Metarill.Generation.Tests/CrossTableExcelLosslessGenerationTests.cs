@@ -163,6 +163,41 @@ public sealed class CrossTableExcelLosslessGenerationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>只开放原辅助下拉时，候选发布与生成页返回同一个层名称。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Legacy_primary_auxiliary_publishes_only_its_cascade_label(int sourceStorage)
+    {
+        var catalog = CrossTableExcelImportColumnsTests.Catalog("auxiliaryid", "string");
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        source.IsRongyu = sourceStorage;
+        var page = catalog.ConfigPages.Single(page => page.Id == "201");
+        page.IsImport = 0;
+        var cascade = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var detail = JsonNode.Parse(cascade.ControlDetail)!;
+        detail["levels"]![0]!["nameField"] = "id";
+        cascade.ControlDetail = detail.ToJsonString();
+        var targetPage = catalog.ConfigPages.Single(page => page.ConfigTableId == "3");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == page.Id && field.ConfigColumnId == cascade.Id);
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "28", ConfigTableId = source.Id, ColumnName = "country_id", Name = "国家", LogicalType = "int64",
+            ControlKind = "List", LinkConfigTableId = "3", ControlDetail = JsonSerializer.Serialize(
+                new { tableId = "3", pageId = targetPage.Id, nameField = " \tID\r " })
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "20128", ConfigPageId = page.Id, ConfigColumnId = "28", IsShow = 1 });
+        RedundantMultiNameCacheTests.Published(catalog);
+
+        var model = GenerationModel.Create(catalog, "Example.CascadeAuxiliaryName");
+        var readable = model.Tables.Single(table => table.Source.Id == source.Id).Pages.Single(modelPage => modelPage.Source.Id == page.Id)
+            .Readable.Select(column => column.Source.ColumnName).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("country_name", readable);
+        Assert.True(CrossTableStorageColumns.PublishesPageField(catalog, source, page, "country_name"));
+        Assert.DoesNotContain("area_name", readable);
+        Assert.False(CrossTableStorageColumns.PublishesPageField(catalog, source, page, "area_name"));
+    }
+
     /// <summary>固定路径按名称原文还原，数据库默认排序规则不能把不同大小写的名称当作重名。</summary>
     [Theory]
     [InlineData(1)]
