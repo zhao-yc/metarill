@@ -4505,6 +4505,85 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>没有显式字段映射的已发布主键字典，也须保护页面换表前后实际候选。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Changing_page_table_preserves_the_primary_label_dictionary(bool movingIntoDictionary)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = """{"levels":[{"table":"country","nameField":"id"},{"table":"department","parentField":"country_id"}]}""";
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_page_column", 71)["delete_no"] = BusinessCalendar.Now;
+        f.Add("config_table", Row(("id", 12L), ("table_name", "separate"), ("name", "备用表"), ("yz_project_id", 1L)));
+        f.Add("config_page", Row(("id", 34L), ("config_table_id", 12L), ("config_table_table_name", "separate"),
+            ("yz_project_id", 1L), ("yz_admin_type_id", 90L), ("where_sql", ""), ("exact_data_manage_match_field", null)));
+        f.Add("config_column", Row(("id", 65L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "region_id"), ("logical_type", "int64"), ("column_type", "bigint")));
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var page = f.Registry.Platform.ConfigPages.Single(item => item.Id == "6191175925956608");
+        var movingPage = movingIntoDictionary ? 34L : 32L;
+        var targetTable = movingIntoDictionary ? 11L : 12L;
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Move());
+        Assert.Contains("级联候选页 32", error.Message);
+        if (movingIntoDictionary) Assert.Contains("会造成多个候选页", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (movingIntoDictionary)
+        {
+            // 同时配置实际父参数后，移动进来的页面属于子页，不与原字典竞争。
+            await Move("region_id=@parentId");
+            Assert.Equal("region_id=@parentId", f.Get("config_page", movingPage)["where_sql"]);
+        }
+        else
+        {
+            // 已有两个隐式候选时，明确绑定仍不能随页面换表一起失效。
+            f.Add("config_page", Row(("id", 35L), ("config_table_id", 11L), ("yz_project_id", 1L), ("yz_admin_type_id", 90L)));
+            f.Get("config_column", 21)["control_kind"] = "List";
+            f.Get("config_column", 21)["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"id"}""";
+            var referenced = f.Snapshot();
+            var explicitReference = await Assert.ThrowsAsync<BusinessRuleException>(() => Move());
+            Assert.Contains("country_id", explicitReference.Message);
+            Assert.Contains("下拉目标页面", explicitReference.Message);
+            Assert.Equal(referenced, f.Snapshot());
+
+            // 解除明确绑定后可迁出一个候选，恢复原级联的唯一字典。
+            f.Get("config_column", 21)["control_kind"] = "Text";
+            await Move();
+            Assert.Equal(11L, f.Get("config_page", 35)["config_table_id"]);
+        }
+        Assert.Equal(targetTable, f.Get("config_page", movingPage)["config_table_id"]);
+
+        Task<bool> Move(string? condition = null) => f.Session.InTransactionAsync(async () =>
+        {
+            var actor = f.Authorization.RequireAdministrator();
+            var transaction = f.Session.CurrentTransaction!;
+            var original = new Dictionary<string, object?>(f.Get("config_page", movingPage));
+            original.TryAdd("where_sql", "");
+            original.TryAdd("exact_data_manage_match_field", null);
+            var patch = Row(("config_table_id", targetTable),
+                ("config_table_table_name", SqlRowStore.Text(f.Get("config_table", targetTable), "table_name")));
+            if (condition is not null) patch["where_sql"] = condition;
+            var current = new Dictionary<string, object?>(original);
+            foreach (var (key, value) in patch) current[key] = value;
+            const RecordMutationOperation operation = RecordMutationOperation.Update;
+            await guard.BeforeMutationAsync(new(page.Id, "config_page", operation, actor, transaction));
+            await guard.BeforeWriteAsync(new(page.Id, "config_page", operation, movingPage,
+                actor, original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", movingPage, patch));
+            await f.Observer.BeforeCommitAsync(new(page.Id, "config_page", movingPage, actor.ProjectId, patch, false, transaction));
+            return true;
+        });
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

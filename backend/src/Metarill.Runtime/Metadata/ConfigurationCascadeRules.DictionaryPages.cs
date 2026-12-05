@@ -313,6 +313,13 @@ internal static partial class ConfigurationCascadeRules
     internal static Task RequireNewDictionaryPageAsync(SqlRowStore store, long project, long pageId, CancellationToken token) =>
         RequireSafeDictionaryTransitionAsync(store, project, pageId, token, newPage: true);
 
+    /// <summary>页面换入新表时按新归属和数据条件判断候选资格。</summary>
+    internal static Task RequireMovedDictionaryPageAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlyDictionary<string, object?> updated, CancellationToken token) =>
+        IsDictionaryPage(updated)
+            ? RequireSafeDictionaryTransitionAsync(store, project, pageId, token, activatingPage: updated)
+            : Task.CompletedTask;
+
     /// <summary>以保存后的整组可读字段核对级联资格，避免多列同时开放绕过唯一候选检查。</summary>
     internal static Task RequireUniqueDictionaryProjectionAsync(SqlRowStore store, long project, long pageId,
         IReadOnlySet<long> publishing, CancellationToken token, IReadOnlySet<long>? hiding = null) =>
@@ -329,7 +336,7 @@ internal static partial class ConfigurationCascadeRules
         var pages = await store.ReadForUpdateAsync("config_page", scope, token);
         var page = pages.SingleOrDefault(row => SqlRowStore.Id(row) == pageId);
         if (page is null || activatingPage is null && !IsDictionaryPage(page)) return;
-        var tableId = SqlRowStore.Id(page, "config_table_id");
+        var tableId = SqlRowStore.Id(activatingPage?.ContainsKey("config_table_id") == true ? activatingPage : page, "config_table_id");
         var introducingCandidate = newPage || activatingPage is not null || publishing is not null;
         var candidates = pages.Where(row => SqlRowStore.Id(row, "config_table_id") == tableId && IsDictionaryPage(row))
             .Select(row => SqlRowStore.Id(row)).ToArray();
@@ -360,7 +367,9 @@ internal static partial class ConfigurationCascadeRules
         if (publishing is not null) effectiveProjection.UnionWith(publishing.Select(id => id.ToString(CultureInfo.InvariantCulture)));
         var deletedPages = deletingPage ? new HashSet<long> { pageId } : null;
         var survivingOwners = pages.Where(row => deletedPages?.Contains(SqlRowStore.Id(row)) != true)
-            .Select(row => SqlRowStore.Text(row, "config_table_id")).ToHashSet(StringComparer.Ordinal);
+            .Select(row => SqlRowStore.Id(row) == pageId
+                ? tableId.ToString(CultureInfo.InvariantCulture) : SqlRowStore.Text(row, "config_table_id"))
+            .ToHashSet(StringComparer.Ordinal);
         var removed = removedColumnId is { } removedId
             ? columns.Values.SingleOrDefault(column => column.Id == removedId.ToString(CultureInfo.InvariantCulture)) : null;
         if (removedColumnId is not null && (removed is null || removed.ColumnName == "id" || !projected[pageId].Contains(removed.Id))) return;
@@ -373,6 +382,7 @@ internal static partial class ConfigurationCascadeRules
             var updatedPage = new Dictionary<string, object?>(page);
             if (activatingPage is not null)
             {
+                updatedPage["config_table_id"] = tableId;
                 updatedPage["where_sql"] = activatingPage["where_sql"];
                 updatedPage["exact_data_manage_match_field"] = activatingPage["exact_data_manage_match_field"];
             }

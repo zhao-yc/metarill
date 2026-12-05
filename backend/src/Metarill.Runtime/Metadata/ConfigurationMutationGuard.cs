@@ -14,7 +14,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id",
             "column_type", "logical_type"];
 
-    private static readonly string[] JoinPageFields = ["where_sql", "exact_data_manage_match_field", "type", "yz_admin_type_id"];
+    private static readonly string[] JoinPageFields = ["where_sql", "exact_data_manage_match_field", "type", "yz_admin_type_id", "config_table_id"];
 
     private static readonly HashSet<string> ConfigurationTables = new(StringComparer.Ordinal)
     {
@@ -75,7 +75,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId &&
                 page.ConfigTableId == (validation.TableName == "config_table" ? "6191080026669056" : "6191173858623488")))
         {
-            return ValidateDeletableTargetAsync(validation, cancellationToken);
+            return ValidateRemovedTargetReferencesAsync(validation, cancellationToken);
         }
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
         if (validation.TableName == "config_page" &&
@@ -173,14 +173,23 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             if (previousMode != MetadataWorkbenchRules.StoredFlag(current["type"]))
                 await ConfigurationSelectionRules.RequireUnusedPageTypeAsync(store, project, validation.RecordId, previousMode, token);
         }
-        if (validation.SubmittedFields.Any(key => key is "where_sql" or "exact_data_manage_match_field"))
+        var joinFields = JoinPageFields.Where(validation.SubmittedFields.Contains).ToArray();
+        foreach (var field in joinFields) RequireSnapshot(field);
+        var moving = validation.SubmittedFields.Contains("config_table_id") &&
+            SqlRowStore.Id(original, "config_table_id") != SqlRowStore.Id(current, "config_table_id");
+        if (moving || joinFields.Any(key => key is "where_sql" or "exact_data_manage_match_field"))
         {
             RequireSnapshot("where_sql");
             RequireSnapshot("exact_data_manage_match_field");
-            await ConfigurationCascadeRules.RequireUnchangedDictionaryPageScopeAsync(store, project, validation.RecordId, original, current, token);
+            if (moving)
+            {
+                // 换出时保护原表引用，换入时用新条件和归属检查目标表的唯一字典。
+                await ValidateRemovedTargetReferencesAsync(validation, token);
+                await ConfigurationCascadeRules.RequireMovedDictionaryPageAsync(store, project, validation.RecordId, current, token);
+            }
+            else
+                await ConfigurationCascadeRules.RequireUnchangedDictionaryPageScopeAsync(store, project, validation.RecordId, original, current, token);
         }
-        var joinFields = JoinPageFields.Where(validation.SubmittedFields.Contains).ToArray();
-        foreach (var field in joinFields) RequireSnapshot(field);
         if (joinFields.Any(field => SqlRowStore.Text(original, field) != SqlRowStore.Text(current, field)))
             await ValidateJoinPageChangeAsync(project, validation.RecordId, current, joinFields, token);
 
@@ -206,7 +215,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
 
         var owner = catalog.ConfigPages[index].ConfigTableId;
         var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
-        var candidates = ConfigurationJoinRules.FindPageConsumers(catalog, tables, owner);
+        var destination = fields.Contains("config_table_id") ? SqlRowStore.Text(current, "config_table_id") : owner;
+        var candidates = new[] { owner, destination }.Distinct(StringComparer.Ordinal)
+            .SelectMany(table => ConfigurationJoinRules.FindPageConsumers(catalog, tables, table))
+            .DistinctBy(column => column.Id).ToArray();
         if (candidates.Length == 0) return;
 
         scope["id"] = pageId;
@@ -225,11 +237,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationRelationFormReferences.RenameOwnerSlotsAsync(store, project, tableId, oldName, newName, token);
     }
 
-    /// <summary>目标还未软删，从同一事务的当前读解析实际候选绑定。</summary>
-    private async Task ValidateDeletableTargetAsync(RecordMutationValidation validation, CancellationToken token)
+    /// <summary>目标离开当前目录前，从同一事务的当前读解析实际候选绑定。</summary>
+    private async Task ValidateRemovedTargetReferencesAsync(RecordMutationValidation validation, CancellationToken token)
     {
         if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
-            throw new InvalidOperationException("候选目标删除检查必须加入当前事务。");
+            throw new InvalidOperationException("候选目标引用检查必须加入当前事务。");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         var deletingTable = validation.TableName == "config_table";
         await ConfigurationListRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
