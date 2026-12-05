@@ -943,8 +943,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 foreach(var multi in columns[table.Id].Values.Where(item=>item.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"&&item.ColumnName.EndsWith("_ids",StringComparison.Ordinal)))
                 {
                     var display=SelectionControlDetail.NormalizeNameField(Value(Definition(multi),"nameField"));if(display.Length==0)display="name";
-                    // 表级显示 ID 时，仅从已发布的复选页证明名称覆盖和相应投影。
-                    if(display=="id"&&multi.ControlKind=="MultiCheckBoxDatabase"&&alias==rootAlias&&
+                    // 表级显示 ID 时，仅从已发布的来源页证明名称覆盖和相应投影。
+                    if(display=="id"&&alias==rootAlias&&
                         ProjectMultiTargets.ContainsKey(multi.Id)&&name!=multi.ColumnName&&name.StartsWith(multi.ColumnName[..^4]+"_",StringComparison.OrdinalIgnoreCase))
                         display=ProjectMultiTarget(table,alias,multi,MultiTarget(multi)).Name??display;
                     var auxiliary=MultiNameStorageColumns.NameColumn(multi.ColumnName,display);

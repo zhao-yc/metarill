@@ -241,7 +241,7 @@ public sealed class DatabaseCheckboxGenerationTests
     }
 
     /// <summary>装载生成应用的实际维护目录，核对复选名称参与现有回填计划。</summary>
-    private static void AssertTargetNameMaintenance(Assembly assembly)
+    internal static void AssertTargetNameMaintenance(Assembly assembly)
     {
         var maintenance = assembly.GetTypes().Single(type => type.Name == "GeneratedRelationMaintenance")
             .GetProperty("Catalog")!.GetValue(null)!;

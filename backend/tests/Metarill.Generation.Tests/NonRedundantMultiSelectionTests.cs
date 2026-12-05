@@ -142,6 +142,148 @@ public sealed class NonRedundantMultiSelectionTests
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }
 
+    /// <summary>表级只显示 ID 时，名称页仍使用同一字典的实际字段，另外一页继续显示 ID。</summary>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    public async Task Multi_named_page_can_override_table_primary_key(bool nonRedundant, bool automatic, bool derived)
+    {
+        var catalog = derived ? DerivedLabelCatalog("baseline") : Catalog();
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = nonRedundant ? 0 : 1;
+        catalog.ConfigTables.Single(table => table.Id == "3").IsRongyu = derived ? 0 : 1;
+        var relation = catalog.ConfigColumns.Single(column => column.Id == "25");
+        relation.ControlDetail = """{"pageId":"301","nameField":"id"}""";
+        if (automatic)
+        {
+            catalog.ConfigColumns.RemoveAll(column => column.Id == "27");
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "27");
+        }
+        else
+        {
+            var names = catalog.ConfigColumns.Single(column => column.Id == "27");
+            names.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            names.Extra["columnFullName"] = JsonSerializer.SerializeToElement("target.name");
+        }
+
+        var namedPage = catalog.ConfigPages.Single(page => page.Id == "201");
+        namedPage.IsImport = namedPage.IsExport = 1;
+        var idPage = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(namedPage))!;
+        idPage.Id = "203";
+        idPage.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        idPage.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+        catalog.ConfigPages.Add(idPage);
+        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == namedPage.Id && field.ConfigColumnId != "27").ToArray())
+        {
+            var sibling = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+            sibling.Id = "id_" + field.Id;
+            sibling.ConfigPageId = idPage.Id;
+            sibling.Extra.Remove("controlDetail");
+            catalog.ConfigPageColumns.Add(sibling);
+            if (field.ConfigColumnId != relation.Id) continue;
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"name"}""");
+            field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+            sibling.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        }
+        if (!derived) RedundantMultiNameCacheTests.Published(catalog);
+
+        const string projectNamespace = "Example.MultiNamedPage";
+        var model = GenerationModel.Create(catalog, projectNamespace);
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var ids = source.Columns.Single(column => column.Source.Id == relation.Id);
+        var withNames = source.Pages.Single(page => page.Source.Id == "201");
+        var withIds = source.Pages.Single(page => page.Source.Id == "203");
+        var nameDefinition = MultiSelectCompilation.Resolve(model, source, withNames, ids);
+        Assert.True(nameDefinition.Definition?.Names?.JsonName == "targetNames", nameDefinition.Reason);
+        var idDefinition = MultiSelectCompilation.Resolve(model, source, withIds, ids);
+        Assert.True(idDefinition.Definition?.Name.IsId == true, idDefinition.Reason);
+        Assert.Contains(SelectionNameFilterCompilation.ForPage(model, source, withNames).Bindings,
+            binding => binding.FilterKey == "targetNames");
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-multi-named-page");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, output, projectNamespace);
+            var front = Path.Combine(output, "frontend/pages/yzp");
+            var namesDetail = File.ReadAllText(Path.Combine(front, "relation_source-detail-201.vue"));
+            var idsDetail = File.ReadAllText(Path.Combine(front, "relation_source-detail-203.vue"));
+            Assert.Contains("selected-name-field=\"name\"", namesDetail);
+            Assert.Contains("selectedNames=\"entity.targetNames\"", namesDetail);
+            Assert.Contains("selected-name-field=\"id\"", idsDetail);
+            Assert.Contains("selectedNames=\"entity.targetIds\"", idsDetail);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            Assert.NotNull(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage201Vo").GetProperty("TargetNames"));
+            Assert.Null(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage203Vo").GetProperty("TargetNames"));
+            var service = assembly.GetTypes().Single(type => type.Name == "RelationSourceService");
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("Import201Async"));
+            Assert.NotNull(service.GetMethod("Export201Async"));
+            Assert.NotNull(service.GetMethod("Import203Async"));
+            Assert.NotNull(service.GetMethod("Export203Async"));
+            if (nonRedundant)
+            {
+                var read = Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+                var mysql = typeof(NonRedundantReadPlan).GetProperty("MySql", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(read)!;
+                var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(mysql.GetType()
+                    .GetProperty("ArrayNamePredicates", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(mysql));
+                Assert.Contains("`name`", predicates["target_names"]);
+                Assert.Contains(derived ? "`relation_company`" : "`relation_target`", predicates["target_names"]);
+            }
+            else
+            {
+                var cache = Assert.Single(MultiNameWriteCompilation.ForTable(model, source));
+                Assert.Equal("target_names", cache.Cache.Source.ColumnName);
+                Assert.Equal("name", cache.Value.Source.ColumnName);
+                DatabaseCheckboxGenerationTests.AssertTargetNameMaintenance(assembly);
+                var generated = File.ReadAllText(Path.Combine(output, "Services/RelationSourceService.g.cs"));
+                var start = generated.IndexOf("private async Task ValidateMulti203_25Async", StringComparison.Ordinal);
+                Assert.True(start >= 0);
+                var save = generated[start..generated.IndexOf("\n    }", start, StringComparison.Ordinal)];
+                Assert.Contains("selected.Select(id => names[id])", save);
+                Assert.Contains("MultiCachePlan203_25_0.BindAccount(actor)", save);
+                Assert.Contains("Value<string?>(row,\"name\")", save);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
+
+        if (nonRedundant && !automatic && !derived)
+        {
+            // 数据层单独拒绝隐藏的字典名称，即使有精简包中的固定绑定。
+            var label = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "301" && field.ConfigColumnId == "32");
+            label.IsShow = label.IsEdit = 0;
+            label.Extra.Remove("isInGrid");
+            label.Extra.Remove("isInEdit");
+            Assert.Throws<InvalidOperationException>(() => NonRedundantReads.CompileProjectPage(catalog, "2", ["target_names"],
+                [], [], [], [new("25", "201", "301", nameDefinition.Definition!.UsesTargetPageScope)]));
+        }
+        if (!nonRedundant && !derived)
+        {
+            // 共用物理副本的另一页不得把当前锁读切到不同字典。
+            var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
+            dictionary.WhereSql = "";
+            var narrower = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(dictionary))!;
+            narrower.Id = "303";
+            narrower.WhereSql = "name LIKE '审定%'";
+            catalog.ConfigPages.Add(narrower);
+            foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == dictionary.Id).ToArray())
+            {
+                var copy = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+                copy.Id = "303_" + field.Id;
+                copy.ConfigPageId = narrower.Id;
+                catalog.ConfigPageColumns.Add(copy);
+            }
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == idPage.Id && field.ConfigColumnId == relation.Id)
+                .Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"303"}""");
+            var failure = Assert.Throws<InvalidOperationException>(() => GenerationModel.Create(catalog, projectNamespace));
+            Assert.Contains("同一固定字典页", failure.Message);
+        }
+    }
+
     /// <summary>复用原固定联接字典，分别把联接字段放在表级名称或页级显示。</summary>
     private static MetadataCatalog DerivedLabelCatalog(string derived)
     {

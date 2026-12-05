@@ -263,8 +263,11 @@ internal static class MultiSelectCompilation
             ColumnModel? names = null;
             if (!name.IsId)
             {
-                var nameField = name.Source.ColumnName; var auxiliary = source.Source.ColumnName[..^4] + "_" + (nameField.EndsWith('s') ? nameField : nameField + "s");
-                names = table.Source.IsRongyu==0 ? SelectionDisplayFieldCompilation.Resolve(table,source) : table.Columns.SingleOrDefault(column => column.Source.ColumnName == auxiliary && column.Type == "string?" && !column.IsSystem);
+                var auxiliary = MultiNameStorageColumns.NameColumn(source.Source.ColumnName, name.Source.ColumnName);
+                // 表级没有名称数组时，仅为实际显示名称的页面生成辅助字段。
+                names = table.Source.IsRongyu==0
+                    ? SelectionDisplayFieldCompilation.Resolve(table,source,root.NameField=="id"?name.Source.ColumnName:null)
+                    : table.Columns.SingleOrDefault(column => column.Source.ColumnName == auxiliary && column.Type == "string?" && !column.IsSystem);
                 if(names is not null&&table.Source.IsRongyu==0&&(names.Source.Id==source.Source.Id||names.Type!="string?"||!GenerationModel.Enabled(names.Source.Extra,"isJoinColumn")))return Gap("非冗余名称必须为只读联接或自动派生属性。");
                 if (names is null) return Gap((table.Source.IsRongyu==0?"非冗余名称联接列尚未明确声明：":"冗余名称辅助列尚未明确声明：") + auxiliary);
                 if(table.Source.IsRongyu==1&&!MultiNameStorageCompilation.Supports(model,table,source,name,names))return Gap("冗余名称缓存没有绑定同一来源ID和目标标量路径。");
@@ -288,7 +291,7 @@ internal static class MultiSelectCompilation
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,targetStorage,label.Source)||
                         MultiNameStorageColumns.IsDerivedScalarLabel(target.Source,label.Source,targetStorage);
                     if(names is null||baseline is null||
-                        !PageLabel(baseline)||!PageLabel(name))
+                        !MultiNameStorageColumns.IsPrimaryKeyLabel(targetStorage,baseline.Source)&&!PageLabel(baseline)||!PageLabel(name))
                         return Gap("页级名称必须为同一项目内目标的物理标量或固定单值联接，沿用表级名称数组。");
                 }
                 if(!NonRedundantReadCompilation.Physical(model,table,source))return Gap("非冗余多选要求物理ID和标量名称。");

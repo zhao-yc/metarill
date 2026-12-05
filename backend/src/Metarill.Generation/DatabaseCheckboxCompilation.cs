@@ -852,6 +852,9 @@ internal static class DatabaseCheckboxCompilation
             var idDisplays=byPage[page.Source.Id].Where(definition=>definition.Name.IsId)
                 .Select(definition=>definition.Source.Source.ColumnName[..^4]).Concat(rootIdDisplays).ToHashSet(StringComparer.Ordinal);
             var publishedNames=byPage[page.Source.Id].Select(definition=>definition.Names?.Source.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if(rootIdDisplays.Count>0)
+                publishedNames.UnionWith(MultiSelectCompilation.ForPage(model,table,page)
+                    .Select(definition=>definition.Names?.Source.Id).OfType<string>());
             bool Stale(ColumnModel column)=>!publishedNames.Contains(column.Source.Id)&&
                 column.Source.Extra.GetValueOrDefault("columnFullName").ToString() is {Length:>0} path&&
                 idDisplays.Any(stem=>path.StartsWith(stem+".",StringComparison.Ordinal));

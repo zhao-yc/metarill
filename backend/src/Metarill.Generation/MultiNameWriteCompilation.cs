@@ -21,7 +21,13 @@ internal static class MultiNameWriteCompilation
             if(MultiSelectCompilation.Resolve(model,table,page,source,forService:true,rootDefinition:true).Definition is{} root)definitions.Add(root);
         }
         foreach(var group in definitions.GroupBy(def=>def.Source.Source.Id))
+        {
             if(group.Select(def=>def.Target.Source.Id).Distinct(StringComparer.Ordinal).Count()>1)throw new InvalidOperationException("同一多值ID在不同页面绑定了不同目标表，无法证明表级缓存一致性。");
+            // 从页级名称获得的表级副本由原固定字典回填，各写入口必须使用同一个字典页。
+            if(SelectionDisplayFieldCompilation.NameField(table,group.First().Source)=="id"&&group.Any(def=>def.Names is not null)&&
+                group.Select(def=>def.TargetPage.Source.Id).Distinct(StringComparer.Ordinal).Count()>1)
+                throw new InvalidOperationException("表级主键下的多选名称副本必须采用同一固定字典页。");
+        }
         var result=new List<MultiNameWriteBinding>();
         foreach(var group in definitions.Where(def=>def.Names is not null).GroupBy(def=>def.Names!.Source.Id))
         {

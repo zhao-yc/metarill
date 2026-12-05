@@ -246,12 +246,14 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             if(label==baseline)return null;
             var targetStorage=storage[target.Id];
+            var original=Column(target,baseline);
             var display=Column(target,label);
+            var originalId=MultiNameStorageColumns.IsPrimaryKeyLabel(targetStorage,original);
             // 新增标量和联接字段必须在本次字典页明示开放，联接的终点由同一名称读取计划复核。
             if(GlobalCrossTableTarget.Declared(target)||
-                !IsProjectMultiLabel(table,relation,target,targetStorage,Column(target,baseline))||
+                !originalId&&!IsProjectMultiLabel(table,relation,target,targetStorage,original)||
                 !IsProjectMultiLabel(table,relation,target,targetStorage,display)||
-                !PhysicalTextMultiLabel(target,display)&&(selected is null||
+                (originalId||!PhysicalTextMultiLabel(target,display))&&(selected is null||
                     !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,display.Id)))
                 throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量或固定单值联接。");
             return label;
