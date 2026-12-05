@@ -122,7 +122,8 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         {
             // 数据库回执未知时保留不可覆盖的正式对象，同一计划重试先核验实际封存结果。
             FileUploadLifetime.RequireActive(row, DateTimeOffset.UtcNow);
-            var digest = await Storage.CompleteDirectAsync(key, Root, SqlRowStore.Id(row, "size"), SqlRowStore.Text(row, "sha256"), cancellationToken);
+            var digest = await Storage.CompleteDirectAsync(key, Root, SqlRowStore.Id(row, "size"),
+                SqlRowStore.Text(row, "content_type"), SqlRowStore.Text(row, "sha256"), cancellationToken);
             await store.UpdateAsync(Files, id, new Dictionary<string, object?>
                 { ["status"] = "ready", ["sha256"] = digest, ["update_time"] = BusinessCalendar.Now }, cancellationToken);
             row["status"] = "ready"; row["sha256"] = digest;

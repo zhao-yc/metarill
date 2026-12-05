@@ -4,6 +4,7 @@ using System.Text;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Metarill.Core.Contracts;
 using Metarill.Runtime.Files;
 using Xunit;
 
@@ -47,6 +48,39 @@ public sealed class FileObjectStorageTests
         Assert.Contains(conditions, condition => condition.ValueKind == System.Text.Json.JsonValueKind.Array &&
             condition.GetArrayLength() == 3 && condition[0].GetString() == "content-length-range" &&
             condition[1].GetInt64() == 12 && condition[2].GetInt64() == 12);
+        Assert.Contains(conditions, condition => condition.ValueKind == System.Text.Json.JsonValueKind.Object &&
+            condition.TryGetProperty("Content-Type", out var value) && value.GetString() == expectedType ||
+            condition.ValueKind == System.Text.Json.JsonValueKind.Array && condition.GetArrayLength() == 3 &&
+            condition[0].GetString() == "eq" && condition[1].GetString() == "$Content-Type" && condition[2].GetString() == expectedType);
+    }
+
+    /// <summary>供应商返回的暂存对象类型须与上传计划一致，失败时不创建正式对象。</summary>
+    [Theory]
+    [InlineData("application/octet-stream")]
+    [InlineData(null)]
+    public async Task Direct_completion_rejects_a_different_staged_content_type(string? actualType)
+    {
+        await InRoot(async root =>
+        {
+            var transport = new DirectTransport();
+            using var storage = new FileObjectStorage(Options(Profile() with
+                { DirectUploadEndpoint = "https://uploads.invalid" }), _ => transport);
+            var locator = storage.CreateKey(allowDirect: true);
+            var plan = Assert.IsType<LocalUploadPlan>(await storage.TryPlanDirectAsync(locator, "text/plain", 3, DateTimeOffset.UtcNow.AddMinutes(30)));
+            var stage = plan.FormData["key"];
+            transport.Objects[stage] = ([1, 2, 3], null, actualType);
+
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
+
+            Assert.Equal("S3文件类型与上传计划不一致", error.Message);
+            Assert.Null(transport.Put);
+            Assert.Contains(stage, transport.Objects.Keys);
+            Assert.Empty(Directory.EnumerateFiles(root));
+
+            transport.Objects[stage] = ([1, 2, 3], null, "text/plain");
+            Assert.Equal(Hash([1, 2, 3]), await storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
+            Assert.False(transport.Objects.ContainsKey(stage));
+        });
     }
 
     /// <summary>验证真实字节、条件封存和不明回执重试，原签名只能再写暂存对象。</summary>
@@ -61,26 +95,34 @@ public sealed class FileObjectStorageTests
             var locator = storage.CreateKey(allowDirect: true);
             var plan = Assert.IsType<LocalUploadPlan>(await storage.TryPlanDirectAsync(locator, "text/plain", 3, DateTimeOffset.UtcNow.AddMinutes(30)));
             var stage = plan.FormData["key"];
-            transport.Objects[stage] = ([1, 2, 3, 4], null);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CompleteDirectAsync(locator, root, 3, null, default));
-            transport.Objects[stage] = ([1, 2, 3], null);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CompleteDirectAsync(locator, root, 3, Hash([1, 2, 4]), default));
+            transport.MissingErrorCode = "NoSuchBucket";
+            var unavailable = await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
+            Assert.Equal("NoSuchBucket", Assert.IsType<AmazonS3Exception>(unavailable.InnerException).ErrorCode);
+            transport.MissingErrorCode = "NoSuchKey";
+            var missing = await Assert.ThrowsAsync<BusinessRuleException>(() => storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
+            Assert.Equal("文件尚未上传完成", missing.Message);
+            transport.Objects[stage] = ([1, 2, 3, 4], null, "text/plain");
+            var sizeError = await Assert.ThrowsAsync<BusinessRuleException>(() => storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
+            Assert.Equal("S3文件大小与上传计划不一致", sizeError.Message);
+            transport.Objects[stage] = ([1, 2, 3], null, "text/plain");
+            var digestError = await Assert.ThrowsAsync<BusinessRuleException>(() => storage.CompleteDirectAsync(locator, root, 3, "text/plain", Hash([1, 2, 4]), default));
+            Assert.Equal("上传内容摘要与计划不一致。", digestError.Message);
             Assert.Null(transport.Put);
 
             transport.LosePutResponse = true;
-            await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CompleteDirectAsync(locator, root, 3, null, default));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
             Assert.NotNull(transport.Put);
             var finalKey = transport.Put.Key;
             Assert.NotEqual(stage, finalKey);
             Assert.Equal("*", transport.Put.IfNoneMatch);
             Assert.Equal(stage, transport.Objects[finalKey].Origin);
 
-            transport.Objects[stage] = ([7, 8, 9], null);
-            Assert.Equal(Hash([1, 2, 3]), await storage.CompleteDirectAsync(locator, root, 3, null, default));
+            transport.Objects[stage] = ([7, 8, 9], null, "text/plain");
+            Assert.Equal(Hash([1, 2, 3]), await storage.CompleteDirectAsync(locator, root, 3, "text/plain", null, default));
             Assert.False(transport.Objects.ContainsKey(stage));
             await using var content = await storage.OpenAsync(locator, root, 3, Hash([1, 2, 3]));
             Assert.Equal(new byte[] { 1, 2, 3 }, await Read(content));
-            transport.Objects[stage] = ([7, 8, 9], null);
+            transport.Objects[stage] = ([7, 8, 9], null, "text/plain");
             Assert.True(await storage.DeleteAsync(locator, root));
             Assert.Empty(transport.Objects);
         });
@@ -306,7 +348,7 @@ public sealed class FileObjectStorageTests
     private static async Task<byte[]> Read(Stream stream) { using var output = new MemoryStream(); await stream.CopyToAsync(output); return output.ToArray(); }
 
     /// <summary>每项用例独占系统临时子目录；递归清理前再次确认直接父目录和随机名称。</summary>
-    private static async Task InRoot(Func<string, Task> action)
+    internal static async Task InRoot(Func<string, Task> action)
     {
         var boundary = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "metarill-object-storage-tests"));
         var root = Path.Combine(boundary, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
@@ -320,19 +362,21 @@ public sealed class FileObjectStorageTests
     }
 
     /// <summary>暂存和正式键分开存储，模拟云端已写入而应用未收到回执。</summary>
-    private sealed class DirectTransport() : AmazonS3Client(new BasicAWSCredentials("synthetic-key", "synthetic-secret"),
+    internal sealed class DirectTransport() : AmazonS3Client(new BasicAWSCredentials("synthetic-key", "synthetic-secret"),
         new AmazonS3Config { ServiceURL = "https://s3.invalid", AuthenticationRegion = "us-east-1" })
     {
         private const string OriginKey = "metarill-direct-origin";
-        public Dictionary<string, (byte[] Bytes, string? Origin)> Objects { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (byte[] Bytes, string? Origin, string? ContentType)> Objects { get; } = new(StringComparer.Ordinal);
         public bool LosePutResponse { get; set; }
+        public string? MissingErrorCode { get; set; }
         public PutObjectRequest? Put { get; private set; }
 
         public override Task<GetObjectResponse> GetObjectAsync(GetObjectRequest request, CancellationToken token = default)
         {
             if (!Objects.TryGetValue(request.Key, out var saved))
-                throw new AmazonS3Exception("合成对象不存在") { StatusCode = HttpStatusCode.NotFound };
+                throw new AmazonS3Exception("合成对象不存在") { StatusCode = HttpStatusCode.NotFound, ErrorCode = MissingErrorCode };
             var response = new GetObjectResponse { ContentLength = saved.Bytes.Length, ResponseStream = new MemoryStream(saved.Bytes) };
+            if (saved.ContentType is not null) response.Headers.ContentType = saved.ContentType;
             if (saved.Origin is not null) response.Metadata[OriginKey] = saved.Origin;
             return Task.FromResult(response);
         }
@@ -342,7 +386,7 @@ public sealed class FileObjectStorageTests
             Put = request;
             if (request.IfNoneMatch == "*" && Objects.ContainsKey(request.Key))
                 throw new AmazonS3Exception("合成同键冲突") { StatusCode = HttpStatusCode.PreconditionFailed };
-            Objects.Add(request.Key, (await Read(request.InputStream), request.Metadata[OriginKey]));
+            Objects.Add(request.Key, (await Read(request.InputStream), request.Metadata[OriginKey], request.ContentType));
             if (LosePutResponse) throw new AmazonS3Exception("合成回执丢失") { StatusCode = HttpStatusCode.ServiceUnavailable };
             return new() { HttpStatusCode = HttpStatusCode.OK };
         }

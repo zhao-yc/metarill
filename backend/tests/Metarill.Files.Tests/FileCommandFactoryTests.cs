@@ -481,6 +481,84 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(expectedMb * mib, FileValidation.Policy(column, options).MaximumBytes);
     }
 
+    /// <summary>从原完成动作读取计划的真实 MIME，失败回滚文件行，按原计划重传后可完成。</summary>
+    [Fact]
+    public async Task Original_complete_validates_the_staged_type_from_the_saved_plan()
+    {
+        await FileObjectStorageTests.InRoot(async root =>
+        {
+            const string plannedType = "video/matroska";
+            var options = new FileLibraryOptions
+            {
+                RootDirectory = root,
+                Storage = new FileStorageOptions
+                {
+                    DefaultProfile = "test",
+                    S3Profiles = new()
+                    {
+                        ["test"] = new() { Endpoint = "https://s3.invalid", Bucket = "metarill-test",
+                            AccessKey = "synthetic-key", SecretKey = "synthetic-secret", DirectUploadEndpoint = "https://uploads.invalid" }
+                    }
+                }
+            };
+            var transport = new FileObjectStorageTests.DirectTransport();
+            using var storage = new FileObjectStorage(options, _ => transport);
+            var key = storage.CreateKey(allowDirect: true);
+            var plan = Assert.IsType<LocalUploadPlan>(await storage.TryPlanDirectAsync(key, plannedType, 2, DateTimeOffset.UtcNow.AddMinutes(5)));
+            var stage = plan.FormData["key"];
+            transport.Objects[stage] = ([1, 2], null, "application/octet-stream");
+
+            var catalog = new MetadataCatalog { YzProjectId = "1" };
+            var path = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+            var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            var provider = new Provider
+            {
+                Read = _ =>
+                {
+                    var rows = new DataTable();
+                    rows.Columns.Add("id", typeof(long));
+                    rows.Columns.Add("owner_id", typeof(long));
+                    rows.Columns.Add("yz_project_id", typeof(long));
+                    rows.Columns.Add("status", typeof(string));
+                    rows.Columns.Add("storage_key", typeof(string));
+                    rows.Columns.Add("size", typeof(long));
+                    rows.Columns.Add("sha256", typeof(string));
+                    rows.Columns.Add("content_type", typeof(string));
+                    rows.Columns.Add("name", typeof(string));
+                    rows.Columns.Add("access_mode", typeof(string));
+                    rows.Columns.Add(FileUploadLifetime.DeadlineColumn, typeof(DateTime));
+                    rows.Rows.Add(41L, 2L, 1L, "planned", key, 2L, "", plannedType, "合成.mkv", "PROTECTED", DateTime.UtcNow.AddMinutes(5));
+                    return rows.CreateDataReader();
+                }
+            };
+            var writes = new List<object?[]>();
+            provider.Write = command => { writes.Add(command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray()); return 1; };
+            using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+            var metadata = new FileMetadataContext([catalog]);
+            var authorization = new Authorization();
+            var store = new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure));
+            var service = new FileLibraryService(store, metadata, new SnowflakeIdGenerator(29), authorization, options, storage);
+            var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(service, metadata, authorization));
+
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => controller.Complete(new(41), default));
+            Assert.Equal("S3文件类型与上传计划不一致", failure.Message);
+            Assert.Equal(1, provider.Last!.Rollbacks);
+            Assert.Equal(0, provider.Last.Commits);
+            Assert.Empty(writes);
+            Assert.Null(transport.Put);
+
+            transport.Objects[stage] = ([1, 2], null, plannedType);
+            var result = await controller.Complete(new(41), default);
+            Assert.Equal(200, result.Code);
+            Assert.Equal(plannedType, result.Data!.MimeType);
+            Assert.Equal("ready", result.Data.Status);
+            Assert.Contains("ready", Assert.Single(writes));
+            Assert.Equal(1, provider.Last!.Commits);
+            Assert.Single(transport.Objects);
+            Assert.False(transport.Objects.ContainsKey(stage));
+        });
+    }
+
     /// <summary>使用真实本地流和文件事务，检查原上传回执、失败清理及权限错误分类。</summary>
     [Theory]
     [InlineData("original-ack", "上传成功")]

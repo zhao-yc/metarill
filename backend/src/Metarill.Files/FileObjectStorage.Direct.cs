@@ -1,6 +1,7 @@
 using System.Net;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Metarill.Core.Contracts;
 
 namespace Metarill.Runtime.Files;
 
@@ -37,11 +38,11 @@ public sealed partial class FileObjectStorage
     }
 
     /// <summary>先核对已封存对象。确认重试期间，暂存表单即使被重复提交也不能改写正式内容。</summary>
-    internal async Task<string> CompleteDirectAsync(string key, string root, long size, string? requestedHash,
+    internal async Task<string> CompleteDirectAsync(string key, string root, long size, string contentType, string? requestedHash,
         CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (!IsDirectUpload(key) || size < 0 || size > maximumBytes)
+        if (!IsDirectUpload(key) || size < 0 || size > maximumBytes || string.IsNullOrWhiteSpace(contentType))
             throw new InvalidOperationException("S3直传计划无效。");
         var (profile, objectKey) = Resolve(key);
         var stagingKey = DirectStagingKey(profile, objectKey);
@@ -53,21 +54,42 @@ public sealed partial class FileObjectStorage
             await RemoveDirectStageAsync(profile, stagingKey, token);
             return saved.Sha256;
         }
-        catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.NotFound) { }
+        catch (AmazonS3Exception error) when (IsMissingDirectObject(error)) { }
         catch (AmazonS3Exception error) { throw new InvalidOperationException("S3封存对象读取失败。", error); }
 
+        var staged = await ReadDirectStageAsync(profile, stagingKey, root, size, contentType, expectedHash, token);
+        await using var content = staged.Content;
         try
         {
-            var staged = await ReadS3Async(profile, stagingKey, root, size, expectedHash, null, token);
-            await using var content = staged.Content;
             await PutS3Async(profile, objectKey, root, content, size, staged.Sha256, token, directOrigin: stagingKey);
             var sealedObject = await ReadS3Async(profile, objectKey, root, size, staged.Sha256, stagingKey, token);
             await sealedObject.Content.DisposeAsync();
             await RemoveDirectStageAsync(profile, stagingKey, token);
             return sealedObject.Sha256;
         }
-        catch (AmazonS3Exception error) { throw new InvalidOperationException("S3直传暂存对象读取失败，请重新提交上传。", error); }
+        catch (AmazonS3Exception error) { throw new InvalidOperationException("S3封存对象读取失败。", error); }
     }
+
+    /// <summary>只有确认为当前计划尚缺暂存对象时，才让原完成接口提示重新上传。</summary>
+    private async Task<(FileStream Content, string Sha256)> ReadDirectStageAsync(
+        Profile profile, string key, string root, long size, string contentType, string? expectedHash,
+        CancellationToken token)
+    {
+        try
+        {
+            var staged = await ReadS3Async(profile, key, root, size, expectedHash, null, token, stagedContentType: contentType);
+            return (staged.Content, staged.Sha256);
+        }
+        catch (AmazonS3Exception error) when (IsMissingDirectObject(error))
+        {
+            throw new BusinessRuleException("文件尚未上传完成");
+        }
+        catch (AmazonS3Exception error) { throw new InvalidOperationException("S3直传暂存对象读取失败。", error); }
+    }
+
+    /// <summary>兼容端点可能只给 HTTP 404；显式缺桶等存储故障沿内部错误处理。</summary>
+    private static bool IsMissingDirectObject(AmazonS3Exception error) =>
+        error.StatusCode == HttpStatusCode.NotFound && error.ErrorCode is null or "" or "NoSuchKey" or "NotFound";
 
     /// <summary>正式对象已核验才尝试移除暂存键，仍可提交的旧表单和清理失败也由桶的暂存过期规则回收。</summary>
     private static async Task<bool> RemoveDirectStageAsync(Profile profile, string stagingKey, CancellationToken token)

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Metarill.Core.Contracts;
 
 namespace Metarill.Runtime.Files;
 
@@ -206,7 +207,7 @@ public sealed partial class FileObjectStorage : IDisposable
 
     /// <summary>读取实际对象并计算摘要，直传封存结果还必须属于本次计划的暂存键。</summary>
     private async Task<(FileStream Content, string Sha256, DateTimeOffset? LastModified)> ReadS3Async(Profile profile, string objectKey,
-        string root, long length, string? expectedHash, string? directOrigin, CancellationToken token)
+        string root, long length, string? expectedHash, string? directOrigin, CancellationToken token, string? stagedContentType = null)
     {
         FileValidation.RequireStorageRoot(root); Directory.CreateDirectory(root); FileValidation.RequireStorageRoot(root);
         var path = FileValidation.StoragePath(root, Guid.NewGuid().ToString("N") + ".blob");
@@ -214,7 +215,14 @@ public sealed partial class FileObjectStorage : IDisposable
         try
         {
             using var response = await profile.Client.Value.GetObjectAsync(new GetObjectRequest { BucketName = profile.Options.Bucket, Key = objectKey }, token);
-            if (response.ContentLength != length) throw new InvalidOperationException("S3对象大小与文件记录不一致。");
+            if (response.ContentLength != length)
+            {
+                if (stagedContentType is not null) throw new BusinessRuleException("S3文件大小与上传计划不一致");
+                throw new InvalidOperationException("S3对象大小与文件记录不一致。");
+            }
+            // 使用同一份 GET 响应核对暂存类型和实际字节，避免两次读取不同的暂存对象。
+            if (stagedContentType is not null && !string.Equals(response.Headers.ContentType, stagedContentType, StringComparison.Ordinal))
+                throw new BusinessRuleException("S3文件类型与上传计划不一致");
             if (directOrigin is not null && !string.Equals(response.Metadata[DirectOriginMetadata], directOrigin, StringComparison.Ordinal))
                 throw new InvalidOperationException("S3正式对象与本次直传计划不一致。");
             output = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -228,8 +236,12 @@ public sealed partial class FileObjectStorage : IDisposable
                 digest.AppendData(buffer, 0, read); await output.WriteAsync(buffer.AsMemory(0, read), token);
             }
             var sha256 = Convert.ToHexStringLower(digest.GetHashAndReset());
-            if (actual != length || expectedHash is not null && sha256 != expectedHash)
+            if (actual != length) throw new InvalidOperationException("S3对象内容与文件记录不一致。");
+            if (expectedHash is not null && sha256 != expectedHash)
+            {
+                if (stagedContentType is not null) throw new BusinessRuleException("上传内容摘要与计划不一致。");
                 throw new InvalidOperationException("S3对象内容与文件记录不一致。");
+            }
             await output.FlushAsync(token); output.Position = 0;
             DateTimeOffset? lastModified = response.LastModified is { } modified && modified != default
                 ? new DateTimeOffset(modified.ToUniversalTime()) : null;
