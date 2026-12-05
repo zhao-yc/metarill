@@ -1797,6 +1797,9 @@ public sealed class DerivedCheckboxNamesTests
         var catalog = Catalog("custom_checkbox", automatic);
         var owner = catalog.ConfigTables.Single(table => table.Id == "2");
         owner.IsRongyu = mode;
+        // 原复选用于列表筛选时，候选的表单依赖也必须由来源页提供标量筛选值。
+        catalog.ConfigPageColumns.Single(item => item.ConfigPageId == "201" && item.ConfigColumnId == "28")
+            .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
         var field = catalog.ConfigColumns.Single(column => column.Id == "25");
         field.ControlDetail = JsonSerializer.Serialize(new
         {

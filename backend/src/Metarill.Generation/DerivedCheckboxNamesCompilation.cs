@@ -13,7 +13,7 @@ internal static class DerivedCheckboxNamesCompilation
         // 主键显示也要用固定查询核对已发布的联接或精确范围，保存时只写原 ID 数组。
         var scopedId=def.Name.IsId&&(def.HasProjectJoinedScope||def.HasJoinedLabelScope||def.ExactTarget is not null&&
             (def.HasStoredGlobalParentScope||UsesGlobalExactPage(def)));
-        if(def.Names is null&&!scopedId)
+        if(def.Names is null&&!scopedId&&cachedLabels?.Count is not >0)
             throw new InvalidOperationException("按主键显示的复选缺少已证明的固定候选计划。");
         if(owner.Source.IsRongyu is not(0 or 1)||def.Target.Source.IsRongyu!=0&&!def.HasStoredGlobalParentScope||
             def.Target.Source.IsView!=0||def.Target.Source.IsFunctionTable!=0||
@@ -30,7 +30,7 @@ internal static class DerivedCheckboxNamesCompilation
             .Concat(outputs)
             .Concat(def.ExactTarget is {} exact?[exact.Column.Source.ColumnName]:[])
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var plan=ReadPlan(model,def,outputs,dependencies);
+        var plan=ReadPlan(model,def,outputs,dependencies,PlanLabel(model,def,cachedLabels));
         if(plan.OutputTypes["id"]!="int64"||plan.OutputTypes[def.Name.Source.ColumnName]!=def.Name.Source.LogicalType||
             cachedLabels?.Any(label=>plan.OutputTypes[label.Source.ColumnName]!=label.Source.LogicalType)==true)
             throw new InvalidOperationException("复选名称与固定物理终点类型不一致。");
@@ -59,7 +59,7 @@ internal static class DerivedCheckboxNamesCompilation
 
     /// <summary>合并候选显示字段与真实目标页的精确匹配依赖，统一验证和下发。</summary>
     private static NonRedundantReadPlan ReadPlan(GenerationModel model,DatabaseCheckboxModel def,
-        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,ColumnModel planLabel)
     {
         var field=def.Name.Source.ColumnName;
         if(UsesScopedCheckboxLabel(model,def))
@@ -69,14 +69,14 @@ internal static class DerivedCheckboxNamesCompilation
         {
             var published=def.NameTargetPage!;
             return NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,def.Target.Source.Id,published.Source.Id,
-                outputs,dependencies,ExactNameTargets(model,def,def.ExactTarget!),null,[field]);
+                outputs,dependencies,ExactNameTargets(model,def,def.ExactTarget!,outputs),null,[field]);
         }
         if(def.ExactTarget is not {} exact||!exact.Derived&&def.LogicalTargetPage is null)
             return NonRedundantReadCompilation.CompileMultiLabelPlan(model,def.Target,def.LogicalTargetPage??def.GlobalPage,
-                def.NameTargetPage,field,outputs,dependencies);
+                def.NameTargetPage,planLabel.Source.ColumnName,outputs,dependencies);
 
         var page=def.NameTargetPage!;
-        var targets=ExactNameTargets(model,def,exact);
+        var targets=ExactNameTargets(model,def,exact,outputs);
         var bindings=NonRedundantCrossTableCompilation.Bindings(exact.CrossPlans??[]);
         if(HasExactLogicalParent(model,def))
             return NonRedundantReads.CompileExactCheckboxParentCandidate(model.Catalog,def.Target.Source.Id,page.Source.Id,
@@ -104,15 +104,15 @@ internal static class DerivedCheckboxNamesCompilation
             var published=def.NameTargetPage!;
             return "CompileGlobalExactSingleCandidate("+JsonSerializer.Serialize(def.Target.Source.Id)+","+
                 JsonSerializer.Serialize(published.Source.Id)+","+Fields(outputs)+","+Fields(dependencies)+
-                NonRedundantReadCompilation.SingleTargetArgument(ExactNameTargets(model,def,def.ExactTarget!),"singleTargets")+
+                NonRedundantReadCompilation.SingleTargetArgument(ExactNameTargets(model,def,def.ExactTarget!,outputs),"singleTargets")+
                 ",listFields:"+Fields([field])+")";
         }
         if(def.ExactTarget is not {} exact||!exact.Derived&&def.LogicalTargetPage is null)
             return NonRedundantReadCompilation.MultiLabelPlanCall(model,def.Target,def.LogicalTargetPage??def.GlobalPage,
-                def.NameTargetPage,def.Name,["id",field],dependencies);
+                def.NameTargetPage,PlanLabel(model,def,cachedLabels),outputs,dependencies);
         var page=def.NameTargetPage!;
-        var targets=ExactNameTargets(model,def,exact);
-        var args=Fields(["id",field])+","+Fields(dependencies);
+        var targets=ExactNameTargets(model,def,exact,outputs);
+        var args=Fields(outputs)+","+Fields(dependencies);
         var crossBindings=NonRedundantCrossTableCompilation.BindingArgument(exact.CrossPlans??[]);
         var cross=crossBindings.Length==0?",Array.Empty<NonRedundantCrossTableScope>()":crossBindings;
         if(HasExactLogicalParent(model,def))
@@ -132,6 +132,10 @@ internal static class DerivedCheckboxNamesCompilation
     private static string[] OutputFields(DatabaseCheckboxModel def,IReadOnlyList<ColumnModel>? cachedLabels)=>
         new[]{"id",def.Name.Source.ColumnName}.Concat(cachedLabels?.Select(label=>label.Source.ColumnName)??[])
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    /// <summary>主键页写入派生名称时，从本次需要回填的真实名称推导联接。</summary>
+    private static ColumnModel PlanLabel(GenerationModel model,DatabaseCheckboxModel def,IReadOnlyList<ColumnModel>? cachedLabels)=>
+        def.Name.IsId?cachedLabels?.FirstOrDefault(label=>!NonRedundantReadCompilation.Physical(model,def.Target,label))??def.Name:def.Name;
 
     /// <summary>全局复选只沿明确绑定的精确页编译，角色值仍由请求绑定。</summary>
     internal static bool UsesGlobalExactPage(DatabaseCheckboxModel def)=>
@@ -173,12 +177,12 @@ internal static class DerivedCheckboxNamesCompilation
     /// <summary>固定范围和精确字段沿用同一实际目标页的联接。</summary>
     private static IReadOnlyList<NonRedundantSingleTargetScope> ScopedNameTargets(GenerationModel model,DatabaseCheckboxModel def,
         IReadOnlyList<string> outputs)=>
-        def.ExactTarget is {} exact?ExactNameTargets(model,def,exact):
+        def.ExactTarget is {} exact?ExactNameTargets(model,def,exact,outputs):
             NonRedundantReadCompilation.ProjectPathTargets(model,def.Target,ScopedCheckboxPage(def),outputs,multiValuePath:true);
 
     /// <summary>授权和名称共用已发布的中间关系，冲突的绑定在生成时拒绝。</summary>
     private static IReadOnlyList<NonRedundantSingleTargetScope> ExactNameTargets(GenerationModel model,
-        DatabaseCheckboxModel def,ExactDataManageModel exact)=>
+        DatabaseCheckboxModel def,ExactDataManageModel exact,IReadOnlyList<string> outputs)=>
         NonRedundantReadCompilation.MergeProjectTargets(NonRedundantReadCompilation.ProjectPathTargets(model,def.Target,
-            def.NameTargetPage!,[def.Name.Source.ColumnName],multiValuePath:true).Concat(exact.SingleTargets));
+            def.NameTargetPage!,outputs,multiValuePath:true).Concat(exact.SingleTargets));
 }

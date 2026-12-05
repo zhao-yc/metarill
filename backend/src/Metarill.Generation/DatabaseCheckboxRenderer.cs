@@ -29,16 +29,19 @@ internal static class DatabaseCheckboxRenderer
         {
             var suffix=Suffix(page,def);var project=def.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName=="yz_project_id");
             var caches=tableCaches[def.Source.Source.Id].ToArray();
-            var sharedCaches=caches.Length>1;
+            // 主键页的候选显示 ID，保存仍须读取其他页面共享的实际名称字段。
+            var projectCacheLabels=caches.Length>1||caches.Any(cache=>cache.Value.Source.Id!=def.Name.Source.Id);
+            var labels=projectCacheLabels?caches.Select(cache=>cache.Value).DistinctBy(label=>label.Source.Id).ToArray():[];
+            var derivedWrite=def.DerivedName||labels.Any(label=>!NonRedundantReadCompilation.Physical(model,def.Target,label));
+            var writeDefinition=derivedWrite&&!def.DerivedName?def with{DerivedName=true}:def;
             result.Append(Declaration(def,suffix)).Append(Reader(def,suffix));
-            if((def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,def)) is {} physicalPage)
+            if((def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,writeDefinition)) is {} physicalPage)
                 result.Append(FixedPageConditionCompilation.Declaration(physicalPage,"CheckboxTargetCondition"+suffix));
             if(def.SharedTextParent is not null&&def.PhysicalTargetPage is {} textParentPage)
                 result.Append(SharedRedundantParentCompilation.AccountDeclaration(model,def.Target,textParentPage,"CheckboxTextParentScope"+suffix));
             if(def.GlobalPage is not null&&!def.DerivedName)
                 result.Append(FixedPageConditionCompilation.Declaration(def.GlobalPage,"CheckboxGlobalCondition"+suffix));
-            if(def.DerivedName)result.Append(DerivedCheckboxNamesRenderer.Service(model,table,page,def,
-                sharedCaches?caches.Select(cache=>cache.Value).DistinctBy(label=>label.Source.Id).ToArray():[]));
+            if(derivedWrite)result.Append(DerivedCheckboxNamesRenderer.Service(model,table,page,writeDefinition,labels));
             if(def.RequiresGlobalParentLookup&&def.GlobalParentPage is {} parentPage)
                 result.Append(MultiGlobalParentCompilation.Declaration(model,parentPage,"CheckboxGlobalParent"+suffix));
             result.AppendLine("    /// <summary>来源身份、真实父和发布条件始终进入数据库；写校验使用当前事务锁读。</summary>")
@@ -159,7 +162,7 @@ internal static class DatabaseCheckboxRenderer
             }
             if(table.Source.IsFunctionTable==1)continue;
             var writeParent=def.LogicalSourceParent?"logicalRelationParentId":ParentValue(def,"entity");
-            var projection=sharedCaches?"new {row.Id,"+string.Join(",",caches.Select(cache=>"row."+cache.Value.Property).Distinct(StringComparer.Ordinal))+"}":
+            var projection=projectCacheLabels?"new {row.Id,"+string.Join(",",labels.Select(label=>"row."+label.Property))+"}":
                 $"new {{row.Id,Name=row.{def.Name.Property}}}";
             result.AppendLine("    /// <summary>来源依赖变化重新校验完整所选集合，冗余名称仅在本事务派生；未提交无关字段不刷新。</summary>")
                 .AppendLine($"    private async Task ValidateCheckbox{suffix}Async({table.EntityType} entity,RuntimeActor actor,ISet<string> submitted,CancellationToken cancellationToken,RecordMutationOperation? operation=null{(def.LogicalSourceParent?",string? logicalRelationParentId=null":"")})")
@@ -171,29 +174,30 @@ internal static class DatabaseCheckboxRenderer
             if(int.TryParse(def.Source.Source.ColumnLength,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var sourceLimit)&&sourceLimit>0)result.AppendLine($"        if(entity.{def.Source.Property} is {{Length:>{sourceLimit}}})throw new ArgumentException(\"复选ID数组超过已声明物理列长度。\");");
             var scope=$"CheckboxScope{suffix}Async({writeParent},actor,{EntityForm(def,"entity")},true,cancellationToken)";
             var physicalRead=$"Where(row=>selected.Contains(row.Id)).Limit(DatabaseCheckboxValue.MaximumItems).ToListAsync(row=>{projection},cancellationToken)";
-            var readRows=def.DerivedName
+            var readRows=derivedWrite
                 ?$"DerivedCheckboxRows{suffix}Async({writeParent},actor,{EntityForm(def,"entity")},selected,null,false,DatabaseCheckboxValue.MaximumItems,true,cancellationToken)"
                 :$"query.{physicalRead}";
             if(def.FormParentField is not null)
             {
                 // 空表单沿用原保存规则，其他情况用实际表单外键验证固定物理或逻辑路径。
-                var read=def.DerivedName?readRows:$"(await {scope}).{physicalRead}";
+                var read=derivedWrite?readRows:$"(await {scope}).{physicalRead}";
                 result.AppendLine("        ValidateActor(actor);")
                     .AppendLine("        if(session.CurrentTransaction is null)throw new InvalidOperationException(\"复选最终校验必须加入实际写事务。\");")
                     .AppendLine($"        var rows=selected.Length==0&&string.IsNullOrWhiteSpace({writeParent})?[]:await {read};");
             }
             else result
-                .Append(def.DerivedName?"":$"        var query=await {scope};\n")
+                .Append(derivedWrite?"":$"        var query=await {scope};\n")
                 .AppendLine($"        var rows=await {readRows};");
             result.AppendLine("        if(rows.Count!=selected.Length)throw new InvalidOperationException(\"复选项不存在、已删除或已离开当前固定候选范围，整笔未保存。\");");
             if(table.Source.IsRongyu==1)
             {
                 // 同一有界当前锁读返回所有名称列，每份缓存沿原所选 ID 次序写入。
-                result.AppendLine(sharedCaches?"        var names=rows.ToDictionary(row=>row.Id);":
+                if(caches.Length>0)result.AppendLine(projectCacheLabels?"        var names=rows.ToDictionary(row=>row.Id);":
                     $"        var names=rows.ToDictionary(row=>row.Id,row=>{LabelText(def,"row.Name")});");
                 foreach(var cache in caches)
                 {
-                    var label=sharedCaches?$"names[id].{(def.DerivedName?"Cache":"")}{cache.Value.Property}":"names[id]";
+                    var label=projectCacheLabels?$"names[id].{(derivedWrite?"Cache":"")}{cache.Value.Property}":"names[id]";
+                    if(projectCacheLabels&&caches.Length==1)label=MultiSelectExcelRenderer.LabelText(cache.Value,label);
                     result.AppendLine($"        entity.{cache.Cache.Property}=entity.{def.Source.Property} is null?null:JsonSerializer.Serialize(selected.Select(id=>{label}).ToArray());submitted.Add({Literal(cache.Cache.Source.ColumnName)});");
                     if(int.TryParse(cache.Cache.Source.ColumnLength,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var nameLimit)&&nameLimit>0)
                         result.AppendLine($"        if(entity.{cache.Cache.Property} is {{Length:>{nameLimit}}})throw new ArgumentException(\"复选名称数组超过已声明物理列长度。\");");

@@ -196,9 +196,10 @@ internal static class DatabaseCheckboxCompilation
             if(storedAccountPage&&table.Source.IsRongyu==1&&!functionForm&&
                 !SameConditions(baseline.WhereSql,definition.WhereSql,publishedGlobalPage))
                 return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
-            var usesNameOverride=definition.NameField!=baseline.NameField;
             var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField);
             var idLabel=name is not null&&name.IsId&&name.Type=="long"&&NonRedundantReadCompilation.Physical(model,target,name);
+            // 主键页继续校验实际字典范围，展示采用原选择值，不参加名称副本的共享证明。
+            var usesNameOverride=(!idLabel||functionForm)&&definition.NameField!=baseline.NameField;
             var scalarLabel=name is not null&&MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,name,
                 publishedGlobalCheckbox:publishedGlobalPage is not null);
             if(name is null||!idLabel&&name.Type!="string?"&&!scalarLabel||name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name))
@@ -213,6 +214,9 @@ internal static class DatabaseCheckboxCompilation
             var exactTarget=namePage is null?null:ExactDataManageCompilation.Resolve(model,target,namePage);
             var nonRedundantGlobalPhysicalParent=scopedGlobalParentPage&&target.Source.IsRongyu==0;
             var fixedPage=baseline.PageId.Length>0?baseline.PageId:linkedPage;
+            if(!functionForm&&table.Source.IsRongyu==1&&idLabel&&baseline.NameField!="id"&&
+                (explicitPage!=fixedPage||!SameConditions(baseline.WhereSql,definition.WhereSql,namePage)))
+                return Gap("主键显示页须沿用表级名称副本的固定候选范围。");
             bool UsesProjectStoredScope(PageModel candidate)=>!functionForm&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxPage(model.Catalog,target.Source,candidate.Source);
             var projectStoredScope=namePage is not null&&UsesProjectStoredScope(namePage);
@@ -237,6 +241,7 @@ internal static class DatabaseCheckboxCompilation
                 ?model.Catalog.ConfigPageColumns.Where(setting=>setting.ConfigColumnId==source.Source.Id&&
                     table.Pages.Any(candidate=>candidate.Source.Id==setting.ConfigPageId))
                     .Select(setting=>baseline.WithPageOverride(setting.Extra.GetValueOrDefault("controlDetail").ToString()).NameField)
+                    .Where(field=>field!="id")
                     .ToHashSet(StringComparer.Ordinal):[];
             var sharedNamesPage=pageNames.Any(field=>field!=baseline.NameField);
             // 全称和自动简称共存时，写入和维护必须使用同一个已证明的常量字典页。
@@ -779,13 +784,12 @@ internal static class DatabaseCheckboxCompilation
     internal static IReadOnlyList<MultiNameWriteBinding> Caches(GenerationModel model,TableModel table)
     {
         if(table.Source.IsRongyu!=1||table.Source.IsFunctionTable==1)return [];
-        var definitions=table.Pages.SelectMany(page=>ForService(model,table,page).Select(definition=>(Page:page,Definition:definition))).ToArray();
+        var definitions=table.Pages.SelectMany(page=>ForService(model,table,page).Where(definition=>definition.Names is not null)
+            .Select(definition=>(Page:page,Definition:definition))).ToArray();
         var bindings=new List<MultiNameWriteBinding>();
         foreach(var relation in definitions.GroupBy(item=>item.Definition.Source.Source.Id))
         {
             var actual=relation.Select(item=>item.Definition).ToList();
-            // 主键显示的关系只存选择值，无需编译各页名称副本的范围。
-            if(actual.All(definition=>definition.Names is null))continue;
             var alternate=relation.FirstOrDefault(item=>item.Definition.UsesNameOverride);
             if(alternate.Definition is null)alternate=relation.FirstOrDefault(item=>item.Definition.ProjectFormScope||item.Definition.HasProjectJoinedScope);
             string? fixedPage=null;
@@ -813,9 +817,9 @@ internal static class DatabaseCheckboxCompilation
     /// <summary>名称数组是服务端管理的只读字段；保持原布局，不把普通名称列继续作为可写DTO输入。</summary>
     internal static GenerationModel Prepare(GenerationModel model)=>model with{Tables=model.Tables.Select(table=>
     {
-        var definitions=table.Pages.SelectMany(page=>ForService(model,table,page)).ToArray();
-        var idDisplaySources=definitions.Where(def=>def.Name.IsId)
-            .Select(def=>def.Source.Source.ColumnName[..^4]).ToHashSet(StringComparer.Ordinal);
+        var byPage=table.Pages.ToDictionary(page=>page.Source.Id,page=>ForService(model,table,page),StringComparer.Ordinal);
+        var definitions=byPage.Values.SelectMany(items=>items).ToArray();
+        var rootIdDisplays=new HashSet<string>(StringComparer.Ordinal);
         foreach(var source in table.Source is { IsFunctionTable:0 } ? model.Catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Source.Id&&column.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase") : [])
         {
             try
@@ -823,19 +827,30 @@ internal static class DatabaseCheckboxCompilation
                 var id=source.ControlKind=="MultiCheckBoxDatabase"
                     ?DatabaseCheckboxDefinition.Parse(source.ControlDetail).NameField=="id"
                     :JsonDocument.Parse(string.IsNullOrWhiteSpace(source.ControlDetail)?"{}":source.ControlDetail).RootElement.TryGetProperty("nameField",out var field)&&field.GetString()=="id";
-                if(id)idDisplaySources.Add(source.ColumnName[..^4]);
+                if(id)rootIdDisplays.Add(source.ColumnName[..^4]);
             }
             catch(JsonException) { }
         }
-        // 切换为主键显示后，旧名称副本不再属于当前页面读取合同，避免按过时联接路径编译。
-        bool staleIdName(ColumnModel column)=>column.Source.Extra.GetValueOrDefault("columnFullName").ToString() is {Length:>0} path&&
-            idDisplaySources.Any(stem=>path.StartsWith(stem+".",StringComparison.Ordinal));
         var managed=(table.Source.IsRongyu==1&&table.Source.IsFunctionTable==0
             ?Caches(model,table).Select(binding=>binding.Cache.Source.Id)
             :definitions.Where(def=>def.Names is not null).Select(def=>def.Names!.Source.Id)).ToHashSet(StringComparer.Ordinal);ColumnModel Fix(ColumnModel column)=>managed.Contains(column.Source.Id)?column with{IsManagedMultiNames=true}:column;IReadOnlyList<ColumnModel> All(IEnumerable<ColumnModel> columns)=>columns.Select(Fix).ToArray();
-        IReadOnlyList<ColumnModel> Visible(IEnumerable<ColumnModel> columns)=>columns.Where(column=>!staleIdName(column)).ToArray();
+        PageModel PreparePage(PageModel page)
+        {
+            // 页级主键显示只裁剪本页的旧副本；其他页面仍按表级或自己的名称配置读取。
+            var idDisplays=byPage[page.Source.Id].Where(definition=>definition.Name.IsId)
+                .Select(definition=>definition.Source.Source.ColumnName[..^4]).Concat(rootIdDisplays).ToHashSet(StringComparer.Ordinal);
+            bool Stale(ColumnModel column)=>column.Source.Extra.GetValueOrDefault("columnFullName").ToString() is {Length:>0} path&&
+                idDisplays.Any(stem=>path.StartsWith(stem+".",StringComparison.Ordinal));
+            IReadOnlyList<ColumnModel> Visible(IEnumerable<ColumnModel> columns)=>All(columns.Where(column=>!Stale(column)));
+            return page with
+            {
+                Readable=Visible(page.Readable),Writable=Visible(page.Writable.Where(column=>!managed.Contains(column.Source.Id))),
+                Searchable=Visible(page.Searchable),Sortable=Visible(page.Sortable),
+                ListColumns=Visible(page.ListColumns),DetailColumns=Visible(page.DetailColumns)
+            };
+        }
         // 原业务记录读写必须保留项目归属；字典范围只用于复选候选。
         var scopedGlobal=table.HasScopedGlobalCache||table.IsGlobal&&table.Source.IsRongyu==1&&definitions.Length>0;
-        return table with{HasScopedGlobalCache=scopedGlobal,Columns=All(table.Columns),Pages=table.Pages.Select(page=>page with{Readable=All(Visible(page.Readable)),Writable=All(Visible(page.Writable.Where(column=>!managed.Contains(column.Source.Id)))),Searchable=All(Visible(page.Searchable)),Sortable=All(Visible(page.Sortable)),ListColumns=All(Visible(page.ListColumns)),DetailColumns=All(Visible(page.DetailColumns))}).ToArray()};
+        return table with{HasScopedGlobalCache=scopedGlobal,Columns=All(table.Columns),Pages=table.Pages.Select(PreparePage).ToArray()};
     }).ToArray()};
 }
