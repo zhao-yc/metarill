@@ -142,7 +142,7 @@ internal static class ConfigurationListRules
         {
             if (definition.TableId.Length > 0 && definition.TableId != tableKey) return null;
             var usage = definition.NameField == columnName ? "显示" :
-                ConfigurationSortRules.ReferencesField(definition.Order, columnName) ? "排序" : null;
+                ConfigurationSortRules.ReferencesField(definition.Order, columnName, caseInsensitiveColumns: true) ? "排序" : null;
             if (usage is null && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
             if (target.Id != tableKey) return null;
@@ -181,7 +181,7 @@ internal static class ConfigurationListRules
         ConfigurationRelationConditionChange change, CancellationToken token) =>
         RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉");
+            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", caseInsensitiveOrder: true);
             if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 && unavailable is null) return null;
             if (definition.TableId.Length > 0 && definition.TableId != change.TableId &&
                 !change.MayUseSource(source, definition.Where) && !change.MayUseSource(source, definition.FixedWhere)) return null;
@@ -338,7 +338,8 @@ internal static class ConfigurationListRules
     {
         if (string.IsNullOrWhiteSpace(order)) return;
         var declared = RelationStorageColumns.Expand(target, columns).Where(column => column.IsVirtualColumn == 0).ToArray();
-        ConfigurationSortRules.RequireFields(declared, order, "下拉列表");
+        // 原 Java 下拉以物理列名绑定排序，旧配置可能使用大写或混合写法。
+        ConfigurationSortRules.RequireFields(declared, order, "下拉列表", caseInsensitiveColumns: true);
     }
 
     /// <summary>版本目录须使用平台版本字段的固定声明，不按普通关系查库。</summary>

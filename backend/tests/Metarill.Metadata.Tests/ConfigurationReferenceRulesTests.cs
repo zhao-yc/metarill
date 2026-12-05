@@ -214,7 +214,8 @@ public sealed class ConfigurationReferenceRulesTests
     [InlineData("SelectPage", 1)]
     [InlineData("MultiSelectPage", 2)]
     [InlineData("MultiCheckBoxDatabase", 0)]
-    public void Candidate_conditions_and_order_report_effective_dictionary_references(string kind, int pageType)
+    [InlineData("List", 0, true)]
+    public void Candidate_conditions_and_order_report_effective_dictionary_references(string kind, int pageType, bool legacyOrderCase = false)
     {
         var catalog = Catalog();
         catalog.ConfigPages.Single(page => page.Id == "100").Extra["type"] = JsonSerializer.SerializeToElement(pageType);
@@ -229,6 +230,9 @@ public sealed class ConfigurationReferenceRulesTests
             new() { Id = "15", ConfigTableId = "1", ColumnName = "alternate_rank", LogicalType = "int32", YzProjectId = "1" }
         ]);
 
+        if (legacyOrderCase)
+            source.ControlDetail = source.ControlDetail.Replace("displayRank", "DISPLAY_RANK", StringComparison.Ordinal);
+
         var condition = ConfigurationReferenceRules.Build(catalog, "12");
         var order = ConfigurationReferenceRules.Build(catalog, "13");
         Assert.Equal(new[] { "column", "pageColumn" }, condition.Controls.Select(item => item.SourceType));
@@ -239,7 +243,9 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Empty(ConfigurationReferenceRules.Build(catalog, "14").Controls);
 
         var field = catalog.ConfigPageColumns.Single();
-        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"whereSql":"alternate_status=1","orderBy":"alternateRank ASC"}""");
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(legacyOrderCase
+            ? """{"whereSql":"alternate_status=1","orderBy":"ALTERNATE_RANK ASC"}"""
+            : """{"whereSql":"alternate_status=1","orderBy":"alternateRank ASC"}""");
         Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "12").Controls).SourceType);
         Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "13").Controls).SourceType);
         Assert.Equal("31", Assert.Single(ConfigurationReferenceRules.Build(catalog, "14").Controls).PageColumnId);

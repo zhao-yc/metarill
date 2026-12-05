@@ -85,10 +85,10 @@ internal static class ConfigurationReferenceRules
         }
         // 字典字段使用和配置保护相同的可查询列。按语法分别定位条件及排序用途。
         void AddDictionaryQuery(ColumnMetadata source, PageColumnMetadata? field, TableMetadata referenced,
-            string where, string order)
+            string where, string order, bool caseInsensitiveOrder = false)
         {
             if (referenced.Id != owner.Id) return;
-            if (ConfigurationSortRules.ReferencesField(order, target.ColumnName))
+            if (ConfigurationSortRules.ReferencesField(order, target.ColumnName, caseInsensitiveOrder))
                 Add(source, field, referenced, "orderBy", target.ColumnName);
             if (string.IsNullOrWhiteSpace(where)) return;
             queryFields ??= ConfigurationPageQueryRules.QueryableColumns(owner, columns.Where(column => column.ConfigTableId == owner.Id))
@@ -143,7 +143,7 @@ internal static class ConfigurationReferenceRules
                     }
                     Add(source, field, referenced, "nameField", definition.NameField);
                     Add(source, field, referenced, "idField", "id");
-                    AddDictionaryQuery(source, field, referenced, where, definition.Order);
+                    AddDictionaryQuery(source, field, referenced, where, definition.Order, caseInsensitiveOrder: true);
                     return;
                 }
                 if (source.ControlKind is "SelectPage" or "MultiSelectPage")

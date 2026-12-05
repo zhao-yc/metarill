@@ -32,7 +32,7 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
         name is not null && source.ConfigTableId == TableId && definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal);
 
     /// <summary>先定位可能失效的显示或排序字段，再按控件解析后的实际目标验证引用。</summary>
-    internal string? FindUnavailableProjection(string nameField, string order, string label)
+    internal string? FindUnavailableProjection(string nameField, string order, string label, bool caseInsensitiveOrder = false)
     {
         if (derived is null) return null;
         if (derived.ChangedFields.Contains(nameField) &&
@@ -40,7 +40,7 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
                 ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind)))
             return $"{label}显示自动字段 {nameField}，变更后没有可读的标量";
         var lost = ConfigurationSortRules.FindLostReference(order, derived.PreviousFields,
-            columns.Values.Select(column => column.ColumnName), derived.ChangedFields);
+            columns.Values.Select(column => column.ColumnName), derived.ChangedFields, caseInsensitiveOrder);
         return lost is null ? null : $"{label}排序自动字段 {lost}，变更后不可读取或无法唯一确定";
     }
 

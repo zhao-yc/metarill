@@ -171,7 +171,8 @@ internal static class AccountParentCandidateProbe
     }
 
     /// <summary>经过实际生成入口检查计数、分页 SQL、已选范围和原名称响应。</summary>
-    internal static async Task VerifyListOrderAsync(Type serviceType, Type mapperType, string projectId, string labelField)
+    internal static async Task VerifyListOrderAsync(Type serviceType, Type mapperType, string projectId, string labelField,
+        bool joinedName)
     {
         const long id = 9007199254742002;
         var actor = new RuntimeActor(1, "候选测试", false, projectId, "5");
@@ -204,7 +205,16 @@ internal static class AccountParentCandidateProbe
         var pageRead = provider.Commands[1];
         Assert.StartsWith("SELECT COUNT(*)", count.Sql);
         Assert.DoesNotContain("metarill_candidate_order", count.Sql);
-        Assert.DoesNotContain("priority", count.Sql);
+        Assert.DoesNotContain("candidate_order_", count.Sql);
+        // 计数不需要排序联接，但按联接名称搜索时仍须经过该名称自身发布的字典范围。
+        if (joinedName)
+        {
+            Assert.Matches(@"\bpriority\s*>=\s*@mt_stored_list_", count.Sql);
+            Assert.Contains(count.Values, pair => pair.Key.StartsWith("mt_stored_list_", StringComparison.Ordinal) &&
+                Convert.ToInt64(pair.Value) == 10);
+        }
+        else
+            Assert.DoesNotContain("priority", count.Sql);
         Assert.Equal("%原!%!_%", count.Values["filter_1"]);
         Assert.Equal(count.Values["filter_1"], pageRead.Values["filter_1"]);
         Assert.Equal(1L, Convert.ToInt64(pageRead.Values["page_offset"]));

@@ -309,7 +309,8 @@ internal static class RelationCompilation
             {
                 try
                 {
-                    var order = GenerationModel.ValidateOrderBy(orderBy, target.Columns).ToList();
+                    var order = GenerationModel.ValidateOrderBy(orderBy, target.Columns,
+                        caseInsensitiveColumns: source.Source.ControlKind == "List").ToList();
                     var joined = order.Select(item => item.Column).Where(column =>
                         !NonRedundantReadCompilation.Physical(model, target, column) &&
                         !(target.Source.IsRongyu == 0 && column.Source.Id == name.Source.Id)).DistinctBy(column => column.Source.Id).ToArray();

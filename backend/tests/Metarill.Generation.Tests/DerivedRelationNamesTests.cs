@@ -1794,7 +1794,9 @@ public sealed class DerivedRelationNamesTests
             catalog.ConfigColumns.Single(column => column.Id == "113").Extra["columnFullName"] =
                 JsonSerializer.SerializeToElement("customer.name");
         }
-        var orderBy = $"sort_alias desc, {settings["nameField"]} asc";
+        // 保留其他排序用例的写法，并让非冗余物理名称场景执行原大写联接列的真实候选查询。
+        var sortName = !redundant && physicalName ? "SORT_ALIAS" : "sort_alias";
+        var orderBy = $"{sortName} desc, {settings["nameField"]} asc";
         if (inherit)
             catalog.ConfigPages.Single(page => page.Id == "201").OrderBy = orderBy;
         else
@@ -1833,7 +1835,8 @@ public sealed class DerivedRelationNamesTests
             Assert.DoesNotContain("sort_alias", labels.OutputTypes.Keys);
             Assert.NotNull(service.GetMethod("Import101Async"));
             Assert.NotNull(service.GetMethod("Export101Async"));
-            await AccountParentCandidateProbe.VerifyListOrderAsync(service, mapper, catalog.YzProjectId, settings["nameField"]);
+            await AccountParentCandidateProbe.VerifyListOrderAsync(service, mapper, catalog.YzProjectId, settings["nameField"],
+                joinedName: !physicalName);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
 

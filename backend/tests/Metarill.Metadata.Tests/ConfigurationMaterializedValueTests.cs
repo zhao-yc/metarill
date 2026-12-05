@@ -5225,7 +5225,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("checkbox_where", false)]
     [InlineData("checkbox_order", false)]
     [InlineData("checkbox_display", true)]
-    public async Task Configuration_reference_guards_target_column_changes(string shape, bool display)
+    [InlineData("table", false, true)]
+    [InlineData("override", false, true)]
+    public async Task Configuration_reference_guards_target_column_changes(string shape, bool display, bool legacyOrderCase = false)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -5240,7 +5242,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         target["is_virtual_column"] = 0;
         target["is_join_column"] = 0;
         var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition" or "selection_where" or "checkbox_where")
-            ? """ "whereSql":"sort_no>=1" """ : """ "orderBy":"`sortNo` DESC" """;
+            ? """ "whereSql":"sort_no>=1" """ : legacyOrderCase ? """ "orderBy":"SORT_NO DESC" """ : """ "orderBy":"`sortNo` DESC" """;
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = shape switch
@@ -5362,7 +5364,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task List_sort_configuration_rejects_unbound_columns_and_keeps_valid_order(bool batch)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task List_sort_configuration_rejects_unbound_columns_and_keeps_valid_order(bool batch, bool legacyOrderCase = false)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -5370,7 +5374,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             ("column_name", "sort_no"), ("logical_type", "int32")));
         var before = f.Snapshot();
         const string invalidOrder = "id ASC, missing DESC";
-        const string validOrder = "`sortNo` DESC, id ASC";
+        var validOrder = legacyOrderCase ? "SORT_NO DESC, ID ASC" : "`sortNo` DESC, id ASC";
         string Detail(string orderBy) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", nameField = "name", orderBy });
 
         if (batch)

@@ -94,6 +94,8 @@ public sealed class RelationOptionsContractTests
     [InlineData("mixed", "noTargetOrder", false, "name asc,id asc")]
     [InlineData("source", "blankUnordered", false, "name asc,id asc")]
     [InlineData("mixed", "jsonBound", false, "alias desc,id asc")]
+    [InlineData("mixed", "legacyUpper", false, "alias desc,id asc")]
+    [InlineData("redundant", "legacyOverrideUpper", false, "name desc,id asc")]
     public void List_uses_the_bound_target_default_order(string mode, string option, bool automaticTarget, string expected)
     {
         var catalog = Catalog();
@@ -105,6 +107,8 @@ public sealed class RelationOptionsContractTests
         column.ControlDetail = option is "blank" or "null" or "explicit" or "override" or "blankUnordered"
             ? """{"tableId":"3","whereSql":"parent_id=@parentId","nameField":"name","orderBy":"id desc"}"""
             : """{"tableId":"3","whereSql":"parent_id=@parentId","nameField":"name"}""";
+        if (option == "legacyUpper")
+            column.ControlDetail = """{"tableId":"3","whereSql":"parent_id=@parentId","nameField":"name","orderBy":"ALIAS DESC, ID ASC"}""";
         if (automaticTarget)
         {
             column.Extra.Remove("linkConfigPageId");
@@ -116,13 +120,14 @@ public sealed class RelationOptionsContractTests
             target.WhereSql = "yz_project_id=@current_yz_project_id";
             column.ControlDetail = """{"tableId":"3","pageId":"301","whereSql":"parent_id=@parentId","nameField":"name"}""";
         }
-        if (option is "blank" or "null" or "override" or "blankUnordered")
+        if (option is "blank" or "null" or "override" or "blankUnordered" or "legacyOverrideUpper")
         {
             catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == column.Id).Extra["controlDetail"] =
                 JsonSerializer.SerializeToElement(option switch
                 {
                     "blank" or "blankUnordered" => """{"orderBy":"  "}""",
                     "null" => """{"orderBy":null}""",
+                    "legacyOverrideUpper" => """{"orderBy":"NAME DESC"}""",
                     _ => """{"orderBy":"name desc"}"""
                 });
         }
