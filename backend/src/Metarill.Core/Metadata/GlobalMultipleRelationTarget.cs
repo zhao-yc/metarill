@@ -376,8 +376,9 @@ public static class GlobalMultipleRelationTarget
             throw new NotSupportedException("全局R0多选要求原type=2页面；复选继续使用独立候选入口。");
         var physical=MetadataStoragePolicy.ForTable(catalog,target);
         bool Scalar(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(physical,target,column);
-        // 实时复选沿来源页同时选定发布页和显示字段，持久副本仍使用表级字段。
-        var nameField=pageName??Value(definition,"nameField");if(nameField.Length==0)nameField="name";
+        // 实际发布页、候选和缓存使用同一个原主键判定，普通名称仍须匹配原字段。
+        var nameField=SelectionControlDetail.NormalizeNameField(pageName??Value(definition,"nameField"));
+        if(nameField.Length==0)nameField="name";
         var crossName=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,nameField);
         var name=crossName??columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var idLabel=name is not null&&name.ColumnName=="id"&&name.LogicalType=="int64"&&name.IsDbNotNull==1&&Scalar(name);

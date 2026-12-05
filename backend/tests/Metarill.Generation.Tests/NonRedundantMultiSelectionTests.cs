@@ -149,13 +149,17 @@ public sealed class NonRedundantMultiSelectionTests
     [InlineData(true, true, true)]
     [InlineData(false, false, false)]
     [InlineData(false, false, true)]
-    public async Task Multi_named_page_can_override_table_primary_key(bool nonRedundant, bool automatic, bool derived)
+    [InlineData(true, false, false, true)]
+    [InlineData(false, false, false, true)]
+    public async Task Multi_named_page_can_override_table_primary_key(bool nonRedundant, bool automatic, bool derived, bool legacyId = false)
     {
         var catalog = derived ? DerivedLabelCatalog("baseline") : Catalog();
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = nonRedundant ? 0 : 1;
         catalog.ConfigTables.Single(table => table.Id == "3").IsRongyu = derived ? 0 : 1;
         var relation = catalog.ConfigColumns.Single(column => column.Id == "25");
-        relation.ControlDetail = """{"pageId":"301","nameField":"id"}""";
+        relation.ControlDetail = legacyId
+            ? """{"pageId":"301","nameField":" \tID\r "}"""
+            : """{"pageId":"301","nameField":"id"}""";
         if (automatic)
         {
             catalog.ConfigColumns.RemoveAll(column => column.Id == "27");
@@ -175,7 +179,7 @@ public sealed class NonRedundantMultiSelectionTests
         idPage.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
         idPage.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
         catalog.ConfigPages.Add(idPage);
-        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == namedPage.Id && field.ConfigColumnId != "27").ToArray())
+        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == namedPage.Id).ToArray())
         {
             var sibling = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
             sibling.Id = "id_" + field.Id;
@@ -199,6 +203,7 @@ public sealed class NonRedundantMultiSelectionTests
         Assert.True(nameDefinition.Definition?.Names?.JsonName == "targetNames", nameDefinition.Reason);
         var idDefinition = MultiSelectCompilation.Resolve(model, source, withIds, ids);
         Assert.True(idDefinition.Definition?.Name.IsId == true, idDefinition.Reason);
+        Assert.DoesNotContain(withIds.Readable, column => column.JsonName == "targetNames");
         Assert.Contains(SelectionNameFilterCompilation.ForPage(model, source, withNames).Bindings,
             binding => binding.FilterKey == "targetNames");
         Assert.Empty(GenerationCapabilityAudit.Collect(model));

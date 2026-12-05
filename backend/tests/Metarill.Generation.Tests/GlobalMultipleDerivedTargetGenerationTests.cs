@@ -101,7 +101,9 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
     [InlineData(0, false)]
     [InlineData(0, true)]
     [InlineData(1, false)]
-    public async Task Global_array_name_page_can_override_table_primary_key(int mode, bool automatic)
+    [InlineData(0, false, true)]
+    [InlineData(1, false, true)]
+    public async Task Global_array_name_page_can_override_table_primary_key(int mode, bool automatic, bool legacyId = false)
     {
         var catalog = Catalog(mode, automatic, "int64");
         var namedPage = catalog.ConfigPages.Single(page => page.Id == "30");
@@ -122,7 +124,8 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
             catalog.ConfigPageColumns.Add(copy);
             if (field.ConfigColumnId is not ("34" or "38")) continue;
             var relation = catalog.ConfigColumns.Single(column => column.Id == field.ConfigColumnId);
-            relation.ControlDetail = relation.ControlDetail.Replace("global_target_name", "id", StringComparison.Ordinal);
+            var primaryKey = legacyId && relation.Id == "34" ? """ \tID\r """ : "id";
+            relation.ControlDetail = relation.ControlDetail.Replace("global_target_name", primaryKey, StringComparison.Ordinal);
             field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"global_target_name"}""");
             copy.Extra.Remove("controlDetail");
         }

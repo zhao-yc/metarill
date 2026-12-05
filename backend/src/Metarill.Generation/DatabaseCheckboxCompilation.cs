@@ -838,7 +838,7 @@ internal static class DatabaseCheckboxCompilation
             {
                 var id=source.ControlKind=="MultiCheckBoxDatabase"
                     ?DatabaseCheckboxDefinition.Parse(source.ControlDetail).NameField=="id"
-                    :JsonDocument.Parse(string.IsNullOrWhiteSpace(source.ControlDetail)?"{}":source.ControlDetail).RootElement.TryGetProperty("nameField",out var field)&&field.GetString()=="id";
+                    :SelectionControlDetail.DeclaredNameField(source.ControlDetail)=="id";
                 if(id)rootIdDisplays.Add(source.ColumnName[..^4]);
             }
             catch(JsonException) { }

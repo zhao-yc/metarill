@@ -424,7 +424,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(!checkbox&&GlobalCrossTableTarget.DeclaresExactMulti(table,page))return page;
         if(cachedCheckbox&&table.IsRongyu==0&&GlobalCrossTableTarget.DeclaresExactPage(table,page))return page;
         // 即使字典只有常量条件，自动层名仍需携带实际发布页及完整联接路径。
-        var label=Value(Definition(relation),"nameField");
+        var label=SelectionControlDetail.NormalizeNameField(Value(Definition(relation),"nameField"));
         if(GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,label) is not null)return page;
         if(page.WhereSql.Length==0)return null;
         var members=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
@@ -690,7 +690,8 @@ public static partial class MySqlNonRedundantReadCompiler
             try
             {
                 var definition=Definition(relation);
-                var field=Value(definition,"nameField");
+                // 维护目录也按原主键写法查找真实字段，以保留已发布字典的范围条件。
+                var field=SelectionControlDetail.NormalizeNameField(Value(definition,"nameField"));
                 if(field.Length==0)field="name";
                 var pageId=MultiPageId(definition);
                 if(pageId.Length==0)pageId=Text(relation,"linkConfigPageId");
