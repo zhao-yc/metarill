@@ -8,9 +8,16 @@ namespace Metarill.Generation;
 public sealed partial class LocalGenerationUpdater
 {
     /// <summary>选定页是独立确认动作。运行时和整项目操作不能混入同一单页计划。</summary>
-    private static void ValidateUpdateScope(int version, IReadOnlyList<string> actions, GenerationRuntimeParts? parts, string? configPageId)
+    private static void ValidateUpdateScope(int version, IReadOnlyList<string> actions, GenerationRuntimeParts? parts, string? configPageId, IReadOnlyList<string>? uniappPaths)
     {
         ArgumentNullException.ThrowIfNull(actions);
+        if (uniappPaths is not null)
+        {
+            if (version != 4 || configPageId is not null || parts is not null || actions.Count != 1 || actions[0] != Runtime ||
+                !NormalizeUniappPaths(uniappPaths)!.SequenceEqual(uniappPaths, StringComparer.Ordinal))
+                throw new InvalidOperationException("定向同步需要独立的v4前端运行时清单。");
+            return;
+        }
         if (configPageId is null)
         {
             if (actions.Contains(SinglePage, StringComparer.Ordinal)) throw new InvalidOperationException("单页生成必须指定页面ID。");

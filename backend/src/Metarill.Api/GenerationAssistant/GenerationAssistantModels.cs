@@ -15,14 +15,15 @@ public sealed record GenerationAssistantOptions(string RootDirectory)
 public sealed record AssistantOwner(long AccountId, string ProjectId, long? GrantId = null);
 public sealed record AssistantBindRequest(string BindingId, string RootNamespace, string LocalBindingSha256, string Mode = "preview", string[]? AllowedActions = null);
 public sealed record AssistantEnqueueRequest(string BindingId, string Action);
-public sealed record AssistantClaimRequest(string BindingId, bool SupportsSinglePage = false);
+public sealed record AssistantClaimRequest(string BindingId, bool SupportsSinglePage = false, bool SupportsUniappPaths = false);
 /// <summary>预览回执只上传摘要和计数，没有绝对路径、命令输出或写入成功状态。</summary>
 public sealed record AssistantPreviewReceipt(string BindingId, string RequestId, string LeaseId, string RequestSha256, string Status,
     string? PlanSha256, string[] RequiredActions, int CreatedFiles, int ReplacedFiles, int DeletedFiles, int PreservedFiles, string? ErrorCode = null);
 public sealed record AssistantBindingView(string BindingId, string ProjectId, string RootNamespace, string LocalBindingSha256, string Mode, string[] AllowedActions);
 public sealed record AssistantTaskView(string RequestId, string BindingId, string ProjectId, string Action, string Status, string RequestSha256,
     DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, AssistantPreviewReceipt? Preview, bool Applied = false, string Outcome = "not_applied", AssistantApplicationReceipt? Application = null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths = null);
 public sealed record AssistantWork(string RequestId, string BindingId, string ProjectId, string RootNamespace, string LocalBindingSha256,
     string LeaseId, DateTimeOffset LeaseExpiresAt, GenerationUpdateRequest Snapshot, bool Applied = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] AssistantRuntimeOrigin? RuntimeOrigin=null);
 internal sealed record AssistantBinding(int SchemaVersion, long AccountId, string ProjectId, long GrantId, string BindingId,
@@ -53,5 +54,5 @@ public sealed record AssistantRuntimeOrigin(AssistantDeviceScope Device,string A
 public sealed record AssistantRuntimeOriginProof(string RequestId,AssistantDeviceScope Current);
 public sealed record AssistantPendingRuntimeOrigin(string RequestId,AssistantRuntimeOrigin RuntimeOrigin);
 
-/// <summary>v1在一次队列遍历中正常领取；v2只返回待复核来源，查库前不提前占用lease。</summary>
+/// <summary>普通任务由一次队列遍历领取，设备任务先返回待复核来源，查库前不提前占用lease。</summary>
 public sealed record AssistantClaimPreparation(AssistantWork? Work,AssistantPendingRuntimeOrigin? PendingOrigin);

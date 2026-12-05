@@ -30,6 +30,8 @@ public sealed partial class FrontendPackager
         "common/yzp_runtime/appearance.scss", "common/yzp_runtime/appearanceTheme.mjs"
     ];
     private static readonly string[] RuntimeModules = ["accountMenuActions", "buttonVisibleRule", "detailLayoutRuntime", "exportDownload", "fileLibraryFolderTree", "fileLibraryThumbnailPan", "generationDownload", "h5DocumentTitleSync", "imageUploadCropper", "listPageRuntime", "menuRuntime", "menuRuntimeBridge", "multiSelectFieldMixin", "originalListOptionsMixin", "originalRemoteOptionsMixin", "originalSelectionPageMixin", "pageWritePayload", "relationOptionsMixin", "relationReadValues", "remoteRelationOptions", "runtimeConfig", "selectionPageMixin", "spreadsheetDecimalImport", "tinyCloudEditor", "yzp-runtime"];
+    // 生成包和定向同步共用明确的模块清单。
+    internal static IEnumerable<string> RuntimeModulePaths => RuntimeModules.Select(module => "common/yzp_runtime/" + module + ".js");
     // 仅原工程明确核对的logo/六张tab素材与用户授权新生成的默认头像；来源不等于额外商标或第三方分发授权。
     private static readonly string[] StaticAssets = ["static/logo.png", "static/images/home.png", "static/images/home-selected.png", "static/images/menu.png", "static/images/menu-selected.png", "static/images/my.png", "static/images/my-selected.png", "static/images/avatar.png"];
     internal const string MultiSelectSummaryComponent = "components/yzp-multi-select-summary/yzp-multi-select-summary.vue";
@@ -156,7 +158,7 @@ public sealed partial class FrontendPackager
             Text(relative, content);
         }
         foreach (var path in new[] { "main.js", "uni.scss", "common/utils.js", "common/yzp.scss", "pages/main/rtf/rtf.vue", "THIRD-PARTY-NOTICES.md", "uni_modules/LICENSE.uni-ui", "licenses/sheetjs.LICENSE", "licenses/sheetjs-dist.LICENSE", "licenses/tinymce-vue.LICENSE.txt", "licenses/dompurify.LICENSE", "vendor/xlsx-0.20.3.tgz", "vendor/sheetjs-source.json", "common/yzp_runtime/vendor/cropperjs/cropper.esm.js", "common/yzp_runtime/vendor/cropperjs/cropper.css", "common/yzp_runtime/vendor/cropperjs/LICENSE" }) Copy(path);
-        foreach (var module in RuntimeModules) Copy("common/yzp_runtime/" + module + ".js");
+        foreach (var path in RuntimeModulePaths) Copy(path);
         foreach (var path in DropdownRuntimeAssets) Copy(path);
         foreach (var path in AppearanceRuntimeAssets)
         {

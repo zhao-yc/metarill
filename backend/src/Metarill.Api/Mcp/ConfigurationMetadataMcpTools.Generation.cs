@@ -19,10 +19,11 @@ public sealed partial class ConfigurationMetadataMcpTools
 
     /// <summary>同步范围沿用业务工程首页运行时动作，可查询原任务的持久回执。</summary>
     [McpServerTool(Name = "syncRuntime", ReadOnly = false, Destructive = false),
-     Description("确认后向当前项目的指定本机助手投递前后端公共运行时同步。使用 getGenerationTaskStatus 核对应用结果。")]
+     Description("确认后向当前项目的指定本机助手投递公共运行时同步。uniappPaths 指定前端运行时清单内的相对文件；省略时同步整包。使用 getGenerationTaskStatus 核对结果。")]
     public static Task<CallToolResult> SyncRuntime(string projectId, string bindingId, string requestId, bool confirmed,
-        GenerationAssistantProjectRequests projects, IHttpContextAccessor http, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token) =>
-        SubmitGeneration(projectId, bindingId, requestId, confirmed, "sync-runtime", projects, http, logger, token);
+        GenerationAssistantProjectRequests projects, IHttpContextAccessor http, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
+        [Description("可选的前端运行时相对文件清单，例如 components/yzp-multi-select-summary/yzp-multi-select-summary.vue。")] string[]? uniappPaths = null) =>
+        SubmitGeneration(projectId, bindingId, requestId, confirmed, "sync-runtime", projects, http, logger, token, uniappPaths);
 
     /// <summary>保留原工具和页面参数，单次只投递指定页面的 C# 和 Web 生成。</summary>
     [McpServerTool(Name = "generateJavaAll", ReadOnly = false, Destructive = false),
@@ -66,14 +67,14 @@ public sealed partial class ConfigurationMetadataMcpTools
         });
 
     private static Task<CallToolResult> SubmitGeneration(string projectId, string bindingId, string requestId, bool confirmed, string action,
-        GenerationAssistantProjectRequests projects, IHttpContextAccessor http, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token) =>
+        GenerationAssistantProjectRequests projects, IHttpContextAccessor http, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token, string[]? uniappPaths = null) =>
         RunGenerationTool(http, logger, async identity =>
         {
             if (projectId != identity.Actor.ProjectId) throw new UnauthorizedAccessException();
             if (!confirmed) throw new BusinessRuleException("请先确认本次生成助手动作。");
             _ = RequireGenerationId(bindingId);
             _ = RequireGenerationId(requestId);
-            return GenerationReceipt(await projects.EnqueueAsync(identity, requestId, bindingId, action, token));
+            return GenerationReceipt(await projects.EnqueueAsync(identity, requestId, bindingId, action, token, uniappPaths: uniappPaths));
         });
 
     /// <summary>MCP 只接受现有网页认证。异常正文不透出，提交结果不明时按原编号查询。</summary>
@@ -89,6 +90,10 @@ public sealed partial class ConfigurationMetadataMcpTools
         catch (Exception error) when (error is UnauthorizedAccessException or FileNotFoundException)
         {
             return Failure("YZP_FORBIDDEN", "当前身份或项目无法使用该助手绑定或任务。", "request_access");
+        }
+        catch (ArgumentException error) when (error.ParamName == "paths")
+        {
+            return Failure("YZP_INVALID_ARGUMENT", "请指定至少一个精确匹配前端运行时清单的相对文件路径。", "correct_arguments");
         }
         catch (ArgumentException)
         {
@@ -119,7 +124,7 @@ public sealed partial class ConfigurationMetadataMcpTools
             message = task.Applied ? "本机助手已应用。" : "本机尚无已应用回执，请查看任务状态。",
             data = new
             {
-                task.RequestId, task.BindingId, task.ProjectId, task.Action, task.ConfigPageId, task.Status, task.Applied, task.Outcome,
+                task.RequestId, task.BindingId, task.ProjectId, task.Action, task.ConfigPageId, task.UniappPaths, task.Status, task.Applied, task.Outcome,
                 task.CreatedAt, task.ExpiresAt,
                 preview = task.Preview is null ? null : new { task.Preview.RequiredActions, task.Preview.CreatedFiles,
                     task.Preview.ReplacedFiles, task.Preview.DeletedFiles, task.Preview.PreservedFiles, task.Preview.ErrorCode },

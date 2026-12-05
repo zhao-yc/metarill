@@ -94,8 +94,8 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
     public async Task<R<AssistantWork?>> Claim(JsonElement body,CancellationToken token)
     {
         var owner=Agent();var request=GenerationAssistantQueue.Parse<AssistantClaimRequest>(body);
-        var prepared=queue.PrepareClaim(owner,request.BindingId,request.SupportsSinglePage);
-        return R<AssistantWork?>.Success(prepared.PendingOrigin is null?prepared.Work:queue.Claim(owner,request.BindingId,await CurrentOrigin(prepared.PendingOrigin,token),request.SupportsSinglePage));
+        var prepared=queue.PrepareClaim(owner,request.BindingId,request.SupportsSinglePage,request.SupportsUniappPaths);
+        return R<AssistantWork?>.Success(prepared.PendingOrigin is null?prepared.Work:queue.Claim(owner,request.BindingId,await CurrentOrigin(prepared.PendingOrigin,token),request.SupportsSinglePage,request.SupportsUniappPaths));
     }
     /// <summary>只接收preview或失败，不提供伪造本机应用成功的状态。</summary>
     [HttpPost("helper/report")]

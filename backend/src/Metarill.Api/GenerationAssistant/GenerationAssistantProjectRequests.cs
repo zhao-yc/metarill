@@ -12,7 +12,7 @@ public sealed class GenerationAssistantProjectRequests(GenerationAssistantQueue 
 {
     /// <summary>已认证当前项目的固定动作只入队，实际预览和应用仍走本机助手。</summary>
     public async Task<AssistantTaskView> EnqueueAsync(AuthenticatedIdentity identity, string requestId, string bindingId,
-        string action, CancellationToken token, string? configPageId = null)
+        string action, CancellationToken token, string? configPageId = null, IReadOnlyList<string>? uniappPaths = null)
     {
         var owner = Owner(identity);
         AgentTaskStore.ValidateRequestId(requestId);
@@ -23,7 +23,7 @@ public sealed class GenerationAssistantProjectRequests(GenerationAssistantQueue 
         var catalog = await metadata.LoadProjectAsync(owner.ProjectId, token);
         if (configPageId is not null && !catalog.ConfigPages.Any(page => page.Id == configPageId))
             throw new UnauthorizedAccessException("指定页面不属于当前项目。");
-        var snapshot = LocalGenerationUpdater.CreateRequest(catalog, action, configPageId: configPageId);
+        var snapshot = LocalGenerationUpdater.CreateRequest(catalog, action, configPageId: configPageId, uniappPaths: uniappPaths);
         return queue.Enqueue(owner, requestId, bindingId, snapshot);
     }
 

@@ -80,7 +80,7 @@ public sealed partial class LocalGenerationUpdater
     {
         ArgumentNullException.ThrowIfNull(plan);
         ValidateScopedPlan(plan);
-        if (plan.SchemaVersion is not (1 or 2 or 3) || !plan.CanApply || plan.TargetDirectory != target || !ValidHash(confirmation) || confirmation != plan.PlanSha256
+        if (!plan.CanApply || plan.TargetDirectory != target || !ValidHash(confirmation) || confirmation != plan.PlanSha256
             || Hash(Encode(plan with { PlanSha256 = "" })) != confirmation || !ValidHash(plan.TargetFingerprint) || !ValidHash(plan.CandidateFingerprint)
             || !long.TryParse(plan.ProjectId, NumberStyles.None, CultureInfo.InvariantCulture, out var project) || project <= 0 || project.ToString(CultureInfo.InvariantCulture) != plan.ProjectId
             || !Regex.IsMatch(plan.RootNamespace ?? "", @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")

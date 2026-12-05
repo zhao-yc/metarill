@@ -218,7 +218,7 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
             {
                 ["generateProjectConfig"] = ["projectId", "bindingId", "requestId", "confirmed"],
                 ["generateJavaAll"] = ["configPageId", "bindingId", "requestId", "confirmed"],
-                ["syncRuntime"] = ["projectId", "bindingId", "requestId", "confirmed"],
+                ["syncRuntime"] = ["projectId", "bindingId", "requestId", "confirmed", "uniappPaths"],
                 ["listGenerationAssistantBindings"] = [],
                 ["getGenerationTaskStatus"] = ["requestId"]
             };
@@ -229,7 +229,7 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                 Assert.Equal(arguments.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("properties").EnumerateObject()
                     .Select(property => property.Name).Order(StringComparer.Ordinal));
                 if (arguments.Length != 0)
-                    Assert.Equal(arguments.Order(StringComparer.Ordinal),
+                    Assert.Equal(arguments.Where(argument => argument != "uniappPaths").Order(StringComparer.Ordinal),
                         tool.InputSchema.GetProperty("required").EnumerateArray().Select(value => value.GetString()).Order(StringComparer.Ordinal));
             }
             foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(associationTools.Keys).Concat(generationTools.Keys).Concat(schemaTools.Keys))

@@ -58,6 +58,8 @@ File.WriteAllText(Path.Combine(args[0],"single-page-snapshot.json"),JsonSerializ
  LocalGenerationUpdater.CreateRequest(catalog,"generate-single-page",configPageId:page.Id),json));
 page.Name="示例客户";page.PageSize=20;
 catalog.YzProjectName = "在线助手预览"; catalog.ConfigColumns.First(c => c.ColumnName == "name").Name = "助手验收名称";
+File.WriteAllText(Path.Combine(args[0],"targeted-runtime-snapshot.json"),JsonSerializer.Serialize(
+ LocalGenerationUpdater.CreateRequest(catalog,"sync-runtime",uniappPaths:["common/utils.js"]),json));
 File.WriteAllText(Path.Combine(args[0],"snapshots.json"),JsonSerializer.Serialize(new[]{"generate-project-config","sync-runtime","generate-all-page"}.Select(action => LocalGenerationUpdater.CreateRequest(catalog,action)),json));
 File.WriteAllText(Path.Combine(args[0], "snapshot.json"), JsonSerializer.Serialize(LocalGenerationUpdater.CreateRequest(catalog, "generate-project-config"), json));`);
  await processRun(dotnet, ['build', join(folder, 'Probe.csproj'), '--nologo', '--disable-build-servers', '--verbosity', 'quiet', '--output', join(shared, 'fixture')]); probe = join(shared, 'fixture/Probe.dll');
@@ -241,8 +243,9 @@ test('真实CLI设备一次关联保持原v1绑定且目标源码逐字不变',{
  const capabilities=JSON.parse(await processRun(dotnet,[join(f.root,'cli/Metarill.Cli.dll'),'update','capabilities']));
  // 单页生成已发布 v3 更新协议，设备关联仍使用上方核对的 v1 绑定结构。
  assert.equal(capabilities.runtimePartsProtocol,2);
- assert.deepEqual(capabilities.requestSchemaVersions,[1,2,3]);
- assert.deepEqual(capabilities.planSchemaVersions,[1,2,3]);
+ assert.equal(capabilities.uniappPathsProtocol,4);
+ assert.deepEqual(capabilities.requestSchemaVersions,[1,2,3,4]);
+ assert.deepEqual(capabilities.planSchemaVersions,[1,2,3,4]);
  const bodies=f.state.requests.filter(item=>item.path.endsWith('/bind-device')).map(item=>item.body);assert.equal(bodies.length,1);for(const body of bodies)assert.ok(Object.values(body).every(value=>value!==f.root&&value!==join(f.root,'target')));
 });
 test('真实CLI设备请求未知后固定原快照，配置改变不自动登记新范围',{timeout:180000},async t=>{
@@ -257,14 +260,18 @@ test('真实CLI明确回读旧摘要后换绑，不由新授权自动接管旧�
 });
 
 /** 仅修改独占目标包并按真实字节登记旧运行时，生产源码与共享模板在测试期间保持不变。 */
-async function runtimeFixture(t,parts,managed=false){
- const f=await fixture(t,managed);const target=join(f.root,'target');const expected={};const packagePath=join(target,'.metarill-package.json');const pack=JSON.parse(await readFile(packagePath,'utf8'));
+async function stageOlderRuntime(target){
+ const expected={};const packagePath=join(target,'.metarill-package.json');const pack=JSON.parse(await readFile(packagePath,'utf8'));
  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
  for(const path of ['src/Metarill.Core/Contracts/R.cs','frontend/common/utils.js']){
   const full=join(target,path);expected[path]=await readFile(full);await writeFile(full,Buffer.concat([expected[path],Buffer.from('\n// 独占目标中的原运行时版本。\n')]));pack.files.find(file=>file.path===path).sha256=digest(await readFile(full));
   if(path.startsWith('frontend/')){const markerPath=join(target,'frontend/.metarill-frontend.json');const marker=JSON.parse(await readFile(markerPath,'utf8'));marker.files.find(file=>file.path===path.slice('frontend/'.length)).sha256=digest(await readFile(full));await writeFile(markerPath,JSON.stringify(marker,null,2)+'\n');pack.files.find(file=>file.path==='frontend/.metarill-frontend.json').sha256=digest(await readFile(markerPath))}
  }
  await writeFile(packagePath,JSON.stringify(pack,null,2)+'\n');
+ return expected;
+}
+async function runtimeFixture(t,parts,managed=false){
+ const f=await fixture(t,managed);const expected=await stageOlderRuntime(join(f.root,'target'));
  f.state.snapshot=f.state.runtimeSnapshots.find(snapshot=>snapshot.runtimeParts.backend===parts.backend&&snapshot.runtimeParts.frontend===parts.frontend);
  f.state.deviceConfiguration.parts=parts;if(!parts.backend)f.state.deviceConfiguration.backendPathSha256=null;if(!parts.frontend)f.state.deviceConfiguration.frontendPathSha256=null;
  const bound=await f.bind([...deviceApply,'--device-id','11']);assert.equal(bound.code,0,bound.stderr);const config=f.state.deviceConfiguration;
@@ -272,6 +279,29 @@ async function runtimeFixture(t,parts,managed=false){
  f.state.approvals=[{requestId:f.state.requestId,action:'sync-runtime',requestSha256:f.state.snapshot.requestSha256,metadataSha256:f.state.snapshot.metadataSha256},...f.state.snapshots.filter(snapshot=>snapshot.action!=='sync-runtime').map(snapshot=>({requestId:randomUUID(),action:snapshot.action,requestSha256:snapshot.requestSha256,metadataSha256:f.state.snapshot.metadataSha256}))];
  return {...f,expected};
 }
+for (const managed of [false,true]) test(`真实CLI v4只应用已确认的前端文件，回执可续传（管理=${managed}）`,{timeout:300000},async t=>{
+ const f=await fixture(t,managed),target=join(f.root,'target'),path='frontend/common/utils.js';
+ const expected=await stageOlderRuntime(target);
+ const otherPaths=['src/Metarill.Core/Contracts/R.cs','backend/metadata/project.json','backend/generated/.metarill-generation.json'];
+ const others=await Promise.all(otherPaths.map(file=>readFile(join(target,file))));
+ f.state.snapshot=JSON.parse(await readFile(join(f.root,'targeted-runtime-snapshot.json'),'utf8'));
+ assert.equal((await f.bind(deviceApply)).code,0);
+ f.state.approvals=[{requestId:f.state.requestId,action:'sync-runtime',requestSha256:f.state.snapshot.requestSha256,metadataSha256:f.state.snapshot.metadataSha256}];
+ f.state.failApplicationReport=true;
+ const first=await f.run(['helper','poll','--once']);assert.equal(first.code,1,first.stderr);
+ const folder=join(f.root,'work',f.state.requestId),plan=JSON.parse(await readFile(join(folder,'plan.json'),'utf8'));
+ assert.equal(plan.schemaVersion,4);assert.deepEqual(plan.uniappPaths,['common/utils.js']);
+ assert.deepEqual(plan.files.filter(file=>file.action!=='preserve'&&file.scope!=='manifest').map(file=>file.path),[path]);
+ assert.deepEqual(await readFile(join(target,path)),expected[path]);
+ assert.deepEqual(await Promise.all(otherPaths.map(file=>readFile(join(target,file)))),others);
+ const applied=await fingerprint(target);
+ const retry=await f.run(['helper','poll','--once']);assert.equal(retry.code,0,retry.stderr);assert.equal(retry.data.applied,true);
+ assert.equal(await fingerprint(target),applied);assert.deepEqual(f.state.applications[0],f.state.applications[1]);
+ assert.equal(f.state.applications[0].planSha256,plan.planSha256);
+ assert.ok(f.state.requests.some(request=>request.path.endsWith('/helper/claim')&&request.body.supportsUniappPaths===true));
+ assert.ok(f.state.requests.every(request=>!request.path.endsWith('/helper/approvals')));
+ await assert.rejects(stat(join(folder,'application-plan.json')),{code:'ENOENT'});
+});
 /** 比较未选端全部源码及旧归属记录；四份清单允许内部记账，不能替代源码/归属保持断言。 */
 async function runtimeUnselected(target,parts){
  const files={};const markers=new Set(['.metarill-package.json','.metarill-management-source.json','frontend/.metarill-frontend.json','backend/generated/.metarill-generation.json']);

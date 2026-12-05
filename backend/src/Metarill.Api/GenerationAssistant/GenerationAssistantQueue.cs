@@ -82,9 +82,9 @@ public sealed partial class GenerationAssistantQueue
     }
 
     /// <summary>相同绑定的有效lease可重复回读；过期任务终结且不自动重排，不把网络重试当新授权。</summary>
-    public AssistantWork? Claim(AssistantOwner owner, string bindingId,AssistantRuntimeOriginProof? proof=null, bool supportsSinglePage=false) => Locked(() =>
+    public AssistantWork? Claim(AssistantOwner owner, string bindingId,AssistantRuntimeOriginProof? proof=null, bool supportsSinglePage=false, bool supportsUniappPaths=false) => Locked(() =>
     {
-        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var next=NextClaimable(owner,bindingId,supportsSinglePage,prepareTablePage:true);
+        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var next=NextClaimable(owner,bindingId,supportsSinglePage,supportsUniappPaths,prepareTablePage:true);
         if(next is null)return null;
         _=RequireRuntimeSet(owner,binding,[next],proof);
         return LeaseWork(next);
@@ -99,13 +99,14 @@ public sealed partial class GenerationAssistantQueue
     }
 
     /// <summary>与Claim在同一文件锁下使用相同排序，控制器只为将领取的那一项读取当前设备事实。</summary>
-    private AssistantTask? NextClaimable(AssistantOwner owner,string bindingId,bool supportsSinglePage=false,bool prepareTablePage=false)
+    private AssistantTask? NextClaimable(AssistantOwner owner,string bindingId,bool supportsSinglePage=false,bool supportsUniappPaths=false,bool prepareTablePage=false)
     {
         var tasks=Directory.GetFiles(options.RootDirectory,"task-*.json").Select(path=>Expire(ReadTask(Path.GetFileName(path)[5..^5])))
             .Where(task=>task.AccountId==owner.AccountId&&task.ProjectId==owner.ProjectId&&task.GrantId==owner.GrantId&&task.BindingId==bindingId)
             .OrderBy(task=>task.CreatedAt).ThenBy(task=>task.RequestId,StringComparer.Ordinal).ToArray();
         var grouped=Groups().SelectMany(group=>group.Ticket.Approvals.Select(approval=>approval.RequestId)).ToHashSet(StringComparer.Ordinal);
-        tasks=tasks.Where(task=>!grouped.Contains(task.RequestId) && (supportsSinglePage || task.Snapshot.ConfigPageId is null)).ToArray();
+        tasks=tasks.Where(task=>!grouped.Contains(task.RequestId) && (supportsSinglePage || task.Snapshot.ConfigPageId is null) &&
+            (supportsUniappPaths || task.Snapshot.UniappPaths is null)).ToArray();
         return tasks.FirstOrDefault(task=>task.Status=="leased")??tasks.FirstOrDefault(task=>task.Status=="queued")
             ?? (supportsSinglePage && prepareTablePage ? PrepareNextTablePage(owner, bindingId) : null);
     }
@@ -156,7 +157,7 @@ public sealed partial class GenerationAssistantQueue
         var group = Groups().SingleOrDefault(group => group.Ticket.Approvals.Any(approval => approval.RequestId == task.RequestId));
         var result = group?.Receipt;
         return new(task.RequestId, task.BindingId, task.ProjectId, task.Snapshot.Action, result?.Status.Replace('-', '_') ?? (group is null ? task.Status : "awaiting_application"), task.Snapshot.RequestSha256, task.CreatedAt, task.ExpiresAt, task.Preview,
-            result?.Status == "applied", result?.Status == "applied" ? "applied" : result?.Status == "rolled-back" ? "rolled_back" : group is null ? "not_applied" : "unknown", result, task.Snapshot.ConfigPageId);
+            result?.Status == "applied", result?.Status == "applied" ? "applied" : result?.Status == "rolled-back" ? "rolled_back" : group is null ? "not_applied" : "unknown", result, task.Snapshot.ConfigPageId, task.Snapshot.UniappPaths);
     }
     /// <summary>领取只发送固定快照与短lease，不发送可执行命令。</summary>
     private static AssistantWork Work(AssistantTask task) => new(task.RequestId, task.BindingId, task.ProjectId, task.RootNamespace, task.LocalBindingSha256, task.LeaseId!, task.LeaseExpiresAt!.Value, task.Snapshot,false,task.RuntimeOrigin);

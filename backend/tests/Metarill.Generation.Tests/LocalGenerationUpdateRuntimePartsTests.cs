@@ -8,6 +8,61 @@ namespace Metarill.Generation.Tests;
 
 public sealed partial class LocalGenerationUpdateTests
 {
+    /// <summary>定向补建摘要组件时保留新版候选中的其他资源、生成代码与旧归属。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Targeted_runtime_changes_only_selected_files_and_their_ownership(bool rollback)
+    {
+        var next = Catalog();
+        next.YzProjectName = "另一次配置变更";
+        var (target, candidate) = Packages(Catalog(), next);
+        var summary = "frontend/" + FrontendPackager.MultiSelectSummaryComponent;
+        RuntimePartEntry(target, summary, null);
+        const string utility = "frontend/common/utils.js";
+        var oldUtility = File.ReadAllBytes(Path.Combine(target, utility));
+        RuntimePartEntry(candidate, utility, File.ReadAllText(Path.Combine(candidate, utility)) + "\n// 另一项运行时更新\n");
+        var baseline = SourceSnapshot(target);
+        var updater = new LocalGenerationUpdater();
+        var paths = new[] { FrontendPackager.MultiSelectSummaryComponent };
+        var plan = updater.Preview(target, candidate, ["sync-runtime"], uniappPaths: paths);
+        Assert.True(plan.CanApply);
+        Assert.Equal(4, plan.SchemaVersion);
+        Assert.Equal(paths, plan.UniappPaths);
+        Assert.Equal(new[] { ".metarill-package.json", "frontend/.metarill-frontend.json", summary },
+            plan.Files.Where(file => file.Action != "preserve").Select(file => file.Path).ToArray());
+        if (rollback)
+        {
+            var failing = new LocalGenerationUpdater { AfterWrite = _ => throw new IOException("定向更新中断") };
+            Assert.Throws<InvalidOperationException>(() => failing.Apply(plan, plan.PlanSha256));
+            Assert.Equal(baseline, SourceSnapshot(target));
+            Assert.Equal("rolled-back", updater.InspectApplicationStatus(target, plan, plan.PlanSha256).Status);
+            return;
+        }
+        Assert.Equal("committed", updater.Apply(plan, plan.PlanSha256).Status);
+        Assert.Equal("committed", updater.InspectApplicationStatus(target, plan, plan.PlanSha256).Status);
+        Assert.Equal(File.ReadAllBytes(Path.Combine(candidate, summary)), File.ReadAllBytes(Path.Combine(target, summary)));
+        Assert.Equal(oldUtility, File.ReadAllBytes(Path.Combine(target, utility)));
+        var repeat = updater.Preview(target, candidate, ["sync-runtime"], uniappPaths: paths);
+        Assert.Equal("unchanged", updater.Apply(repeat, repeat.PlanSha256).Status);
+        var whole = updater.Preview(target, candidate, ["sync-runtime"]);
+        Assert.Contains("generate-project-config", whole.RequiredActions);
+    }
+
+    /// <summary>路径输入来自固定清单，空值、路径别名和非受管文件不能回退到整包。</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("../common/utils.js")]
+    [InlineData("Common/utils.js")]
+    [InlineData("common/yzp_runtime/Unlisted.js")]
+    [InlineData("pages.json")]
+    [InlineData("frontend/common/utils.js")]
+    public void Targeted_runtime_requires_exact_shared_paths(string path)
+    {
+        Assert.Throws<ArgumentException>(() => LocalGenerationUpdater.CreateRequest(Catalog(), "sync-runtime", uniappPaths: [path]));
+        Assert.Throws<ArgumentException>(() => LocalGenerationUpdater.CreateRequest(Catalog(), "sync-runtime", uniappPaths: []));
+    }
+
     /// <summary>三个原单项目动作的v1封套/计划不多写null；确认摘要仍等于原字段顺序的字节。</summary>
     [Theory]
     [InlineData("generate-project-config")][InlineData("sync-runtime")][InlineData("generate-all-page")]

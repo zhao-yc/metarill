@@ -102,12 +102,37 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         Assert.True(applied.GetProperty("data").GetProperty("applied").GetBoolean());
         Assert.False(applied.GetProperty("data").GetProperty("application").TryGetProperty("ticketSha256", out _));
 
+        var targetedId = Guid.NewGuid().ToString("D");
+        const string path = "components/yzp-multi-select-summary/yzp-multi-select-summary.vue";
+        var emptyPaths = Body(await ConfigurationMetadataMcpTools.SyncRuntime(project, binding, targetedId, true, projects, accessor, logger, default, []));
+        Assert.Equal("YZP_INVALID_ARGUMENT", emptyPaths.GetProperty("error").GetProperty("code").GetString());
+        var targeted = Body(await ConfigurationMetadataMcpTools.SyncRuntime(project, binding, targetedId, true, projects, accessor, logger, default, [path]));
+        Assert.Equal(path, targeted.GetProperty("data").GetProperty("uniappPaths")[0].GetString());
+        Assert.Equal(targetedId, projects.Status(identity, targetedId).RequestId);
+        Assert.Null(queue.Claim(helper, binding, supportsSinglePage: true));
+        var targetedWork = queue.PrepareClaim(helper, binding, supportsUniappPaths: true).Work!;
+        Assert.Equal(targetedId, targetedWork.RequestId);
+        Assert.Equal(new[] { path }, targetedWork.Snapshot.UniappPaths);
+        Assert.Empty(queue.Approvals(helper, new(binding, targetedWork.Snapshot.MetadataSha256)));
+        var pathPlanHash = new string('e', 64);
+        var targetedApproval = new AssistantAuthorizeRequest(binding, Guid.NewGuid().ToString("D"), targetedWork.Snapshot.MetadataSha256,
+            [targetedId], ["sync-runtime"], pathPlanHash);
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(helper, targetedApproval, targetedApproval.MetadataSha256));
+        queue.Report(helper, new(binding, targetedId, targetedWork.LeaseId, targetedWork.Snapshot.RequestSha256,
+            "preview-ready", pathPlanHash, [], 1, 2, 0, 5));
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(helper, targetedApproval with { PlanSha256 = new string('f', 64) }, targetedApproval.MetadataSha256));
+        var targetedTicket = queue.Authorize(helper, targetedApproval, targetedApproval.MetadataSha256);
+        var checkedTicket = Queue().VerifyTicket(helper, new(binding, targetedTicket.GroupId, targetedTicket.TicketSha256, pathPlanHash), targetedApproval.MetadataSha256);
+        Assert.Equal(targetedId, Assert.Single(checkedTicket.Approvals).RequestId);
+        queue.ReportApplication(helper, new(binding, targetedTicket.GroupId, targetedTicket.TicketSha256, pathPlanHash, "applied", 3, 0, 5));
+        Assert.True(projects.Status(identity, targetedId).Applied);
+
         fixture.Row("sys_agent_grant", grantId)["status"] = "revoked";
         var after = Body(await ConfigurationMetadataMcpTools.ListGenerationAssistantBindings(projects, accessor, logger, default));
         Assert.Equal(0, after.GetProperty("data").GetProperty("count").GetInt32());
         var denied = Body(await ConfigurationMetadataMcpTools.SyncRuntime(project, binding, Guid.NewGuid().ToString("D"), true, projects, accessor, logger, default));
         Assert.Equal("YZP_FORBIDDEN", denied.GetProperty("error").GetProperty("code").GetString());
-        Assert.Equal(2, Directory.GetFiles(root, "task-*.json").Length);
+        Assert.Equal(3, Directory.GetFiles(root, "task-*.json").Length);
         context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity with { GrantId = grantId }, "agent", grantId);
         var agentRead = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus(requestId, projects, accessor, logger));
         Assert.Equal("YZP_FORBIDDEN", agentRead.GetProperty("error").GetProperty("code").GetString());

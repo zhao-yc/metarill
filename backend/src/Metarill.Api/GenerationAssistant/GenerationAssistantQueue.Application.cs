@@ -19,7 +19,8 @@ public sealed partial class GenerationAssistantQueue
         var used = Groups().SelectMany(group => group.Ticket.Approvals.Select(approval => approval.RequestId)).ToHashSet(StringComparer.Ordinal);
         return Directory.GetFiles(options.RootDirectory, "task-*.json").Select(path => Expire(ReadTask(Path.GetFileName(path)[5..^5])))
             .Where(task => task.BindingId == binding.BindingId && task.AccountId == owner.AccountId && task.ProjectId == owner.ProjectId && task.GrantId == owner.GrantId
-                && task.RuntimeOrigin is null && task.Snapshot.MetadataSha256 == request.MetadataSha256 && clock.GetUtcNow() < task.ExpiresAt && (task.Status is "queued" or "leased" or "preview_ready" or "dependencies_required") && !used.Contains(task.RequestId) && task.Snapshot.ConfigPageId is null)
+                && task.RuntimeOrigin is null && task.Snapshot.MetadataSha256 == request.MetadataSha256 && clock.GetUtcNow() < task.ExpiresAt && (task.Status is "queued" or "leased" or "preview_ready" or "dependencies_required") && !used.Contains(task.RequestId) &&
+                task.Snapshot.ConfigPageId is null && task.Snapshot.UniappPaths is null)
             .OrderBy(task => task.CreatedAt).ThenBy(task => task.RequestId, StringComparer.Ordinal).GroupBy(task => task.Snapshot.Action).Select(group => Approval(group.First())).OrderBy(approval => approval.Action, StringComparer.Ordinal).ToArray();
     });
 
@@ -33,7 +34,7 @@ public sealed partial class GenerationAssistantQueue
         if (request.RequestIds is null || request.RequestIds.Length is < 1 or > 3 || request.RequestIds.Distinct(StringComparer.Ordinal).Count() != request.RequestIds.Length) throw new InvalidOperationException("应用组必须明确列出唯一人工确认UUID。");
         foreach (var id in request.RequestIds) Uuid(id);
         var tasks=request.RequestIds.Select(ReadTask).ToArray();var origin=RequireRuntimeSet(owner,binding,tasks,proof);
-        RequireSinglePageSet(tasks, request.ConfigPageId, actions, request.PlanSha256);
+        RequireIsolatedPlan(tasks, request.ConfigPageId, actions, request.PlanSha256);
         var existing = Groups().SingleOrDefault(group => group.Ticket.GroupId == request.GroupId);
         if (existing is not null)
         {
@@ -54,7 +55,7 @@ public sealed partial class GenerationAssistantQueue
         var now = clock.GetUtcNow(); var expires = now.AddSeconds(options.ApplyTicketSeconds); var earliest = tasks.Min(task => task.ExpiresAt); if (expires > earliest) expires = earliest;
         var ticket = new AssistantApplyTicket(request.GroupId, binding.BindingId, request.MetadataSha256, tasks.Select(Approval).OrderBy(approval => approval.Action, StringComparer.Ordinal).ToArray(), actions, request.PlanSha256, now, expires, "",origin);
         ticket = ticket with { TicketSha256 = Hash(ticket) };
-        SaveGroup(new(tasks[0].Snapshot.ConfigPageId is not null ? 3 : origin is null ? 1 : 2, owner.AccountId, owner.ProjectId, owner.GrantId!.Value, binding.RootNamespace, binding.LocalBindingSha256, ticket, null, "")); return ticket;
+        SaveGroup(new(tasks[0].Snapshot.SchemaVersion, owner.AccountId, owner.ProjectId, owner.GrantId!.Value, binding.RootNamespace, binding.LocalBindingSha256, ticket, null, "")); return ticket;
     });
 
     /// <summary>本机应用前再次在线复核短ticket和当前发布快照；撤权由每次真实Agent认证拒绝。</summary>
@@ -63,7 +64,7 @@ public sealed partial class GenerationAssistantQueue
         RequireOwner(owner, true); var binding = ReadBinding(request.BindingId); RequireScope(binding, owner); var group = ReadGroup(request.GroupId); RequireGroup(group, owner, binding);
         var tasks = group.Ticket.Approvals.Select(item => ReadTask(item.RequestId)).ToArray();
         _=RequireRuntimeSet(owner,binding,tasks,proof);
-        RequireSinglePageSet(tasks, request.ConfigPageId, group.Ticket.Actions, group.Ticket.PlanSha256);
+        RequireIsolatedPlan(tasks, request.ConfigPageId, group.Ticket.Actions, group.Ticket.PlanSha256);
         if (group.Ticket.TicketSha256 != request.TicketSha256 || group.Ticket.PlanSha256 != request.PlanSha256 || group.Ticket.MetadataSha256 != currentMetadataSha256 || clock.GetUtcNow() >= group.Ticket.ExpiresAt || group.Receipt is not null) throw new InvalidOperationException("ticket过期、快照变化或已有结果，未授权新的应用。");
         return group.Ticket;
     });
@@ -77,9 +78,17 @@ public sealed partial class GenerationAssistantQueue
         SaveGroup(group with { Receipt = receipt }); return receipt;
     });
 
-    /// <summary>单页票据只认可原任务和它已经回报的预览摘要。</summary>
-    private static void RequireSinglePageSet(AssistantTask[] tasks, string? pageId, string[] actions, string planSha256)
+    /// <summary>单页和定向运行时沿用唯一确认和原预览，不能参与整包审批合并。</summary>
+    private static void RequireIsolatedPlan(AssistantTask[] tasks, string? pageId, string[] actions, string planSha256)
     {
+        if (tasks.Any(task => task.Snapshot.UniappPaths is not null))
+        {
+            if (pageId is not null || tasks.Length != 1 || tasks[0].Snapshot.Action != "sync-runtime" ||
+                !actions.SequenceEqual(["sync-runtime"]) || tasks[0].Preview is not { Status: "preview-ready" } runtimePreview ||
+                runtimePreview.PlanSha256 != planSha256)
+                throw new UnauthorizedAccessException("定向同步必须使用同一任务及已确认的原预览。");
+            return;
+        }
         if (pageId is null && !actions.Contains(SinglePageAction, StringComparer.Ordinal) &&
             tasks.All(task => task.Snapshot.ConfigPageId is null)) return;
         if (pageId is null || actions.Length != 1 || actions[0] != SinglePageAction || tasks.Length != 1 ||
@@ -111,7 +120,7 @@ public sealed partial class GenerationAssistantQueue
     private AssistantApplyGroup ReadGroup(string id)
     {
         Uuid(id); var group = Read<AssistantApplyGroup>("group-" + id + ".json"); var ticket = group.Ticket; var binding = ReadBinding(ticket.BindingId); RequireGroup(group, new(group.AccountId, group.ProjectId, group.GrantId), binding);
-        if (group.SchemaVersion != (ticket.Actions?.Contains(SinglePageAction, StringComparer.Ordinal) == true ? 3 : ticket.RuntimeOrigin is null ? 1 : 2) || ticket.GroupId != id || ticket.ExpiresAt <= ticket.IssuedAt || ticket.TicketSha256 != Hash(ticket with { TicketSha256 = "" }) || group.IntegritySha256 != Hash(group with { IntegritySha256 = "" })) throw new InvalidOperationException("持久应用组或ticket摘要无效。");
+        if (ticket.GroupId != id || ticket.ExpiresAt <= ticket.IssuedAt || ticket.TicketSha256 != Hash(ticket with { TicketSha256 = "" }) || group.IntegritySha256 != Hash(group with { IntegritySha256 = "" })) throw new InvalidOperationException("持久应用组或ticket摘要无效。");
         var actions = Policy("apply", ticket.Actions); RequireHash(ticket.MetadataSha256); RequireHash(ticket.PlanSha256);
         if (!actions.SequenceEqual(ticket.Actions) || ticket.Approvals is null || ticket.Approvals.Length != actions.Length || !ticket.Approvals.Select(approval => approval.Action).SequenceEqual(actions)) throw new InvalidOperationException("持久组动作与确认不一致。");
         var tasks = new List<AssistantTask>();
@@ -122,7 +131,9 @@ public sealed partial class GenerationAssistantQueue
                 throw new InvalidOperationException("持久应用组确认身份无效。");
             tasks.Add(task);
         }
-        RequireSinglePageSet(tasks.ToArray(), ticket.Approvals[0].ConfigPageId, actions, ticket.PlanSha256);
+        if (group.SchemaVersion != tasks[0].Snapshot.SchemaVersion)
+            throw new InvalidOperationException("持久应用组版本与原任务不一致。");
+        RequireIsolatedPlan(tasks.ToArray(), ticket.Approvals[0].ConfigPageId, actions, ticket.PlanSha256);
         if (group.Receipt is { } receipt) { ValidateApplication(receipt); if (receipt.GroupId != id || receipt.BindingId != binding.BindingId || receipt.TicketSha256 != ticket.TicketSha256 || receipt.PlanSha256 != ticket.PlanSha256) throw new InvalidOperationException("应用结果与原ticket不符。"); }
         return group;
     }

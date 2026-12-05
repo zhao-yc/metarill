@@ -174,7 +174,7 @@ public sealed partial class LocalGenerationUpdater
     {
         var plan = Decode<GenerationUpdatePlan>(ReadBytes(target, Transaction(id) + "/plan.json"));
         ValidateScopedPlan(plan);
-        if (plan.SchemaVersion is not (1 or 2 or 3) || !plan.CanApply || plan.RequiredActions is null || plan.RequiredActions.Count != 0 || plan.Actions is null || plan.Files is null || plan.Files.Count is 0 or > 20000
+        if (!plan.CanApply || plan.RequiredActions is null || plan.RequiredActions.Count != 0 || plan.Actions is null || plan.Files is null || plan.Files.Count is 0 or > 20000
             || plan.TargetDirectory != target || plan.ProjectId != journal.ProjectId || plan.RootNamespace != journal.RootNamespace
             || plan.PlanSha256 != journal.PlanSha256 || Hash(Encode(plan with { PlanSha256 = "" })) != journal.PlanSha256
             || !ValidHash(plan.TargetFingerprint) || !ValidHash(plan.CandidateFingerprint) || !plan.Actions.SequenceEqual(journal.Actions, StringComparer.Ordinal)) throw new InvalidOperationException("持久化计划摘要、身份或动作与恢复日志不一致。");
