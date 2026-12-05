@@ -6,12 +6,12 @@ import { readFile } from 'node:fs/promises'
 const source = await readFile(new URL('../components/yzp-control-detail-editor/yzp-control-detail-editor.vue', import.meta.url), 'utf8')
 const ruleSource = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
 const ruleScript = ruleSource.replace(/^import .*$/m, '').replace(/export\s*\{([\s\S]*?)\}/, 'globalThis.ruleExports = {$1}')
-const { parseJsonWithExactNumbers } = vm.runInNewContext(ruleScript)
+const { isBlankValue, parseJsonWithExactNumbers } = vm.runInNewContext(ruleScript)
 
 /** 执行真实组件方法与 computed，仅替换 uni 宿主和 HTTP 回调，不另造字段继承实现。 */
 function fixture() {
 	const requests = []
-	const context = { parseJsonWithExactNumbers, yzp: { request: options => requests.push(options) } }
+	const context = { isBlankValue, parseJsonWithExactNumbers, yzp: { request: options => requests.push(options) } }
 	const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/gm, '').replace('export default', 'globalThis.options=')
 	vm.runInNewContext(script, context)
 	const options = context.options
@@ -151,6 +151,46 @@ test('继承的历史数字表 ID 用完整字符串查询，辅助字段编辑�
 	assert.equal(requests.at(-1).data.pageControlDetail, '{"pageId":null}')
 	state.listForm.optionDetailField = 'code'
 	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: null, optionDetailField: 'code' })
+})
+
+for (const kind of ['SelectPage', 'MultiSelectPage']) {
+	test(kind + ' 页级文案继续继承目标、显示列和条件，保存只写实际改动', () => {
+		const { state, requests } = fixture()
+		state.entity.controlDetail = '{"buttonText":"打开字典","whereSql":"\\u3000","orderBy":null,"future":{"keep":true}}'
+		const base = '{"pageId":9007199254740993,"tableId":"400","buttonText":"原文案","nameField":"short_name","whereSql":"flag=1","orderBy":"id DESC"}'
+		state.ensureConfigColumnMeta('字段甲')
+		requests[0].success({ code: 200, data: { controlKind: kind, controlDetail: base } })
+		state.syncFromEntity()
+		assert.equal(state.selectPageForm.pageId, '9007199254740993')
+		assert.equal(state.selectPageForm.nameField, 'short_name')
+		assert.equal(state.selectPageForm.whereSql, 'flag=1')
+		assert.equal(state.selectPageForm.orderBy, 'id DESC')
+		state.selectPageForm.buttonText = '选择字典'
+		assert.deepEqual(JSON.parse(state.buildSelectPagePayload()), {
+			buttonText: '选择字典', whereSql: '\u3000', orderBy: null, future: { keep: true }
+		})
+
+		state.entity.configColumnId = '字段乙'
+		state.ensureConfigColumnMeta('字段乙')
+		requests.at(-1).success({ code: 200, data: { controlKind: kind, controlDetail: '{"pageId":"502","nameField":"code"}' } })
+		assert.equal(state.selectPageForm.pageId, '502')
+		assert.equal(state.selectPageForm.nameField, 'code')
+	})
+}
+
+test('单选字段原明细的长整数目标及未知声明在编辑时保留', () => {
+	const { state } = fixture()
+	state.entity = {
+		controlKind: 'SelectPage',
+		controlDetail: '{"pageId":9007199254740993,"tableId":9223372036854775807,"table":"departments","nameField":"short_name","future":{"pageId":7}}'
+	}
+	state.syncFromEntity()
+	assert.equal(state.selectPageForm.pageId, '9007199254740993')
+	state.selectPageForm.buttonText = '选择部门'
+	assert.deepEqual(JSON.parse(state.buildSelectPagePayload()), {
+		pageId: '9007199254740993', tableId: '9223372036854775807', table: 'departments', nameField: 'short_name',
+		future: { pageId: 7 }, buttonText: '选择部门'
+	})
 })
 
 test('迟到及失败响应不污染新字段，显式控件类型继续使用当前实体', () => {

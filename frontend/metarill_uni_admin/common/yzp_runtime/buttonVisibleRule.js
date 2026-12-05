@@ -676,6 +676,7 @@ export {
 	readEditorRule,
 	serializeEditorRule,
 	evaluateRule,
+	isBlankValue,
 	parseJsonWithExactNumbers,
 	readOnlyInteger,
 	compareReadOnlyNumbers,

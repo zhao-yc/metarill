@@ -423,7 +423,7 @@
 
 <script>
 import yzp from "@/common/yzp_runtime/yzp-runtime";
-import { parseJsonWithExactNumbers } from "@/common/yzp_runtime/buttonVisibleRule";
+import { isBlankValue, parseJsonWithExactNumbers } from "@/common/yzp_runtime/buttonVisibleRule";
 
 const CASCADE_TREE = 'CascadeTree'
 const LIST = 'List'
@@ -505,7 +505,7 @@ function createDefaultListForm() {
 }
 
 // 历史文字和缺省定义不参与页面覆盖，原对象中的未知字段可随编辑保留。
-function readListDefinition(detail) {
+function readRelationDefinition(detail) {
 	try {
 		const value = JSON.parse(detail)
 		if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -648,7 +648,7 @@ export default {
 			const { tableId, table } = this.listForm
 			// 原样传回页级明细中的历史大整数标识，服务端仅取目标页。
 			const detail = this.entity?.controlDetail || ''
-			const pageControlDetail = Object.prototype.hasOwnProperty.call(readListDefinition(detail), 'pageId') ? detail : null
+			const pageControlDetail = Object.prototype.hasOwnProperty.call(readRelationDefinition(detail), 'pageId') ? detail : null
 			return JSON.stringify([this.resolvedConfigColumnId, tableId, tableId ? '' : table, pageControlDetail])
 		},
 		isSelectPage() {
@@ -728,6 +728,7 @@ export default {
 			immediate: true,
 			handler(configColumnId) {
 				this.ensureConfigColumnMeta(configColumnId)
+				if (this.isSelectPage) this.syncFromEntity()
 			}
 		},
 		listOptionFieldsRequestKey: {
@@ -868,7 +869,7 @@ export default {
 						controlDetail: res.data.controlDetail || ''
 					}
 					// 同控件类型换字段时，类型监听不会触发，依然要读回当前继承定义。
-					if (that.isCascadeTree || that.isListControl) {
+					if (that.isCascadeTree || that.isListControl || that.isSelectPage) {
 						that.syncFromEntity()
 					}
 				}
@@ -1004,7 +1005,6 @@ export default {
 		},
 		syncFromEntity() {
 			const controlDetail = (this.entity && this.entity.controlDetail) || ''
-			const resolvedSelectPageControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
 			const resolvedFileLibraryControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
 			const resolvedImageUploadControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
 			if (!this.isCascadeTree && !this.isListControl && !this.isSelectPage && !this.isFileLibrary && !this.isImageUploadControl) {
@@ -1076,7 +1076,7 @@ export default {
 				return
 			}
 			if (this.isSelectPage) {
-				const nextForm = this.parseSelectPageForm(resolvedSelectPageControlDetail)
+				const nextForm = this.parseSelectPageForm(controlDetail)
 				const nextSerialized = this.serializeSelectPageFormForCompare(nextForm)
 				const currentSerialized = this.serializeSelectPageFormForCompare(this.selectPageForm)
 				if (nextSerialized === currentSerialized) {
@@ -1105,9 +1105,9 @@ export default {
 			})
 		},
 		parseListForm(controlDetail) {
-			const page = readListDefinition(controlDetail)
+			const page = readRelationDefinition(controlDetail)
 			const inherited = this.lastFetchedConfigColumnId === this.resolvedConfigColumnId ? this.fetchedColumnMeta.controlDetail : ''
-			const base = readListDefinition(inherited)
+			const base = readRelationDefinition(inherited)
 			const effective = { ...base, ...page }
 			return {
 				tableId: page.tableId || base.tableId || '',
@@ -1133,21 +1133,17 @@ export default {
 			return JSON.stringify(payload)
 		},
 		parseSelectPageForm(controlDetail) {
-			const nextForm = createDefaultSelectPageForm()
-			if (!controlDetail) {
-				return nextForm
+			const form = createDefaultSelectPageForm()
+			const page = readRelationDefinition(controlDetail)
+			// 部分覆盖沿服务端规则逐项继承，只读取当前字段的回执。
+			const inherited = this.resolvedConfigColumnId && this.resolvedConfigColumnId === this.lastFetchedConfigColumnId
+				? readRelationDefinition(this.fetchedColumnMeta.controlDetail) : {}
+			for (const key of Object.keys(form)) {
+				const value = [page[key], inherited[key]].find(item =>
+					(typeof item === 'string' || typeof item === 'number') && !isBlankValue(item))
+				if (value !== undefined) form[key] = String(value)
 			}
-			try {
-				const parsed = JSON.parse(controlDetail)
-				nextForm.pageId = parsed && parsed.pageId ? parsed.pageId : ''
-				nextForm.buttonText = parsed && parsed.buttonText ? parsed.buttonText : ''
-				nextForm.nameField = parsed && parsed.nameField ? parsed.nameField : 'name'
-				nextForm.whereSql = parsed && parsed.whereSql ? parsed.whereSql : ''
-				nextForm.orderBy = parsed && parsed.orderBy ? parsed.orderBy : ''
-				return nextForm
-			} catch (error) {
-				return nextForm
-			}
+			return form
 		},
 		serializeSelectPageFormForCompare(form) {
 			if (!form) {
@@ -1286,7 +1282,7 @@ export default {
 		},
 		buildListPayload() {
 			const current = this.entity?.controlDetail
-			const payload = readListDefinition(current)
+			const payload = readRelationDefinition(current)
 			const { optionDetailField, ...nextOptions } = JSON.parse(this.serializeListFormForCompare(this.listForm))
 			const { optionDetailField: previous, ...existingOptions } = JSON.parse(this.serializeListFormForCompare(this.parseListForm(current)))
 			delete payload.optionDetailField
@@ -1296,13 +1292,14 @@ export default {
 			return JSON.stringify({ ...payload, ...nextOptions })
 		},
 		buildSelectPagePayload() {
-			return JSON.stringify({
-				pageId: this.selectPageForm.pageId || '',
-				buttonText: this.selectPageForm.buttonText || '',
-				nameField: this.selectPageForm.nameField || 'name',
-				whereSql: this.selectPageForm.whereSql || '',
-				orderBy: this.selectPageForm.orderBy || ''
-			})
+			const current = this.entity?.controlDetail
+			const payload = readRelationDefinition(current)
+			// 保存时只写实际改动，避免把显示中的继承值固化为页面覆盖。
+			for (const [key, previous] of Object.entries(this.parseSelectPageForm(current))) {
+				const next = this.selectPageForm[key] ?? ''
+				if (next !== previous) payload[key] = next
+			}
+			return JSON.stringify(payload)
 		},
 		/**
 		 * 解析单图上传控件配置，默认不启用裁切。
