@@ -49,13 +49,13 @@ public sealed class FixedParentRelationTests
     /// <summary>声明缺边或错边保留Gap，不能回退客户端任意targetParentId或递归猜归属。</summary>
     [Theory]
     [InlineData("ownerMissing")] [InlineData("ownerWrongTable")] [InlineData("ownerLink")] [InlineData("sourceLink")] [InlineData("targetLink")]
-    [InlineData("ownerType")] [InlineData("ownerJoin")] [InlineData("overlayOverride")] [InlineData("objectDeclaration")]
+    [InlineData("ownerType")] [InlineData("ownerJoin")] [InlineData("ownerLayout")] [InlineData("overlayOverride")] [InlineData("objectDeclaration")]
     public void Unknown_or_inconsistent_binding_remains_a_gap(string scenario)
     {
         var catalog = Catalog(); var source = catalog.ConfigColumns.Single(column => column.Id == Sources[1].Column); var definition = JsonNode.Parse(source.ControlDetail)!;
-        if (scenario == "ownerMissing") definition[FixedParentRelationCompilation.Declaration] = "unknown";
-        if (scenario == "ownerWrongTable") definition[FixedParentRelationCompilation.Declaration] = Sources[0].Owner;
-        if (scenario == "objectDeclaration") definition[FixedParentRelationCompilation.Declaration] = new JsonObject { ["path"] = "anything" };
+        if (scenario == "ownerMissing") definition[FixedListParentOwner.PropertyName] = "unknown";
+        if (scenario == "ownerWrongTable") definition[FixedListParentOwner.PropertyName] = Sources[0].Owner;
+        if (scenario == "objectDeclaration") definition[FixedListParentOwner.PropertyName] = new JsonObject { ["path"] = "anything" };
         source.ControlDetail = definition.ToJsonString();
         var owner = catalog.ConfigColumns.Single(column => column.Id == Sources[1].Owner);
         if (scenario == "ownerLink") owner.LinkConfigTableId = "";
@@ -63,6 +63,7 @@ public sealed class FixedParentRelationTests
         if (scenario == "targetLink") catalog.ConfigColumns.Single(column => column.Id == "1670724765850193921").LinkConfigTableId = "";
         if (scenario == "ownerType") owner.LogicalType = "string";
         if (scenario == "ownerJoin") owner.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        if (scenario == "ownerLayout") owner.ControlKind = "Title";
         if (scenario == "overlayOverride") catalog.ConfigPageColumns.Single(field => field.ConfigPageId == Sources[1].Page && field.ConfigColumnId == source.Id).Extra["controlDetail"] = JsonSerializer.SerializeToElement("{\"sourceParentOwnerColumnId\":\"unknown\"}");
         var model = GenerationModel.Create(catalog, "Example.BadFixedParent"); var page = model.Tables.SelectMany(table => table.Pages).Single(page => page.Source.Id == Sources[1].Page);
         var relation = RelationCompilation.ForPage(model, page).Single(relation => relation.SourceColumn.Source.Id == source.Id);
@@ -81,7 +82,7 @@ public sealed class FixedParentRelationTests
         else
         {
             var column = catalog.ConfigColumns.Single(column => column.Id == Sources[1].Column); var json = JsonNode.Parse(column.ControlDetail)!;
-            json[FixedParentRelationCompilation.Declaration] = "unpublished"; column.ControlDetail = json.ToJsonString();
+            json[FixedListParentOwner.PropertyName] = "unpublished"; column.ControlDetail = json.ToJsonString();
         }
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-fixed-parent-projection"); var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
@@ -185,8 +186,11 @@ public sealed class FixedParentRelationTests
                     Assert.True(update.IndexOf("AuthorizeBound", StringComparison.Ordinal) < update.IndexOf("await ValidateRelations", StringComparison.Ordinal));
                     Assert.True(update.IndexOf("await ValidateRelations", StringComparison.Ordinal) < update.IndexOf("await ValidateBound", StringComparison.Ordinal));
                     Assert.True(update.IndexOf("await ValidateBound", StringComparison.Ordinal) < update.IndexOf("mapper.UpdateAsync", StringComparison.Ordinal));
-                    var delete = generated[generated.IndexOf("public Task<bool> Delete", StringComparison.Ordinal)..];
-                    Assert.True(delete.IndexOf("await ValidateBound", StringComparison.Ordinal) < delete.IndexOf("entity.DeleteNo =", StringComparison.Ordinal));
+                    var deleteStart = generated.IndexOf($"private Task<bool> Delete{source.Page}InTransactionAsync", StringComparison.Ordinal);
+                    Assert.True(deleteStart >= 0, "找不到当前页面实际执行删除校验的事务入口。");
+                    var delete = generated[deleteStart..];
+                    var boundCheck = delete.IndexOf("await ValidateBound", StringComparison.Ordinal);
+                    Assert.True(boundCheck >= 0 && boundCheck < delete.IndexOf("entity.DeleteNo =", StringComparison.Ordinal));
                 }
             }
             Assert.Equal(0, opens); await Probe(output);
@@ -242,7 +246,7 @@ public sealed class FixedParentRelationTests
             if (unknown)
             {
                 var column = catalog.ConfigColumns.Single(column => column.Id == Sources[1].Column); var definition = JsonNode.Parse(column.ControlDetail)!;
-                definition[FixedParentRelationCompilation.Declaration] = "unpublished-owner"; column.ControlDetail = definition.ToJsonString();
+                definition[FixedListParentOwner.PropertyName] = "unpublished-owner"; column.ControlDetail = definition.ToJsonString();
                 Assert.Contains(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog, "Example.BoundImport")), gap => gap.PageId == Sources[1].Page && gap.Column == "config_column_id");
             }
             new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.BoundImport");

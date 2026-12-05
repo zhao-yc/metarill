@@ -14,10 +14,8 @@ internal sealed record ListConfigurationTarget(TableMetadata Table, ColumnMetada
 /// <summary>原下拉配置保存时核对目标字段与附加条件，复杂逻辑路径由生成器按实际发布页校验。</summary>
 internal static class ConfigurationListRules
 {
-    internal const string FixedParentOwnerProperty = "sourceParentOwnerColumnId";
-
     internal sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
-        string Where, string FixedWhere, string FixedParentOwnerId)
+        string Where, string FixedWhere, string? FixedParentOwnerId, string? FixedParentOwnerOverride)
     {
         /// <summary>表的显式标识优先，其次是目标页所属表，旧关联表名只在没有明确目标时使用。</summary>
         internal (string Id, string Name) TargetLookup(ColumnMetadata source, string? pageTableId)
@@ -52,6 +50,10 @@ internal static class ConfigurationListRules
         var target = await ResolveTargetAsync(store, project, source, definition, token);
         var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
             Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token);
+        if (definition.FixedParentOwnerOverride is not null && definition.FixedParentOwnerOverride != definition.FixedParentOwnerId)
+            throw new BusinessRuleException("页面下拉不能新增或替换字段的固定父级归属声明。");
+        if (definition.FixedParentOwnerId is not null)
+            await RequireFixedParentOwnerAsync(store, project, source, definition.FixedParentOwnerId, target, columns, token);
         var join = display.Extra.GetValueOrDefault("isJoinColumn");
         var joined = join.ValueKind == JsonValueKind.True || join.ToString() == "1";
         if (display.IsVirtualColumn != 0 || MetadataStoragePolicy.IsLayoutField(target, display.ControlKind, joined))
@@ -69,6 +71,49 @@ internal static class ConfigurationListRules
             await ConfigurationRelationConditions.RequireValidAsync(store, project, target,
                 ConfigurationPageQueryRules.QueryableColumns(target, columns), source, "下拉列表", condition, token, formScope);
         return new(target, display, columns);
+    }
+
+    /// <summary>保存时锁定实际归属列及两端父表。具体页面采用的父范围继续由发布时的固定查询计划证明。</summary>
+    private static async Task RequireFixedParentOwnerAsync(SqlRowStore store, long project, ColumnMetadata source,
+        string declaration, TableMetadata target, ColumnMetadata[] targetColumns, CancellationToken token)
+    {
+        if (!FixedListParentOwner.TryGetId(declaration, out var ownerId))
+            throw new BusinessRuleException("下拉固定父级归属必须填写有效的字段字符串 ID。");
+        var row = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+            { ["id"] = ownerId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+        if (row is null) throw new BusinessRuleException("下拉固定父级归属字段不存在或不属于当前项目。");
+        var owner = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+        if (source.LinkConfigTableId != target.Id || owner.ConfigTableId == owner.LinkConfigTableId ||
+            !FixedListParentOwner.TryGetId(owner.LinkConfigTableId, out var targetParentId))
+            throw InvalidBinding();
+        var sourceId = Id(source.ConfigTableId, "来源表");
+        var sourceParentId = Id(owner.ConfigTableId, "来源父表");
+        var tables = (await store.ReadForUpdateByIdsAsync("config_table", "id", new[] { sourceId, sourceParentId, targetParentId }.Distinct().ToArray(),
+            new Dictionary<string, object?> { ["yz_project_id"] = project }, token))
+            .Select(MetadataRepository.DecodeRow<TableMetadata>).ToDictionary(table => table.Id);
+        if (!tables.TryGetValue(source.ConfigTableId, out var sourceTable) || !tables.TryGetValue(owner.ConfigTableId, out var sourceParent) ||
+            !tables.TryGetValue(owner.LinkConfigTableId, out var targetParent) ||
+            new[] { sourceTable, sourceParent, target, targetParent }.Any(table => table.IsView != 0 || table.IsFunctionTable != 0))
+            throw InvalidBinding();
+
+        var sourceParentStorage = await ReadStorageAsync(sourceParentId, sourceParent);
+        var targetParentStorage = await ReadStorageAsync(targetParentId, targetParent);
+        if (!FixedListParentOwner.IsStoredInteger(owner, sourceParentStorage) ||
+            !HasProjectKey(sourceParentStorage) || !HasProjectKey(targetParentStorage) ||
+            !HasParent(await ReadStorageAsync(sourceId, sourceTable), sourceParent.Id) ||
+            !HasParent(MetadataStoragePolicy.Compile(target, targetColumns), targetParent.Id))
+            throw InvalidBinding();
+
+        async Task<MetadataStoragePlan> ReadStorageAsync(long tableId, TableMetadata table) => MetadataStoragePolicy.Compile(table,
+            (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+                { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
+            .Select(MetadataRepository.DecodeRow<ColumnMetadata>));
+
+        static bool HasProjectKey(MetadataStoragePlan storage) => storage.PhysicalColumns.Any(column =>
+            column.ColumnName == "yz_project_id" && FixedListParentOwner.IsStoredInteger(column, storage));
+        static bool HasParent(MetadataStoragePlan storage, string parentId) => storage.PhysicalColumns.Any(column =>
+            column.LinkConfigTableId == parentId && FixedListParentOwner.IsStoredInteger(column, storage));
+        static BusinessRuleException InvalidBinding() => new("下拉固定父级归属需要实际来源父表、目标父表和匹配的物理单值整数外键。");
     }
 
     /// <summary>级联层和全局名称副本可由可见来源控件加入页面，实际依赖继续由生成器证明。</summary>
@@ -196,7 +241,7 @@ internal static class ConfigurationListRules
     {
         JsonElement original;
         JsonElement overlay;
-        string tableId, tableName, pageId, nameField, order, where, fixedWhere, fixedParentOwnerId;
+        string tableId, tableName, pageId, nameField, order, where, fixedWhere;
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
         try
         {
@@ -218,8 +263,6 @@ internal static class ConfigurationListRules
             order = Scalar(overlay.TryGetProperty("orderBy", out _) ? overlay : original, "orderBy");
             where = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: false);
             fixedWhere = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: true);
-            fixedParentOwnerId = original.TryGetProperty(FixedParentOwnerProperty, out var owner) &&
-                owner.ValueKind == JsonValueKind.String ? owner.GetString()! : "";
         }
         catch (Exception error) when (error is JsonException || error is InvalidOperationException and not BusinessRuleException)
         {
@@ -230,7 +273,8 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表显示字段必须为有效的数据库字段名。");
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
-        return new(tableId, tableName, pageId, nameField, order, where, fixedWhere, fixedParentOwnerId);
+        return new(tableId, tableName, pageId, nameField, order, where, fixedWhere,
+            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay));
     }
 
     /// <summary>仅在显式清空覆盖会导致两种候选模式不同的时候读取项目类型。</summary>

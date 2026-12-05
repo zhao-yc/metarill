@@ -127,7 +127,7 @@ internal static class ConfigurationReferenceRules
                     if (ConfigurationListRules.ReadDefinition(source, overrideText) is not { } definition) return;
                     // 固定归属以字段 ID 引用来源父表，不参与字典同名列匹配。
                     if (field is null && definition.FixedParentOwnerId == target.Id)
-                        Add(source, null, owner, ConfigurationListRules.FixedParentOwnerProperty, target.ColumnName);
+                        Add(source, null, owner, FixedListParentOwner.PropertyName, target.ColumnName);
                     if (definition.Where == definition.FixedWhere) AddForm(source, field, definition.Where);
                     var pageTable = PageTable(definition.PageId);
                     if (definition.PageId.Length > 0 && pageTable is null) return;
