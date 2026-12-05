@@ -372,6 +372,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                     deletedControl: removed ? validation.RecordId : null);
             return;
         }
+        var previousLinkedTable = SqlRowStore.Id(original, "link_config_table_id");
+        var changesFixedParentTarget = validation.SubmittedFields.Contains("link_config_table_id") &&
+            previousLinkedTable > 0 && SqlRowStore.Id(current, "link_config_table_id") != previousLinkedTable;
+        if (removed || changesIndexedStorage || changesFixedParentTarget)
+            await ConfigurationListRules.RequireUnusedFixedParentOwnerAsync(store, project, validation.RecordId, name, token);
         if (!deleting && !isVirtual)
         {
             string? nodeRequirement = null;
@@ -415,6 +420,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 MetadataStoragePolicy.IsLayoutField(target, SqlRowStore.Text(original, "control_kind"),
                     MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 1))
                 return;
+            // 非冗余表的纯布局字段不再提供固定父级查询需要的物理归属列。
+            await ConfigurationListRules.RequireUnusedFixedParentOwnerAsync(store, project, validation.RecordId, name, token);
         }
         await RetainFormRulesAsync(null, removed);
         await ConfigurationSelectionRules.RequireUnusedColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
@@ -533,6 +540,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
             physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree", allowInt32FormParameter: functionParameter,
             allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, parent, token));
+        if (SqlRowStore.Text(original, "logical_type") == "int64" && resolved != "int64")
+            await ConfigurationListRules.RequireUnusedFixedParentOwnerAsync(store, project, validation.RecordId, name, token);
         var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind, ColumnLength = length };
         if (resolved == "decimal")
         {

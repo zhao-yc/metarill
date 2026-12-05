@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
+using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Compatibility;
@@ -15,7 +16,7 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
         { "pageId", "configPageId", "linkConfigPageId", "targetPageId" };
     // 固定父级归属引用来源父表的字段，也按该字段所属的实际表重绑。
     private static readonly HashSet<string> ColumnKeys = new(StringComparer.OrdinalIgnoreCase)
-        { "columnId", "configColumnId", "combineSuperColumnId", "sourceParentOwnerColumnId" };
+        { "columnId", "configColumnId", "combineSuperColumnId", ConfigurationListRules.FixedParentOwnerProperty };
 
     /// <summary>显式关系及显示缓存一起更新。目标页必须实际归属同一个关联表。</summary>
     internal void Rebind(Dictionary<string, object?> row, string tableKey, string tableNameKey, string pageKey, string pageNameKey)

@@ -14,8 +14,10 @@ internal sealed record ListConfigurationTarget(TableMetadata Table, ColumnMetada
 /// <summary>原下拉配置保存时核对目标字段与附加条件，复杂逻辑路径由生成器按实际发布页校验。</summary>
 internal static class ConfigurationListRules
 {
+    internal const string FixedParentOwnerProperty = "sourceParentOwnerColumnId";
+
     internal sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
-        string Where, string FixedWhere)
+        string Where, string FixedWhere, string FixedParentOwnerId)
     {
         /// <summary>表的显式标识优先，其次是目标页所属表，旧关联表名只在没有明确目标时使用。</summary>
         internal (string Id, string Name) TargetLookup(ColumnMetadata source, string? pageTableId)
@@ -29,6 +31,17 @@ internal static class ConfigurationListRules
         internal bool MatchesTable(ColumnMetadata source, TableMetadata target) =>
             (TableName.Length == 0 || TableName == target.TableName) &&
             (source.LinkConfigTableId.Length == 0 || source.LinkConfigTableId == target.Id);
+    }
+
+    /// <summary>固定归属只由表级下拉声明；页级覆盖不能引入另一条归属边。</summary>
+    internal static Task RequireUnusedFixedParentOwnerAsync(SqlRowStore store, long project, long ownerColumnId,
+        string columnName, CancellationToken token)
+    {
+        var key = ownerColumnId.ToString(CultureInfo.InvariantCulture);
+        return ConfigurationControlReferences.RequireUnusedAsync(store, project, "List", (source, overlay) =>
+            Task.FromResult(overlay is null && ReadDefinition(source, null)?.FixedParentOwnerId == key
+                ? $"下拉固定父级归属字段 {columnName}" : null),
+            token, deletedColumn: ownerColumnId);
     }
 
     /// <summary>解析表级及页面覆盖。仅受信任的模板版本目录无需业务目标表。</summary>
@@ -183,7 +196,7 @@ internal static class ConfigurationListRules
     {
         JsonElement original;
         JsonElement overlay;
-        string tableId, tableName, pageId, nameField, order, where, fixedWhere;
+        string tableId, tableName, pageId, nameField, order, where, fixedWhere, fixedParentOwnerId;
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
         try
         {
@@ -205,6 +218,8 @@ internal static class ConfigurationListRules
             order = Scalar(overlay.TryGetProperty("orderBy", out _) ? overlay : original, "orderBy");
             where = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: false);
             fixedWhere = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: true);
+            fixedParentOwnerId = original.TryGetProperty(FixedParentOwnerProperty, out var owner) &&
+                owner.ValueKind == JsonValueKind.String ? owner.GetString()! : "";
         }
         catch (Exception error) when (error is JsonException || error is InvalidOperationException and not BusinessRuleException)
         {
@@ -215,7 +230,7 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表显示字段必须为有效的数据库字段名。");
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
-        return new(tableId, tableName, pageId, nameField, order, where, fixedWhere);
+        return new(tableId, tableName, pageId, nameField, order, where, fixedWhere, fixedParentOwnerId);
     }
 
     /// <summary>仅在显式清空覆盖会导致两种候选模式不同的时候读取项目类型。</summary>

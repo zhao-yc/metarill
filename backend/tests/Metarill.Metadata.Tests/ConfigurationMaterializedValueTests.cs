@@ -6714,6 +6714,126 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("name", "父级字典"), ("logical_type", "int64"), ("column_type", "bigint"));
     }
 
+    /// <summary>引用列表定位稳定归属字段，跟随表级控件而不匹配其他表的同名列。</summary>
+    [Fact]
+    public async Task Fixed_list_parent_owner_appears_in_the_original_field_reference_view()
+    {
+        using var f = new Fixture();
+        AddFixedListParentOwner(f);
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
+        var reference = Assert.Single(ConfigurationReferenceRules.Build(catalog, "63").Controls);
+        Assert.Equal("20", reference.ColumnId);
+        Assert.Equal("column", reference.SourceType);
+        Assert.Equal("sourceParentOwnerColumnId", reference.ReferencePath);
+        Assert.Equal("owner_key", reference.ReferencedField);
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "64").Controls);
+        Assert.Contains(ConfigurationReferenceRules.Build(f.Registry.Platform, "2076977821456142336").Controls,
+            item => item.ColumnId == "2076977805534564352" && item.ReferencePath == "sourceParentOwnerColumnId");
+        Assert.Contains(ConfigurationReferenceRules.Build(f.Registry.Platform, "1671100304320462849").Controls,
+            item => item.ColumnId == "1676901024774926338" && item.ReferencePath == "sourceParentOwnerColumnId");
+    }
+
+    /// <summary>原字段事务保留固定下拉的物理归属边，解除绑定后可按原规则修改。</summary>
+    [Theory]
+    [InlineData("delete", false)]
+    [InlineData("delete", true)]
+    [InlineData("virtual", false)]
+    [InlineData("table", false)]
+    [InlineData("type", true)]
+    [InlineData("retarget", true)]
+    public async Task Fixed_list_parent_owner_is_protected_by_web_and_mcp_field_transactions(string action, bool mcp)
+    {
+        using var f = new Fixture();
+        AddFixedListParentOwner(f);
+        const long ownerId = 63;
+        var repository = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, repository),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Change);
+        Assert.Contains("lookup_id", error.Message);
+        Assert.Contains("owner_key", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await api.UpdateAsync("63", JsonSerializer.SerializeToElement(new { name = "归属字段说明" }), null, default);
+        Assert.Equal("归属字段说明", f.Get("config_column", ownerId)["name"]);
+        await api.UpdateAsync("20", JsonSerializer.SerializeToElement(new
+        {
+            controlDetail = """{"tableId":"12","nameField":"name"}"""
+        }), null, default);
+        await Change();
+        var saved = f.Get("config_column", ownerId);
+        switch (action)
+        {
+            case "delete": Assert.NotNull(saved.GetValueOrDefault("delete_no")); break;
+            case "virtual": Assert.Equal(1L, SqlRowStore.Id(saved, "is_virtual_column")); break;
+            case "table": Assert.Equal(14L, SqlRowStore.Id(saved, "config_table_id")); break;
+            case "type": Assert.Equal("string", SqlRowStore.Text(saved, "logical_type")); break;
+            case "retarget": Assert.Equal(13L, SqlRowStore.Id(saved, "link_config_table_id")); break;
+        }
+        Assert.Empty(ConfigurationReferenceRules.Build(await repository.LoadProjectAsync("1"), "64").Controls);
+
+        Task Change()
+        {
+            if (mcp)
+            {
+                if (action == "delete") return api.DeleteAsync("63", default);
+                var request = action == "type"
+                    ? JsonSerializer.SerializeToElement(new { columnType = "varchar", columnLength = "50" })
+                    : JsonSerializer.SerializeToElement(new { linkConfigTableId = "13" });
+                return api.UpdateAsync("63", request, null, default);
+            }
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                var original = new Dictionary<string, object?>(f.Get("config_column", ownerId));
+                var operation = action == "delete" ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+                var patch = action switch
+                {
+                    "virtual" => Row(("is_virtual_column", 1)),
+                    "table" => Row(("config_table_id", 14L)),
+                    _ => Row(("delete_no", new DateTime(2026, 12, 5)))
+                };
+                var current = new Dictionary<string, object?>(original);
+                foreach (var (key, value) in patch) current[key] = value;
+                await guard.BeforeMutationAsync(new(page.Id, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(page.Id, "config_column", operation, ownerId,
+                    actor, original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", ownerId, patch));
+                await f.Observer.BeforeCommitAsync(new(page.Id, "config_column", ownerId, actor.ProjectId,
+                    patch, operation == RecordMutationOperation.Delete, transaction));
+                return true;
+            });
+        }
+    }
+
+    private static void AddFixedListParentOwner(Fixture f)
+    {
+        foreach (var (id, name) in new[] { (11L, "source_parent"), (12L, "dictionary"), (13L, "other_table"), (14L, "empty_table") })
+            f.Add("config_table", Row(("id", id), ("yz_project_id", 1L), ("table_name", name),
+                ("name", name), ("yz_admin_type_id", 90L)));
+        foreach (var (id, table) in new[] { (63L, 11L), (64L, 13L) })
+            f.Add("config_column", Row(("id", id), ("config_table_id", table), ("yz_project_id", 1L),
+                ("column_name", "owner_key"), ("name", "父级归属"), ("control_kind", "Text"), ("control_detail", ""),
+                ("is_virtual_column", 0), ("is_join_column", 0), ("logical_type", "int64"), ("column_type", "bigint"),
+                ("link_config_table_id", 12L), ("link_config_page_id", null)));
+        f.Add("config_column", Row(("id", 65L), ("config_table_id", 12L), ("yz_project_id", 1L),
+            ("column_name", "name"), ("name", "名称"), ("control_kind", "Text"),
+            ("logical_type", "string"), ("column_type", "varchar"), ("column_length", "50")));
+        var lookup = f.Get("config_column", 20);
+        lookup["column_name"] = "lookup_id";
+        lookup["logical_type"] = "int64";
+        lookup["column_type"] = "bigint";
+        lookup["control_kind"] = "List";
+        lookup["control_detail"] = """{"tableId":"12","nameField":"name","sourceParentOwnerColumnId":"63"}""";
+    }
+
     private static ConfigurationActionsBusiness Actions(Fixture f)=>new(f.Store,f.Registry,new MetadataRepository(f.Store,f.Registry),f.Authorization,f.Ids,f.Observer);
     /// <summary>断言原字段覆盖值，不用渲染后真假转换掩盖原始null与0的区别。</summary>
     private static void AssertOriginalFieldDefaults(IReadOnlyDictionary<string,object?> field,bool show,bool join,bool sort)
