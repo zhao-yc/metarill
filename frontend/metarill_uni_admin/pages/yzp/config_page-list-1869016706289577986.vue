@@ -53,10 +53,10 @@
     <!-- 移动端 -->
     <view v-if='!$deviceInfo.is_pc' class='list-page-mobile'>
 
-      <!--<view class="sort-filter-view">
-          <view class='sort-view'></view>
-          <view class="filter-btn" @click="openFilterPopup('bottom')" v-if="page_is_filter">筛选</view>
-      </view>-->
+      <view class="sort-filter-view" v-if="page_is_filter">
+        <view class='sort-view'></view>
+        <view class="filter-btn" @click="openFilterPopup('bottom')">筛选</view>
+      </view>
       <uni-list>
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='selectThis(item)'>
           <template v-slot:body>

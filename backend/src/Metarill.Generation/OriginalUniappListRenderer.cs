@@ -54,6 +54,7 @@ internal static partial class OriginalUniappListRenderer
             ["pc_top_uni_section"] = section ? "<uni-section title='" + Html(page.Source.Name) + "' class='" + (child ? "son-page-uni-section" : "select-page-uni-section") + "' type='line'><view class='section-view'>" : "",
             ["pc_end_uni_section"] = section ? "</view></uni-section>" : "",
             ["pc_nav_bar"] = nav, ["mobile_nav_bar"] = mobileNav,
+            ["mobile_selection_filter"] = kind == 1 ? MobileSelectionFilter + "\n" : "",
             ["filter_columns"] = filter.Markup,
             ["list_new_button"] = emitsDetail ? $"<button size=\"mini\" type='primary' @click=\"toDetail('')\" v-if=\"{newVisible}\">新增</button>" : "",
             ["mobile_new_button"] = emitsDetail ? $"""
@@ -147,6 +148,14 @@ internal static partial class OriginalUniappListRenderer
     <uni-td v-for="column in {{columns}}" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
+""";
+
+    /// <summary>移动单选页没有独立导航栏，从原列表筛选条打开既有弹层。</summary>
+    private const string MobileSelectionFilter = """
+      <view class="sort-filter-view" v-if="page_is_filter">
+        <view class='sort-view'></view>
+        <view class="filter-btn" @click="openFilterPopup('bottom')">筛选</view>
+      </view>
 """;
 
     /// <summary>原移动列表及桌面行内编辑使用相同卡片占位。</summary>

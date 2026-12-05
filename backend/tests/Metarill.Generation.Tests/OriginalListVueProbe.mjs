@@ -20,7 +20,7 @@ function exported(name, symbol, globals = {}) {
 
 /** 原完整template由Vue编译并挂载；uni组件仅替换底层渲染宿主。 */
 function fixture(page, props = {}, isPc = true) {
- const requests = [], events = [], dialogs = [], subscriptions = new Map(), navigations = []
+ const requests = [], events = [], dialogs = [], subscriptions = new Map(), navigations = [], filterPopupCalls = []
  const uni = { getStorageSync: key => key === 'loginStateId' ? '真实测试会话' : {}, $on(name,fn) { if(!subscriptions.has(name))subscriptions.set(name,new Set());subscriptions.get(name).add(fn) }, $off(name,fn) {subscriptions.get(name)?.delete(fn)}, $emit: (...args)=>events.push(args), showModal: value=>dialogs.push(value), navigateTo: value=>navigations.push(value), stopPullDownRefresh() {} }
  const yzp = { request(options){const request={options,aborted:false};requests.push(request);return{abort(){request.aborted=true}}}, hasPagePermission(){return true}, refreshCurrentPermissions(success){success()}, back(){}, showDetailPageSuccessToast(){}, hasButtonPermission(){return true} }
  const utils={isBlank:v=>v===undefined||v===null||v==='',getTodayDateAry:()=>['2026-10-20','2026-10-20']}
@@ -42,13 +42,13 @@ function fixture(page, props = {}, isPc = true) {
  const element=(tag,text='')=>({tag,text,props:{},children:[],parent:null})
  const renderer=Vue.createRenderer({createElement:tag=>element(tag),createText:text=>element('#text',text),createComment:text=>element('#comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,previous,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);node.parent=null},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
  const app=renderer.createApp(component,props);app.config.warnHandler=message=>{if(!message.includes('Property undefined')&&!message.includes('Failed to resolve component')&&!message.includes('is not defined on instance'))throw new Error(message)}
- app.component('yzp-popup',{setup(props,{slots,expose}){expose({open(){},close(){}});return()=>Vue.h('yzp-popup',{},slots.default?.())}});
+ app.component('yzp-popup',{setup(props,{slots,expose}){expose({open(type){filterPopupCalls.push(['open',type])},close(){filterPopupCalls.push(['close'])}});return()=>Vue.h('yzp-popup',{},slots.default?.())}});
  app.config.globalProperties.$deviceInfo={is_pc:isPc};app.config.globalProperties.$yzp=yzp
  const host=element('root'),vm=app.mount(host)
- return{vm,app,requests,events,dialogs,navigations,host,source}
+ return{vm,app,requests,events,dialogs,navigations,filterPopupCalls,host,source}
 }
 const success=(request,data)=>{request.options.success({code:200,data,map:{}});request.options.complete?.()}
-const pageRequests=f=>f.requests.filter(r=>r.options.url.endsWith('/page'))
+const pageRequests=f=>f.requests.filter(r=>r.options.url.endsWith('/page')||r.options.url.endsWith('/menu_options'))
 const findElement=(node,match)=>match(node)?node:node.children.map(child=>findElement(child,match)).find(Boolean)
 
 /** 使用原桌面表格和原移动操作，确认列表只在没有已确认记录时显示占位。 */
@@ -145,23 +145,51 @@ try{
  console.log('通过：原完整Vue模板编译挂载、冻结筛选、PC翻页、取消排序与原详情导航')
 }finally{normal.app.unmount()}
 
-// 从移动模板挂载后点击实际行，验证上层选择弹窗收到原记录。
+/** 点击原移动端筛选和确定，再点击实际结果行回填。 */
 async function verifyMobileSelection(page, record) {
- const single=fixture(page,{onOnPopSelect:row=>single.events.push(['onPopSelect',row])},false)
+ const single = fixture(page, {onOnPopSelect: row => single.events.push(['onPopSelect',row])}, false)
  try {
-  success(pageRequests(single)[0],{records:[record],total:1,pages:1});await Vue.nextTick()
-  const mobile=findElement(single.host,node=>node.props.class==='list-page-mobile')
+  const first = pageRequests(single)[0]
+  success(first, {records: [], total: 0, pages: 0})
+  await Vue.nextTick()
+  const mobile = findElement(single.host, node => node.props.class === 'list-page-mobile')
   assert.ok(mobile)
-  const row=findElement(mobile,node=>node.tag==='uni-list-item'||['yz-row','yz-row3'].includes(node.props.class))
-  assert.equal(typeof row?.props.onClick,'function','原移动单选行必须可点击')
+  const filterBar = () => findElement(mobile, node => node.props.class === 'sort-filter-view')
+  assert.ok(filterBar(), '启用筛选的原移动单选页应有筛选栏')
+  const filter = findElement(filterBar(), node => node.props.class === 'filter-btn')
+  filter.props.onClick()
+  assert.deepEqual(single.filterPopupCalls, [['open','bottom']])
+
+  const popup = findElement(single.host, node => node.props.class === 'filter-popup')
+  const nameField = findElement(popup, node => node.props.label === '名称')
+  const input = findElement(nameField, node => node.tag === 'uni-easyinput')
+  input.props['onUpdate:modelValue'](record.name)
+  assert.equal(pageRequests(single).length, 1)
+  const footer = findElement(popup, node => node.props.class === 'popup-footer')
+  findElement(footer, node => node.tag === 'button').props.onClick()
+  assert.deepEqual(single.filterPopupCalls, [['open','bottom'],['close']])
+  const filtered = pageRequests(single).at(-1)
+  assert.notEqual(filtered, first)
+  assert.equal(filtered.options.url, first.options.url)
+  assert.equal(filtered.options.data.pageNo, 1)
+  assert.equal(filtered.options.data.filters.name, record.name)
+  success(filtered, {records: [record], total: 1, pages: 1})
+  await Vue.nextTick()
+
+  const row = findElement(mobile, node => node.tag === 'uni-list-item' || ['yz-row','yz-row3'].includes(node.props.class))
+  assert.equal(typeof row?.props.onClick, 'function', '原移动单选行必须可点击')
   row.props.onClick()
-  assert.deepEqual(plain(single.events.filter(event=>event[0]==='onPopSelect')),[['onPopSelect',record]])
-  assert.deepEqual(single.navigations,[])
- }finally{single.app.unmount()}
+  assert.deepEqual(plain(single.events.filter(event => event[0] === 'onPopSelect')), [['onPopSelect',record]])
+  assert.deepEqual(single.navigations, [])
+  single.vm.page_is_filter = false
+  await Vue.nextTick()
+  assert.equal(filterBar(), undefined)
+ } finally { single.app.unmount() }
 }
-await verifyMobileSelection('103',{id:longId,name:'移动单选'})
-const platformPage=path.join(root,'frontend/metarill_uni_admin/pages/yzp/config_page-list-1869016706289577986.vue')
-await verifyMobileSelection(platformPage,{id:longId,name:'移动选择配置页'})
+await verifyMobileSelection('103', {id:longId,name:'移动单选'})
+const platformPages = path.join(root,'frontend/metarill_uni_admin/pages/yzp')
+await verifyMobileSelection(path.join(platformPages,'config_page-list-1869016706289577986.vue'), {id:longId,name:'移动选择配置页'})
+await verifyMobileSelection(path.join(platformPages,'config_menu-list-2092484830187962370.vue'), {id:longId,name:'移动选择一级菜单'})
 
 const selected=fixture('102',{selectedIds:[longId],selectedNames:['过期名称'],onOnPopSelect:rows=>selected.events.push(['onPopSelect',rows])})
 try{
