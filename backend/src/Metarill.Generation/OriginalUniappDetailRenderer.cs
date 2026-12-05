@@ -40,6 +40,14 @@ internal static class OriginalUniappDetailRenderer
       throw new Error('只读条件的布尔字段无效');
     },
 """;
+    private const string ReadOnlyLogicalOperands = """
+    // 已存记录按服务端检查两侧，返回逻辑运算选中的原值。新建表单沿用短路行为。
+    originalReadOnlyLogical(left, readRight, whenTruthy) {
+      if (!this.id) return yzp.readOnlyNumbers.choose(left, readRight, whenTruthy);
+      const right = readRight();
+      return yzp.readOnlyNumbers.truth(left) === whenTruthy ? right : left;
+    },
+""";
     private const string ReadOnlyEvaluationGuard = """
     // 已装载字段不能按原类型求值时，保持详情只读。
     originalCheckedReadOnly(check) {
@@ -86,7 +94,9 @@ internal static class OriginalUniappDetailRenderer
         if(readOnly?.UsesObjectPaths==true)c.Methods.AppendLine(ReadOnlyObjectPath);
         if(readOnly?.UsesArrayLengths==true)c.Methods.AppendLine(ReadOnlyArrayLength);
         if (readOnly?.UsesBooleanOptions == true) c.Methods.AppendLine(ReadOnlyBooleanOption);
-        if (readOnly is { UsesExactNumbers: true } or { UsesBooleanOptions: true } or { UsesTemporalFields: true })
+        if (readOnly?.UsesLogicalOperands == true) c.Methods.AppendLine(ReadOnlyLogicalOperands);
+        if (readOnly is { UsesExactNumbers: true } or { UsesBooleanOptions: true } or
+            { UsesTemporalFields: true } or { UsesLogicalOperands: true })
             c.Methods.AppendLine(ReadOnlyEvaluationGuard);
         c.Computed.AppendLine($$"""
 parentId() { return this.parent_id || ''; },

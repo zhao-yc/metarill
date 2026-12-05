@@ -111,7 +111,12 @@ public sealed partial class ReadOnlyConditionRule
 
     /// <summary>同时识别普通数值列时，比较使用十进制转换，普通字段继续使用原回显。</summary>
     public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime,
-        Func<string,bool>? isNativeNumberField)
+        Func<string,bool>? isNativeNumberField) =>
+        ToJavaScript(bindField, bindExactField, numberRuntime, isNativeNumberField, null);
+
+    /// <summary>详情生成器可以绑定同一逻辑表达式的已存记录和新建表单求值方式。</summary>
+    public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime,
+        Func<string,bool>? isNativeNumberField, Func<string,string,bool,string>? renderLogical)
     {
         var expression = Render(root);
         return UsesTypedOperand(root) ? $"{numberRuntime}.truth({expression})" : expression;
@@ -144,11 +149,12 @@ public sealed partial class ReadOnlyConditionRule
                 case Binary { Operation: "&&" or "||" } logical:
                     var left = Render(logical.Left, keepLiteral);
                     var right = Render(logical.Right, keepLiteral);
+                    var whenTruthy = logical.Operation == "&&";
+                    if (renderLogical is not null) return renderLogical(left, right, whenTruthy);
                     if (UsesTypedOperand(logical.Left, keepLiteral))
                     {
-                        // 按数值真假决定是否求右侧，并保留页面原来的短路顺序。
-                        var whenTruthy = logical.Operation == "&&" ? "true" : "false";
-                        return $"{numberRuntime}.choose({left},() => ({right}),{whenTruthy})";
+                        // 未绑定详情求值方式时继续沿用现有公共编译合同。
+                        return $"{numberRuntime}.choose({left},() => ({right}),{(whenTruthy ? "true" : "false")})";
                     }
                     return $"({left} {logical.Operation} {right})";
                 case Binary comparison when UsesTypedOperand(comparison.Left, isNativeNumberField is not null) ||

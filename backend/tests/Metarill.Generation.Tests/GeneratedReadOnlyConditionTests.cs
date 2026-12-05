@@ -351,8 +351,12 @@ public sealed class GeneratedReadOnlyConditionTests
     [InlineData("name == 1", """{"name":"1.00000000000000001"}""", false)]
     [InlineData("(locked && smallCount) < name", """{"locked":true,"smallCount":1,"name":"1.00000000000000001"}""", true)]
     [InlineData("smallCount > name", """{"smallCount":1,"name":"未知"}""", true, true)]
+    [InlineData("locked && smallCount > name", """{"locked":false,"smallCount":1,"name":"未知"}""", true, true, false)]
+    [InlineData("!(locked || smallCount > name)", """{"locked":true,"smallCount":1,"name":"未知"}""", true, true, false)]
+    [InlineData("locked && smallCount > name", """{"locked":false,"smallCount":1,"name":"0"}""", false, false, false)]
+    [InlineData("!(locked || smallCount > name)", """{"locked":true,"smallCount":1,"name":"0"}""", false, false, false)]
     public async Task Native_number_rules_match_server_for_decimal_thresholds(
-        string expression, string recordJson, bool expected, bool invalid = false)
+        string expression, string recordJson, bool expected, bool invalid = false, bool? expectedDraft = null)
     {
         var catalog = Catalog();
         foreach (var (id, name, type) in new[] { ("18", "float_value", "double"), ("19", "small_count", "int32") })
@@ -378,7 +382,7 @@ public sealed class GeneratedReadOnlyConditionTests
         {
             new CSharpGenerator().Generate(catalog, output, "Example.ReadonlyPreciseLiterals");
             await File.WriteAllTextAsync(Path.Combine(output, "numeric-rule-probe.json"),
-                JsonSerializer.Serialize(new { recordJson, expected }));
+                JsonSerializer.Serialize(new { recordJson, expected, expectedDraft }));
             await Probe(output, "numeric-value");
         }
         finally

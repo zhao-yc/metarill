@@ -4,7 +4,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>详情只读条件的静态表达式及最小字段依赖；不把原元数据文本直接插入Vue脚本。</summary>
-internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesExactNumbers,bool UsesBooleanOptions,bool UsesArrayLengths,bool UsesTemporalFields,
+internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesExactNumbers,bool UsesBooleanOptions,bool UsesArrayLengths,bool UsesTemporalFields,bool UsesLogicalOperands,
     IReadOnlySet<string> ConstantDisplays,IReadOnlySet<string> ImplicitColumns)
 {
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
@@ -70,12 +70,17 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             columns[field].Type is ("int?" or "double?");
         var numbers = rule.UsesNumericLiterals || rule.Fields.Any(field => IsExactField(field) || IsNativeNumberField(field));
         var typedRuntime=temporals.Length>0?"yzp.readOnlyValues":"yzp.readOnlyNumbers";
-        var javascript = numbers||temporals.Length>0 ? rule.ToJavaScript(BindField, field =>
+        var usesLogicalOperands = false;
+        var javascript = rule.ToJavaScript(BindField, field =>
         {
             if (temporalBindings.TryGetValue(field, out var temporal)) return temporal;
             if (IsObjectPath(field)) return BindField(field);
             return IsExactField(field) ? $"{typedRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})" : null;
-        }, typedRuntime, IsNativeNumberField) : rule.ToJavaScript(BindField);
+        }, typedRuntime, IsNativeNumberField, (left, right, whenTruthy) =>
+        {
+            usesLogicalOperands = true;
+            return $"this.originalReadOnlyLogical({left},() => ({right}),{(whenTruthy ? "true" : "false")})";
+        });
         if(paths.Length>0)
         {
             // 已保存记录缺少条件值时维持只读；新增仍能输入对象，显式 null 保留原比较语义。
@@ -107,7 +112,7 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             });
             javascript="(("+parameters+") => ("+javascript+"))("+string.Join(",",bindings)+")";
         }
-        if (numbers || booleans.Length > 0 || temporals.Length>0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
+        if (numbers || booleans.Length > 0 || temporals.Length>0 || usesLogicalOperands) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
         var scalarEchoes = rule.Fields.Where(field => !field.Contains('.'))
             .Select(field => displays.Contains(field) ? field : columns[field].JsonName)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -119,7 +124,7 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
                 ".some(field => this.entity[field] === undefined || !Object.prototype.hasOwnProperty.call(this.entity, field))";
             javascript = "((Boolean(this.id) && ("+missing+")) || ("+javascript+"))";
         }
-        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),temporals.Length>0,displays,implicitColumns);
+        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),temporals.Length>0,usesLogicalOperands,displays,implicitColumns);
     }
 
     private static string EntityAccess(string name) =>

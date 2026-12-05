@@ -114,7 +114,7 @@ if (process.argv[3] === 'typed-datetime') {
  process.exit(0)
 }
 if (process.argv[3] === 'numeric-value') {
- const { recordJson, expected } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
+ const { recordJson, expected, expectedDraft } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
  const fixture = mountGenerated(source, {}, {id:'7'})
  try {
   await fixture.flush()
@@ -128,6 +128,16 @@ if (process.argv[3] === 'numeric-value') {
    assert.equal(fixture.writes().length, 0)
   }
  } finally { fixture.app.unmount() }
+ if (typeof expectedDraft === 'boolean') {
+  const draft = mountGenerated(source, {}, {})
+  try {
+   await draft.flush()
+   assert.equal(Boolean(draft.state.id), false)
+   Object.assign(draft.state.entity, JSON.parse(recordJson))
+   await draft.flush()
+   assert.equal(draft.state.readOnlyCondition, expectedDraft, '新建详情仍保留原来的逻辑分支行为')
+  } finally { draft.app.unmount() }
+ }
  process.exit(0)
 }
 if (process.argv[3] === 'decimal') {
