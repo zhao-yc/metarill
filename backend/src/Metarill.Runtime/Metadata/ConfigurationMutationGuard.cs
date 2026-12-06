@@ -273,7 +273,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var nextPageId = SqlRowStore.Id(current, "config_page_id");
         var nextColumnId = SqlRowStore.Id(current, "config_column_id");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
-        await RequirePreservedPageFieldOverrideAsync(validation, project, token);
+        await RequirePreservedPageFieldJoinAsync(validation, project, token);
         var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
             ? current : null;
         // 功能表启用另一个父字段也会使现存控件失去唯一绑定，新增或跨页挂载先按目标详情复核。
@@ -314,8 +314,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 hiding: wasVisible && pageId == nextPageId ? new HashSet<long> { columnId } : null);
     }
 
-    /// <summary>页面字段写入前比较实际覆盖，从真实配置行保留未提交的字段。</summary>
-    private async Task RequirePreservedPageFieldOverrideAsync(RecordMutationValidation validation, long project, CancellationToken token)
+    /// <summary>复核显式覆盖和继承表级字典的入口变化，从真实配置行保留未提交的字段。</summary>
+    private async Task RequirePreservedPageFieldJoinAsync(RecordMutationValidation validation, long project, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
@@ -327,9 +327,18 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
 
         var previousDetail = SqlRowStore.Text(original, "control_detail");
         var nextDetail = deleting ? "" : SqlRowStore.Text(current, "control_detail");
-        if (string.IsNullOrWhiteSpace(previousDetail) && string.IsNullOrWhiteSpace(nextDetail)) return;
         if (update && new[] { "config_page_id", "config_column_id", "control_detail", "is_in_grid", "is_in_edit" }
             .All(field => SqlRowStore.Text(original, field) == SqlRowStore.Text(current, field))) return;
+        if (string.IsNullOrWhiteSpace(previousDetail) && string.IsNullOrWhiteSpace(nextDetail))
+        {
+            var previousColumn = SqlRowStore.Id(original, "config_column_id");
+            var nextColumn = SqlRowStore.Id(current, "config_column_id");
+            // 继承配置的下拉只按页面是否存在映射确定回填来源，改变可见性不会增减来源。
+            if (update && previousColumn == nextColumn &&
+                SqlRowStore.Id(original, "config_page_id") == SqlRowStore.Id(current, "config_page_id")) return;
+            var columns = new[] { previousColumn, nextColumn }.Where(id => id > 0).Distinct().ToArray();
+            if (!await HasGlobalStoredListSourceAsync(project, columns, token)) return;
+        }
 
         var id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
         PageColumnMetadata? replacement = null;
@@ -344,6 +353,18 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
         await ConfigurationJoinRules.RequirePageFieldChangesAsync(store, project,
             new Dictionary<string, PageColumnMetadata?> { [id] = replacement }, token);
+    }
+
+    /// <summary>按实际字段识别使用共享名称副本的全局冗余下拉，普通空覆盖无需重编联接目录。</summary>
+    private async Task<bool> HasGlobalStoredListSourceAsync(long project, IReadOnlyCollection<long> columnIds, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var columns = await store.ReadForUpdateByIdsAsync("config_column", "id", columnIds, scope, token);
+        var ownerIds = columns.Where(row => SqlRowStore.Text(row, "control_kind") == "List")
+            .Select(row => SqlRowStore.Id(row, "config_table_id")).Where(id => id > 0).Distinct().ToArray();
+        var tables = await store.ReadForUpdateByIdsAsync("config_table", "id", ownerIds, scope, token);
+        return tables.Select(MetadataRepository.DecodeRow<TableMetadata>)
+            .Any(table => table.IsRongyu == 1 && GlobalCrossTableTarget.Declared(table));
     }
 
     /// <summary>表字段失效前核对控件和页面查询，复用同一锁定的原值。</summary>

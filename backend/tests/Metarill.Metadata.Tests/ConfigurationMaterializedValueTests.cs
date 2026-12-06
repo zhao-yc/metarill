@@ -8705,24 +8705,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     public async Task Page_write_actions_preserve_the_shared_global_name_dictionary(bool mcp, string field)
     {
         using var f = new Fixture();
-        AddScopedJoinDirectory(f, "List", 0);
-        f.Get("config_table", 10)["scope_kind"] = "global";
-        f.Get("config_table", 11)["scope_kind"] = "global";
-        f.Provider.Rows["config_column"].Remove(f.Get("config_column", 105));
-        const string project = "yz_project_id=@current_yz_project_id";
-        f.Get("config_page", 30)["where_sql"] = project;
-        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 11L),
-            ("yz_admin_type_id", 90L), ("where_sql", project + " AND name <> '停用客户'")));
-        f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 10L),
-            ("yz_admin_type_id", 90L), ("where_sql", project), ("is_new", 0), ("is_save", 0),
-            ("is_update", field == "is_save" ? null : (object)0), ("is_delete", 0), ("is_copy", 0), ("is_import", 0),
-            ("import_method", "")));
-        AddSelectionProjection(f, 78, 33, 104);
-        AddSelectionProjection(f, 79, 31, 113);
-        AddSelectionProjection(f, 80, 32, 113);
-        AddBinding(77, 30);
+        AddGlobalNameSummaryDirectory(f, usesSaveAlias: field == "is_save");
         var metadata = new MetadataRepository(f.Store, f.Registry);
-        await RequirePublishedDictionary();
+        await RequireGlobalSummaryDictionary(metadata);
 
         var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
             new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
@@ -8734,24 +8719,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Contains("client_name", error.Message);
         Assert.Equal(before, f.Snapshot());
 
-        AddBinding(81, 33);
+        AddSelectionProjection(f, 81, 33, 103);
+        f.Get("config_page_column", 81)["control_detail"] = """{"pageId":"32"}""";
         await Save();
         Assert.Equal(value.ToString(), SqlRowStore.Text(f.Get("config_page", 33), field));
-        await RequirePublishedDictionary();
-
-        void AddBinding(long id, long page)
-        {
-            AddSelectionProjection(f, id, page, 103);
-            f.Get("config_page_column", id)["control_detail"] = """{"pageId":"32"}""";
-        }
-
-        async Task RequirePublishedDictionary()
-        {
-            var catalog = await metadata.LoadProjectAsync("1");
-            var source = catalog.ConfigTables.Single(table => table.Id == "10");
-            var cache = catalog.ConfigColumns.Single(column => column.Id == "104");
-            Assert.True(NonRedundantReads.JoinRefreshUsesPage(catalog, source, cache, "32"));
-        }
+        await RequireGlobalSummaryDictionary(metadata);
 
         Task Save() => mcp
             ? pages.UpdateAsync("33", JsonSerializer.SerializeToElement(new Dictionary<string, object>
@@ -8770,6 +8742,86 @@ public sealed partial class ConfigurationMaterializedValueTests
                 await f.Observer.BeforeCommitAsync(new(page, "config_page", 33, actor.ProjectId, patch, false, f.Session.CurrentTransaction!));
                 return true;
             });
+    }
+
+    /// <summary>只读页挂载原下拉会成为关系来源，继承的目标也须与已发布副本一致。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task New_list_mapping_preserves_the_global_name_dictionary_even_without_an_override(bool mcp)
+    {
+        using var f = new Fixture();
+        AddGlobalNameSummaryDirectory(f);
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        await RequireGlobalSummaryDictionary(metadata);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var mappings = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(null));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        const string detail = """{"pageId":"32"}""";
+        await Save(detail);
+        var mapping = Assert.Single(f.Provider.Rows["config_page_column"], row =>
+            SqlRowStore.Id(row, "config_page_id") == 33 && SqlRowStore.Id(row, "config_column_id") == 103);
+        Assert.Equal(detail, SqlRowStore.Text(mapping, "control_detail"));
+        await RequireGlobalSummaryDictionary(metadata);
+
+        Task Save(string? controlDetail) => mcp
+            ? mappings.CreateAsync("33", "103", "客户", JsonSerializer.SerializeToElement(controlDetail is null
+                ? new Dictionary<string, string>() : new() { ["controlDetail"] = controlDetail }), default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                const string page = "6218036784398336";
+                const long id = 81L;
+                var actor = f.Authorization.RequireAdministrator();
+                var values = Row(("id", id), ("yz_project_id", 1L), ("config_page_id", 33L), ("config_column_id", 103L),
+                    ("name", "客户"), ("is_in_grid", 1), ("is_in_edit", 1), ("control_detail", controlDetail));
+                var submitted = values.Keys.Where(key => key != "control_detail" || controlDetail is not null).ToHashSet(StringComparer.Ordinal);
+                // 原生成服务只将窄快照交给守卫，配置 ID 由写入合同单独携带。
+                var scope = values.Where(pair => pair.Key is not ("id" or "name")).ToDictionary();
+                await guard.BeforeMutationAsync(new(page, "config_page_column", RecordMutationOperation.Create, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_page_column", RecordMutationOperation.Create, id, actor,
+                    new Dictionary<string, object?>(), scope, submitted, f.Session.CurrentTransaction!));
+                ConfigurationMaterializedValues.PageColumn(values, f.Get("config_column", 103));
+                await f.Store.InsertAsync("config_page_column", values);
+                await f.Observer.BeforeCommitAsync(f.Context("config_page_column", id, values, creating: true));
+                return true;
+            });
+    }
+
+    /// <summary>同一全局来源的业务页明确使用第二个字典，只读总览仅显示名称。</summary>
+    private static void AddGlobalNameSummaryDirectory(Fixture f, bool usesSaveAlias = false)
+    {
+        AddScopedJoinDirectory(f, "List", 0);
+        f.Get("config_table", 10)["scope_kind"] = "global";
+        f.Get("config_table", 11)["scope_kind"] = "global";
+        f.Provider.Rows["config_column"].Remove(f.Get("config_column", 105));
+        const string project = "yz_project_id=@current_yz_project_id";
+        f.Get("config_page", 30)["where_sql"] = project;
+        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("yz_admin_type_id", 90L), ("where_sql", project + " AND name <> '停用客户'")));
+        f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("yz_admin_type_id", 90L), ("where_sql", project), ("is_new", 0), ("is_save", 0),
+            ("is_update", usesSaveAlias ? null : (object)0), ("is_delete", 0), ("is_copy", 0), ("is_import", 0),
+            ("import_method", "")));
+        AddSelectionProjection(f, 77, 30, 103);
+        f.Get("config_page_column", 77)["control_detail"] = """{"pageId":"32"}""";
+        AddSelectionProjection(f, 78, 33, 104);
+        AddSelectionProjection(f, 79, 31, 113);
+        AddSelectionProjection(f, 80, 32, 113);
+    }
+
+    private static async Task RequireGlobalSummaryDictionary(MetadataRepository metadata)
+    {
+        var catalog = await metadata.LoadProjectAsync("1");
+        var source = catalog.ConfigTables.Single(table => table.Id == "10");
+        var cache = catalog.ConfigColumns.Single(column => column.Id == "104");
+        Assert.True(NonRedundantReads.JoinRefreshUsesPage(catalog, source, cache, "32"));
     }
 
     /// <summary>新来源页保留已发布名称联接需要的行归属，从表建页只继承实际缺少的账号等值。</summary>
