@@ -251,12 +251,23 @@ internal static class MultiSelectCompilation
             if (targetParents.Length > 1) return Gap("多个目标父定义未形成唯一合同。");
             if (targetParents.Length == 1 && !same)
             {
-                var fields = table.Columns.Where(column => column.Source.Id != source.Source.Id &&
-                    column.Source.LinkConfigTableId == targetParents[0].Source.Id && !column.IsJsonArray &&
-                    (column.Type is "string?" or "long?" || functionInt32Parent && column.Type == "int?")).Take(2).ToArray();
-                if (fields.Length != 1) return Gap("目标父缺少唯一可读的声明外键。");
-                targetField = fields[0].JsonName;
-                if (!forService && !page.Readable.Any(column => column.Source.Id == fields[0].Source.Id)) return Gap("来源页未开放目标父字段，前端不能猜测隐藏父值。");
+                if (functionForm)
+                {
+                    var functionParent = FunctionTableSelectionCompilation.FindParentField(page, source, targetParents[0].Source,
+                        allowInt32: functionInt32Parent);
+                    if (functionParent is null) return Gap("目标父缺少唯一可读的声明外键。");
+                    targetField = functionParent.JsonName;
+                }
+                else
+                {
+                    var fields = table.Columns.Where(column => column.Source.Id != source.Source.Id &&
+                        column.Source.LinkConfigTableId == targetParents[0].Source.Id && !column.IsJsonArray &&
+                        (column.Type is "string?" or "long?")).Take(2).ToArray();
+                    if (fields.Length != 1) return Gap("目标父缺少唯一可读的声明外键。");
+                    targetField = fields[0].JsonName;
+                    if (!forService && !page.Readable.Any(column => column.Source.Id == fields[0].Source.Id))
+                        return Gap("来源页未开放目标父字段，前端不能猜测隐藏父值。");
+                }
             }
             // 普通非冗余来源按实际页面校验父键，全局关系及冗余缓存继续按其固定范围证明。
             var usesPageRead=pageRead&&(pageOverride||targetParents.Length>0||!scoped&&targetPage.Condition is not null);

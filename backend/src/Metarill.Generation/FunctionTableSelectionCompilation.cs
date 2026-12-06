@@ -79,14 +79,22 @@ internal static class FunctionTableSelectionCompilation
             ?parent:throw new InvalidOperationException("功能表的 List 父字段须绑定同一个项目内普通父表。");
     }
 
-    /// <summary>功能表没有来源记录，父值只能来自原页面已开放且关联同一父表的字段。</summary>
-    internal static ColumnModel ResolveParentField(PageModel page, ColumnModel source, TableMetadata parent, bool allowInt32 = false)
+    /// <summary>下拉和单选沿用原发布诊断，绑定方式与多选、复选共用。</summary>
+    internal static ColumnModel ResolveParentField(PageModel page, ColumnModel source, TableMetadata parent, bool allowInt32 = false) =>
+        FindParentField(page, source, parent, allowInt32) ??
+        throw new InvalidOperationException("功能表选择控件须开启唯一可读的目标父字段。");
+
+    /// <summary>功能表父值来自当前页唯一可读的标量，沿用原字段页的关联表名和约定字段名。</summary>
+    internal static ColumnModel? FindParentField(PageModel page, ColumnModel source, TableMetadata parent, bool allowInt32)
     {
         var fields = page.Readable.Where(column => column.Source.Id != source.Source.Id && !column.IsJsonArray &&
             (column.Type is "long?" or "string?" || allowInt32 && column.Type == "int?") &&
-            (column.Source.LinkConfigTableId == parent.Id || column.Source.LinkConfigTableId.Length == 0 &&
-                column.Source.ColumnName == parent.TableName + "_id")).Take(2).ToArray();
-        return fields.Length == 1 ? fields[0]
-            : throw new InvalidOperationException("功能表选择控件须开启唯一可读的目标父字段。");
+            TargetsParent(column.Source)).Take(2).ToArray();
+        return fields.Length == 1 ? fields[0] : null;
+
+        // 显式 ID 优先；有明确的关联表名时只按该表匹配，不能退回字段名猜测。
+        bool TargetsParent(ColumnMetadata field) => field.LinkConfigTableId.Length > 0
+            ? field.LinkConfigTableId == parent.Id
+            : MetadataNames.LegacySingleTargetName(field) == parent.TableName;
     }
 }

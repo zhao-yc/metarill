@@ -279,6 +279,30 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("int32", created["logical_type"]);
     }
 
+    /// <summary>原字段详情保存的整数参数及关联表名能进入生成快照，无需补内部关联 ID。</summary>
+    [Fact]
+    public async Task Function_parent_parameter_round_trips_the_original_association()
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        f.Get("config_column", 20)["column_name"] = "review_country_id";
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "country"), ("name", "国家")));
+        var patch = Row(("column_type", "int"), ("join_table", "country"));
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+
+        var row = Assert.Single(await f.Store.ReadAsync("config_column", Row(("id", 20L), ("yz_project_id", 1L))));
+        var column = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+        Assert.Equal("review_country_id", column.ColumnName);
+        Assert.Equal("int32", column.LogicalType);
+        Assert.Equal("country", column.Extra["joinTable"].GetString());
+        Assert.Empty(column.LinkConfigTableId);
+    }
+
     [Fact]
     public async Task Batch_cascade_previews_same_batch_conflicts_and_saves_text_leaf_with_explicit_name()
     {

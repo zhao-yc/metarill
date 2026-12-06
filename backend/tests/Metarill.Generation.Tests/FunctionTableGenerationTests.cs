@@ -218,12 +218,16 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("list", false, true)]
     [InlineData("checkbox", true, true)]
     [InlineData("checkbox", false, true)]
-    public async Task Function_options_use_published_stored_int32_parent(string control, bool exact, bool globalAncestor = false)
+    [InlineData("list", true, false, true)]
+    [InlineData("checkbox", false, true, true)]
+    public async Task Function_options_use_published_stored_int32_parent(string control, bool exact, bool globalAncestor = false,
+        bool originalAssociation = false)
     {
         var list = control == "list";
         var catalog = list ? WithFunctionList(Catalog(), "logical") : WithScopedCheckbox(WithCascades(Catalog()), 0);
         if (!list) ConfigureDerivedCheckboxScope(catalog, "multi");
         ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
+        if (originalAssociation) SetOriginalParentAssociation(catalog);
         catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
         var targetPage = catalog.ConfigPages.Single(page => page.Id == "103");
         if (!exact) targetPage.Extra.Remove("exactDataManageMatchField");
@@ -1020,10 +1024,14 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("single", false, true)]
     [InlineData("multi", true, true)]
     [InlineData("multi", false, true)]
-    public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact, bool globalAncestor = false)
+    [InlineData("single", true, true, true)]
+    [InlineData("multi", false, false, true)]
+    public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact, bool globalAncestor = false,
+        bool originalAssociation = false)
     {
         var catalog = WithSingleSelection(Catalog(), "logical");
         ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
+        if (originalAssociation) SetOriginalParentAssociation(catalog);
         catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
         if (globalAncestor)
         {
@@ -1085,6 +1093,56 @@ public sealed class FunctionTableGenerationTests : IDisposable
             }
         }
         finally { context.Unload(); }
+    }
+
+    /// <summary>沿用原字段页保存的关联表名，字段名可保留表单内的角色前缀。</summary>
+    private static void SetOriginalParentAssociation(MetadataCatalog catalog)
+    {
+        var field = catalog.ConfigColumns.Single(column => column.Id == "94");
+        field.LinkConfigTableId = "";
+        field.ColumnType = "int";
+        field.Extra["joinTable"] = JsonSerializer.SerializeToElement("function_country");
+    }
+
+    /// <summary>原关联表名未填才按字段名推导，明确的错误绑定与同角色歧义均须拒绝。</summary>
+    [Theory]
+    [InlineData("convention", true)]
+    [InlineData("other-table", false)]
+    [InlineData("other-id", false)]
+    [InlineData("ambiguous", false)]
+    public void Function_popup_resolves_only_one_form_field_for_the_published_parent(string binding, bool valid)
+    {
+        var catalog = WithSingleSelection(Catalog(), "logical");
+        ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
+        catalog.ConfigColumns.RemoveAll(field => field.Id == "38");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "38");
+        SetOriginalParentAssociation(catalog);
+        var field = catalog.ConfigColumns.Single(column => column.Id == "94");
+        if (binding is "convention" or "other-table") field.ColumnName = "function_country_id";
+        if (binding == "convention") field.Extra.Remove("joinTable");
+        if (binding == "other-table") field.Extra["joinTable"] = JsonSerializer.SerializeToElement("customer");
+        if (binding == "other-id") field.LinkConfigTableId = "1";
+        if (binding == "ambiguous")
+        {
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "95", ConfigTableId = "2", ColumnName = "function_country_id", LogicalType = "int32", IsVirtualColumn = 1
+            });
+            catalog.ConfigPageColumns.Add(new() { Id = "10295", ConfigPageId = "102", ConfigColumnId = "95", IsEdit = 1 });
+        }
+
+        void Generate() => new CSharpGenerator().Generate(catalog, output, "Example.FunctionForm");
+        if (valid)
+        {
+            Generate();
+            Assert.True(Directory.Exists(output));
+        }
+        else
+        {
+            var error = Assert.Throws<InvalidOperationException>(Generate);
+            Assert.Contains("功能表选择控件须开启唯一可读的目标父字段", error.Message);
+            Assert.False(Directory.Exists(output));
+        }
     }
 
     /// <summary>原选择控件共用已发布的同一个唯一业务键，保留各自的目标页权限。</summary>

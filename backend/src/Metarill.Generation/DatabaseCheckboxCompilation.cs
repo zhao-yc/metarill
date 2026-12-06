@@ -606,12 +606,9 @@ internal static class DatabaseCheckboxCompilation
                         return Gap("功能表复选未证明目标父层对应的业务键。");
                     functionParentBusinessKey = level.AlternateKey;
                 }
-                var fields=page.Readable.Where(column=>column.Source.Id!=source.Source.Id&&!column.IsJsonArray&&
-                    (column.Type is "long?" or "string?"||column.Type=="int?"&&functionParentBusinessKey?.Type=="int?")&&
-                    (column.Source.LinkConfigTableId==parent.Source.Id||
-                     column.Source.LinkConfigTableId.Length==0&&column.Source.ColumnName==parent.Source.TableName+"_id")).Take(2).ToArray();
-                if(fields.Length!=1)return Gap("功能表页面须开启唯一的目标父表单字段。");
-                sourceParent=fields[0];
+                sourceParent = FunctionTableSelectionCompilation.FindParentField(page, source, parent.Source,
+                    allowInt32: functionParentBusinessKey?.Type == "int?");
+                if (sourceParent is null) return Gap("功能表页面须开启唯一的目标父表单字段。");
                 parents=[parent];
                 if(parent.IsGlobal&&targetBinding?.StoredCrossInt32Key is null)
                 {
