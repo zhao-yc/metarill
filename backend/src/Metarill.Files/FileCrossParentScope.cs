@@ -231,7 +231,10 @@ internal sealed class FileCrossParentScope
     /// <summary>实际列值必须符合已声明的标量类型。只有整数协议拒绝前导零。</summary>
     private string ReadPhysicalParent(IReadOnlyDictionary<string,object?> record)
     {
-        if(redundant is null||!record.TryGetValue(redundant.ColumnName,out var value)||redundant.LogicalType=="string"&&value is not string||redundant.LogicalType=="int64"&&value is not long)throw new UnauthorizedAccessException("实际R1物理父键类型无效。");return KeyText(value,TextKey);
+        if(redundant is null||!record.TryGetValue(redundant.ColumnName,out var value)||
+            (redundant.LogicalType,value) is not (("string",string) or ("int64",long) or ("int32",int)))
+            throw new UnauthorizedAccessException("实际R1物理父键类型无效。");
+        return KeyText(value,TextKey);
     }
     private static string NumberText(long value)=>value.ToString(CultureInfo.InvariantCulture);
     private static string KeyText(object? value,bool textKey)=>textKey?FileTextKey(value):NumberText(FileReferenceScope.CanonicalId(value));

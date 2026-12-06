@@ -32,7 +32,9 @@ public static class RedundantSharedParentScopeSql
         ArgumentNullException.ThrowIfNull(session);
         var transaction=session.CurrentTransaction;
         if(locking&&transaction is null)throw new InvalidOperationException("冗余跨表父范围锁定必须加入业务事务。");
-        if(parentId<=0||paths.Count==0)throw new ArgumentException("当前关联要求已发布的正整数父标识。");
+        var narrow=paths.Any(path=>path.LogicalType=="int32");
+        if(parentId<=0||paths.Count==0||narrow&&parentId>int.MaxValue)
+            throw new ArgumentException("当前关联要求符合已发布位宽的正整数父标识。");
         var placeholder=session.Provider.ParameterPlaceholder("r1_candidate_parent");
         var clause=Render(session.Provider,paths,actor,"r1_ancestor",_=>placeholder,locking);
 
@@ -41,7 +43,7 @@ public static class RedundantSharedParentScopeSql
             await using var command=MySqlFloatingCommand.Wrap(connection.CreateCommand());
             command.Transaction=transaction;
             command.CommandText="SELECT 1 WHERE "+clause.Sql;
-            Add("r1_candidate_parent",parentId);
+            Add("r1_candidate_parent",narrow?(object)(int)parentId:parentId);
             foreach(var pair in clause.Parameters)Add(pair.Key,pair.Value);
             if(await command.ExecuteScalarAsync(token) is null or DBNull)
             {
@@ -85,7 +87,8 @@ public static class RedundantSharedParentScopeSql
         for(var pathIndex=0;pathIndex<paths.Count;pathIndex++)
         {
             var path=paths[pathIndex];
-            if(path.Levels.Count==0||path.LogicalType is not("string" or "int64")||
+            if(path.Levels.Count==0||path.LogicalType is not("string" or "int64" or "int32")||
+                path.LogicalType=="int32"&&path.Levels[^1] is not {Int32Key:true,TextKey:false,AlternateKey:not null}||
                 !path.Levels.Any(level=>level.RequiresCurrentScope))throw new InvalidOperationException("冗余父范围缺少已发布的当前读取条件。");
             string Alias(int index)=>"rp"+index.ToString(CultureInfo.InvariantCulture);
             string Field(int index,string column)=>Alias(index)+"."+provider.QuoteIdentifier(column);

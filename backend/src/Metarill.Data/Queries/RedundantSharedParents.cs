@@ -84,8 +84,11 @@ public static class RedundantSharedParents
         var result=new Dictionary<string,RedundantSharedParentPlan>(StringComparer.Ordinal);
         foreach(var term in parents)
         {
-            if(term.Comparison!=FixedConditionComparison.Equal||term.Values.Count!=1||term.Values[0].Kind!=FixedConditionValueKind.Variable)throw Unsupported();var column=columns.Single(c=>c.ColumnName==term.Field);if(column.LogicalType is not("string" or "int64")||!storage.IsPhysical(column))throw Unsupported();if(branches.Any(b=>b.Names.Any(n=>n.Id==column.Id)))throw Unsupported();
+            if(term.Comparison!=FixedConditionComparison.Equal||term.Values.Count!=1||term.Values[0].Kind!=FixedConditionValueKind.Variable)throw Unsupported();var column=columns.Single(c=>c.ColumnName==term.Field);if(column.LogicalType is not("string" or "int64" or "int32")||!storage.IsPhysical(column))throw Unsupported();if(branches.Any(b=>b.Names.Any(n=>n.Id==column.Id)))throw Unsupported();
             var matches=groups.SelectMany(g=>g).SelectMany(b=>b.Ids.Select((id,index)=>(Branch:b,Index:index,Column:id))).Where(x=>x.Column.Id==column.Id).Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.Branch.Control.Id,Array.AsReadOnly(x.Branch.Levels.Take(x.Index+1).ToArray()))).ToArray();
+            // 物理 INT 来源父必须是已证明的级联槽，不能回退到默认 BIGINT 实体主键。
+            if(column.LogicalType=="int32"&&(matches.Length==0||matches.Any(path=>!path.Levels[^1].Int32Key)))
+                throw Unsupported();
             if(matches.Length==0)
             {
                 // 附件与业务生成沿下拉的实际字典页匹配固定路径、物理主键和名称。

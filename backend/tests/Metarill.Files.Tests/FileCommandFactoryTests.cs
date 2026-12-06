@@ -4567,6 +4567,67 @@ public sealed class FileCommandFactoryTests
         public RuntimeActor RequireActor()=>new(2,"测试",false,"1","3");public void RequirePagePermission(string page,string operation)=>throw new UnauthorizedAccessException();
     }
     /// <summary>工厂计数发生在提供程序而非连接，漏接工厂会令本用例失败。</summary>
+    /// <summary>文件实际父值和目标查询沿同一个已发布 INT 业务键，并在查询前拒绝错误的存储类型。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redundant_file_parent_uses_the_actual_int32_cascade_leaf(bool locking)
+    {
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
+        control.LogicalType="int32";
+        var definition=System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+        definition["levels"]![2]!["idField"]="business_key";
+        control.ControlDetail=definition.ToJsonString();
+        catalog.ConfigColumns.Add(new(){Id="int_leaf_key",ConfigTableId="4",ColumnName="business_key",
+            LogicalType="int32",IsDbNotNull=1,YzProjectId=catalog.YzProjectId});
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            id="int_leaf_index",configTableId="4",indexName="uniq_project_leaf",isUnique=1}));
+        catalog.ConfigIndexColumns.AddRange([
+            System.Text.Json.JsonSerializer.SerializeToElement(new{id="int_leaf_project",configIndexId="int_leaf_index",
+                configColumnId=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="4"&&column.ColumnName=="yz_project_id").Id,sortNo=1}),
+            System.Text.Json.JsonSerializer.SerializeToElement(new{id="int_leaf_code",configIndexId="int_leaf_index",
+                configColumnId="int_leaf_key",sortNo=2})
+        ]);
+        var scope=FileReferenceScope.CompilePage(catalog,catalog.ConfigTables.Single(table=>table.Id=="1"),
+            catalog.ConfigPages.Single(page=>page.Id=="103"));
+        var path=Assert.Single(scope.Crosses);
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var actor=new RuntimeActor(12,"INT 附件父级",false,"1","9");
+        var store=new SqlRowStore(session,catalog);
+        var reads=0;
+        provider.Read=command=>
+        {
+            reads++;
+            Assert.Equal(locking,command.CommandText.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            if(sql.Contains("FROM `file_shared_place`",StringComparison.Ordinal))
+            {
+                Assert.Contains("`business_key`=@node",sql);
+                Assert.Equal(int.MaxValue,Assert.IsType<int>(command.Parameters["node"].Value));
+                return Row(("business_key",int.MaxValue),("area_id",21L));
+            }
+            if(sql.Contains("FROM `file_shared_area`",StringComparison.Ordinal))
+            {
+                Assert.Equal(21L,command.Parameters["node"].Value);
+                return Row(("id",21L),("country_id",11L));
+            }
+            Assert.Contains("FROM `file_shared_country`",sql);
+            Assert.Equal(11L,command.Parameters["node"].Value);
+            return Row(("id",11L));
+        };
+        var record=new Dictionary<string,object?>{{"place_id",(long)int.MaxValue}};
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>path.PathKeysAsync(store,record,actor,false,default));
+        Assert.Equal(0,reads);
+        record["place_id"]=int.MaxValue;
+        Task<string[]> Read()=>path.PathKeysAsync(store,record,actor,locking,default);
+        var keys=locking?await session.InTransactionAsync(Read):await Read();
+        Assert.Equal(new[]{"11","21",int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture)},keys);
+        Assert.Equal(3,reads);
+    }
+
     private sealed class Provider:IDatabaseProvider
     {
         internal int Commands,Connections;internal Exception? Failure;internal Connection? Last;

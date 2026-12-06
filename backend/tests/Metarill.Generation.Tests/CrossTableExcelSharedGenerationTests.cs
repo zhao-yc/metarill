@@ -1025,9 +1025,22 @@ public sealed class CrossTableExcelSharedGenerationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Redundant_parent_cross_excel_uses_the_bound_source_scope(bool independent)
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    [InlineData(false,true,"list")]
+    [InlineData(true,true,"list")]
+    public async Task Redundant_parent_cross_excel_uses_the_bound_source_scope(bool independent,bool int32Leaf=false,
+        string leafExportMode="edit")
     {
         var catalog=SharedRedundantParentGenerationTests.Catalog(Prefix,"string","int64",false,0,false);
+        if(int32Leaf)
+        {
+            var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            control.LogicalType="int32";
+            CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,control,onlyLevel:2);
+            catalog.ConfigColumns.Single(column=>column.ColumnName=="business_key").LogicalType="int32";
+        }
+        var leafKey=int32Leaf?int.MaxValue.ToString(CultureInfo.InvariantCulture):"31";
         if(independent)
         {
             catalog.ConfigColumns.RemoveAll(column=>column.Id=="80");
@@ -1045,7 +1058,7 @@ public sealed class CrossTableExcelSharedGenerationTests
             {field.IsShow=1;field.IsEdit=1;}
         }
         catalog.ConfigColumns.Single(column=>column.Id=="22").SortNo=-1;
-        foreach(var (id,import,export) in new[]{("202","OnlyNew","list"),("203","OverWriteByFirstColumn","list"),("204",independent?"OverWriteByFirstColumn":"OnlyNew","edit"),("206","OnlyNew","list")})
+        foreach(var (id,import,export) in new[]{("202","OnlyNew","list"),("203","OverWriteByFirstColumn","list"),("204",independent?"OverWriteByFirstColumn":"OnlyNew",leafExportMode),("206","OnlyNew","list")})
         {
             var page=catalog.ConfigPages.Single(page=>page.Id==id);
             page.IsImport=1;page.IsExport=1;
@@ -1107,29 +1120,64 @@ public sealed class CrossTableExcelSharedGenerationTests
 
             var leafGuard=new StopBeforeExcelWrite();
             using var leaf=Runtime(assembly,"204",leafGuard);
-            var fixedField=await Assert.ThrowsAsync<PageImportException>(()=>leaf.Import([sameName],"31"));
+            if(int32Leaf)
+            {
+                // 通过真实生成的业务计数验证过滤和越界校验，避免只检查模板片段。
+                var actor=new RuntimeActor(901,"共享Excel解析",false,"9007199254740993","5");
+                var count=leaf.GeneratedService.GetType().GetMethod("Count204Async")!;
+                var scoped=(Task<long>)count.Invoke(leaf.GeneratedService,[new PageRequest{ParentId=leafKey},actor,CancellationToken.None])!;
+                Assert.Equal(1L,await scoped);
+                Assert.NotNull(await ReadDetail(101));
+                Assert.Null(await ReadDetail(102));
+                Assert.Null(await ReadDetail(103));
+                var before=leaf.Reads.Count;
+                var rolledBack=leaf.Transport.Rollbacks;
+                await Assert.ThrowsAsync<ArgumentException>(()=>leaf.Export(new PageRequest{ParentId="2147483648"}));
+                Assert.Equal(before,leaf.Reads.Count);
+                Assert.Equal(rolledBack+1,leaf.Transport.Rollbacks);
+
+                async Task<object?> ReadDetail(long record)
+                {
+                    var detail=leaf.GeneratedService.GetType().GetMethod("Detail204Async")!;
+                    var task=(Task)detail.Invoke(leaf.GeneratedService,[record,leafKey,actor,CancellationToken.None])!;
+                    await task;
+                    return task.GetType().GetProperty("Result")!.GetValue(task);
+                }
+            }
+            var importRollbacksBefore=leaf.Transport.Rollbacks;
+            var fixedField=await Assert.ThrowsAsync<PageImportException>(()=>leaf.Import([sameName],leafKey));
             Assert.Equal(PageImportError.UnknownHeader,fixedField.Code);
             if(independent)
             {
                 var row=new Dictionary<string,object?>{{"名称","同名"}};
-                stopped=await Assert.ThrowsAsync<BusinessRuleException>(()=>leaf.Import([row],"31"));
+                stopped=await Assert.ThrowsAsync<BusinessRuleException>(()=>leaf.Import([row],leafKey));
                 Assert.Same(leafGuard.Stop,stopped);
                 Assert.Equal(RecordMutationOperation.Update,leafGuard.Validation!.Operation);
                 Assert.Equal(101L,leafGuard.Validation.RecordId);
                 Assert.DoesNotContain("place_id",leafGuard.Validation.SubmittedFields);
                 row["名称"]=" ";
-                var empty=await Assert.ThrowsAsync<PageImportException>(()=>leaf.Import([row],"31"));
+                var empty=await Assert.ThrowsAsync<PageImportException>(()=>leaf.Import([row],leafKey));
                 Assert.Equal((PageImportError.MissingOverwriteKey,(int?)1,"名称"),(empty.Code!.Value,empty.RowNumber,empty.ColumnName));
             }
             else
             {
                 var conflict=await Assert.ThrowsAsync<PageImportException>(()=>leaf.Import([
                     new(){{"名称","越界"},{"仓库路径","国乙/区乙/仓乙"}}
-                ],"31"));
+                ],leafKey));
                 Assert.Equal((PageImportError.Relation,(int?)1,"仓库路径"),(conflict.Code!.Value,conflict.RowNumber,conflict.ColumnName));
+                if(int32Leaf)
+                {
+                    stopped=await Assert.ThrowsAsync<BusinessRuleException>(()=>leaf.Import([
+                        new(){{"名称","固定叶范围追加"},{"仓库路径","国甲/区甲/仓甲"}}
+                    ],leafKey));
+                    Assert.Same(leafGuard.Stop,stopped);
+                    Assert.Equal(RecordMutationOperation.Create,leafGuard.Validation!.Operation);
+                    // 共享归一化回写父键后，已通过生成服务自身的物理归属复核。
+                    Assert.Contains("place_id",leafGuard.Validation.SubmittedFields);
+                }
             }
-            Assert.Equal(independent?3:2,leaf.Transport.Rollbacks);
-            export=await leaf.Export(new PageRequest{ParentId="31"});
+            Assert.Equal(independent?3:int32Leaf?3:2,leaf.Transport.Rollbacks-importRollbacksBefore);
+            export=await leaf.Export(new PageRequest{ParentId=leafKey});
             Assert.Equal("国甲/区甲/城甲",Assert.Single(export.Rows)[export.Headers.ToList().IndexOf("主路径")]);
 
             using var compound=Runtime(assembly,"206");
@@ -1158,12 +1206,14 @@ public sealed class CrossTableExcelSharedGenerationTests
             {
                 var values=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",1},{"YzProjectId",project}};
                 if(parent is not null)values[parent]=parentId;
+                if(int32Leaf&&suffix=="Place")values["BusinessKey"]=PlaceKey(id);
                 runtime.Add("SharedExcel"+suffix,values);
             }
+            long PlaceKey(long id)=>int32Leaf?int.MaxValue-(id-31):id;
             void Source(long id,long country,long area,long place,long warehouse,long owner,long projectId)
             {
                 var values=new Dictionary<string,object?>{{"Id",id},{"Name","同名"},{"CountryId",country},
-                    {"AreaId",area},{"PlaceId",place},{"OwnerCountryId",owner},{"YzProjectId",projectId}};
+                    {"AreaId",area},{"PlaceId",PlaceKey(place)},{"OwnerCountryId",owner},{"YzProjectId",projectId}};
                 if(!independent)values["WarehouseId"]=warehouse;
                 runtime.Add("SharedExcelSource",values);
             }

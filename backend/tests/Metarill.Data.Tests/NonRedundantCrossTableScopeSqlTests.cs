@@ -137,6 +137,35 @@ public sealed class NonRedundantCrossTableScopeSqlTests
         Assert.Throws<UnauthorizedAccessException>(()=>Render(actor with {StoreId=null},false));
     }
 
+    /// <summary>INT 来源父键沿实际目标列和账号范围编译，超出位宽时先于连接失败。</summary>
+    [Fact]
+    public async Task Redundant_int32_parent_uses_the_proven_business_key_and_current_account()
+    {
+        using var session=Session();
+        var condition=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile("dealer_id=@current_dealer_id",["dealer_id"]),
+            new Dictionary<string,string>{{"dealer_id","int64"}});
+        var ancestor=new RedundantSharedParentLevel("area","area","3","area","301","32",null,"int64",true,"",null);
+        var leaf=new RedundantSharedParentLevel("leaf","place","4","place","401","42","area_id","int64",true,
+            "dealer_id=@current_dealer_id",condition){AlternateKey="business_key",Int32Key=true};
+        var plan=new RedundantSharedParentPlan("15","place_id","int32","15",[ancestor,leaf]);
+        var actor=new Metarill.Core.Security.RuntimeActor(2,"测试",false,"12","3"){DealerId=9007199254740993L};
+
+        var clause=Render(plan,actor);
+        Assert.Contains("BINARY CAST(rp1.`business_key` AS CHAR)=BINARY CAST(`a`.`place_id` AS CHAR)",clause.Sql);
+        Assert.Contains("rp1.`dealer_id`=@scope_test_0_1_scope_",clause.Sql);
+        Assert.Contains("rp1.`delete_no` IS NULL",clause.Sql);
+        Assert.Contains("FOR UPDATE",clause.Sql);
+        Assert.Contains(9007199254740993L,clause.Parameters.Values);
+        Assert.Throws<InvalidOperationException>(()=>Render(plan with{Levels=[ancestor,leaf with{Int32Key=false}]},actor));
+        Assert.Throws<UnauthorizedAccessException>(()=>Render(plan,actor with{DealerId=null}));
+        await Assert.ThrowsAsync<ArgumentException>(()=>RedundantSharedParentScopeSql.RequireParentAsync(session,[plan],
+            (long)int.MaxValue+1,actor,false,default));
+
+        FixedConditionSqlPlan.Clause Render(RedundantSharedParentPlan scope,Metarill.Core.Security.RuntimeActor identity)=>
+            RedundantSharedParentScopeSql.Render(session.Provider,[scope],identity,"scope_test",
+                field=>"`a`.`"+field+"`",true);
+    }
+
     /// <summary>R1 使用物理父字段限制来源行，再按精确键验证当前文本节点及其整数祖先。</summary>
     [Theory][InlineData(false)][InlineData(true)]
     public void Redundant_text_parent_validates_physical_key_and_target_visibility(bool account)

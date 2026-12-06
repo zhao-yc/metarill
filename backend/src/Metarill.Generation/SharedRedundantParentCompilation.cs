@@ -99,7 +99,18 @@ internal static class SharedRedundantParentCompilation
         {
             // 范围在准备前建立，数组及缓存身份以准备后的同ID列为准。
             var prepared=table.Columns.Single(column=>column.Source.Id==scope.Column.Source.Id);
-            if(prepared.Type is not("string?" or "long?")||prepared.IsJsonArray||prepared.IsManagedCascadeName||!physical.Any(column=>column.Id==prepared.Source.Id))throw new NotSupportedException("R1父范围必须使用真实标量身份列。");var typed=ForColumn(model,table,page,prepared);if(typed.Count>0){if(!plans.TryGetValue(prepared.Source.Id,out var plan)||typed.Any(path=>!Matches(plan,path)))throw new NotSupportedException("生成及文件R1父定义不一致。");continue;}
+            if(prepared.Type is not("string?" or "long?" or "int?")||prepared.IsJsonArray||prepared.IsManagedCascadeName||
+                !physical.Any(column=>column.Id==prepared.Source.Id))
+                throw new NotSupportedException("R1父范围必须使用真实标量身份列。");
+            var typed=ForColumn(model,table,page,prepared);
+            if(typed.Count>0)
+            {
+                if(!plans.TryGetValue(prepared.Source.Id,out var plan)||typed.Any(path=>!Matches(plan,path)))
+                    throw new NotSupportedException("生成及文件R1父定义不一致。");
+                continue;
+            }
+            // 普通外键仍走原 BIGINT 主键身份，只有已发布级联可使用 INT。
+            if(prepared.Type=="int?")throw new NotSupportedException("R1 INT 父范围缺少已发布的同位宽级联键。");
             var parent=RelationCompilation.PhysicalParent(model,prepared);
             if(parent is null||parent.Source.Id==table.Source.Id||parent.IsGlobal||parent.Source.IsView!=0||
                 parent.Source.IsFunctionTable!=0||parent.Source.YzProjectId!=model.Catalog.YzProjectId||
@@ -126,7 +137,7 @@ internal static class SharedRedundantParentCompilation
         try{return RedundantSharedParents.Compile(model.Catalog,table.Source.Id,page.Source.Id);}catch(Exception invalid)when(invalid is InvalidOperationException or ArgumentException or JsonException){throw new NotSupportedException("R1公共父定义尚未通过完整证明。",invalid);}
     }
     /// <summary>公共元数据计划与生成器完整读取角色逐层一致，不能单独借用某个有效同伴。</summary>
-    private static bool Matches(RedundantSharedParentPlan plan,SharedRedundantParentPath path)=>plan.Levels.Count==path.Index+1&&plan.Levels.Select((level,index)=>level.TableId==path.Read.Levels[index].Target.Source.Id&&level.PageId==path.Read.Levels[index].Page.Source.Id&&level.NameId==path.Read.Levels[index].Name.Source.Id&&level.Parent==path.Read.Levels[index].Parent?.Source.ColumnName&&level.KeyColumn==path.Read.Levels[index].KeyColumn&&level.TextKey==path.Read.Levels[index].TextKey).All(value=>value);
+    private static bool Matches(RedundantSharedParentPlan plan,SharedRedundantParentPath path)=>plan.Levels.Count==path.Index+1&&plan.Levels.Select((level,index)=>level.TableId==path.Read.Levels[index].Target.Source.Id&&level.PageId==path.Read.Levels[index].Page.Source.Id&&level.NameId==path.Read.Levels[index].Name.Source.Id&&level.Parent==path.Read.Levels[index].Parent?.Source.ColumnName&&level.KeyColumn==path.Read.Levels[index].KeyColumn&&level.TextKey==path.Read.Levels[index].TextKey&&level.Int32Key==path.Read.Levels[index].Int32Key).All(value=>value);
     /// <summary>账号、递归、文本业务键和物理下拉条件均进入当前父范围。</summary>
     internal static IReadOnlyList<RedundantSharedParentPlan> AccountPlans(GenerationModel model,TableModel table,PageModel page)
     {
@@ -160,6 +171,7 @@ internal static class SharedRedundantParentCompilation
             var members=new List<string>();
             if(level.AlternateKey is not null)members.Add("AlternateKey="+Literal(level.AlternateKey));
             if(level.TextKey)members.Add("TextKey=true");
+            if(level.Int32Key)members.Add("Int32Key=true");
             if(level.ListScope is { } list)
                 members.Add($"ListScope=new({Literal(list.Definition)},new Dictionary<string,string>{{{string.Join(",",list.Types.Select(pair=>$"[{Literal(pair.Key)}]={Literal(pair.Value)}"))}}})");
             if(level.RecursiveCandidate is not null)
@@ -231,7 +243,15 @@ internal static class SharedRedundantParentCompilation
         if(textParent)
             result.AppendLine("    /// <summary>保留当前页明确发布的文本业务父键。</summary>")
                 .AppendLine($"    private static string SharedR1ParentKey{page.Source.Id}(string? value)=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(value)?value:throw new ArgumentException(\"当前页面要求非空文本parentId。\");");
-        else result.AppendLine("    /// <summary>父ID不接受前导零、符号或空白。</summary>").AppendLine($"    private static long SharedR1ParentKey{page.Source.Id}(string? value){{if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}");
+        else
+        {
+            // 同一个路由值要能写入本页每个真实父字段，存在 INT 槽时先按窄位宽解析。
+            var integerType=fields.Any(field=>field.Type=="int?")?"int":"long";
+            result.AppendLine(integerType=="int"
+                ?"    /// <summary>父ID必须符合已发布位宽且不接受前导零、符号或空白。</summary>"
+                :"    /// <summary>父ID不接受前导零、符号或空白。</summary>")
+                .AppendLine($"    private static long SharedR1ParentKey{page.Source.Id}(string? value){{if(!{integerType}.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}");
+        }
         result.AppendLine("    /// <summary>按实际物理父及来源项目复核，目标父保持固定范围和当前锁读。</summary>").AppendLine($"    private async Task VerifySharedR1Parent{page.Source.Id}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,CancellationToken cancellationToken{(postWriteScope?",bool afterWrite=false":"")})").AppendLine("    {").AppendLine($"        _=SharedR1ParentKey{page.Source.Id}(parentId);")
             .Append(exact?"        var query=mapper.Query();\n"+FixedPageConditionCompilation.Apply(page,"PageCondition"+page.Source.Id,"verify_parent"):"")
             .AppendLine($"        var stored=await {storedQuery}.Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{Id=row.Id,{string.Join(",",fields.Select(column=>column.Property+"=row."+column.Property))}}},cancellationToken);")
