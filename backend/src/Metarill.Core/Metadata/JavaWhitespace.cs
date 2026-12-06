@@ -18,6 +18,13 @@ public static class JavaWhitespace
     /// <summary>按原规则去掉文本首尾空白，保留正文与不换行字符。</summary>
     public static string Strip(string value)
     {
+        var stripped = Strip(value.AsSpan());
+        return stripped.Length == value.Length ? value : stripped.ToString();
+    }
+
+    /// <summary>按原 Java 规则修剪路径片段，避免在检查分隔歧义时复制子串。</summary>
+    public static ReadOnlySpan<char> Strip(ReadOnlySpan<char> value)
+    {
         var start = 0;
         var end = value.Length;
         while (start < end && IsWhitespace(value[start])) start++;

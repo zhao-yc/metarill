@@ -144,7 +144,7 @@ internal static class DerivedCascadeNamesRenderer
     /// <summary>名称与原父范围同一固定SQL内匹配，不退回IsIgnore属性或宽表查询。</summary>
     private async Task<JsonElement> ReadCascadeExcel{{suffix}}Async(JsonElement cell,RuntimeActor actor,bool currentRead,CancellationToken cancellationToken)
     {
-        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString()))return JsonSerializer.SerializeToElement<object?>(null);
+        if({{CascadeTreeExcelRenderer.IsBlankPathCell("cell")}})return JsonSerializer.SerializeToElement<object?>(null);
         if({{MultiSelectExcelRenderer.InvalidLabelKind(plan.Name,allowNumber:true,input:"cell")}})throw PageImportException.Input(PageImportError.Relation);
         if(session.CurrentTransaction is null||currentRead&&!session.HasWriteTransaction)throw new InvalidOperationException("级联Excel路径要求来源事务。");
         var id=await Metarill.Core.Cascades.CascadeTreeExcelPath.Resolve{{(plan.TextKey?"Text":"")}}Async(cell.ToString(),{{Literal(plan.Joiner)}},async(text,parentId,ct)=>{{read}},cancellationToken);

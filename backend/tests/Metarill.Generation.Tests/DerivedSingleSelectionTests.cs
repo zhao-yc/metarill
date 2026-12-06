@@ -364,7 +364,8 @@ public sealed class DerivedSingleSelectionTests
             {
                 // 精确数据管理沿固定 SQL 的当前读查找唯一名称，普通页继续使用实体查询。
                 Assert.Contains("relationAuthorization.RequireActor() != actor || session.CurrentTransaction is null", service);
-                Assert.Contains("""scope.Filters.Add(new("name",FixedReadComparison.Equal,cell.ToString().Trim()));""", service);
+                Assert.Contains("""scope.Filters.Add(FixedReadFilter.ForTextLabel("name",cell.ToString()));""", service);
+                Assert.Contains("""scope.Filters.Add(new("name",FixedReadComparison.Equal,trimmedName));""", service);
                 Assert.Contains("DerivedOptionsScope201_25Async(parentId,targetParent.ToString(),actor,cancellationToken,locking:true)", service);
                 Assert.Contains("""DerivedOptionsPlan201_25.BindAccount(actor),scope.Filters,[new("id")],1,2""", service);
                 Assert.Contains("currentRead:true", service);

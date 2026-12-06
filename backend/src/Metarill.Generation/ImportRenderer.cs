@@ -362,7 +362,7 @@ public sealed partial class {{page.Name}}ImportRequest
                     // 共享路径可能也产生同一个祖先槽。覆盖必须由首列自己提供末级ID。
                     if(requireExplicitKey && column == overwriteKey)
                         result.AppendLine($"                        if (!path.TryGetValue({Literal(column.JsonName)}, out var cellKey) || cellKey.ValueKind == JsonValueKind.Null) throw PageImportException.Input(PageImportError.MissingOverwriteKey);");
-                    result.AppendLine("                        var clear=cell.Value.ValueKind==JsonValueKind.Null||cell.Value.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.Value.GetString());")
+                    result.AppendLine($"                        var clear={CascadeTreeExcelRenderer.IsBlankPathCell("cell.Value")};")
                         .AppendLine($"                        crossInputs.Add({Literal(Header(column))},path,clear{(hasFixedCross?",await readFixedCrossParent()":"")});");
                 }
                 result.AppendLine("                    }").AppendLine("                    catch(PageImportException error) when(error.IsInputError)").AppendLine("                    {")
@@ -592,8 +592,8 @@ public sealed partial class {{page.Name}}ImportRequest
             .AppendLine("            query = query.Where(entity => entity.Id == id);").AppendLine("        }")
             .AppendLine("        else").AppendLine("        {");
         if (textName) result.AppendLine(SingleSelectionExcelRenderer.PreferExactPhysicalName(relation.NameColumn, suffix, nameScope, locking));
-        else result.AppendLine("            var trimmedName = cell.ToString().Trim();");
-        result.AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} == trimmedName);").AppendLine("        }")
+        else result.AppendLine("            var label = cell.ToString().Trim();");
+        result.AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} == label);").AppendLine("        }")
             .AppendLine($"        var candidates = await query{(locking?".ForUpdate()":"")}.Limit(2).ToListAsync(entity => new {{ entity.Id }}, cancellationToken);")
             .AppendLine("        if (candidates.Count != 1) throw PageImportException.Input(PageImportError.Relation);")
             .AppendLine("        return JsonSerializer.SerializeToElement(candidates[0].Id.ToString(CultureInfo.InvariantCulture));").AppendLine("    }");

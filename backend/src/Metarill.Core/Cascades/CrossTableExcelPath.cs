@@ -140,7 +140,10 @@ public static class CrossTableExcelPath
             path.Path.Select(node=>node.LevelKey).Distinct(StringComparer.Ordinal).Count()!=path.Path.Count)throw Invalid();
     }
     /// <summary>名称不做静默修剪或分隔符转义，无法无损表达时明确拒绝。</summary>
-    private static bool ValidName(string name,string joiner)=>!string.IsNullOrWhiteSpace(name)&&name==name.Trim()&&!name.Contains(joiner,StringComparison.Ordinal);
+    /// <summary>空层只用空字符串表示，名称须能按原 Java 空白和分隔规则原样还原。</summary>
+    internal static bool ValidName(string? name,string joiner) =>
+        !JavaWhitespace.IsBlank(name) && JavaWhitespace.Strip(name.AsSpan()).Length == name.Length &&
+        !name.Contains(joiner,StringComparison.Ordinal);
     /// <summary>统一返回单元格关联错误，不回显内部查询细节。</summary>
     private static PageImportException Invalid()=>PageImportException.Input(PageImportError.Relation);
 }

@@ -232,6 +232,8 @@ public sealed class CrossTableExcelLosslessGenerationTests
         metadata.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;
         metadata.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetStorage;
         metadata.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25").IsShow=1;
+        metadata.ConfigColumns.Add(new(){Id="28",ConfigTableId="2",ColumnName="country_id",Name="祖先ID",LogicalType="string",LinkConfigTableId="3"});
+        metadata.ConfigPageColumns.Add(new(){Id="20128",ConfigPageId="201",ConfigColumnId="28",IsShow=0,IsEdit=1,SortNo=30});
         RedundantMultiNameCacheTests.Published(metadata);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-excel-ordinal-name");
         var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -721,9 +723,14 @@ public sealed class CrossTableExcelLosslessGenerationTests
             Add("Country",12,"north");
             Assert.Equal("11",Text((await Parse(new Dictionary<string,object?>{{"级联","North//"}}))["countryId"]));
             Assert.Equal("12",Text((await Parse(new Dictionary<string,object?>{{"级联","north"}}))["countryId"]));
+            Add("Country",14,"\u00a0");
+            Assert.Equal("14",Text((await Parse(new Dictionary<string,object?>{{"级联","\u00a0"}}))["countryId"]));
+            Assert.Equal("14",Text((await Parse(new Dictionary<string,object?>{{"级联",null},{"祖先ID","\u00a0"}}))["countryId"]));
             AddSource(101,"原大小写",11,null,null);
+            AddSource(102,"原不换行空格",14,null,null);
             var result=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!.Invoke(service,[new PageRequest(),actor,100,CancellationToken.None])!;
-            Assert.Equal("North//",Assert.Single(result.Rows)[result.Headers.ToList().IndexOf("级联")]);
+            var pathIndex=result.Headers.ToList().IndexOf("级联");
+            Assert.Equal(new[]{"North//","\u00a0//"},result.Rows.Select(row=>row[pathIndex]?.ToString()).Order(StringComparer.Ordinal));
             Add("Country",13,"North");
             await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"级联","North//"}}));
             await Assert.ThrowsAsync<InvalidOperationException>(()=>(Task<PageExportRequest>)type.GetMethod("Export201Async")!

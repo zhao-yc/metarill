@@ -153,7 +153,7 @@ internal static class CrossTableExcelRenderer
             .AppendLine("        cancellationToken.ThrowIfCancellationRequested();if(session.CurrentTransaction is null)throw new InvalidOperationException(\"跨表导入要求来源事务。\");")
             .AppendLine("        var values=new Dictionary<string,JsonElement>(StringComparer.Ordinal);");
         foreach(var level in plan.Levels)result.AppendLine($"        values[{L(level.Id.JsonName)}]=JsonSerializer.SerializeToElement<object?>(null);");
-        result.AppendLine("        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString()))return values;")
+        result.AppendLine($"        if({CascadeTreeExcelRenderer.IsBlankPathCell("cell")})return values;")
             .AppendLine($"        if(cell.ValueKind is not(JsonValueKind.String or JsonValueKind.Number{(plan.Levels.Any(level=>level.Read.Name.Source.LogicalType=="bool")?" or JsonValueKind.True or JsonValueKind.False":"")}))throw PageImportException.Input(PageImportError.Relation);")
             .AppendLine($"        var path=await CrossExcelResolve{suffix}Async(cell.ValueKind==JsonValueKind.True?\"true\":cell.ValueKind==JsonValueKind.False?\"false\":cell.ToString(),true,actor,cancellationToken);");
         for(var index=0;index<plan.Levels.Count;index++)
@@ -170,14 +170,15 @@ internal static class CrossTableExcelRenderer
         var plan=auxiliary.Plan;var index=auxiliary.Index;var column=auxiliary.Column;
         var suffix=page.Source.Id+"_"+plan.Read.Source.Source.Id;
         var byKey=plan.Read.HasTextKeys;
-        var blankCheck=CrossTableWriteRenderer.BlankCheck(!auxiliary.UsesName&&plan.Levels[index].Read.TextKey);
+        var readLevel=plan.Levels[index].Read;
+        var blankCheck=CrossTableWriteRenderer.BlankCheck(auxiliary.UsesName?readLevel.Name.Type=="string?":readLevel.TextKey);
         var result=new StringBuilder().AppendLine("    /// <summary>解析显式上级单元格，返回完整祖先和当前节点，后续深度由整行合并决定。</summary>")
             .AppendLine($"    private async Task<IReadOnlyDictionary<string,JsonElement>> ImportCrossAuxiliary{page.Source.Id}_{column.Source.Id}Async(JsonElement cell,IReadOnlyDictionary<string,JsonElement> context,RuntimeActor actor,CancellationToken cancellationToken,bool locking=true)")
             .AppendLine("    {")
             .AppendLine("        if(session.CurrentTransaction is null||locking&&!session.HasWriteTransaction)throw new InvalidOperationException(\"跨表辅助列反查要求来源事务。\");")
             .AppendLine("        var values=new Dictionary<string,JsonElement>(StringComparer.Ordinal);")
             .AppendLine($"        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&{blankCheck}(cell.GetString())){{values[{L(column.JsonName)}]=JsonSerializer.SerializeToElement<object?>(null);return values;}}");
-        var boolean=auxiliary.UsesName&&plan.Levels[index].Read.Name.Source.LogicalType=="bool";
+        var boolean=auxiliary.UsesName&&readLevel.Name.Source.LogicalType=="bool";
         result.AppendLine($"        if(cell.ValueKind is not(JsonValueKind.String or JsonValueKind.Number{(boolean?" or JsonValueKind.True or JsonValueKind.False":"")}))throw PageImportException.Input(PageImportError.Relation);");
         if(auxiliary.UsesName)
         {

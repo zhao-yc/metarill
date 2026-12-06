@@ -34,8 +34,8 @@ public sealed class DerivedSelfTreeTests
                 Assert.Contains("JOIN `ordinalderived_company`", sql);
                 Assert.Contains("LIMIT @page_limit", sql);
                 Assert.Equal(2, Convert.ToInt32(parameters["page_limit"].Value));
-                var exact = sql.Contains(" IN (BINARY @filter_0_0)", StringComparison.Ordinal);
-                var label = Assert.IsType<string>(parameters[exact ? "filter_0_0" : "filter_0"].Value);
+                var exact = sql.Contains("=BINARY @filter_0", StringComparison.Ordinal);
+                var label = Assert.IsType<string>(parameters["filter_0"].Value);
                 var parent = parameters.Contains("filter_1") ? Convert.ToInt64(parameters["filter_1"].Value) : (long?)null;
                 var comparison = exact ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
                 var rows = new System.Data.DataTable();
@@ -50,10 +50,18 @@ public sealed class DerivedSelfTreeTests
             Assert.Equal("11", (await runtime.Parse(Row("North/Cafe")))["treeId"].ToString());
             Assert.Equal("12", (await runtime.Parse(Row("North/cafe")))["treeId"].ToString());
             Assert.Equal("21", (await runtime.Parse(Row("north/Cafe")))["treeId"].ToString());
+            nodes.Add((3, "\u202f", null));
+            nodes.Add((31, "\u2007", 3));
+            Assert.Equal("3", (await runtime.Parse(Row("\u202f")))["treeId"].ToString());
+            Assert.Equal("31", (await runtime.Parse(Row("\u202f/\u2007")))["treeId"].ToString());
             await Assert.ThrowsAsync<Metarill.Core.Contracts.PageImportException>(() => runtime.Parse(Row("north/CAFE")));
             nodes.Add((13, "Cafe", 1));
             await Assert.ThrowsAsync<Metarill.Core.Contracts.PageImportException>(() => runtime.Parse(Row("North/Cafe")));
-            Assert.All(runtime.Transport.Commands, command => Assert.Contains(" IN (BINARY @filter_0_0)", command));
+            Assert.All(runtime.Transport.Commands, command =>
+            {
+                Assert.Contains("BINARY (", command);
+                Assert.Contains("=BINARY @filter_0", command);
+            });
 
             static Dictionary<string, object?> Row(string path) => new() { ["树路径"] = path };
         }

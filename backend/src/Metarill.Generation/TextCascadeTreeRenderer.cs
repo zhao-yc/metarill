@@ -66,7 +66,7 @@ internal static class TextCascadeTreeRenderer
     /// <summary>以原 Excel 路径逐层查找，父上下文按完整文本键匹配。</summary>
     private async Task<JsonElement> ReadCascadeExcel{{suffix}}Async(JsonElement cell,RuntimeActor actor,bool currentRead,CancellationToken cancellationToken)
     {
-        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString()))return JsonSerializer.SerializeToElement<object?>(null);
+        if({{CascadeTreeExcelRenderer.IsBlankPathCell("cell")}})return JsonSerializer.SerializeToElement<object?>(null);
         if({{MultiSelectExcelRenderer.InvalidLabelKind(name,allowNumber:true,input:"cell")}})throw PageImportException.Input(PageImportError.Relation);
         if(session.CurrentTransaction is null||currentRead&&!session.HasWriteTransaction)throw new InvalidOperationException("级联Excel路径要求来源事务。");
         var id=await Metarill.Core.Cascades.CascadeTreeExcelPath.ResolveTextAsync(cell.ToString(),{{Literal(plan.Joiner)}},async(text,parentId,ct)=>

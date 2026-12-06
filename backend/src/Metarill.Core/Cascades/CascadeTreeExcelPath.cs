@@ -10,7 +10,7 @@ public static class CascadeTreeExcelPath
     public static string Format(CascadeTreePath? path,string joiner)
     {
         if(string.IsNullOrEmpty(joiner)||path is null||path.Path.Count is 0 or >SelfTreeReader.MaximumDepth)throw new InvalidOperationException("级联路径无效，不能导出为可反查的完整路径。");
-        if(path.Path.Any(node=>string.IsNullOrWhiteSpace(node.Name)||node.Name!=node.Name.Trim()||node.Name.Contains(joiner,StringComparison.Ordinal)))throw new InvalidOperationException("级联名称包含空白或路径分隔符，不能安全导出，请调整名称或分隔符。");
+        if(path.Path.Any(node=>!CrossTableExcelPath.ValidName(node.Name,joiner)))throw new InvalidOperationException("级联名称包含空白或路径分隔符，不能安全导出，请调整名称或分隔符。");
         var names = path.Path.Select(node => node.Name).ToArray();
         var text = string.Join(joiner, names);
         if (!text.Split(joiner, StringSplitOptions.None).SequenceEqual(names) || HasAmbiguousSplit(text, joiner, names))
@@ -81,7 +81,8 @@ public static class CascadeTreeExcelPath
     private static string[] Split(string text,string joiner)
     {
         if(string.IsNullOrEmpty(joiner))throw new InvalidOperationException("级联分隔符未配置。");
-        var parts=text.Split(joiner,StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        var parts=text.Split(joiner,StringSplitOptions.RemoveEmptyEntries)
+            .Select(JavaWhitespace.Strip).Where(part=>part.Length!=0).ToArray();
         if(parts.Length is 0 or >SelfTreeReader.MaximumDepth || HasAmbiguousSplit(text, joiner, parts))
             throw PageImportException.Input(PageImportError.Relation);
         return parts;
@@ -120,7 +121,7 @@ public static class CascadeTreeExcelPath
 
             (int Depth, bool Matches) AppendPart(int end)
             {
-                var part = text.AsSpan(start, end - start).Trim();
+                var part = JavaWhitespace.Strip(text.AsSpan(start, end - start));
                 if (part.IsEmpty) return (depth, matches);
                 return (depth + 1, matches && depth < expected.Count && part.SequenceEqual(expected[depth].AsSpan()));
             }

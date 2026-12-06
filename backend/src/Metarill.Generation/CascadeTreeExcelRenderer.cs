@@ -30,6 +30,10 @@ internal static class CascadeTreeExcelRenderer
             .Select(plan=>ReadPath(page,plan)));
     }
 
+    /// <summary>生成路径空值判断，确保解析与整行合并以同一规则区分空层和有效文本。</summary>
+    internal static string IsBlankPathCell(string cell) =>
+        $"{cell}.ValueKind==JsonValueKind.Null||{cell}.ValueKind==JsonValueKind.String&&global::Metarill.Core.Metadata.JavaWhitespace.IsBlank({cell}.GetString())";
+
     /// <summary>物理整数、文本业务键和固定 SQL 使用同一导入／导出调用边界。</summary>
     private static string ReadPath(PageModel page,CascadeTreeReadModel read)
     {
@@ -48,7 +52,7 @@ internal static class CascadeTreeExcelRenderer
     /// <summary>逐层唯一反查。导入时锁定名称和归属，导出时沿用只读快照。</summary>
     private async Task<JsonElement> ReadCascadeExcel{{suffix}}Async(JsonElement cell,RuntimeActor actor,bool currentRead,CancellationToken cancellationToken)
     {
-        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString()))return JsonSerializer.SerializeToElement<object?>(null);
+        if({{IsBlankPathCell("cell")}})return JsonSerializer.SerializeToElement<object?>(null);
         if({{MultiSelectExcelRenderer.InvalidLabelKind(name,allowNumber:true,input:"cell")}})throw PageImportException.Input(PageImportError.Relation);
         if(session.CurrentTransaction is null||currentRead&&!session.HasWriteTransaction)throw new InvalidOperationException("级联Excel路径要求来源事务。");
         var id=await Metarill.Core.Cascades.CascadeTreeExcelPath.ResolveAsync(cell.ToString(),{{Literal(read.Joiner)}},async(text,parentId,ct)=>

@@ -61,7 +61,7 @@ internal static class SingleSelectionExcelRenderer
         var nameMatch = fixedRead
             ? $"            filters.Add(FixedReadFilter.ForTextLabel({Literal(name.Source.ColumnName)},cell.ToString()));"
             : PreferExactPhysicalName(name, suffix, nameScope, locking: true, conditionId: condition is null ? null : conditionId) +
-                "\n            " + Match(name.Source.ColumnName, "trimmedName");
+                "\n            " + Match(name.Source.ColumnName, "label");
         var match=textName?$$"""
         if(cell.ValueKind==JsonValueKind.Number)
         {
@@ -121,8 +121,8 @@ internal static class SingleSelectionExcelRenderer
 {{condition}}            var exactRows=await exactQuery{{(locking?".ForUpdate()":"")}}.Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);
             if(exactRows.Count==1)return JsonSerializer.SerializeToElement(exactRows[0].Id.ToString(CultureInfo.InvariantCulture));
             if(exactRows.Count>1)throw PageImportException.Input(PageImportError.Relation);
-            var trimmedName=cell.ToString().Trim();
-            if(trimmedName.Length==0)throw PageImportException.Input(PageImportError.Relation);
+            var label=cell.ToString().Trim();
+            if(label.Length==0)throw PageImportException.Input(PageImportError.Relation);
             query={{nameScope}};
 """;
     }

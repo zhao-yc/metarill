@@ -87,6 +87,22 @@ public sealed class CrossTableExcelPathTests
     [Theory][InlineData("国/甲","1")][InlineData("国甲 ","1")][InlineData("","1")][InlineData("国甲","01")][InlineData("国甲","1e2")]
     public void Unsafe_export_is_rejected(string name,string id)
         =>Assert.Throws<PageImportException>(()=>CrossTableExcelPath.Format(new([new(id,name,"country")],""),3,"/"));
+    /// <summary>不换行空格、数字空格和窄不换行空格是名称字符，不能与缺失的级联层混用。</summary>
+    [Theory]
+    [InlineData("\u00a0", "区甲")]
+    [InlineData("国\u2007", "\u202f")]
+    public async Task Significant_spaces_round_trip_as_literal_cross_table_names(string root, string middle)
+    {
+        var rows = Rows.Select(level => level.ToArray()).ToArray();
+        rows[0][0] = rows[0][0] with { Name = root };
+        rows[1][0] = rows[1][0] with { Name = middle };
+        var partial = root + "/" + middle + "/";
+        var result = await Resolve(partial, rows);
+        Assert.Equal(new[] { root, middle }, result.Path.Select(node => node.Name));
+        Assert.Equal(partial, CrossTableExcelPath.Format(result, 3, "/"));
+        Assert.Equal(root + "//", CrossTableExcelPath.Format(await Resolve(root, rows), 3, "/"));
+    }
+
     /// <summary>数值外观仅是名称，不以数字文本选择同号主键。</summary>
     [Fact]
     public async Task Numeric_label_is_resolved_by_name_instead_of_primary_key()
