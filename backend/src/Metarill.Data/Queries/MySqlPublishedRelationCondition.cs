@@ -80,7 +80,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
-        var exactPhysical=global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}&&
+        var exactPhysical=(global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}||
+            sourceParentId is not null&&MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is not null)&&
             storage.IsPhysical(original)&&storage.IsPhysical(value);
         if(relation.ControlKind!="MultiCheckBoxDatabase"||page.Id!=pageId||
             !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalConditions is null&&

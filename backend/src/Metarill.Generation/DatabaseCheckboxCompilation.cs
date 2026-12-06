@@ -277,7 +277,9 @@ internal static class DatabaseCheckboxCompilation
                 Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
                 Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
             // 两端的固定父列都必须使用同一个已发布自树节点键，而不仅是引用同一张父表。
-            var sourceTree=!functionForm&&exactTarget is null&&explicitPage==fixedPage&&namePage is not null
+            var sourceTree=!functionForm&&explicitPage==fixedPage&&namePage is not null&&
+                (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)&&
+                    NonRedundantReadCompilation.Physical(model,target,name))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage):null;
             var sharedSelfTreeParent=sourceTree is not null;
             var targetTreeFields=namePage?.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray()??[];
@@ -779,7 +781,7 @@ internal static class DatabaseCheckboxCompilation
             definition.HasProjectStoredScope&&definition.Target.Source.IsRongyu==1)&&definition.TypedLabel&&!definition.Name.IsId;
         var fixedGlobalScalar=definition.HasPublishedGlobalScalarNames&&definition.TypedLabel;
         if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalScalar||definition.ExactTarget is not null&&
-            !fixedPhysicalParent&&!definition.HasStoredExactScope||
+            !fixedPhysicalParent&&!definition.HasStoredExactScope&&definition.SharedSelfTreeParent is null||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
                 !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!fixedPhysicalParent)
             return false;

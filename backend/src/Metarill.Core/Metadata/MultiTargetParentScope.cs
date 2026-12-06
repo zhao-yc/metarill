@@ -190,10 +190,11 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ? parent : null;
     }
 
-    /// <summary>多值字典可同时使用真实自树父键和物理账号等值条件，父字段仍须全部来自同一棵发布树。</summary>
+    /// <summary>多值字典的父字段来自同一棵发布树，账号及精确范围另由有效的物理字段约束。</summary>
     public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         ProjectCheckboxPhysicalConditions(catalog,table,page,
-            allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1" or "2") is {} syntax
+            allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1" or "2",
+            allowExactPhysical:true) is {} syntax
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
 
     /// <summary>原下拉和选档可叠加固定的账号等值，物理父字段仍使用同一个已发布自树业务键。</summary>
@@ -224,19 +225,31 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
 
     /// <summary>固定字典页证明物理范围。仅明确支持账号条件的控件可启用已发布的账号等值。</summary>
     internal static FixedConditionPlan? ProjectCheckboxPhysicalConditions(MetadataCatalog catalog,TableMetadata table,
-        PageMetadata page,bool allowAccount=false)
+        PageMetadata page,bool allowAccount=false,bool allowExactPhysical=false)
     {
+        var configuredExact=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
         if (table.IsRongyu is not (0 or 1) || table.IsView!=0 || table.IsFunctionTable!=0 ||
             GlobalCrossTableTarget.Declared(table) || page.ConfigTableId!=table.Id ||
             table.YzProjectId.Length>0 && table.YzProjectId!=catalog.YzProjectId ||
             page.YzProjectId.Length>0 && page.YzProjectId!=catalog.YzProjectId ||
-            page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0)
+            configuredExact.Length>0&&!allowExactPhysical)
             return null;
 
+        var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        var exact=ExactDataManageValues.Field(configuredExact);
+        if(exact.Length>0)
+        {
+            // 这里只证明精确匹配列和页面归属，实际角色允许值仍由候选、写入和导入分别绑定。
+            if(table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
+                !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
+                storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==exact&&
+                    GlobalPhysicalRelationValue.IsScalar(storage,table,column)) is not {} match)
+                return null;
+            _=ExactDataManageValues.Unrestricted.ReadLogical(match.LogicalType);
+        }
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         var fields=RelationStorageColumns.Expand(table,columns);
         var condition=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName));
-        var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var parents=condition.Terms.Where(ParentTerm).Select(term=>term.Field).ToHashSet(StringComparer.Ordinal);
         var physical=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,table,column)||
                 parents.Contains(column.ColumnName)&&IsStoredSelfTreeSelection(storage,column))

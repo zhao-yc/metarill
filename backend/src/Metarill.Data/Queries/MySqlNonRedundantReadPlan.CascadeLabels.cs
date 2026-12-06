@@ -330,8 +330,6 @@ public static partial class MySqlNonRedundantReadCompiler
             page.ConfigTableId!=table.Id||page.WhereSql.Length==0||
             (checkboxAccount?pageType is not("" or "0" or "1" or "2"):pageType!="2"))return false;
         var exact=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
-        // 精确目标继续采用原专用证明，普通复选可使用实际发布的单值联接条件。
-        if(checkboxAccount&&table.IsRongyu==0&&!exactCompoundGlobalParent&&exact.Length>0)return false;
         if(exactCompoundGlobalParent&&(exact.Length==0||!checkboxAccount&&table.IsRongyu!=1))
             return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
@@ -350,10 +348,12 @@ public static partial class MySqlNonRedundantReadCompiler
         var parents=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
         // 自树选值是已发布的物理父键。来源页在多值名称计划中继续证明使用同一节点键。
-        if(!exactCompoundGlobalParent&&exact.Length==0&&parents.Length>0&&
+        if(!exactCompoundGlobalParent&&parents.Length>0&&
             (!requireCheckboxAccount||syntax.Terms.Any(IsStoredAccount))&&
             MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page) is not null)
             return true;
+        // 其他精确复选仍沿专用父级或独立字典证明。
+        if(checkboxAccount&&table.IsRongyu==0&&!exactCompoundGlobalParent&&exact.Length>0)return false;
         // 字面条件可读取已证明的物理名称副本，父键和账号仍由各自的归属列校验。
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         var joinedFilters=checkboxAccount&&table.IsRongyu==0&&exact.Length==0
