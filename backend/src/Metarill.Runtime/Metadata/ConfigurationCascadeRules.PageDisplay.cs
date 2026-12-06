@@ -44,17 +44,13 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>保存配置和对比计划共用实际下发的 INT 字典验证。</summary>
-    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page) =>
-        PublishedStoredFunctionParent(catalog, table, page) is not null;
-
-    /// <summary>只有实际编译通过的冗余字典才需要依赖原功能表的父值绑定。</summary>
-    internal static MultiTargetParentScope? PublishedStoredFunctionParent(MetadataCatalog catalog, TableMetadata table, PageMetadata page)
+    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page)
     {
-        try { return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page); }
+        try { return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page) is not null; }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
             // 尚未发布的草稿沿用既有字段检查，生成时仍必须证明完整的父范围。
-            return null;
+            return false;
         }
     }
 

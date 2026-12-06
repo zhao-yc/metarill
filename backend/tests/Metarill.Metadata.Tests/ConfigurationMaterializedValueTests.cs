@@ -3243,13 +3243,47 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("MultiCheckBoxDatabase", 2, "retarget")]
     [InlineData("SelectPage", 1, "mcp_enable")]
     [InlineData("SelectPage", 1, "batch_hide", false)]
-    public async Task Function_details_preserve_a_unique_published_int_parent(string kind, int pageType, string edit,
-        bool globalDictionary = true)
+    [InlineData("List", 0, "mcp_hide", false, "bigint")]
+    [InlineData("SelectPage", 1, "batch_hide", false, "bigint")]
+    [InlineData("MultiSelectPage", 2, "mcp_delete", false, "bigint")]
+    [InlineData("MultiCheckBoxDatabase", 2, "retarget", false, "bigint")]
+    [InlineData("List", 0, "mcp_hide", false, "text")]
+    [InlineData("SelectPage", 1, "batch_hide", false, "text")]
+    [InlineData("MultiSelectPage", 2, "mcp_delete", false, "text")]
+    [InlineData("MultiCheckBoxDatabase", 2, "retarget", false, "text")]
+    public async Task Function_details_preserve_a_unique_published_parent(string kind, int pageType, string edit,
+        bool globalDictionary = true, string parentKey = "int")
     {
         using var f = new Fixture();
         AddCandidateCascadeDictionary(f, pageType, redundant: 1, crossTable: true);
         PublishStoredGlobalCascadeDictionary(f);
         if (!globalDictionary) f.Get("config_table", 11)["scope_kind"] = "";
+        var (logicalType, physicalType) = parentKey switch
+        {
+            "bigint" => ("int64", "bigint"),
+            "text" => ("string", "nvarchar"),
+            _ => ("int32", "int")
+        };
+        if (parentKey != "int")
+        {
+            // 普通外键按父行主键读；独立文本级联从同一已发布祖先读取唯一业务键。
+            f.Get("config_table", 13)["scope_kind"] = "";
+            f.Add("config_column", Row(("id", 88L), ("yz_project_id", 1L), ("config_table_id", 13L),
+                ("column_name", "yz_project_id"), ("logical_type", "int64")));
+            f.Get("config_page", 36)["where_sql"] = "yz_project_id=@current_yz_project_id";
+            f.Get("config_column", 83)["logical_type"] = logicalType;
+            if (parentKey == "text")
+            {
+                f.Get("config_table", 11)["is_rongyu"] = 0;
+                f.Get("config_column", 67)["logical_type"] = "string";
+                f.Get("config_column", 84)["logical_type"] = "string";
+            }
+            else
+            {
+                f.Get("config_column", 63)["delete_no"] = DateTime.UtcNow;
+                f.Get("config_page_column", 75)["delete_no"] = DateTime.UtcNow;
+            }
+        }
         f.Get("config_table", 10)["is_rongyu"] = 1;
         var source = f.Get("config_column", 20);
         var multi = kind is "MultiCheckBoxDatabase" or "MultiSelectPage";
@@ -3263,16 +3297,27 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Get("config_page_column", 40)["is_in_grid"] = 0;
         // 角色字段使用原「关联表」，第二个字段使用显式表 ID，两者都可提供同一祖先值。
         f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
-            ("column_name", "review_country_id"), ("logical_type", "int32"), ("column_type", "int"),
+            ("column_name", "review_country_id"), ("logical_type", logicalType), ("column_type", physicalType),
             ("join_table", "country"), ("link_config_table_id", null), ("control_kind", "Text"),
             ("is_virtual_column", 0), ("is_join_column", 0)));
         f.Add("config_column", Row(("id", 23L), ("yz_project_id", 1L), ("config_table_id", 10L),
-            ("column_name", "alternate_country_id"), ("logical_type", "int32"), ("column_type", "int"), ("link_config_table_id", 13L)));
+            ("column_name", "alternate_country_id"), ("logical_type", logicalType), ("column_type", physicalType), ("link_config_table_id", 13L)));
         f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_page_id", 30L),
             ("config_column_id", 22L), ("is_in_edit", 1), ("is_in_grid", 0)));
         f.Add("config_page_column", Row(("id", 43L), ("yz_project_id", 1L), ("config_page_id", 30L),
             ("config_column_id", 23L), ("is_in_edit", 0), ("is_in_grid", 0)));
-        await VerifyStoredGlobalCascadeDictionaryAsync(f);
+        if (parentKey == "int") await VerifyStoredGlobalCascadeDictionaryAsync(f);
+        else
+        {
+            var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+            var dictionary = catalog.ConfigTables.Single(table => table.Id == "11");
+            var dictionaryPage = catalog.ConfigPages.Single(item => item.Id == "32");
+            var condition = FixedConditionPlan.Compile(dictionaryPage.WhereSql,
+                RelationStorageColumns.ForTable(catalog, dictionary).Select(column => column.ColumnName));
+            var binding = Assert.IsType<MultiTargetParentScope>(MultiTargetParentScope.Compile(catalog, dictionary, condition));
+            Assert.Equal("13", binding.Parent.Id);
+            Assert.Equal(parentKey == "text" ? "business_key" : null, binding.LogicalAlternateKey(catalog, dictionary)?.ColumnName);
+        }
 
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
             new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),

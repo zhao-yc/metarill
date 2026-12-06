@@ -184,7 +184,7 @@ internal static class RelationCompilation
             // 原单选的附加条件已经逐项证明属于目标页，逻辑父和固定条件由同一页面计划执行。
             var sharedTree = functionForm?null:CascadeTreeReadCompilation.CommonFixedSourceParent(model,owner,page,target,targetPage,singleChoice:true);
             var fixedParent = functionForm
-                ? FunctionTableSelectionCompilation.PublishedParent(model, target, targetPage)
+                ? FunctionTableSelectionCompilation.PublishedParent(model, target, targetPage, source.Source.ControlKind)
                 : sharedTree is null?DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??
                     PhysicalTargetForLogicalSource(model,owner,page,target,targetPage):null;
             // 全局树的业务键必须来自共用的已发布树路径，不能进入通用全局主键校验。

@@ -242,6 +242,53 @@ public static class NonRedundantReads
         ? MySqlNonRedundantReadCompiler.GlobalStoredInt32Parent(metadata, target, page, out _, allowExact: true)
         : MySqlNonRedundantReadCompiler.ProjectStoredInt32Parent(metadata, target, page, allowGlobalParent: true);
 
+    /// <summary>从实际候选页复原功能表使用的父值合同，普通记录键和级联业务键分别沿既有发布规则验证。</summary>
+    public static MultiTargetParentScope? CompileFunctionDictionaryPageParent(MetadataCatalog catalog, TableMetadata target,
+        PageMetadata page, string controlKind, IEnumerable<string>? queryFields = null)
+    {
+        if (!FixedConditionPlan.ReadVariableReferences(page.WhereSql).Any(MultiTargetParentScope.IsParameter)) return null;
+        if (CompileFunctionStoredInt32Parent(catalog, target, page) is { } stored) return stored;
+
+        var fields = queryFields ?? RelationStorageColumns.ForTable(catalog, target).Select(column => column.ColumnName);
+        var condition = FixedConditionPlan.Compile(page.WhereSql, fields);
+        var global = GlobalCrossTableTarget.Declared(target);
+        if (controlKind is "List" or "SelectPage")
+        {
+            var parent = GlobalCrossTableTarget.DeclaresExactSingle(target, page)
+                ? GlobalCrossTableTarget.ExactSingleParent(catalog, target, page)
+                : global ? GlobalCrossTableTarget.SingleParent(catalog, target, page)
+                    : ProjectScopedSingleRelationTarget.PageParent(catalog, target, page);
+            parent ??= global ? MultiTargetParentScope.Compile(catalog, target, condition)
+                : MultiTargetParentScope.CompileListPage(catalog, target, condition.Terms);
+            if (parent is { Global: true, AdditionalTargets.Count: > 0 })
+                _ = MultiGlobalParentPageId(catalog, target.Id, page.Id);
+            return parent;
+        }
+
+        var checkbox = controlKind == "MultiCheckBoxDatabase";
+        if (!checkbox && controlKind != "MultiSelectPage") return null;
+        MultiTargetParentScope? multi;
+        if (global)
+        {
+            multi = checkbox && GlobalCrossTableTarget.DeclaresExactPage(target, page)
+                ? GlobalCrossTableTarget.ExactPageParent(catalog, target, page)
+                : GlobalCrossTableTarget.StoredMultiParent(catalog, target, page, checkbox, allowExact: true);
+            multi ??= MultiTargetParentScope.CompileGlobalPage(catalog, target, condition, checkbox);
+        }
+        else
+        {
+            multi = checkbox
+                ? MultiTargetParentScope.CompileCheckboxPage(catalog, target, condition, allowGlobalParent: true,
+                    allowStoredPhysicalParents: IsProjectExactCheckboxGlobalParent(catalog, target, page))
+                : MultiTargetParentScope.CompileSelectionPage(catalog, target, condition, allowGlobalParent: true,
+                    allowStoredPhysicalParents: IsProjectFixedMultiSelectTarget(catalog, target, page) ||
+                        IsProjectStoredExactMultiGlobalParent(catalog, target, page));
+        }
+        if (multi is { Global: true, SelfTreeBusinessParent: false })
+            _ = MultiGlobalParentPageId(catalog, target.Id, page.Id);
+        return multi;
+    }
+
     /// <summary>候选附带已发布的后续单值关系，页面和输出范围由生成器指定。</summary>
     public static NonRedundantReadPlan CompileGlobalCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets)=>

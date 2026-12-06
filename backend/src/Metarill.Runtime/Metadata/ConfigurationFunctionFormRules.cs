@@ -1,6 +1,7 @@
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 using ConditionField = Metarill.Runtime.Metadata.ConfigurationPageReadOnlyRules.ConditionField;
 
@@ -123,7 +124,7 @@ internal static class ConfigurationFunctionFormRules
         }
     }
 
-    /// <summary>比较改动前后的有效详情，保留已有冗余级联字典所需的唯一父字段。</summary>
+    /// <summary>比较改动前后的有效详情，保留已有发布字典所需的唯一父字段。</summary>
     private static async Task RequireRetainedDictionaryParentAsync(SqlRowStore store, long project, long pageId,
         IReadOnlyDictionary<long, Dictionary<string, object?>> previousFields,
         IReadOnlyDictionary<long, Dictionary<string, object?>> currentFields,
@@ -151,18 +152,18 @@ internal static class ConfigurationFunctionFormRules
             var target = ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, control, field.Overlay);
             if (target is not { } dictionary ||
                 ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, oldControl, oldField.Overlay)?.Page.Id != dictionary.Page.Id ||
-                ConfigurationCascadeRules.PublishedStoredFunctionParent(catalog, dictionary.Table, dictionary.Page) is not { } parent)
+                PublishedParent(catalog, dictionary.Table, dictionary.Page, kind) is not { } binding)
                 continue;
 
-            if (MatchingInputs(previous, parent.Parent, oldControl.Id) == 1 &&
-                MatchingInputs(current, parent.Parent, control.Id) != 1)
+            if (MatchingInputs(previous, binding.Parent, oldControl.Id, binding.AllowInt32) == 1 &&
+                MatchingInputs(current, binding.Parent, control.Id, binding.AllowInt32) != 1)
                 throw new BusinessRuleException($"功能表页面 {pageId} 的字段 {control.ColumnName} 使用字典页 {dictionary.Page.Id}，请保留唯一可读的父字段。");
         }
 
         static int MatchingInputs(Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> fields,
-            TableMetadata parent, string consumerId) =>
+            TableMetadata parent, string consumerId, bool allowInt32) =>
             fields.Values.Select(field => MetadataRepository.DecodeRow<ColumnMetadata>(field.Column))
-                .Count(field => MetadataColumnTypePolicy.SuppliesFunctionParent(field, consumerId, parent, allowInt32: true));
+                .Count(field => MetadataColumnTypePolicy.SuppliesFunctionParent(field, consumerId, parent, allowInt32));
 
         static Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> VisibleFields(
             IReadOnlyDictionary<long, Dictionary<string, object?>> fields, IEnumerable<IReadOnlyDictionary<string, object?>> mappings)
@@ -175,6 +176,25 @@ internal static class ConfigurationFunctionFormRules
                     result.TryAdd(id, (column, SqlRowStore.Text(mapping, "control_detail")));
             }
             return result;
+        }
+    }
+
+    /// <summary>只保护编译通过的固定父值。普通记录父键不能因同表存在 INT 业务键而放宽。</summary>
+    private static (TableMetadata Parent, bool AllowInt32)? PublishedParent(MetadataCatalog catalog, TableMetadata table,
+        PageMetadata page, string kind)
+    {
+        try
+        {
+            if (NonRedundantReads.CompileFunctionDictionaryPageParent(catalog, table, page, kind) is not { } binding)
+                return null;
+            var allowInt32 = binding.StoredCrossInt32Key is not null ||
+                binding.LogicalAlternateKey(catalog, table)?.LogicalType == "int32";
+            return (binding.Parent, allowInt32);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
+        {
+            // 已经无效的历史绑定仍可清理，只有可发布的父字段需要随本次更改保留。
+            return null;
         }
     }
 

@@ -26,7 +26,7 @@ internal static class FunctionTableSelectionCompilation
             throw new InvalidOperationException("功能表单选名称须为目标页开放的非凭据标量。");
         if(!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(target,targetPage),definition,out var reason))
             throw new InvalidOperationException(reason);
-        var parent = PublishedParent(model, target, targetPage);
+        var parent = PublishedParent(model, target, targetPage, source.Source.ControlKind);
         // 与目标页的查询计划共用文本业务键证明，普通物理字符串外键仍使用父记录主键。
         var textParent = CrossTableReadCompilation.TextSourceParent(model, target, targetPage) is not null;
         var int32Parent = parent?.StoredCrossInt32Key is not null ||
@@ -36,20 +36,12 @@ internal static class FunctionTableSelectionCompilation
     }
 
     /// <summary>功能表候选从实际目标页恢复物理或逻辑父键。</summary>
-    internal static MultiTargetParentScope? PublishedParent(GenerationModel model, TableModel target, PageModel targetPage)
+    internal static MultiTargetParentScope? PublishedParent(GenerationModel model, TableModel target, PageModel targetPage, string controlKind)
     {
         if (!targetPage.Scopes.Any(scope => scope.Source == "parent")) return null;
-        // 已落库的冗余父列仍按实际发布的级联业务键解释。
-        if (NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, targetPage.Source) is { } storedParent)
-            return storedParent;
-        var condition = FixedConditionPlan.Compile(targetPage.Source.WhereSql, target.Columns.Select(column => column.Source.ColumnName));
-        var parent=DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??
-            (target.IsGlobal?MultiTargetParentScope.Compile(model.Catalog,target.Source,condition):
-                MultiTargetParentScope.CompileListPage(model.Catalog,target.Source,condition.Terms))??
+        return NonRedundantReads.CompileFunctionDictionaryPageParent(model.Catalog, target.Source, targetPage.Source, controlKind,
+            target.Columns.Select(column => column.Source.ColumnName)) ??
             throw new InvalidOperationException("功能表实际目标页缺少可证明的父级。");
-        if(parent is {Global:true,AdditionalTargets.Count:>0})
-            _=NonRedundantReads.MultiGlobalParentPageId(model.Catalog,target.Source.Id,targetPage.Source.Id);
-        return parent;
     }
 
     /// <summary>功能表的 List 可在字段上补充物理父键，页面和控件仍只接收一个实际父值。</summary>
