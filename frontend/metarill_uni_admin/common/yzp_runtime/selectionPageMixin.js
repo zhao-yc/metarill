@@ -61,7 +61,7 @@ export function createSelectionPageMixin(endpoint, requiresParent = false, decim
     const ids = this.selectedDraftIds.slice(), identity = this.currentIdentity(), parentId = this.parentId
     const current = () => this._alive && generation === this._selectionGeneration && identity === this.currentIdentity() && parentId === this.parentId
     const failure = message => { if (current()) { this.selectedRows = []; this.selectionReady = false; this.selectionError = message || '已选行读取失败，请重新确认选择。' } }
-    if (requiresParent && !parentId) { failure('为避免数据丢失，请先保存当前页面的数据。'); return }
+    if (requiresParent && (!parentId || this.isMissingListParent?.())) { failure('为避免数据丢失，请先保存当前页面的数据。'); return }
     this.selectionBusy = true; this.selectionReady = false; this.selectionError = ''; this.selectedRows = []
     const options = { url: endpoint + '/selection/selected', method: 'POST', sendSessionId: true, data: { parentId: parentId || null, selectedIds: ids }, isCurrent: current,
      ...(decimalFields ? { decimalResponse: { shape: 'selection', fields: decimalFields } } : {}),

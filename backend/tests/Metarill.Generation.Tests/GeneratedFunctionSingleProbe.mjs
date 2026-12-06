@@ -15,7 +15,7 @@ const form=mountGenerated(detail,{},{},{runtimeDirectory})
 const nameRule=process.argv[3]==='name-rule'
 if (nameRule) useOriginalVisibility(form, runtimeDirectory)
 const textParent=process.argv[3]==='text-parent'
-const parentA=textParent?'0007-Ab':'9007199254742000',parentB=textParent?'0008-aB':'9007199254742001'
+const parentA=textParent?'\u00a0':'9007199254742000',parentB=textParent?'\u202f':'9007199254742001'
 const value='9007199254740997'
 let target
 try {
@@ -24,7 +24,7 @@ try {
  await form.flush()
  assert.equal(form.targets.length,0)
  assert.match(form.dialogs.at(-1).content,/先选择或保存父记录/)
- form.state.entity.reviewCountryId=textParent?'   ':'0007'
+ form.state.entity.reviewCountryId=textParent?'\u001c ':'0007'
  form.state.openSelect39()
  await form.flush()
  assert.equal(form.targets.length,0)

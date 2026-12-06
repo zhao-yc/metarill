@@ -13,7 +13,7 @@ const listing=await load(targetImport[1])
 const form=mountGenerated(detail,{},{},{runtimeDirectory})
 const ids=['9007199254740993','9007199254740994']
 const textParent=process.argv[3]==='text-parent'
-const parents=textParent?['0007-Ab','0008-aB']:['9007199254742000','9007199254742001']
+const parents=textParent?['\u00a0','\u202f']:['9007199254742000','9007199254742001']
 let target
 try {
  await form.flush()
@@ -22,7 +22,7 @@ try {
  assert.equal(form.targets.length,0)
  assert.match(form.dialogs.at(-1).content,/先选择或保存父记录/)
 
- form.state.entity.reviewCountryId=textParent?'   ':'0007'
+ form.state.entity.reviewCountryId=textParent?'\u001c ':'0007'
  form.state.openSelect39()
  await form.flush()
  assert.equal(form.targets.length,0)

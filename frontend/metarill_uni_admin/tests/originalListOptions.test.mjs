@@ -2,13 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createRenderer, h, nextTick } from 'vue'
+import { isTextParentKey } from '../common/yzp_runtime/listPageRuntime.js'
 const source=await readFile(new URL('../common/yzp_runtime/originalListOptionsMixin.js',import.meta.url),'utf8')
 /** 真实Vue实例验证原数组选项回执，不复制生产请求隔离逻辑。 */
 function fixture(targetParentFields=[],checkboxOptionScopes=[],optionFields=["options"]) {
  const requests=[],events=new Map(),storage={loginStateId:'会话甲',sysParams:{yzProjectId:'1'}}
  const uni={getStorageSync:key=>storage[key],$on(name,fn){if(!events.has(name))events.set(name,new Set());events.get(name).add(fn)},$off(name,fn){events.get(name)?.delete(fn)}}
  const yzp={request(options){const request={options,aborted:false};requests.push(request);return{abort(){request.aborted=true;options.fail?.({errMsg:'已取消'});options.complete?.()}}}}
- const factory=new Function('uni','yzp',source.replace(/^import .*;\s*$/gm,'').replace('export function','function')+';return createOriginalListOptionsMixin')(uni,yzp)
+ const factory=new Function('uni','yzp','isTextParentKey',source.replace(/^import .*;\s*$/gm,'').replace('export function','function')+';return createOriginalListOptionsMixin')(uni,yzp,isTextParentKey)
  const node=()=>({children:[],parent:null}),renderer=createRenderer({createElement:node,createText:node,createComment:node,setElementText(){},setText(){},patchProp(){},insert(n,p){n.parent=p;p.children.push(n)},remove(n){if(n.parent)n.parent.children.splice(n.parent.children.indexOf(n),1)},parentNode:n=>n.parent,nextSibling:()=>null})
  const app=renderer.createApp({mixins:[factory({targetParentFields,optionFields,checkboxOptionScopes})],data(){return{filters:{parentId:"10"},parent_id:'100',is_son_page:true,list:[],options:[],initializations:0,refreshes:0,targetIdsRange:[],target__list:[]}},methods:{initLists(){this.initializations++},refreshData(){this.refreshes++},load(isCurrent){return this.originalOptionRequest({isCurrent,url:'/固定来源页/findNameIdTarget1',success:res=>{this.options=res.data}})}},render(){return h('view')}})
  return{app,vm:app.mount(node()),requests,storage,events,emit(name){for(const fn of events.get(name)||[])fn()}}

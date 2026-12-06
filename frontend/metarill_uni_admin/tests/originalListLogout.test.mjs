@@ -33,8 +33,8 @@ function fixture({ options = false, selection = false, reverse = false } = {}) {
  vm.runInContext(sources['yzp-runtime.js'].slice(sources['yzp-runtime.js'].indexOf('const TAB_BAR_PAGES')).replace('export default yzp;', 'globalThis.runtime=yzp;'), context)
  const runtime = context.runtime
  const factory = (name, symbol, globals) => new Function(...Object.keys(globals), sources[name].replace(/^import .*;?\s*$/gm, '').replace(/export function /g, 'function ') + ';return ' + symbol)(...Object.values(globals))
- const createListPageMixin = factory('listPageRuntime.js', 'createListPageMixin', { uni })
- const createOriginalListOptionsMixin = factory('originalListOptionsMixin.js', 'createOriginalListOptionsMixin', { uni, yzp: runtime })
+ const {createListPageMixin,isTextParentKey} = factory('listPageRuntime.js', '{createListPageMixin,isTextParentKey}', { uni })
+ const createOriginalListOptionsMixin = factory('originalListOptionsMixin.js', 'createOriginalListOptionsMixin', { uni, yzp: runtime, isTextParentKey })
  const createSelectionPageMixin = factory('selectionPageMixin.js', 'createSelectionPageMixin', { uni, yzp: runtime })
  const createOriginalSelectionPageMixin = factory('originalSelectionPageMixin.js', 'createOriginalSelectionPageMixin', { uni, createSelectionPageMixin })
  const mixins = [createOriginalListOptionsMixin({ targetParentFields: ['parentId'], optionFields: options ? ['target_list'] : [] }), createListPageMixin({ url: '/admin/auto/source/101/page', pageSize: 5, canLoad() { return !!uni.getStorageSync('loginStateId') }, request: value => runtime.request(value) })]

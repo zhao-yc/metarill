@@ -1,8 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-const source = await readFile(new URL('../common/yzp_runtime/remoteRelationOptions.js', import.meta.url), 'utf8')
-const { createRemoteRelationOptions } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+import { createRemoteRelationOptions } from '../common/yzp_runtime/remoteRelationOptions.js'
 const option = (id, name = id) => ({ id, value: id, name, text: name })
 /** 使用真实状态机和人工时钟/网络回执，不重写查询逻辑。 */
 function fixture(context = {}) {
@@ -12,6 +10,20 @@ function fixture(context = {}) {
  const finish = (request, data, code = 200) => { request.options.success({ code, data }); request.options.complete() }
  return { runtime, scope, requests, finish, tick() { const pending = [...timers.values()]; timers.clear(); pending.forEach(callback => callback()) } }
 }
+
+test('文本业务父键按 Java 空白规则校验来源与独立目标', () => {
+ const f = fixture({requireParent:true,textParent:true,parentId:'\u00a0',
+  requireTargetParent:true,textTargetParent:true,targetParentId:'\u202f'})
+ f.runtime.open()
+ assert.equal(f.requests.length, 1)
+ assert.equal(f.requests[0].options.data.parentId, '\u00a0')
+ assert.equal(f.requests[0].options.data.targetParentId, '\u202f')
+ f.scope.targetParentId = '\u001c '
+ f.runtime.refresh()
+ f.runtime.open()
+ assert.equal(f.requests.length, 1)
+ assert.equal(f.runtime.getState().blocked, true)
+})
 
 test('搜索防抖、乱序、分页失败及底部重复请求隔离', () => {
  const f = fixture(); f.runtime.open(); const first = f.requests[0]; f.runtime.search('旧'); f.runtime.search("新%_'"); f.tick(); assert.equal(f.requests.length, 2); assert.ok(first.task.aborts)

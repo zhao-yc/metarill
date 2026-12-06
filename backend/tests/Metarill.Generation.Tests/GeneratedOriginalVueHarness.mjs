@@ -45,13 +45,13 @@ export function mountGenerated(source,props={},route,{components={},runtimeDirec
  yzp.confirmOriginalDetailAction=(page,options)=>detailRequests.confirmOriginalDetailAction(page,options,
   {request:yzp.request,getIdentity:detailIdentity,showModal:uni.showModal,hasPagePermission:yzp.hasPagePermission})
  const {createListPageMixin,isTextParentKey}=exported('listPageRuntime.js','{createListPageMixin,isTextParentKey}',{uni})
- const createOriginalListOptionsMixin=exported('originalListOptionsMixin.js','createOriginalListOptionsMixin',{uni,yzp})
- const createRemoteRelationOptions=exported('remoteRelationOptions.js','createRemoteRelationOptions')
+ const createOriginalListOptionsMixin=exported('originalListOptionsMixin.js','createOriginalListOptionsMixin',{uni,yzp,isTextParentKey})
+ const createRemoteRelationOptions=exported('remoteRelationOptions.js','createRemoteRelationOptions',{isTextParentKey})
  const createOriginalRemoteOptionsMixin=exported('originalRemoteOptionsMixin.js','createOriginalRemoteOptionsMixin',{uni,yzp,createRemoteRelationOptions})
  const createSelectionPageMixin=exported('selectionPageMixin.js','createSelectionPageMixin',{uni,yzp})
  const createOriginalSelectionPageMixin=exported('originalSelectionPageMixin.js','createOriginalSelectionPageMixin',{uni,createSelectionPageMixin})
  const createDetailLayoutMixin=exported('detailLayoutRuntime.js','createDetailLayoutMixin',{uni})
- const createMultiSelectFieldMixin=exported('multiSelectFieldMixin.js','createMultiSelectFieldMixin',{uni})
+ const createMultiSelectFieldMixin=exported('multiSelectFieldMixin.js','createMultiSelectFieldMixin',{uni,isTextParentKey})
  const imports={'@/common/utils':utils,'@/common/project':project,'@/common/yzp_runtime/yzp-runtime':yzp,'@/common/yzp_runtime/menuRuntime':{menuBoolean:value=>value===true||value==='true'},'@/common/yzp_runtime/listPageRuntime':{createListPageMixin,isTextParentKey},'@/common/yzp_runtime/originalListOptionsMixin':{createOriginalListOptionsMixin},'@/common/yzp_runtime/originalRemoteOptionsMixin':{createOriginalRemoteOptionsMixin},'@/common/yzp_runtime/originalSelectionPageMixin':{createOriginalSelectionPageMixin},'@/common/yzp_runtime/detailLayoutRuntime':{createDetailLayoutMixin},'@/common/yzp_runtime/multiSelectFieldMixin':{createMultiSelectFieldMixin}}
  const {descriptor,errors}=parse(source);assert.deepEqual(errors,[])
  for(const match of descriptor.script.content.matchAll(/from\s+['"](@\/pages\/yzp[^'"]+)['"]/g))imports[match[1]]={props:['selectedIds','selectedNames','selectedNameField','parent_id','parentReadOnlyCondition','parent_page_sn','is_son_page','child_page_open_type'],emits:['onPopSelect','onPopClose'],mounted(){targets.push(this)},methods:{confirm(rows){this.$emit('onPopSelect',rows);this.$emit('onPopClose')},cancel(){this.$emit('onPopClose')},refreshData(){}},render(){return Vue.h('linked-page')}}

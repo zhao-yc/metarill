@@ -54,7 +54,9 @@ internal static class OriginalUniappDetailSelection
                 c.Methods.AppendLine($"selectionCurrent{id}() {{ return this._selection{id}?.()===true; }},");
                 popupReadOnly+=$" || !selectionCurrent{id}()";
                 // 功能表用实际发布页的父键协议。文本只检查判空，保留原值给目标页。
-                var invalidParent = functionSelection?.TextParent == true ? "!parent.trim()" :
+                var textParent = functionSelection?.TextParent == true;
+                c.UsesTextParentKeyCheck |= textParent;
+                var invalidParent = textParent ? "!isTextParentKey(parent)" :
                     "!/^[1-9][0-9]{0,18}$/.test(parent)||parent.length===19&&parent>'9223372036854775807'";
                 var validateParent = functionSelection is null ? "" :
                     $"if({invalidParent}){{uni.showModal({{showCancel:false,content:'目标父范围尚未明确，请先选择或保存父记录。'}});return;}}";

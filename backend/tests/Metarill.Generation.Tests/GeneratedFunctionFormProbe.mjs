@@ -30,7 +30,7 @@ const notesPresent = node => node.props.name === 'derivedNotes' || node.children
 if (nameRule) useOriginalVisibility(app, join(frontend, 'common/yzp_runtime'))
 const textParent = process.argv[3] === 'text-parent'
 const businessParent = textParent || process.argv[3] === 'business-parent'
-const parents = textParent ? ['0007-Ab', '0008-aB'] :
+const parents = textParent ? ['\u00a0', '\u202f'] :
  businessParent ? ['9007199254742000', '9007199254742001'] : ids
 
 let failure
@@ -73,7 +73,7 @@ try {
  // 独立父字段只使用旧 parentId。旧请求迟到时不能把新范围的候选覆盖回去。
  const scopedRequests = () => app.requests.filter(entry => entry.options.url.endsWith('/findNameIdScoped38'))
  assert.equal(scopedRequests().length, 0)
- app.state.entity.reviewCountryId = textParent ? '   ' : '0007'
+ app.state.entity.reviewCountryId = textParent ? '\u001c ' : '0007'
  await app.flush()
  assert.equal(scopedRequests().length, 0)
  app.state.entity.reviewCountryId = parents[0]

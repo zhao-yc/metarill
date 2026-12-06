@@ -1,8 +1,10 @@
 /** ID 全程按文本比较，零/无效值保留显示但不作为数据库标识发送。 */
+import { isTextParentKey } from './listPageRuntime.js';
+
 const keyOf = value => value === null || value === undefined || value === '' ? '' : String(value)
 const validId = id => typeof id === 'string' && /^[0-9]{1,19}$/.test(id) && id !== '0' && (id.length < 19 || id <= '9223372036854775807')
 // 文本业务键仅用空白检查确认有值，保留原始字符供服务端精确匹配。
-const validParent = (value, text) => text ? typeof value === 'string' && value.trim() !== '' : validId(value)
+const validParent = (value, text) => text ? isTextParentKey(value) : validId(value)
 const fixedEndpoint = /^\/admin\/auto\/[A-Za-z0-9_]+\/[A-Za-z0-9_]+\/findNameId[A-Za-z0-9_]+$/
 /** 候选状态不拥有实体，读取失败绝不清空选择。 */
 export function createRemoteRelationOptions({ request, getContext, onChange = () => {}, pageSize = 50, delay = 300, schedule = setTimeout, cancel = clearTimeout }) {

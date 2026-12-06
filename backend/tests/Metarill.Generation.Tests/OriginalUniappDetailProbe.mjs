@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
+import { isTextParentKey } from '../../../frontend/metarill_uni_admin/common/yzp_runtime/listPageRuntime.js'
 const require=createRequire(new URL('../../../frontend/metarill_uni_admin/package.json',import.meta.url))
 const {createRenderer,h,nextTick,compile,reactive}=require('vue')
 const {parse}=require('@vue/compiler-sfc')
@@ -33,7 +34,7 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
   yzp.isColumnVisible=(config,entity)=>evaluate(config.visibleCondition,entity,config.jsonObjectFields)
  }
  const createDetailLayoutMixin=new Function('uni',layoutSource.replace('export function','function')+';return createDetailLayoutMixin')(uni)
- const createMultiSelectFieldMixin=new Function('uni',multiSource.replace('export function','function')+';return createMultiSelectFieldMixin')(uni)
+ const createMultiSelectFieldMixin=new Function('uni','isTextParentKey',multiSource.replace(/^import .*$/m,'').replace('export function','function')+';return createMultiSelectFieldMixin')(uni,isTextParentKey)
  const linked=Object.fromEntries([...descriptor.script.content.matchAll(/^import (\w+) from [^\n]*pages\/yzp[^\n]*$/gm)].map(match=>[match[1],{props:['parent_id','parentReadOnlyCondition','parent_page_sn','is_son_page','child_page_open_type','selectedIds','selectedNames','selectedNameField'],emits:['onPopSelect','onPopClose'],methods:{refreshData(){childRefreshes++}},render(){return h('linked-page')}}]))
  if(descriptor.script.content.includes('import YzpRtfPreview '))linked.YzpRtfPreview={props:['html'],render(){return h('rtf-preview')}}
  if(buttonSource){
@@ -43,7 +44,7 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
  }
  const script=descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
  const project={customerButtonHandler904:entity=>linkedActions.push(entity)}
- const options=new Function('utils','yzp','project','uni','getApp','createDetailLayoutMixin','createMultiSelectFieldMixin',...Object.keys(linked),script)(utils,yzp,project,uni,()=>({globalData:{readOnly:false}}),createDetailLayoutMixin,createMultiSelectFieldMixin,...Object.values(linked))
+ const options=new Function('utils','yzp','project','uni','getApp','createDetailLayoutMixin','createMultiSelectFieldMixin','isTextParentKey',...Object.keys(linked),script)(utils,yzp,project,uni,()=>({globalData:{readOnly:false}}),createDetailLayoutMixin,createMultiSelectFieldMixin,isTextParentKey,...Object.values(linked))
  options.render=compile(descriptor.template.content)
  const renderer=createRenderer({createElement:tag=>element(tag),createText:text=>element('text',text),createComment:text=>element('comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,old,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const index=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(index<0?parent.children.length:index,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1)},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
  const Stub={render(){return h('view',{},this.$slots.default?.())}}

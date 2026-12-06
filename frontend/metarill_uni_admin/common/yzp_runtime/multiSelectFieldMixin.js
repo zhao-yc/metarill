@@ -1,3 +1,5 @@
+import { isTextParentKey } from './listPageRuntime.js';
+
 /** 原字段值是HTTP数组或旧JSON文本；显示和计数不能改写实体或丢失字符串ID。 */
 function arrayValue(value) {
  if (value === null || value === undefined || value === '') return []
@@ -52,7 +54,7 @@ export function createMultiSelectFieldMixin(definitions, textParentFields = []) 
      const ids = arrayValue(this.entity[field]); if (ids.length > 200 || ids.some(id => typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id) || id.length === 19 && id > '9223372036854775807') || new Set(ids).size !== ids.length) throw new Error('已选值必须为最多200个不重复的完整字符串ID。')
      // 文本只核对非空，原字符串随弹层传输，实际范围仍由后端验证。
      const targetParent = this.multiTargetParent(field)
-     const validParent = textParents.has(field) ? targetParent.trim() !== '' : /^[1-9][0-9]{0,18}$/.test(targetParent) && (targetParent.length < 19 || targetParent <= '9223372036854775807')
+     const validParent = textParents.has(field) ? isTextParentKey(targetParent) : /^[1-9][0-9]{0,18}$/.test(targetParent) && (targetParent.length < 19 || targetParent <= '9223372036854775807')
      if (def.requiresTargetParent && !validParent) throw new Error('目标父范围尚未明确，请先选择或保存父记录。')
      this.closeMultiSelection(this.multiSelectionField); this.multiSelectionField = field; this.multiSelectionVersion++; this.multiSelectionError = ''
      this._multiSelectionSnapshot = { field, id: this.id, parentId: this.parentId, targetParent, identity: this.currentIdentity() }

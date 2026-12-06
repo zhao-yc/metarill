@@ -5,9 +5,8 @@ import { readFile } from 'node:fs/promises'
 import { buildDropdownPinyinIndex, filterDropdownOptions } from '../common/yzp_runtime/dropdownPinyin.mjs'
 const selector = await readFile(new URL('../components/zxz-uni-data-select/zxz-uni-data-select.vue', import.meta.url), 'utf8')
 const wrapper = await readFile(new URL('../components/yzp-relation-select/yzp-relation-select.vue', import.meta.url), 'utf8')
-const runtimeSource = await readFile(new URL('../common/yzp_runtime/remoteRelationOptions.js', import.meta.url), 'utf8')
+import { createRemoteRelationOptions } from '../common/yzp_runtime/remoteRelationOptions.js'
 const mixinSource = await readFile(new URL('../common/yzp_runtime/relationOptionsMixin.js', import.meta.url), 'utf8')
-const { createRemoteRelationOptions } = await import('data:text/javascript;base64,' + Buffer.from(runtimeSource).toString('base64'))
 const plain = value => JSON.parse(JSON.stringify(value))
 const option = (id, text = id) => ({ id, name: text, value: id, text })
 /** 实际 Vue 脚本只替换 uni 宿主和网络，保留组件方法/计算属性。 */

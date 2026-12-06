@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createRenderer, h, nextTick } from 'vue'
 const source=await readFile(new URL('../common/yzp_runtime/originalRemoteOptionsMixin.js',import.meta.url),'utf8')
-const remoteSource=await readFile(new URL('../common/yzp_runtime/remoteRelationOptions.js',import.meta.url),'utf8')
-const { createRemoteRelationOptions }=await import('data:text/javascript;base64,'+Buffer.from(remoteSource).toString('base64'))
+import { createRemoteRelationOptions } from '../common/yzp_runtime/remoteRelationOptions.js'
 const id='9007199254750011',parent='9007199254742001',otherParent='9007199254742002',endpoint='/admin/auto/source/201/findNameIdTarget25'
 const row=(id,name='候选'+id)=>({id:String(id),value:String(id),name,text:name})
 /** 挂载真实共享mixin与分页状态机，只替换uni宿主和HTTP传输，不复制生产控制逻辑。 */

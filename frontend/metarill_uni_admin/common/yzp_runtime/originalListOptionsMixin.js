@@ -1,4 +1,5 @@
 import yzp from '@/common/yzp_runtime/yzp-runtime';
+import { isTextParentKey } from './listPageRuntime.js';
 
 /** ID 保留服务端十进制字符串，候选和父级都不能经过浮点近似。 */
 function isSelectionCheckboxId(value) {
@@ -8,7 +9,7 @@ function isSelectionCheckboxId(value) {
 
 /** 父字段使用当前标量，安全整数可以转为接口要求的字符串。 */
 function checkboxParentId(value, textParent = false) {
- if (textParent) return typeof value === 'string' && value.trim() !== '' ? value : null
+ if (textParent) return isTextParentKey(value) ? value : null
  const text = Number.isSafeInteger(value) ? String(value) : value
  return isSelectionCheckboxId(text) ? text : null
 }

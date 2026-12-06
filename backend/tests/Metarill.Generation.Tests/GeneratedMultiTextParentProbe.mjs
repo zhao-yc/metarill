@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 const directory = process.argv[2]
+const { isTextParentKey } = await import(pathToFileURL(join(directory, 'common/yzp_runtime/listPageRuntime.js')))
 const runtime = await readFile(join(directory, 'common/yzp_runtime/multiSelectFieldMixin.js'), 'utf8')
 const detail = await readFile(join(directory, 'pages/yzp/textrel_source-detail-201.vue'), 'utf8')
 const call = detail.match(/createMultiSelectFieldMixin\(\[[^\n]+?\]\s*,\s*\["multiitemIds"\]\)/)?.[0]
@@ -10,7 +12,7 @@ assert.ok(call, '生成页必须显式声明使用文本父键的字段')
 
 const messages = []
 const uni = { showModal: ({content}) => messages.push(content) }
-const mixin = new Function('uni', `${runtime.replace('export function', 'function')}\nreturn ${call}`)(uni)
+const mixin = new Function('uni', 'isTextParentKey', `${runtime.replace(/^import .*$/m, '').replace('export function', 'function')}\nreturn ${call}`)(uni, isTextParentKey)
 const selectedId = '9007199254740997'
 let opened = 0
 const view = Object.assign(mixin.data(), mixin.methods, {
@@ -32,15 +34,28 @@ view.parentId = '  '
 view.openMultiSelection('multiitemIds')
 assert.equal(opened, 1)
 assert.equal(messages.length, 1)
+view.parentId = '\u00a0'
+view.openMultiSelection('multiitemIds')
+assert.equal(view.multiTargetParent('multiitemIds'), '\u00a0')
+assert.equal(opened, 2)
+view.parentId = '\u001c '
+view.openMultiSelection('multiitemIds')
+assert.equal(opened, 2)
 
 const list = await readFile(join(directory, 'pages/yzp/textrel_source-list-201.vue'), 'utf8')
 const definitions = Array.from(list.matchAll(/loadOriginalArrayCheckboxOptions\(\s*(\{[^\r\n]+?\})\s*\)/g), match => JSON.parse(match[1]))
 const definition = definitions.find(candidate => candidate.field === 'checkitemIds' && candidate.textParent === true)
 assert.ok(definition, '复选筛选候选必须沿已发布文本父加载')
 const listRuntime = await readFile(join(directory, 'common/yzp_runtime/originalListOptionsMixin.js'), 'utf8')
-const listMixin = new Function(`${listRuntime.replace(/^import .*$/m, '').replace('export function', 'function')}\nreturn createOriginalListOptionsMixin()`)()
+const listMixin = new Function('isTextParentKey', `${listRuntime.replace(/^import .*$/gm, '').replace('export function', 'function')}\nreturn createOriginalListOptionsMixin()`)(isTextParentKey)
 const requests = []
-const search = { parent_id: '001', originalOptionRequest: request => requests.push(request) }
+const search = { parent_id: '\u202f', originalOptionRequest: request => requests.push(request) }
+listMixin.methods.loadOriginalArrayCheckboxOptions.call(search, definition)
+assert.deepEqual(requests.pop()?.data, { parentId: '\u202f' })
+search.parent_id = '\u001c '
+listMixin.methods.loadOriginalArrayCheckboxOptions.call(search, definition)
+assert.equal(requests.length, 0)
+search.parent_id = '001'
 listMixin.methods.loadOriginalArrayCheckboxOptions.call(search, definition)
 assert.deepEqual(requests[0].data, { parentId: '001' })
 search.parent_id = '1'
@@ -51,6 +66,10 @@ if (process.argv[3] === 'sparse') {
  const selection = Array.from(list.matchAll(/loadOriginalSelectionCheckboxOptions\(\s*(\{[^\r\n]+?\})\s*,/g), match => JSON.parse(match[1]))
   .find(candidate => candidate.field === 'multiitemIds' && candidate.textParent === true)
  assert.ok(selection, '原多选项筛选沿已发布文本父加载目标页面')
+ listMixin.methods.loadOriginalSelectionCheckboxOptions.call(search, selection, '\u2007')
+ assert.equal(requests.pop()?.data.parentId, '\u2007')
+ listMixin.methods.loadOriginalSelectionCheckboxOptions.call(search, selection, '\u001c ')
+ assert.equal(requests.length, 2)
  listMixin.methods.loadOriginalSelectionCheckboxOptions.call(search, selection, '001')
  assert.equal(requests[2].data.parentId, '001')
  listMixin.methods.loadOriginalSelectionCheckboxOptions.call(search, selection, '1')

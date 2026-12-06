@@ -109,7 +109,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
         var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&(
             NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
             SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)));
-        if (textParent || children.Any(child => child.ParentBusinessKey?.Type == "string?"))
+        if (c.UsesTextParentKeyCheck || textParent || children.Any(child => child.ParentBusinessKey?.Type == "string?"))
             c.Imports.AppendLine("import { isTextParentKey } from '@/common/yzp_runtime/listPageRuntime';");
         var childMarkup=Children(c);var values=new Dictionary<string,string>
         {
