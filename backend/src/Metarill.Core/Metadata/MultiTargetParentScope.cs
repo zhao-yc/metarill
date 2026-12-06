@@ -209,7 +209,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     /// <summary>按项目发布的全局字典与业务来源均验证实际树父。业务页的物理精确列由调用入口单独授权。</summary>
     public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
         bool businessSource=false) =>
-        CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource,selectPage:false);
+        CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource,selectPage:false,
+            allowStoredDictionary:!businessSource&&table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&
+                (page.Extra.GetValueOrDefault("type").ToString()=="1"||
+                    GlobalSingleRelationTarget.HasExplicitListReference(catalog,table,page)));
 
     /// <summary>原多选使用 type=2 字典页，复选也可继续绑定原普通字典页。</summary>
     public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreeMultiPage(
@@ -223,16 +226,16 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var selectPage=page.Extra.GetValueOrDefault("type").ToString()=="2";
         return selectPage||checkbox
             ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,selectPage:selectPage,
-                allowStoredMulti:true,allowExactPhysical:allowExact&&GlobalCrossTableTarget.DeclaresExactPage(table,page))
+                allowStoredDictionary:true,allowExactPhysical:allowExact&&GlobalCrossTableTarget.DeclaresExactPage(table,page))
             : null;
     }
 
     private static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(
         MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool businessSource,bool selectPage,
-        bool allowStoredMulti=false,bool allowExactPhysical=false)
+        bool allowStoredDictionary=false,bool allowExactPhysical=false)
     {
         var pageType = page.Extra.GetValueOrDefault("type").ToString();
-        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!((businessSource||allowStoredMulti)&&table.IsRongyu==1))||
+        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!((businessSource||allowStoredDictionary)&&table.IsRongyu==1))||
             (selectPage ? pageType!="2" : pageType is not ("" or "0" or "1"))||
             table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
             !ReferenceEquals(catalog.ConfigTables.SingleOrDefault(item=>item.Id==table.Id),table)||

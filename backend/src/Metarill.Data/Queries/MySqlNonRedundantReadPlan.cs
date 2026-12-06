@@ -625,6 +625,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     // 候选必须带已发布的父过滤字段，并验证实际父记录及发布页。
                     MultiCandidateParent=parent;
                     MultiCandidatePage=candidatePage;
+                    MultiCandidateProjectScoped=parent.SelfTreeBusinessParent;
                     LockPublishedJoinScopes=true;
                 }
                 else GlobalCrossTableTarget.RequireAccountCandidate(catalog, root, candidatePage);
@@ -676,7 +677,11 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var column = Column(root,field);
                 var rootStorage = storage[root.Id];
-                return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) ||
+                // 全局冗余单值页的树父键来自实际发布证明，只能用于内部范围。
+                var publishedTreeKey=physicalCandidate&&!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
+                    MultiCandidateParent is {SelfTreeBusinessParent:true} publishedTree&&publishedTree.HasTarget(column.Id)&&
+                    rootStorage.IsPhysical(column);
+                return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) || publishedTreeKey ||
                     scopedPhysicalCandidate && rootStorage.IsPhysical(column) &&
                     (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
                         (candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||

@@ -501,9 +501,10 @@ public static class GlobalSingleRelationTarget
             ?fixedParent?.SingleSource(catalog,owner,foreign,sourcePage)
             :fixedParent?.SingleSource(catalog,owner,foreign);
         var projectSelectionPage=projectListPage||foreign.ControlKind=="SelectPage"&&pageId.Length>0&&
-            GlobalCrossTableTarget.IsProjectSinglePage(target,page,condition);
+            (GlobalCrossTableTarget.IsProjectSinglePage(target,page,condition)||
+                target.IsRongyu==1&&fixedParent is {SelfTreeBusinessParent:true});
         if(projectParent)RequireProjectParentPage(catalog,target,page);
-        else if(projectSelectionPage&&!listParent)
+        else if(projectSelectionPage&&!listParent&&fixedParent is not {SelfTreeBusinessParent:true})
             GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,target,page,projectListPage,joinedFields);
         else if(listParent&&fixedParent is not {Logical:false})
             throw new NotSupportedException("原下拉字典的父范围必须绑定实际物理父记录。");

@@ -1658,6 +1658,16 @@ public sealed class CascadeTreeSourceParentTests
         string keyType,string control,bool overridePage)=>
         VerifySingleChoice(1,0,keyType,control,false,"shared",globalDictionary:true,overridePage:overridePage,globalSource:true);
 
+    /// <summary>原下拉、选档分别按实际发布项目读取同一自树父键下的全局冗余字典。</summary>
+    [Theory]
+    [InlineData(0,"int32","List",false,false)]
+    [InlineData(1,"string","SelectPage",true,false)]
+    [InlineData(0,"string","SelectPage",false,true)]
+    [InlineData(1,"int32","List",true,true)]
+    public Task Original_single_choice_uses_project_bound_global_stored_dictionary_under_self_tree_parent(
+        int sourceStorage,string keyType,string control,bool accountScoped,bool globalSource)=>
+        VerifySingleChoice(sourceStorage,1,keyType,control,accountScoped,"shared",globalDictionary:true,globalSource:globalSource);
+
     private static async Task VerifySingleChoice(
         int sourceStorage,int targetStorage,string keyType,string control,bool accountScoped,string treeScope,bool exactScope=false,
         bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false,
@@ -1793,6 +1803,13 @@ public sealed class CascadeTreeSourceParentTests
             {
                 using var target=new SharedExcelReadTransport(assembly,ns,"SingleTreeParentTag",pageId:"401",actor:actor);
                 SeedTree(target);
+                if(globalDictionary&&targetStorage==1)
+                {
+                    SeedTag(71L,leaf,store,fixture:target);
+                    SeedTag(72L,root,store,fixture:target);
+                    SeedTag(74L,leaf,store,otherProject,target);
+                    if(accountScoped)SeedTag(73L,leaf,store+1,fixture:target);
+                }
                 const System.Reflection.BindingFlags targetMethods=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
                 var verify=target.GeneratedService.GetType().GetMethod("ValidateParents401Async",targetMethods)!;
                 await (Task)verify.Invoke(target.GeneratedService,[parentId,actor,CancellationToken.None,false])!;
@@ -1803,7 +1820,8 @@ public sealed class CascadeTreeSourceParentTests
                 if(joinedFilter||globalDictionary)
                 {
                     BindSingleTreeDictionary(target,parentId,text,globalDictionary?treeScope:null,false,false,false,false,
-                        joinedFilter:joinedFilter,popupPage:true,dictionaryProject:globalDictionary?catalog.YzProjectId:null);
+                        joinedFilter:joinedFilter,popupPage:true,dictionaryProject:globalDictionary?catalog.YzProjectId:null,
+                        accountStore:accountScoped?store:null);
                     var count=target.GeneratedService.GetType().GetMethod("Count401Async")!;
                     Task<long> Count(string key)=>(Task<long>)count.Invoke(target.GeneratedService,
                         [new PageRequest{ParentId=key},actor,CancellationToken.None])!;
@@ -1898,13 +1916,13 @@ public sealed class CascadeTreeSourceParentTests
                         ["Status"]=1,["YzProjectId"]=project,["ParentSingleTreeParentTreeId"]=upper});
             }
 
-            void SeedTag(long id,object key,long storeId,string? project=null)
+            void SeedTag(long id,object key,long storeId,string? project=null,SharedExcelReadTransport? fixture=null)
             {
                 var fields=new Dictionary<string,object?>{
                     ["Id"]=id,["TreeId"]=key,["Name"]="同名标签",["YzProjectId"]=project??catalog.YzProjectId};
                 if(accountScoped||exactScope)fields["StoreId"]=storeId;
                 if(storedFilter)fields["LabelRecordTitle"]=id==74L?"已停用":"有效字典";
-                runtime.Add("SingleTreeParentTag",fields);
+                (fixture??runtime).Add("SingleTreeParentTag",fields);
             }
 
             void SeedSource(long id,long tag,long storeId,string? project=null)
@@ -1934,11 +1952,21 @@ public sealed class CascadeTreeSourceParentTests
     /// <summary>替身按固定计划验证父键、角色绑定和锁，从同一可见集合返回名称及 ID。</summary>
     private static void BindSingleTreeDictionary(SharedExcelReadTransport runtime,string parentId,bool text,string? physicalTreeScope,
         bool exactScope,bool joinedLabel,bool nestedLabel,bool storedFilter,bool joinedFilter=false,bool popupPage=false,
-        string? dictionaryProject=null)
+        string? dictionaryProject=null,long? accountStore=null)
     {
         runtime.AdditionalFixedPredicate=(type,sql,values)=>
         {
             if(sql=="1=0")return _=>false;
+            if(accountStore is {} expected)
+            {
+                var store=System.Text.RegularExpressions.Regex.Match(sql,@"^\s*\(*\x60store_id\x60\s*=\s*@(?<key>\w+)\)*\s*$");
+                if(store.Success)
+                {
+                    Assert.Equal("SingleTreeParentTag",type.Name);
+                    Assert.Equal(expected,Assert.IsType<long>(values[store.Groups["key"].Value]));
+                    return row=>Equals(expected,type.GetProperty("StoreId")!.GetValue(row));
+                }
+            }
             if(joinedFilter&&sql.StartsWith("EXISTS (SELECT 1 FROM `single_tree_parent_tag` b",StringComparison.Ordinal))
             {
                 Assert.Equal("SingleTreeParentTag",type.Name);

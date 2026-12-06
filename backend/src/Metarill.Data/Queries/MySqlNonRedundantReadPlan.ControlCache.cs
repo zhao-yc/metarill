@@ -35,7 +35,7 @@ public static partial class MySqlNonRedundantReadCompiler
             PageMetadata page,MultiTargetParentScope? pageParent,FixedConditionPlan? control)
         {
             if(control is not {Terms.Count:>0})return pageParent;
-            if(pageParent is {Global:true,SelfTreeBusinessParent:true})
+            if(pageParent is {SelfTreeBusinessParent:true}&&(pageParent.Global||GlobalCrossTableTarget.Declared(target)))
             {
                 // 原控件只可重复已发布的父等值，不能补入另一条自树路径或普通主键。
                 if(control.Terms.Any(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
@@ -151,11 +151,17 @@ public static partial class MySqlNonRedundantReadCompiler
             MultiTargetParentScope? parent;
             if(global)
             {
-                var pageParent=MultiTargetParentScope.Compile(catalog,target,pageCondition);
-                var controlParent=MultiTargetParentScope.Compile(catalog,target,control);
-                if(pageParent is not null&&controlParent is not null&&pageParent.Target.Id!=controlParent.Target.Id)
-                    throw new InvalidOperationException("原下拉的目标页与控件必须绑定同一实际父键。");
-                parent=pageParent??controlParent;
+                var pageParent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,page)??
+                    MultiTargetParentScope.Compile(catalog,target,pageCondition);
+                if(pageParent is {SelfTreeBusinessParent:true})
+                    parent=SingleParentWithControl(target,relation,page,pageParent,control);
+                else
+                {
+                    var controlParent=MultiTargetParentScope.Compile(catalog,target,control);
+                    if(pageParent is not null&&controlParent is not null&&pageParent.Target.Id!=controlParent.Target.Id)
+                        throw new InvalidOperationException("原下拉的目标页与控件必须绑定同一实际父键。");
+                    parent=pageParent??controlParent;
+                }
             }
             else
             {

@@ -435,7 +435,6 @@ public static class GlobalCrossTableTarget
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var listParent=allowSelectionParentOnly&&IsListParentPage(table,page,condition,columns);
         var storedSelection=table.IsRongyu==1&&(selectionPage||listParent);
-        if(table.IsRongyu!=0&&!storedSelection)return null;
         if(!condition.Variables.Any(MultiTargetParentScope.IsParameter))return null;
         // 当前项目约束字典自身，节点及祖先仍按实际发布的树范围校验。
         if(allowSelectionParentOnly&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,table,page) is {} treeParent)
@@ -445,6 +444,7 @@ public static class GlobalCrossTableTarget
                 publishedPhysicalParent:treeParent);
             return treeParent;
         }
+        if(table.IsRongyu!=0&&!storedSelection)return null;
         // 单值用途不接受原复选专用物理字段，交给各自的候选入口验证。
         if(HasCheckboxOnlyParentField(condition,columns))return null;
         var cross=condition.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(table,columns,field));
