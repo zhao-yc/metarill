@@ -338,8 +338,11 @@ public static class GlobalSingleRelationTarget
                 if(ResolveTarget(catalog,foreign).Id!=table.Id)continue;
                 if(ProjectScopedSingleRelationTarget.UsesFixedListCandidates(catalog))
                 {
-                    var pages=catalog.ConfigPages.Where(source=>source.ConfigTableId==foreign.ConfigTableId).ToArray();
-                    if(pages.Length>0)
+                    var owner = catalog.ConfigTables.SingleOrDefault(source => source.Id == foreign.ConfigTableId);
+                    if (owner is null) continue;
+                    // 字典页的候选资格与名称副本使用同一批实际来源入口。
+                    var pages = ProjectScopedSingleRelationTarget.CachedListSourcePages(catalog, owner, foreign);
+                    if(pages.Count>0)
                     {
                         if(pages.Any(source=>ProjectScopedSingleRelationTarget.ListPageId(catalog,source,foreign)==page.Id))
                             return true;
@@ -416,7 +419,7 @@ public static class GlobalSingleRelationTarget
             // 非冗余读取可使用实际来源页；没有实际页的读取与持久副本需要唯一固定目标。
             if(new[]{declaredPage,linkedPage}.Any(id=>id.Length>0&&!pages.Any(page=>page.Id==id)))
                 throw new InvalidOperationException("下拉的原关联页及配置页必须属于同一全局目标表。");
-            var selected=catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id)
+            var selected=ProjectScopedSingleRelationTarget.CachedListSourcePages(catalog,owner,foreign)
                 .Select(page=>ProjectScopedSingleRelationTarget.ListPageId(catalog,page,foreign))
                 .Distinct(StringComparer.Ordinal).ToArray();
             independentPages=selected.Length>1;

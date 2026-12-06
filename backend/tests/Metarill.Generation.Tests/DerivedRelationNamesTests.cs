@@ -1334,9 +1334,11 @@ public sealed class DerivedRelationNamesTests
     [InlineData(0, 0, true, true, true, false, false, "field")]
     [InlineData(0, 1, false, false, false, false, false, "linked")]
     [InlineData(1, 0, false, false, false, false, false, "linked")]
+    [InlineData(1, 0, true, false, false, false, false, null, true)]
+    [InlineData(1, 1, true, false, false, false, false, null, true)]
     public async Task Fixed_list_uses_the_chosen_published_global_dictionary_page(
         int sourceStorage,int targetStorage,bool overlay,bool controlCondition=false,bool perPage=false,bool account=false,
-        bool parent=false,string? pageBinding=null)
+        bool parent=false,string? pageBinding=null,bool readOnlySummary=false)
     {
         const string ns = "Example.GlobalListPage";
         var catalog = Catalog("dr_names", false);
@@ -1411,10 +1413,27 @@ public sealed class DerivedRelationNamesTests
         else if (overlay)
         {
             // 隐藏来源页也有默认外键，通过该页实际的控件配置证明相同发布范围。
-            catalog.ConfigPageColumns.Add(new() { Id = "10415", ConfigPageId = "104", ConfigColumnId = foreign.Id,
-                YzProjectId = catalog.YzProjectId, IsShow = 0, IsEdit = 0 });
+            if (!readOnlySummary)
+                catalog.ConfigPageColumns.Add(new() { Id = "10415", ConfigPageId = "104", ConfigColumnId = foreign.Id,
+                    YzProjectId = catalog.YzProjectId, IsShow = 0, IsEdit = 0 });
             foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigColumnId == foreign.Id))
                 field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"202"}""");
+        }
+        if (readOnlySummary)
+        {
+            source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            // 本场景只有名称副本，旧夹具的备注和金额作为普通业务列保存。
+            foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "17"))
+            {
+                column.Extra.Remove("isJoinColumn");
+                column.Extra.Remove("columnFullName");
+            }
+            foreach (var entry in catalog.ConfigPages.Where(page => page.ConfigTableId == source.Id))
+                entry.WhereSql = "yz_project_id=@current_yz_project_id";
+            var summary = catalog.ConfigPages.Single(page => page.Id == "104");
+            summary.IsNew = summary.IsSave = summary.IsDelete = summary.IsCopy = summary.IsImport = 0;
+            summary.Extra.Remove("isUpdate");
+            summary.Extra.Remove("importMethod");
         }
 
         var model = GenerationModel.Create(catalog, ns);
@@ -1424,6 +1443,18 @@ public sealed class DerivedRelationNamesTests
             item => item.SourceColumn.Source.Id == foreign.Id);
         Assert.Equal(alternate.Id, options.TargetPage.Source.Id);
         Assert.True(Assert.Single(options.OptionsOrder!).Descending);
+        if (readOnlySummary)
+        {
+            var summary = owner.Pages.Single(item => item.Source.Id == "104");
+            Assert.Contains(summary.Readable, column => column.Source.ColumnName == "customer_name");
+            Assert.DoesNotContain(RelationCompilation.ForPage(model, summary), item => item.SourceColumn.Source.Id == foreign.Id);
+            Assert.True(GlobalSingleRelationTarget.HasExplicitListReference(catalog, target, alternate));
+            Assert.False(GlobalSingleRelationTarget.HasExplicitListReference(catalog, target, original));
+            summary.Source.IsSave = 1;
+            var conflict = Assert.Throws<InvalidOperationException>(() => GlobalSingleRelationTarget.RequireCached(catalog, source, foreign, target));
+            Assert.Contains("物理名称副本必须使用同一目标页", conflict.Message);
+            summary.Source.IsSave = 0;
+        }
         if (perPage)
         {
             var second = owner.Pages.Single(item=>item.Source.Id=="103");
@@ -1456,7 +1487,7 @@ public sealed class DerivedRelationNamesTests
             Assert.Contains("ImportRelation101_15Async", code);
             Assert.Contains("ImportRelation103_15Async", code);
             Assert.Contains("Export101Async", code);
-            if (perPage || pageBinding is not null) await VerifyGate("101","202","201");
+            if (perPage || pageBinding is not null || readOnlySummary) await VerifyGate("101","202","201");
             if (perPage) await VerifyGate("103","201","202");
             if (parent) Assert.Contains("targetParentId",code);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
