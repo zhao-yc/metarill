@@ -98,10 +98,11 @@ internal static partial class OriginalUniappListRenderer
                 case "Date": case "date": markup.Append($"<uni-datetime-picker type='daterange' v-model='filters.{key}' />"); break;
                 case "Month": case "month":
                     var date = column.Type == "DateTime?";
-                    var display = date ? $"filters.{key} && filters.{key}.length > 0 ? filters.{key}[0].toString().substring(0, 7) : \"\"" : $"filters.{key} || \"\"";
-                    markup.Append($"<picker mode='date' fields='month' :value='{display}' @change='{key}MonthFilterChange'><uni-easyinput primaryColor=\"{color}\" disabled class='can-read' :value='{display}' suffixIcon='bottom' /></picker>");
+                    var display = date ? $"filters.{key}?.[0] || \"\"" : $"filters.{key} || \"\"";
+                    markup.Append($"<yzp-month-picker :value='{display}' primary-color=\"{color}\" @change='{key}MonthFilterChange' />");
                     methods.Append(key).Append("MonthFilterChange(e){var value=e&&e.detail?e.detail.value:'';value=value?String(value).substring(0,7):'';");
-                    if (date) methods.Append($"if(!value){{this.filters.{key}=[];return;}}var parts=value.split('-');var lastDay=new Date(Number(parts[0]),Number(parts[1]),0).getDate();this.filters.{key}=[value+'-01',value+'-'+String(lastDay).padStart(2,'0')];");
+                    // 使用 UTC 按字面年份计算月末，避免本地时区和 Date 构造函数对两位年份的转换。
+                    if (date) methods.Append($"if(!value){{this.filters.{key}=[];return;}}var parts=value.split('-');var lastDay=new Date(0);lastDay.setUTCFullYear(Number(parts[0]),Number(parts[1]),0);this.filters.{key}=[value+'-01',value+'-'+String(lastDay.getUTCDate()).padStart(2,'0')];");
                     else methods.Append($"this.filters.{key}=value;");
                     methods.Append("},"); break;
                 case "ConstList": markup.Append($"<uni-data-checkbox v-model='filters.{key}' :localdata='{key}Range' />"); break;

@@ -101,11 +101,10 @@ internal static class OriginalUniappDetailFields
             case "date_time": return $"<uni-datetime-picker type='datetime' v-if='!{ro}' v-model='entity.{name}' /><text v-if='{ro}'>{{{{entity.{name}}}}}</text>";
             case "date": return $"<uni-datetime-picker type='date' :disabled='{ro}' v-model='entity.{name}' />";
             case "month": case "Month":
-                // 日期保存月首；字符串保持原年月文本。内层输入只显示，不接受键盘输入。
-                var month = $"entity.{name} ? String(entity.{name}).substring(0,7) : \"\"";
+                // 日期保存月首；字符串保持原年月文本。组件自行格式化已保存的年月或日期。
                 var day = column.IsMonthDate ? "+'-01'" : "";
                 c.Methods.AppendLine($"{name}MonthChange(e) {{ if(this.{ro})return; const value=e?.detail?.value; this.entity.{name}=value ? String(value).slice(0,7){day} : ''; }},");
-                return $"<picker mode='date' fields='month' :value='{month}' :disabled='{ro}' @change='{name}MonthChange'><uni-easyinput primaryColor=\"{primary}\" disabled :class=\"{ro} ? '' : 'can-read'\" :value='{month}' suffixIcon='bottom' /></picker>";
+                return $"<yzp-month-picker :value='entity.{name}' :disabled='{ro}' primary-color=\"{primary}\" @change='{name}MonthChange' />";
             case "time":
                 // 原输入组件的清空/键盘事件必须回写实体；保留picker和全部显示属性，只读迟到事件不改值。
                 c.Methods.AppendLine("// 原时间控件输入与选择共用绑定，保留文本精度和明确清空。");
