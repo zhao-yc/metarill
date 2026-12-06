@@ -149,3 +149,78 @@ test('保留版详情解除只读时等待记录回读，会话和记录切换�
     detail.app.unmount()
   }
 })
+
+const copyOptionsPath = '/admin/auto/copy_table/1762697476680257537/findNameId'
+
+async function mountCopyTable(route = {}) {
+  const source = await readFile(new URL('../pages/yzp/copy_table-detail-1762697476680257537.vue', import.meta.url), 'utf8')
+  return mountGenerated(source, {}, route)
+}
+
+test('原复制表从只读恢复后读取两个项目及当前源表，旧权限期间的回执失效', async () => {
+  const form = await mountCopyTable({ parentReadOnly: '1' })
+  const options = () => form.requests.filter(({ options }) => options.url.startsWith(copyOptionsPath))
+  try {
+    await form.flush()
+    assert.equal(form.state.readOnlyCondition, true)
+    assert.equal(options().length, 0)
+    form.state.routeReadOnly = false
+    await form.flush()
+    assert.equal(options().length, 2)
+    const firstProjectOptions = options()[0]
+    form.state.fromYzProjectIdDetailChange({ id: parentId, name: '原源项目' })
+    await form.flush()
+    assert.equal(options().length, 3)
+    const firstTables = options()[2]
+    assert.equal(firstTables.options.data.formParameters.copyTable.fromYzProjectId, parentId)
+
+    form.setPermission(false)
+    await form.flush()
+    firstProjectOptions.options.success({ code: 500, msg: '失效的提示' })
+    assert.equal(form.dialogs.length, 0)
+    form.setPermission(true)
+    await form.flush()
+    assert.equal(options().length, 6)
+    const tables = options()[5]
+    assert.equal(tables.options.data.formParameters.copyTable.fromYzProjectId, parentId)
+    form.respond(tables, [{ id: childId, name: '当前源表' }])
+    form.respond(firstTables, [{ id: '9007199254741002', name: '失效的旧候选' }])
+    assert.deepEqual(form.state.from_config_table_list, [{ id: childId, name: '当前源表' }])
+    assert.equal(form.state.entity.fromYzProjectId, parentId)
+    assert.equal(form.state.entity.fromYzProjectName, '原源项目')
+    assert.equal(form.requests.some(({ options }) => options.url.includes('/detail/')), false)
+  } finally {
+    form.app.unmount()
+  }
+})
+
+test('原复制表源表候选跟随源项目，目标项目改变不使源项目请求失效', async () => {
+  const form = await mountCopyTable()
+  const tables = () => form.requests.filter(({ options }) => options.url.startsWith(copyOptionsPath + 'FromConfigTable'))
+  try {
+    form.state.fromYzProjectIdDetailChange({ id: parentId, name: '源项目甲' })
+    await form.flush()
+    assert.equal(tables().length, 1)
+    const first = tables()[0]
+
+    form.state.fromYzProjectIdDetailChange({ id: '9007199254740995', name: '源项目乙' })
+    form.respond(first, [{ id: childId, name: '甲项目的迟到结果' }])
+    assert.deepEqual(form.state.from_config_table_list, [])
+    await form.flush()
+    assert.equal(tables().length, 2)
+    const second = tables()[1]
+    assert.equal(second.options.data.formParameters.copyTable.fromYzProjectId, '9007199254740995')
+
+    form.state.toYzProjectIdDetailChange({ id: '9007199254740996', name: '目标项目' })
+    await form.flush()
+    assert.equal(tables().length, 2)
+    form.respond(second, [{ id: '9007199254741002', name: '乙项目的表' }])
+    assert.deepEqual(form.state.from_config_table_list, [{ id: '9007199254741002', name: '乙项目的表' }])
+    form.state.fromYzProjectIdDetailChange(null)
+    await form.flush()
+    assert.equal(tables().length, 2)
+    assert.deepEqual(form.state.from_config_table_list, [])
+  } finally {
+    form.app.unmount()
+  }
+})
