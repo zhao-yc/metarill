@@ -24,9 +24,11 @@ public sealed partial class FileLibraryService
         authorization.RequirePagePermission(page.Id, "update");
         var recordId = FileReferenceScope.CanonicalId(request.SourceRecordId);
         var scope=registry.PageScope(catalog,page);
-        var parentId=string.IsNullOrWhiteSpace(request.SourceParentId)?null:
-            scope.Crosses.Any(parent=>parent.TextKey)?request.SourceParentId:
-                FileReferenceScope.CanonicalId(request.SourceParentId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // 已发布的文本树父键按原字节与实际来源行比较，数字父键继续使用规范整数。
+        var textParent=scope.Parents.Any(parent=>parent.TextSelfTree is not null)||scope.Crosses.Any(parent=>parent.TextKey);
+        var blankParent=textParent?JavaWhitespace.IsBlank(request.SourceParentId):string.IsNullOrWhiteSpace(request.SourceParentId);
+        var parentId=blankParent?null:textParent?request.SourceParentId:
+            FileReferenceScope.CanonicalId(request.SourceParentId).ToString(System.Globalization.CultureInfo.InvariantCulture);
         var values = FileValidation.ParseFileIds(request.FileIds);
         // 原引用观察器逐项核对已存值、文件可用性和权限，引用与来源锁全部使用同一会话。
         var observer = new FileReferenceMutationObserver(store, registry, authorization, ids, options);

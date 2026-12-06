@@ -4746,33 +4746,8 @@ public sealed class FileCommandFactoryTests
     {
         const string leaf=" 001-A & ";
         const string root="00-Root";
-        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var catalog=TextSelfTreeFileCatalog(storage,targetStorage,targetScope);
         var source=catalog.ConfigTables.Single(table=>table.Id=="1");
-        var target=catalog.ConfigTables.Single(table=>table.Id=="4");
-        source.IsRongyu=storage;
-        target.IsRongyu=targetStorage;
-        if(targetScope!="ordinary")
-            target.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
-        var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
-        control.LogicalType="string";
-        control.ColumnLength="48";
-        control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_shared_place","idField":"node_key","parentField":"tree_parent_id"}}""";
-        catalog.ConfigColumns.RemoveAll(column=>column.Id=="16");
-        catalog.ConfigPageColumns.RemoveAll(column=>column.ConfigColumnId=="16");
-        catalog.ConfigColumns.AddRange([
-            new(){Id="file_text_node",ConfigTableId="4",ColumnName="node_key",LogicalType="string",
-                ColumnLength="48",IsDbNotNull=1,YzProjectId=catalog.YzProjectId},
-            new(){Id="file_text_parent",ConfigTableId="4",ColumnName="tree_parent_id",LogicalType="string",
-                ColumnLength="48",YzProjectId=catalog.YzProjectId}
-        ]);
-        var dictionary=catalog.ConfigPages.Single(page=>page.ConfigTableId=="4");
-        if(targetScope=="shared")dictionary.WhereSql="enabled=1";
-        if(targetScope=="project")dictionary.WhereSql="enabled=1 AND yz_project_id=@current_yz_project_id";
-        catalog.ConfigPageColumns.Add(new(){Id="file_text_parent_field",ConfigPageId=dictionary.Id,ConfigColumnId="file_text_parent",IsShow=1});
-        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
-            id="file_text_tree_index",configTableId="4",indexName="uq_node_key",isUnique=1}));
-        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
-            configIndexId="file_text_tree_index",configColumnId="file_text_node",sortNo=1}));
         var scope=Assert.Single(FileReferenceScope.CompilePage(catalog,source,
             catalog.ConfigPages.Single(page=>page.Id=="103")).Parents);
         Assert.NotNull(scope.TextSelfTree);
@@ -4823,6 +4798,141 @@ public sealed class FileCommandFactoryTests
             var record=RowOf(value);
             return session.InTransactionAsync(()=>scope.ExistsAsync(session,scope.ReadStoredKey(record),actor,locking,default,record,null));
         }
+    }
+
+    /// <summary>实际引用同步和受保护读取都按原文本树父键处理当前项目的来源。</summary>
+    [Theory]
+    [InlineData(0,"shared")]
+    [InlineData(1,"project")]
+    public async Task File_reference_sync_uses_the_published_text_self_tree_parent(int storage,string targetScope)
+    {
+        const string leaf=" 001-A & ";
+        const string root="00-Root";
+        var catalog=TextSelfTreeFileCatalog(storage,0,targetScope);
+        var source=catalog.ConfigTables.Single(table=>table.Id=="1");
+        source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="103");
+        page.IsSave=1;
+        var file=catalog.ConfigColumns.Single(column=>column.Id=="17");
+        file.ControlDetail="""{"accessMode":"PROTECTED","maxCount":2,"allowedExtensions":[".txt"]}""";
+        var registry=new FileMetadataContext([catalog]);
+        var published=Assert.Single(registry.Catalogs);
+        Assert.NotNull(Assert.Single(registry.PageScope(published,published.ConfigPages.Single(item=>item.Id==page.Id)).Parents).TextSelfTree);
+
+        var actor=new RuntimeActor(12,"文本附件父级",false,catalog.YzProjectId,"9");
+        var authorization=new JoinedFileAuthorization(actor,true,pageId:page.Id);
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!,"../../metadata/files.json")),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(published,infrastructure));
+        var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
+        var syncing=true;
+        var rowInProject=true;
+        var hideAncestor=false;
+        var writes=0;
+        provider.Read=command=>
+        {
+            Assert.NotNull(command.Transaction);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            if(sql.Contains("FROM `file_shared_source`",StringComparison.Ordinal))
+            {
+                var parameter=command.Parameters.Contains("project_id")?"project_id":"project";
+                Assert.Contains("`yz_project_id`=@"+parameter,sql);
+                Assert.Equal(1L,command.Parameters[parameter].Value);
+                Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+                return rowInProject?Row(("id",71L),("yz_project_id",1L),("place_id",leaf),("attachments","[\"81\"]")):
+                    new DataTable().CreateDataReader();
+            }
+            if(sql.Contains("FROM `file_shared_place`",StringComparison.Ordinal))
+            {
+                Assert.Equal(syncing,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+                Assert.Contains("BINARY (b.`node_key`) IN",sql);
+                Assert.Equal(targetScope=="project",sql.Contains("`yz_project_id`",StringComparison.Ordinal));
+                if(targetScope=="project")Assert.Equal(1L,command.Parameters["project_scope_number"].Value);
+                var key=Assert.Single(command.Parameters.Cast<DbParameter>(),parameter=>
+                    parameter.Value is string text&&(text==leaf||text==root)).Value;
+                if(Equals(key,leaf))return Row(("id",52L),("node_key",leaf),("tree_parent_id",root));
+                return hideAncestor?new DataTable().CreateDataReader():Row(("id",51L),("node_key",root),("tree_parent_id",(object?)null));
+            }
+            if(sql.Contains("FROM `yz_file_library`",StringComparison.Ordinal))
+                return Row(("id",81L),("yz_project_id",1L),("status","ready"),("name","sample.txt"),
+                    ("size",3L),("access_mode","PROTECTED"),("owner_id",actor.AccountId));
+            Assert.Contains("FROM `yz_file_ref`",sql);
+            return syncing?new DataTable().CreateDataReader():Row(("record_id",71L),("field_name","attachments"));
+        };
+        provider.Scalar=command=>
+        {
+            Assert.Contains("FROM `yz_file_ref`",command.CommandText);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            return null;
+        };
+        provider.Write=command=>
+        {
+            Assert.Contains("INSERT INTO `yz_file_ref`",command.CommandText);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            writes++;
+            return 1;
+        };
+
+        var request=new FileReferenceSyncRequest(page.Id,source.Id,file.Id,source.TableName,"71",leaf,file.ColumnName,["81"]);
+        await service.SynchronizeReferencesAsync(request);
+        Assert.Equal(1,writes);
+        foreach(var mismatch in new[]{leaf.Trim(),leaf.ToLowerInvariant(),"52","\u00a0"})
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request with{SourceParentId=mismatch}));
+            Assert.Equal(1,provider.Last!.Rollbacks);
+        }
+        hideAncestor=true;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
+        hideAncestor=false;
+        rowInProject=false;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
+        Assert.Equal(1,writes);
+
+        syncing=false;
+        Assert.False(await CanRead());
+        rowInProject=true;
+        Assert.True(await CanRead());
+        hideAncestor=true;
+        Assert.False(await CanRead());
+
+        Task<bool> CanRead()=>FileReferenceReadAuthorization.CanReadAsync(store,registry,authorization,81L,actor,default);
+    }
+
+    /// <summary>发布原文本自树测试目录，保留字典实际项目条件与唯一业务键。</summary>
+    private static MetadataCatalog TextSelfTreeFileCatalog(int storage,int targetStorage,string targetScope)
+    {
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var source=catalog.ConfigTables.Single(table=>table.Id=="1");
+        var target=catalog.ConfigTables.Single(table=>table.Id=="4");
+        source.IsRongyu=storage;
+        target.IsRongyu=targetStorage;
+        if(targetScope!="ordinary")
+            target.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
+        control.LogicalType="string";
+        control.ColumnLength="48";
+        control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_shared_place","idField":"node_key","parentField":"tree_parent_id"}}""";
+        catalog.ConfigColumns.RemoveAll(column=>column.Id=="16");
+        catalog.ConfigPageColumns.RemoveAll(column=>column.ConfigColumnId=="16");
+        catalog.ConfigColumns.AddRange([
+            new(){Id="file_text_node",ConfigTableId="4",ColumnName="node_key",LogicalType="string",
+                ColumnLength="48",IsDbNotNull=1,YzProjectId=catalog.YzProjectId},
+            new(){Id="file_text_parent",ConfigTableId="4",ColumnName="tree_parent_id",LogicalType="string",
+                ColumnLength="48",YzProjectId=catalog.YzProjectId}
+        ]);
+        var dictionary=catalog.ConfigPages.Single(page=>page.ConfigTableId=="4");
+        if(targetScope=="shared")dictionary.WhereSql="enabled=1";
+        if(targetScope=="project")dictionary.WhereSql="enabled=1 AND yz_project_id=@current_yz_project_id";
+        catalog.ConfigPageColumns.Add(new(){Id="file_text_parent_field",ConfigPageId=dictionary.Id,ConfigColumnId="file_text_parent",IsShow=1});
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            id="file_text_tree_index",configTableId="4",indexName="uq_node_key",isUnique=1}));
+        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            id="file_text_tree_index_column",configIndexId="file_text_tree_index",configColumnId="file_text_node",sortNo=1}));
+        return catalog;
     }
 
     private sealed class Provider:IDatabaseProvider
