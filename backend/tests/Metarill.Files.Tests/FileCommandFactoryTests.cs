@@ -1344,6 +1344,121 @@ public sealed class FileCommandFactoryTests
         });
     }
 
+    /// <summary>隐藏空附件只查同一业务表各页的活动引用，其他表的相同记录号不影响保存。</summary>
+    [Theory]
+    [InlineData(30L, false)]
+    [InlineData(20L, false)]
+    [InlineData(21L, false)]
+    [InlineData(30L, true)]
+    public async Task Hidden_empty_attachment_checks_only_its_table_pages(long referencedPage, bool manyPages)
+    {
+        const long recordId = 9007199254740993L;
+        const long fileId = 9007199254740994L;
+        var catalog = new MetadataCatalog
+        {
+            YzProjectId = "1",
+            ConfigTables = [new() { Id = "10", TableName = "source_record" }, new() { Id = "15", TableName = "other_record" }],
+            ConfigPages =
+            [
+                new() { Id = "20", ConfigTableId = "10", YzAdminTypeId = "3" },
+                new() { Id = "21", ConfigTableId = "10", YzAdminTypeId = "3" },
+                new() { Id = "030", ConfigTableId = "10", YzAdminTypeId = "3" },
+                new() { Id = "30", ConfigTableId = "15", YzAdminTypeId = "3" }
+            ],
+            YzAdminTypes = [new() { Id = "3" }],
+            ConfigColumns =
+            [
+                new() { Id = "11", ConfigTableId = "10", ColumnName = "id", LogicalType = "int64" },
+                new() { Id = "12", ConfigTableId = "10", ColumnName = "yz_project_id", LogicalType = "int64" },
+                new() { Id = "13", ConfigTableId = "10", ColumnName = "attachments", LogicalType = "string", ControlKind = "FileLibrary" },
+                new() { Id = "14", ConfigTableId = "10", ColumnName = "public_files", LogicalType = "string", ControlKind = "FileLibrary",
+                    ControlDetail = """{"accessMode":"PUBLIC","allowedExtensions":[".txt"]}""" },
+                new() { Id = "121", ConfigTableId = "15", ColumnName = "id", LogicalType = "int64" },
+                new() { Id = "122", ConfigTableId = "15", ColumnName = "yz_project_id", LogicalType = "int64" },
+                new() { Id = "123", ConfigTableId = "15", ColumnName = "attachments", LogicalType = "string", ControlKind = "FileLibrary" }
+            ],
+            ConfigPageColumns =
+            [
+                new() { Id = "2013", ConfigPageId = "20", ConfigColumnId = "13", IsEdit = 0 },
+                new() { Id = "2014", ConfigPageId = "20", ConfigColumnId = "14", IsEdit = 1 },
+                new() { Id = "2113", ConfigPageId = "21", ConfigColumnId = "13", IsEdit = 1 },
+                new() { Id = "3013", ConfigPageId = "30", ConfigColumnId = "123", IsEdit = 1 }
+            ]
+        };
+        if (manyPages)
+            catalog.ConfigPages.AddRange(Enumerable.Range(2000, 1000).Select(id => new PageMetadata
+                { Id = id.ToString(CultureInfo.InvariantCulture), ConfigTableId = "10", YzAdminTypeId = "3" }));
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(
+            Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json")), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var store = new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure));
+        var observer = new FileReferenceMutationObserver(store, new FileMetadataContext([catalog]),
+            new ReferenceSyncAuthorization(false, action: "create"), new SnowflakeIdGenerator(29));
+        var queriedPages = new List<long[]>();
+        var writes = new List<string>();
+        var files = JsonSerializer.Serialize(new[] { fileId.ToString(CultureInfo.InvariantCulture) });
+
+        provider.Read = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            Assert.EndsWith("FOR UPDATE", command.CommandText);
+            if (command.CommandText.Contains("FROM `source_record`", StringComparison.Ordinal))
+                return Row(("id", recordId), ("yz_project_id", 1L), ("attachments", null), ("public_files", files));
+            if (command.CommandText.Contains("FROM `yz_file_library`", StringComparison.Ordinal))
+                return Row(("id", fileId), ("yz_project_id", 1L), ("status", "ready"), ("name", "sample.txt"),
+                    ("size", 3L), ("access_mode", "PUBLIC"));
+
+            Assert.Contains("FROM `yz_file_ref`", command.CommandText);
+            Assert.Equal(recordId, command.Parameters["p0"].Value);
+            Assert.Equal(1L, command.Parameters["p1"].Value);
+            if (command.CommandText.Contains("`page_id` IN (", StringComparison.Ordinal))
+            {
+                var ids = command.Parameters.Cast<DbParameter>().Skip(2).Select(parameter => Assert.IsType<long>(parameter.Value)).ToArray();
+                queriedPages.Add(ids);
+                if (!ids.Contains(referencedPage)) return new DataTable().CreateDataReader();
+            }
+            return Row(("id", 81L), ("record_id", recordId), ("page_id", referencedPage), ("field_name", "attachments"));
+        };
+        provider.Write = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            writes.Add(command.CommandText);
+            return 1;
+        };
+        Task<bool> Save() => session.InTransactionAsync(async () =>
+        {
+            var fields = new Dictionary<string, object?> { ["id"] = recordId, ["yz_project_id"] = 1L,
+                ["attachments"] = null, ["public_files"] = files };
+            await store.InsertAsync("source_record", fields);
+            await observer.BeforeCommitAsync(new("20", "source_record", recordId, "1", fields, false,
+                session.CurrentTransaction!, IsCreate: true));
+            return true;
+        });
+
+        if (referencedPage == 30)
+        {
+            Assert.True(await Save());
+            Assert.Equal(1, provider.Last!.Commits);
+            Assert.Equal(0, provider.Last.Rollbacks);
+            Assert.Collection(writes, sql => Assert.StartsWith("INSERT INTO `source_record`", sql),
+                sql => Assert.StartsWith("INSERT INTO `yz_file_ref`", sql));
+        }
+        else
+        {
+            var rejected = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Save());
+            Assert.Contains("隐藏文件字段已有引用", rejected.Message);
+            Assert.Equal(0, provider.Last!.Commits);
+            Assert.Equal(1, provider.Last.Rollbacks);
+            Assert.StartsWith("INSERT INTO `source_record`", Assert.Single(writes));
+        }
+        Assert.Equal(manyPages ? 2 : 1, queriedPages.Count);
+        Assert.DoesNotContain(30L, queriedPages.SelectMany(ids => ids));
+        Assert.Equal(manyPages ? 1002 : 2, queriedPages.SelectMany(ids => ids).Distinct().Count());
+        Assert.Contains(20L, queriedPages.SelectMany(ids => ids));
+        Assert.Contains(21L, queriedPages.SelectMany(ids => ids));
+    }
+
     /// <summary>保护文件读取和原引用同步核对同一个实际存储父键，文本父键必须逐字对应真实父记录。</summary>
     [Theory]
     [InlineData("string", false, "identity")]

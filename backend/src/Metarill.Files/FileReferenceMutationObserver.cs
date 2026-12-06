@@ -132,13 +132,22 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
                 throw new UnauthorizedAccessException("引用文件不存在、未完成或属于其他项目。");
             files[fileId] = row;
         }
-        var tablePageIds = catalog.ConfigPages.Where(p => p.ConfigTableId == table.Id).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        var references = await store.ReadForUpdateAsync("yz_file_ref", new Dictionary<string, object?> { ["record_id"] = context.RecordId, ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture) }, cancellationToken);
+        // 主键只在业务表内唯一。用同表的发布页标定引用范围，隐藏字段和旧引用共用同一次当前读。
+        var tablePageIds = catalog.ConfigPages.Where(p => p.ConfigTableId == table.Id)
+            .Select(p => long.TryParse(p.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var id) &&
+                p.Id == id.ToString(CultureInfo.InvariantCulture) ? id : 0L)
+            .Where(id => id > 0).Distinct().Order().ToArray();
+        var filters = new Dictionary<string, object?> { ["record_id"] = context.RecordId,
+            ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture) };
+        var references = new List<Dictionary<string, object?>>();
+        foreach (var batch in tablePageIds.Chunk(1000))
+            references.AddRange(await store.ReadForUpdateByIdsAsync("yz_file_ref", "page_id", batch, filters, cancellationToken));
+        references.RemoveAll(row => Array.BinarySearch(tablePageIds, SqlRowStore.Id(row, "page_id")) < 0);
         if (references.Any(row => hiddenEmpty.Contains(SqlRowStore.Text(row, "field_name"))))
             throw new UnauthorizedAccessException("隐藏文件字段已有引用，不能作为新增空值跳过。");
         foreach (var field in hiddenEmpty) requested.Remove(field);
         affected = affected.Where(column => !hiddenEmpty.Contains(column.ColumnName)).ToArray();
-        var current = references.Where(r => tablePageIds.Contains(SqlRowStore.Text(r, "page_id")) && requested.ContainsKey(SqlRowStore.Text(r, "field_name"))).ToArray();
+        var current = references.Where(row => requested.ContainsKey(SqlRowStore.Text(row, "field_name"))).ToArray();
         foreach (var column in affected)
         {
             var policy = FileValidation.Policy(column, options ?? new());
