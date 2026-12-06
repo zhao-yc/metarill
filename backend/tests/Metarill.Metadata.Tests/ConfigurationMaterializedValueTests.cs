@@ -3251,8 +3251,15 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("SelectPage", 1, "batch_hide", false, "text")]
     [InlineData("MultiSelectPage", 2, "mcp_delete", false, "text")]
     [InlineData("MultiCheckBoxDatabase", 2, "retarget", false, "text")]
+    [InlineData("List", 0, "mcp_hide", false, "bigint", "control")]
+    [InlineData("List", 0, "batch_hide", false, "bigint", "overlay")]
+    [InlineData("List", 0, "mcp_enable", false, "bigint", "split")]
+    [InlineData("List", 0, "mcp_hide", false, "bigint", "cleared")]
+    [InlineData("MultiCheckBoxDatabase", 2, "mcp_delete", false, "bigint", "control")]
+    [InlineData("MultiCheckBoxDatabase", 2, "retarget", false, "bigint", "table")]
+    [InlineData("MultiCheckBoxDatabase", 2, "mcp_hide", false, "bigint", "cleared")]
     public async Task Function_details_preserve_a_unique_published_parent(string kind, int pageType, string edit,
-        bool globalDictionary = true, string parentKey = "int")
+        bool globalDictionary = true, string parentKey = "int", string bindingMode = "page")
     {
         using var f = new Fixture();
         AddCandidateCascadeDictionary(f, pageType, redundant: 1, crossTable: true);
@@ -3295,6 +3302,28 @@ public sealed partial class ConfigurationMaterializedValueTests
         source["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name"}""";
         f.Get("config_page_column", 40)["is_in_edit"] = 1;
         f.Get("config_page_column", 40)["is_in_grid"] = 0;
+        if (bindingMode != "page")
+        {
+            if (bindingMode != "split")
+                f.Get("config_page", 32)["where_sql"] = "yz_project_id=@current_yz_project_id";
+            if (bindingMode == "split")
+            {
+                f.Add("config_column", Row(("id", 89L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                    ("column_name", "secondary_country_id"), ("logical_type", "int64"), ("link_config_table_id", 13L)));
+            }
+            var where = bindingMode == "split" ? "secondary_country_id=@parent_id" : "country_id=@parentId";
+            if (bindingMode is "overlay" or "split")
+                f.Get("config_page_column", 40)["control_detail"] = JsonSerializer.Serialize(new { whereSql = where });
+            else
+                source["control_detail"] = JsonSerializer.Serialize(new { tableId = "11", pageId = bindingMode == "table" ? "" : "32", whereSql = where });
+            if (bindingMode == "cleared")
+            {
+                // 存在固定候选时显式空串清除表级条件，保留字面的 @parentId 不构成关系。
+                f.Get("config_table", 12)["is_rongyu"] = 0;
+                f.Get("config_page_column", 40)["control_detail"] = """{"whereSql":""}""";
+                f.Get("config_page", 32)["where_sql"] = "yz_project_id=@current_yz_project_id AND name='@parentId'";
+            }
+        }
         // 角色字段使用原「关联表」，第二个字段使用显式表 ID，两者都可提供同一祖先值。
         f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
             ("column_name", "review_country_id"), ("logical_type", logicalType), ("column_type", physicalType),
@@ -3312,7 +3341,8 @@ public sealed partial class ConfigurationMaterializedValueTests
             var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
             var dictionary = catalog.ConfigTables.Single(table => table.Id == "11");
             var dictionaryPage = catalog.ConfigPages.Single(item => item.Id == "32");
-            var condition = FixedConditionPlan.Compile(dictionaryPage.WhereSql,
+            var fixedWhere = bindingMode is "page" or "split" ? dictionaryPage.WhereSql : "country_id=@parentId";
+            var condition = FixedConditionPlan.Compile(fixedWhere,
                 RelationStorageColumns.ForTable(catalog, dictionary).Select(column => column.ColumnName));
             var binding = Assert.IsType<MultiTargetParentScope>(MultiTargetParentScope.Compile(catalog, dictionary, condition));
             Assert.Equal("13", binding.Parent.Id);
@@ -3326,6 +3356,12 @@ public sealed partial class ConfigurationMaterializedValueTests
         var mcp = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var before = f.Snapshot();
+        if (bindingMode == "cleared")
+        {
+            await Change();
+            Assert.Equal(0, f.Get("config_page_column", 42)["is_in_edit"]);
+            return;
+        }
         var failure = await Assert.ThrowsAsync<BusinessRuleException>(Change);
         Assert.Contains("页面 30", failure.Message);
         Assert.Contains("唯一", failure.Message);

@@ -149,15 +149,22 @@ internal static class ConfigurationFunctionFormRules
             catalog ??= await ConfigurationCascadeRules.ReadConditionCatalogAsync(store, project, token);
             var oldControl = MetadataRepository.DecodeRow<ColumnMetadata>(oldField.Column);
             var control = MetadataRepository.DecodeRow<ColumnMetadata>(field.Column);
-            var target = ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, control, field.Overlay);
-            if (target is not { } dictionary ||
-                ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, oldControl, oldField.Overlay)?.Page.Id != dictionary.Page.Id ||
-                PublishedParent(catalog, dictionary.Table, dictionary.Page, kind) is not { } binding)
+            var before = ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, oldControl, oldField.Overlay);
+            var after = ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, control, field.Overlay);
+            if (before is not { } previousDictionary || after is not { } dictionary ||
+                previousDictionary.Table.Id != dictionary.Table.Id || previousDictionary.Page?.Id != dictionary.Page?.Id ||
+                PublishedParent(catalog, previousDictionary.Table, previousDictionary.Page, kind, previousDictionary.WhereSql) is not { } oldBinding)
                 continue;
 
-            if (MatchingInputs(previous, binding.Parent, oldControl.Id, binding.AllowInt32) == 1 &&
-                MatchingInputs(current, binding.Parent, control.Id, binding.AllowInt32) != 1)
-                throw new BusinessRuleException($"功能表页面 {pageId} 的字段 {control.ColumnName} 使用字典页 {dictionary.Page.Id}，请保留唯一可读的父字段。");
+            var binding = previousDictionary.WhereSql == dictionary.WhereSql
+                ? oldBinding : PublishedParent(catalog, dictionary.Table, dictionary.Page, kind, dictionary.WhereSql);
+            if (binding is { } currentBinding && currentBinding.Parent.Id == oldBinding.Parent.Id &&
+                MatchingInputs(previous, oldBinding.Parent, oldControl.Id, oldBinding.AllowInt32) == 1 &&
+                MatchingInputs(current, currentBinding.Parent, control.Id, currentBinding.AllowInt32) != 1)
+            {
+                var target = dictionary.Page is { } page ? $"字典页 {page.Id}" : $"字典表 {dictionary.Table.TableName}";
+                throw new BusinessRuleException($"功能表页面 {pageId} 的字段 {control.ColumnName} 使用{target}，请保留唯一可读的父字段。");
+            }
         }
 
         static int MatchingInputs(Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> fields,
@@ -179,23 +186,46 @@ internal static class ConfigurationFunctionFormRules
         }
     }
 
-    /// <summary>只保护编译通过的固定父值。普通记录父键不能因同表存在 INT 业务键而放宽。</summary>
+    /// <summary>用真实字典与有效控件条件核对父值；普通记录父键沿用主键的位宽。</summary>
     private static (TableMetadata Parent, bool AllowInt32)? PublishedParent(MetadataCatalog catalog, TableMetadata table,
-        PageMetadata page, string kind)
+        PageMetadata? page, string kind, string whereSql)
     {
         try
         {
-            if (NonRedundantReads.CompileFunctionDictionaryPageParent(catalog, table, page, kind) is not { } binding)
-                return null;
-            var allowInt32 = binding.StoredCrossInt32Key is not null ||
-                binding.LogicalAlternateKey(catalog, table)?.LogicalType == "int32";
-            return (binding.Parent, allowInt32);
+            var scope = page is null ? null : NonRedundantReads.CompileFunctionDictionaryPageParent(catalog, table, page, kind);
+            if (kind is ("List" or "MultiCheckBoxDatabase") &&
+                FixedConditionPlan.ReadVariableReferences(whereSql).Any(MultiTargetParentScope.IsParameter))
+                scope = ApplyControlParent(catalog, table, page, scope, kind, whereSql);
+            if (scope is null) return null;
+            var allowInt32 = scope.StoredCrossInt32Key is not null ||
+                scope.LogicalAlternateKey(catalog, table)?.LogicalType == "int32";
+            return (scope.Parent, allowInt32);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
             // 已经无效的历史绑定仍可清理，只有可发布的父字段需要随本次更改保留。
             return null;
         }
+    }
+
+    /// <summary>下拉复用生成阶段的合并证明，独立复选只从当前明细确定一个普通物理父键。</summary>
+    private static MultiTargetParentScope? ApplyControlParent(MetadataCatalog catalog, TableMetadata table, PageMetadata? page,
+        MultiTargetParentScope? pageScope, string kind, string whereSql)
+    {
+        var columns = RelationStorageColumns.ForTable(catalog, table).ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        var syntax = FixedConditionPlan.Compile(whereSql, columns.Keys);
+        var terms = syntax.Terms.Where(term => term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable &&
+            MultiTargetParentScope.IsParameter(value.Text))).ToArray();
+        if (terms.Any(term => term is not { Comparison: FixedConditionComparison.Equal, Values.Count: 1 }))
+            return null;
+        var fields = terms.Select(term => columns[term.Field]).DistinctBy(column => column.Id).ToArray();
+        if (kind == "List")
+            return page is null ? null : NonRedundantReads.ResolveFunctionListControlParent(catalog, table, page, pageScope, fields).Scope;
+        if (pageScope is not null)
+            return fields.All(field => pageScope.HasTarget(field.Id)) ? pageScope : null;
+        if (fields.Length != 1) return null;
+        return MultiTargetParentScope.CompileCheckboxParent(catalog, table, syntax) is { Global: false, Logical: false } parent
+            ? parent : null;
     }
 
     /// <summary>按原详情实际发布的控件声明识别字段回写。单值的辅助名需有表级定义。</summary>

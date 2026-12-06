@@ -214,19 +214,11 @@ internal static class RelationCompilation
             string? controlParentPageId=null;
             if(functionForm&&source.Source.ControlKind=="List")
             {
-                if(fixedParent is {Global:true,Logical:false,StoredCrossInt32Key:null} pageParent)
-                    fixedParent=FunctionTableSelectionCompilation.ApplyListParentScopes(model,target,targetPage,pageParent,scopes);
-                else if(fixedParent is null&&scopes.Any(scope=>scope.Source=="parent"&&
-                    ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true))
-                {
-                    var fields=scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column.Source.Id).ToArray();
-                    var controlParent=NonRedundantReads.ResolveControlGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id,fields);
-                    fixedParent=controlParent.Scope;
-                    controlParentPageId=controlParent.Page.Id;
-                }
-                else if(!target.IsGlobal&&fixedParent is (null or {Global:false,Logical:false,StoredCrossInt32Key:null})&&
-                    scopes.Any(scope=>scope.Source=="parent"))
-                    fixedParent=FunctionTableSelectionCompilation.ProjectListParent(model,target,targetPage,scopes);
+                var fields = scopes.Where(scope => scope.Source == "parent").Select(scope => scope.Column.Source).ToArray();
+                var controlParent = NonRedundantReads.ResolveFunctionListControlParent(model.Catalog, target.Source,
+                    targetPage.Source, fixedParent, fields);
+                fixedParent = controlParent.Scope;
+                controlParentPageId = controlParent.ParentPage?.Id;
             }
             else if(redundantControlUpper||source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&
                 (!owner.IsGlobal||NonRedundantReadCompilation.GlobalExactProjectBusinessPage(owner,page))&&

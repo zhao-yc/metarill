@@ -2429,6 +2429,29 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    /// <summary>原复选可从自身明细绑定物理父键，指定独立字典页时同时执行该页附加范围。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Function_checkbox_reads_a_control_only_parent(bool usePage)
+    {
+        var catalog = WithScopedCheckbox(WithCascades(Catalog()), 1);
+        var page = catalog.ConfigPages.Single(item => item.Id == "103");
+        page.WhereSql = "yz_project_id=@current_yz_project_id AND name <> '停用'";
+        catalog.ConfigColumns.Single(column => column.Id == "38").ControlDetail = JsonSerializer.Serialize(new
+        {
+            tableId = "1", pageId = usePage ? "103" : "", nameField = "name",
+            whereSql = "country_id=@parentId AND remark=@formParameters.summaryForm.title"
+        });
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(output, "GeneratedFunctionFormProbe.mjs");
+        var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/SummaryFormService.g.cs"));
+        Assert.Contains("row.CountryId==long.Parse(parentId!", code);
+        Assert.Contains("parentQuery.Where(row=>row.DeleteNo==null)", code);
+        Assert.Equal(usePage, code.Contains("""ResolveExactDataManage("103", "list", "real_name")""", StringComparison.Ordinal));
+        await BuildFullAsync(output);
+    }
+
     /// <summary>复选仍使用原 parentId，无法唯一确定独立表单父字段时拒绝发布。</summary>
     [Fact]
     public void Function_form_checkbox_requires_a_published_independent_parent()

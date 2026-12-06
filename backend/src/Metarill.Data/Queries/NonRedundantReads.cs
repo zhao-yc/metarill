@@ -289,6 +289,39 @@ public static class NonRedundantReads
         return multi;
     }
 
+    /// <summary>功能表下拉合并页面与控件的父条件，使用已发布的同一祖先。</summary>
+    public static (MultiTargetParentScope? Scope, PageMetadata? ParentPage) ResolveFunctionListControlParent(
+        MetadataCatalog catalog, TableMetadata target, PageMetadata page, MultiTargetParentScope? pageScope,
+        IReadOnlyList<ColumnMetadata> controlFields)
+    {
+        if (controlFields.Count == 0) return (pageScope, null);
+        var declared = RelationStorageColumns.ForTable(catalog, target).Select(column => column.ColumnName);
+        if (pageScope is { Global: true, Logical: false, StoredCrossInt32Key: null })
+        {
+            var extra = controlFields.Where(column => !pageScope.HasTarget(column.Id)).DistinctBy(column => column.Id)
+                .Select(column => MultiTargetParentScope.Compile(catalog, target,
+                    FixedConditionPlan.Compile(column.ColumnName + "=@parentId", declared)) ??
+                    throw new InvalidOperationException("List 的附加父字段缺少固定发布关系。")).ToArray();
+            if (extra.Length == 0) return (pageScope, null);
+            RequireAdditionalGlobalParentTargets(catalog, target.Id, page.Id, extra);
+            return (pageScope with { AdditionalTargets = [..pageScope.AdditionalTargets, ..extra] }, null);
+        }
+        if (pageScope is null && controlFields.Any(column =>
+            MultiTargetParentScope.DeclaredPhysicalParent(catalog, column) is { } owner && GlobalCrossTableTarget.Declared(owner)))
+            return ResolveControlGlobalParent(catalog, target.Id, page.Id, controlFields.Select(column => column.Id).ToArray());
+        if (!GlobalCrossTableTarget.Declared(target) && pageScope is (null or { Global: false, Logical: false, StoredCrossInt32Key: null }))
+        {
+            var allFields = pageScope is null ? controlFields :
+                pageScope.AdditionalTargets.Select(scope => scope.Target).Prepend(pageScope.Target).Concat(controlFields);
+            var syntax = FixedConditionPlan.Compile(string.Join(" AND ", allFields.Select(column => column.ColumnName)
+                .Distinct(StringComparer.Ordinal).Select(name => name + "=@parentId")), declared);
+            return MultiTargetParentScope.CompileListPage(catalog, target, syntax.Terms) is { Global: false, Logical: false } parent
+                ? (parent, null)
+                : throw new InvalidOperationException("功能表的 List 父字段须绑定同一个项目内普通父表。");
+        }
+        return (pageScope, null);
+    }
+
     /// <summary>候选附带已发布的后续单值关系，页面和输出范围由生成器指定。</summary>
     public static NonRedundantReadPlan CompileGlobalCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets)=>
