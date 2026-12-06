@@ -26,9 +26,12 @@ public sealed class GlobalSharedParentGenerationTests
     public Task Full_global_source_with_mixed_parent_builds_with_original_vue() =>
         BuildGlobalParentPackage("string", "int64", false, 1, true, false, globalSource: true);
 
-    [Fact]
-    public Task Full_global_source_with_independent_mixed_parent_builds_with_original_vue() =>
-        BuildGlobalParentPackage("string", "int64", false, 1, true, false, globalSource: true, independent: true);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Full_global_source_with_independent_mixed_parent_builds_with_original_vue(bool dependentList) =>
+        BuildGlobalParentPackage("string", "int64", false, 1, true, false, globalSource: true, independent: true,
+            dependentList: dependentList);
 
     /// <summary>实际完整包保留原主子页、文件控件、partial及原parentId传输与共享清理。</summary>
     [Theory][InlineData("string","string",false,1,false,false)][InlineData("string","int64",true,2,true,true)][InlineData("int64","string",false,8,true,false)][InlineData("int64","int64",false,15,true,true)]
@@ -36,10 +39,15 @@ public sealed class GlobalSharedParentGenerationTests
         BuildGlobalParentPackage(type, parent, shorter, mask, noProject, physicalDelete);
 
     private static async Task BuildGlobalParentPackage(string type,string parent,bool shorter,int mask,bool noProject,bool physicalDelete,
-        bool globalSource = false, bool independent = false)
+        bool globalSource = false, bool independent = false, bool dependentList = false)
     {
         var c=Catalog("shared_parent",type,parent,shorter,mask,noProject,true,physicalDelete);
         if (independent) UseIndependentCrossPath(c);
+        if (dependentList)
+        {
+            AddMixedParentUpper(c, "int64");
+            AddMixedParentForm(c);
+        }
         if (globalSource)
             c.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-shared-parent");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");try
@@ -55,6 +63,7 @@ public sealed class GlobalSharedParentGenerationTests
                 probe.ArgumentList.Add(Path.Combine(output, "frontend"));
                 if (script == "SharedCrossParentVueProbe.mjs") probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());
                 if (independent) probe.ArgumentList.Add("independent");
+                if (dependentList) probe.ArgumentList.Add("dependent-list");
                 await NonRedundantApplicationFixture.RunAsync(probe);
             }
         }finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
@@ -65,10 +74,17 @@ public sealed class GlobalSharedParentGenerationTests
     [InlineData(true)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public void Project_bound_global_source_shares_the_logical_parent_with_its_global_list(bool noProject, bool independent = false)
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, false, true, true)]
+    public void Project_bound_global_source_shares_the_logical_parent_with_its_global_list(bool noProject, bool independent = false,
+        bool controlUpper = false, bool sourceForm = false)
     {
         var catalog = Catalog("shared_parent", "string", "int64", false, 1, noProject, files: true);
         if (independent) UseIndependentCrossPath(catalog);
+        if (controlUpper) AddMixedParentUpper(catalog, noProject ? "int64" : "string");
+        if (sourceForm) AddMixedParentForm(catalog);
         var source = catalog.ConfigTables.Single(table => table.Id == "2");
         source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         var model = GenerationModel.Create(catalog, "Example.GlobalSourceSharedParent");
@@ -80,6 +96,15 @@ public sealed class GlobalSharedParentGenerationTests
         var fromList = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, table, page, list));
         var fromPath = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, table, page, logical));
         Assert.Equal(!independent, fromList.Shared);
+        Assert.Equal(controlUpper, fromList.HasControlUpper);
+        if (controlUpper || sourceForm)
+        {
+            var relation = Assert.Single(RelationCompilation.ForPage(model, page), relation => relation.SourceColumn == list);
+            Assert.Equal(controlUpper ? "3971" : null, relation.ControlParentPageId);
+            Assert.Equal(sourceForm, relation.Conditions?.Forms.Count > 0);
+            if (controlUpper)
+                Assert.Equal("entryDivisionId", ControlRenderer.RelationContext(page, relation, false).TargetParentField);
+        }
         Assert.Equal(fromPath.Level.Page.Source.Id, fromList.Level.Page.Source.Id);
         Assert.Equal(fromPath.Level.Name.Source.Id, fromList.Level.Name.Source.Id);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
@@ -400,6 +425,29 @@ public sealed class GlobalSharedParentGenerationTests
             Extra = new() { ["linkConfigPageId"] = JsonSerializer.SerializeToElement("301") } });
         catalog.ConfigPageColumns.Add(new() { Id = "206396", ConfigPageId = "206", ConfigColumnId = "396",
             YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
+    }
+
+    /// <summary>为混合父级页绑定已开放的表单标量，同时保留该页下拉的其它条件。</summary>
+    private static void AddMixedParentForm(MetadataCatalog catalog)
+    {
+        var project = catalog.YzProjectId;
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "391", ConfigTableId = "2", YzProjectId = project, ColumnName = "entry_zone", LogicalType = "int64",
+                Extra = new() { ["isAutoPostBack"] = JsonSerializer.SerializeToElement(1) } },
+            new() { Id = "392", ConfigTableId = "3", YzProjectId = project, ColumnName = "zone_id", LogicalType = "int64" }]);
+        catalog.ConfigPageColumns.Add(new() { Id = "206391", ConfigPageId = "206", ConfigColumnId = "391",
+            YzProjectId = project, IsShow = 1, IsEdit = 1 });
+        var link = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "206" && field.ConfigColumnId == "91");
+        var detail = link.Extra.TryGetValue("controlDetail", out var overlay)
+            ? JsonNode.Parse(overlay.ToString())!.AsObject()
+            : new JsonObject();
+        var list = catalog.ConfigColumns.Single(column => column.Id == "91");
+        list.Extra["isAutoPostBackQuery"] = JsonSerializer.SerializeToElement(1);
+        var where = detail["whereSql"]?.GetValue<string>() ??
+            JsonNode.Parse(list.ControlDetail)!["whereSql"]?.GetValue<string>();
+        detail["whereSql"] = string.IsNullOrWhiteSpace(where) ? "zone_id=@formParameters.entryZone" :
+            where + " AND zone_id=@formParameters.entryZone";
+        link.Extra["controlDetail"] = JsonSerializer.SerializeToElement(detail);
     }
 
     /// <summary>额外上级使用独立字典和来源外键，只有混合父级页叠加该条件。</summary>

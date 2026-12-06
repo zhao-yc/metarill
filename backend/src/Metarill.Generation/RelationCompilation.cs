@@ -221,15 +221,15 @@ internal static class RelationCompilation
                 controlParentPageId = controlParent.ParentPage?.Id;
             }
             else if(redundantControlUpper||source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&
-                (!owner.IsGlobal||NonRedundantReadCompilation.GlobalExactProjectBusinessPage(owner,page))&&
                 owner.Source.IsRongyu==0&&
                 scopes.Any(scope=>scope.Source=="parent"&&ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true)&&
-                (page.Scopes.Where(scope=>scope.Source=="parent").ToArray() is [var sourceScope]&&sourceScope.Column==source&&
+                ((!owner.IsGlobal||NonRedundantReadCompilation.GlobalExactProjectBusinessPage(owner,page))&&
+                    page.Scopes.Where(scope=>scope.Source=="parent").ToArray() is [var sourceScope]&&sourceScope.Column==source&&
                     !target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id")||
                     page.Scopes.Count(scope=>scope.Source=="parent")>1&&
                     SharedGlobalParentCompilation.ForColumn(model,owner,page,source).Any(path=>path.HasControlUpper)))
             {
-                // 独立父和同父混合页都从实际发布的上级字典读取候选。
+                // 同父混合页由实际项目和级联层证明上级，仅独立单父入口沿用原精确页资格。
                 var fields=scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column.Source.Id).ToArray();
                 var controlParent=NonRedundantReads.ResolveControlGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id,fields);
                 fixedParent=controlParent.Scope;

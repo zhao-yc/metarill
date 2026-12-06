@@ -2775,22 +2775,35 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData(false, "string", true)]
     [InlineData(true, "int64", false)]
-    public async Task Mixed_cascade_parent_uses_actual_attachment_upper(bool locking, string parentType, bool hasProject)
+    [InlineData(false, "string", true, true)]
+    [InlineData(true, "int64", false, true)]
+    [InlineData(true, "int64", false, true, true)]
+    public async Task Mixed_cascade_parent_uses_actual_attachment_upper(bool locking, string parentType, bool hasProject,
+        bool globalSource = false, bool shared = false)
     {
         const long id = 9007199254740993L, upperId = 9007199254740995L;
-        var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: !hasProject);
+        var catalog = shared ? FileGlobalSharedMixedParentScopeTests.Catalog("int64", "int64", false, noProject: !hasProject)
+            : FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: !hasProject);
         AddPublishedUpperDivision(catalog, parentType, "2", "1", "201", "105", parentType);
+        var condition = "name <> '隐藏' AND division_id=@parent_id";
+        if (globalSource)
+        {
+            catalog.ConfigTables.Single(table => table.Id == "1").Extra["scopeKind"] =
+                System.Text.Json.JsonSerializer.SerializeToElement("global");
+            catalog.YzAdminTypes.Add(new() { Id = "900", YzProjectId = catalog.YzProjectId });
+            foreach (var published in catalog.ConfigPages) published.YzAdminTypeId = "900";
+            condition += " AND name=@formParameters.name";
+        }
         catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "105" && field.ConfigColumnId == "18")
-            .Extra["controlDetail"] = System.Text.Json.JsonSerializer.SerializeToElement(
-                new { whereSql = "name <> '隐藏' AND division_id=@parent_id" });
+            .Extra["controlDetail"] = System.Text.Json.JsonSerializer.SerializeToElement(new { whereSql = condition });
         var registry = new FileMetadataContext([catalog]);
         var frozen = Assert.Single(registry.Catalogs);
         var scope = registry.PageScope(frozen, frozen.ConfigPages.Single(page => page.Id == "105"));
         var parent = Assert.Single(scope.Parents);
-        Assert.Single(scope.Crosses);
+        Assert.Equal(shared, Assert.Single(scope.Crosses).IsShared);
         Assert.Equal("201", parent.PublishedPageId);
         Assert.Contains("division_id", scope.StoredParentFields);
-        Assert.Equal(new[] { "division_id" }, parent.PublishedRecord!.SourceFields);
+        Assert.Equal(globalSource ? ["division_id", "name"] : new[] { "division_id" }, parent.PublishedRecord!.SourceFields);
 
         var provider = new Provider();
         using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
@@ -2816,6 +2829,7 @@ public sealed class FileCommandFactoryTests
             Assert.Contains(storedUpper, values);
             Assert.Contains(id, values);
             Assert.Contains("隐藏", values);
+            if (globalSource) Assert.Contains("来源行值", values);
             Assert.Equal(parentType == "string", sql.Contains("BINARY (b.`division_id`)", StringComparison.Ordinal));
             parentReads++;
             return parentMatches ? PublishedParentRow(sql, id) : new DataTable().CreateDataReader();
@@ -2823,6 +2837,12 @@ public sealed class FileCommandFactoryTests
         async Task<bool> Check()
         {
             var record = new Dictionary<string, object?> { ["division_id"] = storedUpper };
+            if (globalSource)
+            {
+                // 附件没有请求表单可以兜底，必须从真实业务记录取得本页条件所需字段。
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => parent.ExistsAsync(session, id, actor, locking, default, record));
+                record["name"] = "来源行值";
+            }
             Assert.True(await parent.ExistsAsync(session, id, actor, locking, default, record));
             parentMatches = false;
             Assert.False(await parent.ExistsAsync(session, id, actor, locking, default, record));
