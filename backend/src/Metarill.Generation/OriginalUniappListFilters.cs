@@ -185,7 +185,7 @@ internal static partial class OriginalUniappListRenderer
             ["requiresParent"]=selection.TargetParents.Count>0,
             ["limit"]=DatabaseCheckboxValue.MaximumItems
         };
-        if(selection.SharedTextParent is not null)options["textParent"]=true;
+        if(selection.SharedTextParent is not null||selection.SharedSelfTreeParent is {TextKey:true})options["textParent"]=true;
         requests.AppendLine($"that.loadOriginalSelectionCheckboxOptions({J(options)},{parent});");
         return new(field, selection.SameParent, targetParent is null ? [] : [targetParent]);
     }

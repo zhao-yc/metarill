@@ -185,6 +185,22 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ? parent : null;
     }
 
+    /// <summary>项目内多值页面的全部固定父字段均为同一个已发布自树业务键。</summary>
+    public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    {
+        var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
+        var syntax=FixedConditionPlan.Compile(page.WhereSql,RelationStorageColumns.Expand(table,columns).Select(column=>column.ColumnName));
+        var parents=syntax.Terms.Where(ParentTerm).ToArray();
+        var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        if(parents.Length==0||parents.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&IsStoredSelfTreeSelection(storage,column))))
+            return null;
+        var parent=CompileProjectCheckboxPhysicalPage(catalog,table,page);
+        if(parent is null||PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is not {} key||
+            parent.AdditionalTargets.Any(scope=>PhysicalSelfTreeKey(catalog,table,scope.Target,parent.Parent,page)?.Id!=key.Id))
+            return null;
+        return parent;
+    }
+
     /// <summary>普通字典页只允许项目归属、物理父字段和固定物理条件。</summary>
     internal static FixedConditionPlan? ProjectCheckboxPhysicalConditions(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {
@@ -337,12 +353,14 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         bool allowProjectPhysicalCheckbox=false,bool allowLogicalListForm=false)
     {
         var columns=catalog.ConfigColumns.Where(item=>item.ConfigTableId==source.Id).ToArray();
+        var targetTable=catalog.ConfigTables.SingleOrDefault(table=>table.Id==Target.ConfigTableId);
+        var treeKey=targetTable is null||Logical||relation.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")
+            ?null:PhysicalSelfTreeKey(catalog,targetTable,Target,Parent);
         var keys=columns.Where(column=>((PhysicalKey(catalog,source,column)||checkbox&&CheckboxKey(catalog,source,column,target:false))&&
-            References(column,Parent))||checkbox&&PhysicalSelfTreeKey(catalog,source,column,Parent) is not null).ToArray();
+            References(column,Parent))||(checkbox||treeKey is not null)&&PhysicalSelfTreeKey(catalog,source,column,Parent) is not null).ToArray();
         var explicitKeys=keys.Where(column=>column.LinkConfigTableId==Parent.Id).ToArray();
         var allFields=RelationStorageColumns.Expand(source,columns);
         // 项目内物理组合只扩展普通字典，显式全局字典继续要求原发布证明。
-        var targetTable=catalog.ConfigTables.SingleOrDefault(table=>table.Id==Target.ConfigTableId);
         var globalDictionary=targetTable is not null&&GlobalCrossTableTarget.Declared(targetTable);
         var projectSource=!Global&&source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&targetTable is not null&&!globalDictionary;
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
@@ -401,6 +419,12 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             var compoundPhysical=projectPhysicalSource&&scoped.All(TargetKey)||
                 projectSingleSource&&scoped.Any(TargetKey)&&scoped.All(term=>
                     columns.Any(column=>column.ColumnName==term.Field&&PhysicalKey(catalog,source,column)));
+            if(treeKey is not null&&scoped.Length>1&&scoped.All(TargetKey))
+            {
+                var ordered=keys.Where(key=>scoped.Any(term=>term.Field==key.ColumnName))
+                    .OrderBy(key=>key.Id,StringComparer.Ordinal).ToArray();
+                return (Column:(ColumnMetadata?)ordered[0],Page:(PageMetadata?)null,AdditionalColumns:ordered[1..]);
+            }
             if(scoped.Length>1&&(checkboxRelation||multiSelection||compoundGlobal||compoundPhysical||singleSelection&&allowLogical))
             {
                 // 只有所有范围指向同一父表时才能绑定原 parentId，独立表单父字段仍按原定义解析。
@@ -432,7 +456,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             selected.Any(item=>item.Page is not null)&&selected.Any(item=>item.Page is null)||
             selected.Any(item=>!item.AdditionalColumns.Select(column=>column.Id)
                 .SequenceEqual(selected[0].AdditionalColumns.Select(column=>column.Id),StringComparer.Ordinal)))throw Invalid();
-        if(checkbox&&!Logical&&selected.All(item=>item.Page is null))
+        if((checkbox||treeKey is not null)&&!Logical&&selected.All(item=>item.Page is null))
         {
             var target=targetTable??throw Invalid();
             var key=PhysicalSelfTreeKey(catalog,target,Target,Parent)?.Id;

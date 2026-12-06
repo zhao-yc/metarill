@@ -422,15 +422,15 @@ public sealed class CascadeTreeSourceParentTests
     }
 
     /// <summary>兼容读与冻结维护目录均比较实际父列，祖先变化进入名称副本的反查。</summary>
-    private static void AssertSharedNamePlan(System.Reflection.Assembly assembly,Type service,int storage)
+    private static void AssertSharedNamePlan(System.Reflection.Assembly assembly,Type service,int storage,bool checkExport=false)
     {
         const System.Reflection.BindingFlags instancePlan=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
         const System.Reflection.BindingFlags staticPlan=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
         object read;
         if(storage==0)
         {
-            var plan=Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201",staticPlan)!.GetValue(null));
-            read=plan.GetType().GetProperty("MySql",instancePlan)!.GetValue(plan)!;
+            read=ReadSql("ReadPlan201");
+            if(checkExport)CheckSql(ReadSql("ExportReadPlan201"));
         }
         else
         {
@@ -447,17 +447,165 @@ public sealed class CascadeTreeSourceParentTests
                 item.GetType().GetProperty("NodeKey",instancePlan)!.GetValue(item) is {} key&&
                 Equals("node_business_key",key.GetType().GetProperty("Column")!.GetValue(key)));
         }
-        var sql=Assert.IsType<string>(read.GetType().GetMethod("Expression",instancePlan)!.Invoke(read,["tag_names"]));
-        Assert.Contains("WITH RECURSIVE",sql);
-        Assert.Contains("node_business_key",sql);
-        Assert.Contains("BINARY CAST(multi_value.`tree_id` AS CHAR)=BINARY CAST(",sql);
+        CheckSql(read);
+
+        object ReadSql(string name)
+        {
+            var plan=Assert.IsType<NonRedundantReadPlan>(service.GetField(name,staticPlan)!.GetValue(null));
+            return plan.GetType().GetProperty("MySql",instancePlan)!.GetValue(plan)!;
+        }
+
+        static void CheckSql(object plan)
+        {
+            var sql=Assert.IsType<string>(plan.GetType().GetMethod("Expression",instancePlan)!.Invoke(plan,["tag_names"]));
+            Assert.Contains("WITH RECURSIVE",sql);
+            Assert.Contains("node_business_key",sql);
+            Assert.Contains("BINARY CAST(multi_value.`tree_id` AS CHAR)=BINARY CAST(",sql);
+        }
     }
 
-    private sealed class CheckboxSourceAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    /// <summary>真正生成原弹窗、写校验、名称投影及导入服务，保留文本原值和整数位宽。</summary>
+    [Theory]
+    [InlineData(0,0,"string")]
+    [InlineData(0,1,"string")]
+    [InlineData(1,0,"string")]
+    [InlineData(1,1,"string")]
+    [InlineData(0,0,"int32")]
+    [InlineData(0,1,"int32")]
+    [InlineData(1,0,"int32")]
+    [InlineData(1,1,"int32")]
+    [InlineData(0,0,"int64")]
+    [InlineData(0,1,"int64")]
+    [InlineData(1,0,"int64")]
+    [InlineData(1,1,"int64")]
+    public async Task Original_popup_shares_the_published_self_tree_business_parent(int sourceStorage,int targetStorage,string keyType)
+    {
+        const string ns="Example.PopupTreeParent";
+        var text=keyType=="string";
+        object root=text?"00-root":11L;
+        object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
+        var parentId=Convert.ToString(leaf,CultureInfo.InvariantCulture)!;
+        var catalog=NonRedundantSelfTreeTests.Catalog("checkbox_tree_parent",keyType,text?"string":"int64");
+        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=sourceStorage;
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.WhereSql+=" AND tree_id=@parent_id";
+        page.Extra.Remove("type");
+        page.IsNew=page.IsSave=page.IsImport=page.IsExport=1;
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25",keyType);
+        var treeColumn=catalog.ConfigColumns.Single(item=>item.Id=="25");
+        catalog.ConfigTables.Add(new(){Id="4",TableName="checkbox_tree_parent_tag",IsRongyu=targetStorage});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="28",ConfigTableId="2",ColumnName="tag_ids",Name="标签",LogicalType="string",ColumnLength="max",
+                LinkConfigTableId="4",ControlKind="MultiSelectPage",ControlDetail="""{"pageId":"401","nameField":"name"}"""},
+            new(){Id="41",ConfigTableId="4",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="42",ConfigTableId="4",ColumnName="name",Name="标签名称",LogicalType="string"},
+            new(){Id="43",ConfigTableId="4",ColumnName="yz_project_id",LogicalType="int64"},
+            new(){Id="44",ConfigTableId="4",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="45",ConfigTableId="4",ColumnName="tree_id",LogicalType=treeColumn.LogicalType,
+                ColumnLength=treeColumn.ColumnLength,LinkConfigTableId="3",ControlKind="CascadeTree",ControlDetail=treeColumn.ControlDetail}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="401",ConfigTableId="4",WhereSql="yz_project_id=@current_yz_project_id AND tree_id=@parent_id",
+            Extra=new(){["type"]=JsonSerializer.SerializeToElement(2)}});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="40142",ConfigPageId="401",ConfigColumnId="42",IsShow=1,IsEdit=1},
+            new(){Id="20128",ConfigPageId="201",ConfigColumnId="28",IsShow=1,IsEdit=1}
+        ]);
+        RedundantMultiNameCacheTests.Published(catalog);
+        var model=GenerationModel.Create(catalog,ns);
+        var owner=model.Tables.Single(item=>item.Source.Id=="2");
+        var sourcePage=owner.Pages.Single();
+        var result=MultiSelectCompilation.Resolve(model,owner,sourcePage,owner.Columns.Single(item=>item.Source.Id=="28"));
+        Assert.True(result.Definition is {SameParent:true,SharedSelfTreeParent:not null},result.Reason);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+        var detail=OriginalUniappDetailRenderer.Render(model,owner,sourcePage,[]);
+        Assert.Contains("multiTargetParent('tagIds')",detail);
+        if(text)Assert.Contains(",[\"tagIds\"])",detail);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-multi-tree-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor=new RuntimeActor(901,"同父多选",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"CheckboxTreeParentSource",actor:actor,
+                authorization:new CheckboxSourceAuthorization(actor,allowTargetList:true));
+            using var target=new SharedExcelReadTransport(assembly,ns,"CheckboxTreeParentTag",pageId:"401",actor:actor);
+            foreach(var fixture in new[]{runtime,target})
+            {
+                SeedTree(fixture,51,root,null);
+                SeedTree(fixture,52,leaf,root);
+                SeedTag(fixture,71,leaf);
+                SeedTag(fixture,72,root);
+            }
+            var targetType=target.GeneratedService.GetType();
+            const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var validateParent=targetType.GetMethod("ValidateSelectionParents401Async",hidden)!;
+            await (Task)validateParent.Invoke(target.GeneratedService,[parentId,actor,CancellationToken.None])!;
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>
+                (Task)validateParent.Invoke(target.GeneratedService,["52",actor,CancellationToken.None])!);
+            if(targetStorage==1)
+            {
+                var read=targetType.GetMethod("SelectionSelected401Async")!;
+                async Task<System.Collections.IEnumerable> Selected(params string[] ids)
+                {
+                    var task=(Task)read.Invoke(target.GeneratedService,[new SelectionRowsRequest{ParentId=parentId,SelectedIds=[..ids]},
+                        actor,CancellationToken.None])!;
+                    await task;
+                    return (System.Collections.IEnumerable)task.GetType().GetProperty("Result")!.GetValue(task)!;
+                }
+                Assert.Single((await Selected("71")).Cast<object>());
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("72"));
+            }
+            else
+            {
+                var readFilters=targetType.GetMethod("ReadFilters401",hidden|System.Reflection.BindingFlags.Static)!;
+                var filters=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(
+                    readFilters.Invoke(readFilters.IsStatic?null:target.GeneratedService,[new PageRequest{ParentId=parentId},actor]));
+                var filter=Assert.Single(filters,item=>item.Field=="tree_id");
+                if(text)Assert.Equal(parentId,Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<string>>(filter.Value)));
+                else Assert.Equal(parentId,Convert.ToString(filter.Value,CultureInfo.InvariantCulture));
+            }
+            var imported=await runtime.Parse(new(){["标签"]=new[]{"同名标签"}},parentId);
+            Assert.Equal("71",Assert.Single(imported["tagIds"].EnumerateArray()).GetString());
+            var service=runtime.GeneratedService;
+            var type=assembly.GetType(ns+".Generated.Entities.CheckboxTreeParentSource",true)!;
+            var entity=Activator.CreateInstance(type)!;
+            var parent=type.GetProperty("TreeId")!;
+            parent.SetValue(entity,Convert.ChangeType(leaf,Nullable.GetUnderlyingType(parent.PropertyType)??parent.PropertyType,
+                CultureInfo.InvariantCulture));
+            var idsProperty=type.GetProperty("TagIds")!;
+            var validate=service.GetType().GetMethod("ValidateMulti201_28Async",hidden)!;
+            await Validate("[\"71\"]");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"72\"]"));
+            Assert.Contains("lock:CheckboxTreeParentTree",runtime.Reads);
+            Assert.Contains("lock:CheckboxTreeParentTag",runtime.Reads);
+            AssertSharedNamePlan(assembly,service.GetType(),sourceStorage,checkExport:true);
+
+            Task Validate(string ids)=>runtime.Session.InTransactionAsync(async()=>
+            {
+                idsProperty.SetValue(entity,ids);
+                await (Task)validate.Invoke(service,[entity,actor,new HashSet<string>(),true,CancellationToken.None,null])!;
+                return true;
+            });
+            void SeedTree(SharedExcelReadTransport fixture,long id,object value,object? parentValue)=>
+                fixture.Add("CheckboxTreeParentTree",new Dictionary<string,object?>{
+                    ["Id"]=id,["NodeBusinessKey"]=value,["Name"]="树节点"+id,["Status"]=1,["YzProjectId"]=catalog.YzProjectId,
+                    ["ParentCheckboxTreeParentTreeId"]=parentValue});
+            void SeedTag(SharedExcelReadTransport fixture,long id,object treeKey)=>
+                fixture.Add("CheckboxTreeParentTag",new Dictionary<string,object?>{
+                    ["Id"]=id,["TreeId"]=treeKey,["Name"]="同名标签",["YzProjectId"]=catalog.YzProjectId});
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    private sealed class CheckboxSourceAuthorization(RuntimeActor actor,bool allowTargetList=false):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
         public void RequirePagePermission(string pageId,string operation)
         {
+            if(allowTargetList&&pageId=="401"&&operation=="list")return;
             if(pageId!="201"||operation is not("list" or "import" or "export"))
                 throw new UnauthorizedAccessException();
         }

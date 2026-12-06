@@ -247,6 +247,8 @@ internal static partial class BackendRenderer
         // 同父复选的名称投影在精简目录中也要重新校验真实自树及祖先。
         cascadeNamePages.UnionWith(scopedCheckboxes.Select(checkbox=>checkbox.SharedSelfTreeParent)
             .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
+        cascadeNamePages.UnionWith(multiSelections.Where(selection=>selection.SharedSelfTreeParent is not null)
+            .SelectMany(selection=>new[]{selection.TargetPage.Source.Id,selection.SharedSelfTreeParent!.TargetPage.Source.Id}));
         // 级联使用已存的名称或筛选副本时，精简目录仍须保留该层真实字典页。
         cascadeNamePages.UnionWith(candidateLevels.Where(level=>!level.Target.IsGlobal&&
             (ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,level.Target.Source,level.Name.Source)||

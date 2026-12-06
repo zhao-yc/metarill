@@ -277,16 +277,10 @@ internal static class DatabaseCheckboxCompilation
                 Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
                 Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
             // 两端的固定父列都必须使用同一个已发布自树节点键，而不仅是引用同一张父表。
-            var sourceTree=sourceBindings.FirstOrDefault().Tree;
+            var sourceTree=!functionForm&&exactTarget is null&&explicitPage==fixedPage&&namePage is not null
+                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage):null;
+            var sharedSelfTreeParent=sourceTree is not null;
             var targetTreeFields=namePage?.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray()??[];
-            var sharedSelfTreeParent=sourceTree is not null&&!functionForm&&!table.IsGlobal&&!target.IsGlobal&&
-                exactTarget is null&&explicitPage==fixedPage&&namePage is not null&&targetTreeFields.Length>0&&
-                MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(model.Catalog,target.Source,namePage.Source) is not null&&
-                sourceBindings.All(binding=>SameTree(binding.Tree))&&targetTreeFields.All(column=>
-                    SameTree(CascadeTreeReadCompilation.SourceParent(model,target,namePage,column)));
-            bool SameTree(CascadeTreeReadModel? tree)=>tree is not null&&sourceTree is not null&&
-                tree.TargetPage.Source.Id==sourceTree.TargetPage.Source.Id&&tree.Key.Source.Id==sourceTree.Key.Source.Id&&
-                tree.Parent.Source.Id==sourceTree.Parent.Source.Id;
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
@@ -739,7 +733,7 @@ internal static class DatabaseCheckboxCompilation
                 ExactTarget=exactTarget,
                 IndependentSourceParent=independentSourceParent,
                 SelfTreeSource=independentSelfTreeSource||sharedSelfTreeParent,
-                SharedSelfTreeParent=sharedSelfTreeParent?sourceTree:null,
+                SharedSelfTreeParent=sourceTree,
                 IndependentStoredSourcePaths=storedPaths.Values.DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray(),
                 SharedTextParent=sharedTextParent,
                 LogicalParentBusinessKey=logicalParentBusinessKey,

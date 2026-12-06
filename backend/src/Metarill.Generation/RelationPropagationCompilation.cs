@@ -405,6 +405,20 @@ internal static class RelationPropagationCompilation
                 }
             }
             var relation=model.Catalog.ConfigColumns.Single(column=>column.Id==binding.ForeignColumnId);
+            if(relation.ControlKind=="MultiSelectPage")
+            {
+                var detail=SelectionControlDetail.Resolve(relation.ControlDetail,null,
+                    relation.Extra.GetValueOrDefault("linkConfigPageId").ToString());
+                if(target.Pages.SingleOrDefault(page=>page.Source.Id==detail.PageId) is {} selection&&
+                    MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,selection.Source) is not null)
+                {
+                    checkboxNamePages.Add(selection.Source.Id);
+                    checkboxNamePages.UnionWith(model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==binding.SourceTableId).Select(page=>page.Id));
+                    checkboxNamePages.UnionWith(selection.Scopes.Where(scope=>scope.Source=="parent")
+                        .Select(scope=>CascadeTreeReadCompilation.SourceParent(model,target,selection,scope.Column))
+                        .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
+                }
+            }
             if(MySqlNonRedundantReadCompiler.StoredTextMultiTargetPage(model.Catalog,target.Source,relation) is not {} page)
                 continue;
             recursive.Add(page.Id);

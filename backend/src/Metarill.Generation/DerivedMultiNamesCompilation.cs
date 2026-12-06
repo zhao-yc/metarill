@@ -11,7 +11,7 @@ internal static class DerivedMultiNamesCompilation
     internal static bool Declared(GenerationModel model,TableModel target,ColumnModel name)=>!NonRedundantReadCompilation.Physical(model,target,name);
     /// <summary>全局精确多选的页级名称与保存复用实际字典计划。</summary>
     internal static bool UsesFixedRead(GenerationModel model,MultiSelectModel multi)=>
-        (multi.SharedTextParent is null||multi.Target.Source.IsRongyu==0)&&
+        multi.SharedSelfTreeParent is null&&(multi.SharedTextParent is null||multi.Target.Source.IsRongyu==0)&&
         (multi.UsesGlobalExactRead||Declared(model,multi.Target,multi.Name)||
             FixedPageConditionCompilation.HasMultiTargetScope(model,multi.Target,multi.TargetPage));
 

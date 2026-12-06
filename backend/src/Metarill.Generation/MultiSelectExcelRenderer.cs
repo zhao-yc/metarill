@@ -30,7 +30,9 @@ internal static class MultiSelectExcelRenderer
             var parent=dependency.Parents[multi.Source.Source.Id];
             result.AppendLine($"        if(!relationContext.TryGetValue({Literal(parent.JsonName)},out var parentValue)||parentValue.ValueKind==JsonValueKind.Null)throw PageImportException.Input(PageImportError.Relation);");targetParent="parentValue.ToString()";
         }
-        if(multi.SharedTextParent is not null&&multi.LogicalSourceParent)
+        if(multi.SharedSelfTreeParent is not null)
+            result.AppendLine($"        var targetParentId={targetParent};await ValidateParents{page.Source.Id}Async(targetParentId,actor,cancellationToken);");
+        else if(multi.SharedTextParent is not null&&multi.LogicalSourceParent)
             result.AppendLine(NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"parentId"));
         else if(multi.SharedTextParent is not null)
             result.AppendLine(SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId"));
@@ -43,8 +45,7 @@ internal static class MultiSelectExcelRenderer
         if(multi.Target.Columns.Any(column=>column.Source.ColumnName=="delete_no"))result.AppendLine("            query=query.Where(row=>row.DeleteNo==null);");
         if(multi.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName=="yz_project_id") is {} project&&(!multi.Target.IsGlobal||multi.TargetPage.Scopes.Any(scope=>scope.Source=="project")))result.AppendLine($"            query=query.Where(row=>row.{project.Property}=={Scope(project,"actor.ProjectId")});");
         foreach(var scope in multi.TargetPage.Scopes.Where(scope=>scope.Source=="parent"))
-            result.AppendLine(multi.SharedTextParent is not null?MultiSelectFieldRenderer.ParentFilter(multi,scope.Column,"            "):
-                $"            query=query.Where(row=>row.{scope.Column.Property}=={Scope(scope.Column,"targetParentId!")});");
+            result.AppendLine(MultiSelectFieldRenderer.ParentFilter(multi,scope.Column,"            "));
         result.Append(FixedPageConditionCompilation.Apply(multi.TargetPage,"MultiPageCondition"+suffix,"multi_import_"+suffix))
             .Append(SharedRedundantParentCompilation.ApplyAccountScope(model,multi.Target,multi.TargetPage,"MultiAccountParentScope"+suffix,"r1_import","true"))
             .Append(MultiSelectFieldRenderer.ExactQuery(model,multi,"multiImportExact"));

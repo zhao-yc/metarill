@@ -329,7 +329,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,selectedScope)
                 :null;
             var pageParent=fixedParent?.Target??formPageParent??(selectedScope is null?null:MultiParent(catalog,selectedScope,checkbox));
-            var selfTreeParent=checkbox&&pageParent is {Logical:false}&&selectedScope is not null&&
+            var selfTreeParent=pageParent is {Logical:false}&&selectedScope is not null&&
                 MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,pageParent.Target,pageParent.Parent,selectedScope) is not null;
             var controlParents=CheckboxControlParents(target,control);
             var parent=pageParent??controlParents.FirstOrDefault();

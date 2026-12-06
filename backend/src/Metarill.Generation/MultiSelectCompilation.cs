@@ -8,6 +8,7 @@ internal sealed record MultiSelectModel(ColumnModel Source, TableModel Target, P
 {
     internal bool LogicalSourceParent { get; init; }
     internal ColumnModel? SharedTextParent { get; init; }
+    internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     internal bool FunctionTextParent { get; init; }
     internal ColumnModel? LogicalParentBusinessKey { get; init; }
     internal IReadOnlyList<ColumnModel> CompoundSourceDependencies { get; init; } = [];
@@ -83,7 +84,8 @@ internal static class MultiSelectCompilation
             SelectionNameFilterCompilation.EffectiveFilterKind(model, page, source) != "MultiSelectPage")
             return null;
         var definition = Resolve(model, table, page, source, forService: true).Definition;
-        if(table.Source.IsRongyu!=0&&definition is not {SharedTextParent:not null,Target.Source.IsRongyu:0})
+        if(table.Source.IsRongyu!=0&&definition is not {SharedTextParent:not null,Target.Source.IsRongyu:0}&&
+            definition?.SharedSelfTreeParent is null)
             return null;
         if (definition?.TargetParentField is {} field &&
             !page.Searchable.Any(column => column.JsonName == field && ControlRenderer.HasScalarSourceFilter(model, page, column)))
@@ -133,11 +135,13 @@ internal static class MultiSelectCompilation
             var globalExactRead=(table.Source.IsRongyu==0&&(table.IsGlobal||changedName)||
                 table.Source.IsRongyu==1&&target.Source.IsRongyu==0)&&
                 GlobalCrossTableTarget.DeclaresExactMulti(target.Source,targetPage.Source);
-            var scoped=(sharedTextParent is null||target.Source.IsRongyu==0)&&
-                (globalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,target,targetPage));
             var derived=DerivedMultiNamesCompilation.Declared(model,target,name);
             // 功能表确认直接使用目标页的查询范围；业务表的写入和导入也需要同一精确范围。
             var exactTarget=functionForm?null:ExactDataManageCompilation.Resolve(model,target,targetPage);
+            var sharedSelfTreeParent=!functionForm&&!derived&&exactTarget is null&&pageId==root.PageId
+                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
+            var scoped=sharedSelfTreeParent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
+                (globalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,target,targetPage));
             // 文本父身份独立于名称联接，非冗余目标的名称终点由固定读取计划复核。
             if(sharedTextParent is not null&&(name.Type!="string?"&&!scalarLabel||
                 target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
@@ -178,13 +182,15 @@ internal static class MultiSelectCompilation
             TableModel SourceParent(ColumnModel column) =>
                 NonRedundantCrossParentCompilation.Find(model, table, page, column) is { } path
                     ? path.Read.Levels[path.Index].Target
-                    : SharedRedundantParentCompilation.ForColumn(model,table,page,column).FirstOrDefault()?.Level.Target ?? Parent(column);
+                    : CascadeTreeReadCompilation.SourceParent(model,table,page,column)?.Target??
+                        SharedRedundantParentCompilation.ForColumn(model,table,page,column).FirstOrDefault()?.Level.Target??Parent(column);
             var sourceScopes=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray();
             var sourceParents=sourceScopes.Select(column=>SourceParent(column).Source.Id).Distinct().Order().ToArray();
             var compoundLogical=!functionForm&&sourceScopes.Length>1&&sourceParents.Length==1&&
                 sourceScopes.Any(column=>NonRedundantCrossParentCompilation.Managed(model,table,page,column));
-            MultiTargetParentScope? scopedParent=null;
-            if((scoped||compoundLogical&&sharedTextParent is null)&&targetPage.Scopes.Any(scope=>scope.Source=="parent"))
+            var scopedParent=sharedSelfTreeParent is null?null:
+                MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
+            if(scopedParent is null&&(scoped||compoundLogical&&sharedTextParent is null)&&targetPage.Scopes.Any(scope=>scope.Source=="parent"))
             {
                 var syntax=FixedConditionPlan.Compile(targetPage.Source.WhereSql,target.Columns.Select(column=>column.Source.ColumnName));
                 // 功能表没有业务行写校验，父字段仍须沿实际多选页的精确权限和发布范围证明。
@@ -211,8 +217,10 @@ internal static class MultiSelectCompilation
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
             if(!functionForm&&scopedParent is {Global:true,Logical:true}&&targetAlternateKey?.LogicalType=="string"&&sharedTextParent is null)
                 return Gap("全局多选的来源与目标父范围必须使用同一个已发布文本业务键。");
-            if(same&&sharedTextParent is null&&CrossTableReadCompilation.TextSourceParent(model,table,page) is not null)
-                return Gap("多选目标父尚未证明使用与来源相同的文本业务键。");
+            if(same&&sharedTextParent is null&&sharedSelfTreeParent is null&&
+                (CrossTableReadCompilation.TextSourceParent(model,table,page) is not null||
+                 sourceScopes.Any(column=>CascadeTreeReadCompilation.SourceParent(model,table,page,column) is not null)))
+                return Gap("多选目标父尚未证明使用与来源相同的业务键。");
             string? targetField = null;
             if (targetParents.Length > 1) return Gap("多个目标父定义未形成唯一合同。");
             if (targetParents.Length == 1 && !same)
@@ -324,11 +332,12 @@ internal static class MultiSelectCompilation
                 if(proof.Page.Id!=targetPage.Source.Id)return Gap("全局多选缓存必须使用同一固定字典页。");
             }
             // R1派生数组不能只证明候选：同一根定义还须取得数据层缓存证明，Full报告与实际发布保持一致。
-            if(table.Source.IsRongyu==1&&names is not null&&(scoped||derived))Metarill.Data.Relations.DerivedCrossTableCaches.Validate(model.Catalog,[new(table.Source.Id,source.Source.Id,target.Source.Id,name.Source.Id,names.Source.Id,true)],[]);
+            if(table.Source.IsRongyu==1&&names is not null&&(scoped||derived||sharedSelfTreeParent is not null))Metarill.Data.Relations.DerivedCrossTableCaches.Validate(model.Catalog,[new(table.Source.Id,source.Source.Id,target.Source.Id,name.Source.Id,names.Source.Id,true)],[]);
             return new(new(source, target, targetPage, name, names, same, targetField, targetParents, effective.ButtonText)
                 {
                     LogicalSourceParent=logicalSourceParent,
                     SharedTextParent=sharedTextParent,
+                    SharedSelfTreeParent=sharedSelfTreeParent,
                     LogicalParentBusinessKey=logicalParentBusinessKey,
                     CompoundSourceDependencies=compoundSourceDependencies,
                     PublishedPhysicalSource=publishedPhysicalSource,

@@ -17,7 +17,7 @@ internal static class MultiSelectFieldRenderer
         {
             var suffix = page.Source.Id + "_" + def.Source.Source.Id;
             var caches=MultiNameWriteCompilation.ForSource(model,table,def);
-            var scoped=(def.SharedTextParent is null||def.Target.Source.IsRongyu==0)&&
+            var scoped=def.SharedSelfTreeParent is null&&(def.SharedTextParent is null||def.Target.Source.IsRongyu==0)&&
                 (def.UsesGlobalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,def.Target,def.TargetPage));
             result.Append(scoped?"":FixedPageConditionCompilation.Declaration(def.TargetPage,"MultiPageCondition"+suffix))
                 .Append(SharedRedundantParentCompilation.AccountDeclaration(model,def.Target,def.TargetPage,"MultiAccountParentScope"+suffix))
@@ -56,7 +56,14 @@ internal static class MultiSelectFieldRenderer
                 .AppendLine("        var selected = values.RootElement.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 && value.GetString() == id.ToString(CultureInfo.InvariantCulture) ? id : throw new ArgumentException(\"多选ID必须为不带前导零的正整数字符串。\")).ToArray();")
                 .AppendLine("        if (selected.Distinct().Count() != selected.Length) throw new ArgumentException(\"多选ID不能重复。\");");
             var parentExpression = def.WriteParentColumn(table, page);
-            if(def.SharedTextParent is not null&&def.LogicalSourceParent)
+            if(def.SharedSelfTreeParent is not null)
+            {
+                result.AppendLine($"        var targetParentId=Convert.ToString(entity.{parentExpression!.Property},CultureInfo.InvariantCulture);")
+                    .AppendLine($"        await ValidateParents{page.Source.Id}Async(targetParentId,actor,cancellationToken);");
+                foreach(var peer in def.CompoundSourceDependencies.Where(column=>column.Source.Id!=parentExpression.Source.Id))
+                    result.AppendLine($"        if(!string.Equals(targetParentId,Convert.ToString(entity.{peer.Property},CultureInfo.InvariantCulture),StringComparison.Ordinal))throw new InvalidOperationException(\"多选来源父字段必须指向同一条记录。\");");
+            }
+            else if(def.SharedTextParent is not null&&def.LogicalSourceParent)
                 result.AppendLine(NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"logicalRelationParentId"));
             else if(def.SharedTextParent is not null)
             {
@@ -162,6 +169,7 @@ internal static class MultiSelectFieldRenderer
 
     /// <summary>同一目标父谓词用于多选保存和 Excel；普通物理父依旧按声明字段比较。</summary>
     internal static string ParentFilter(MultiSelectModel def,ColumnModel column,string indent)=>def.SharedTextParent==column||
+        def.SharedSelfTreeParent is {TextKey:true}||
         def is {SharedTextParent:not null,LogicalSourceParent:true,Target.Source.IsRongyu:1}&&column.Type=="string?"
         ?$"{indent}query=global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},targetParentId!,businessKey:true);"
         :$"{indent}query = query.Where(row => row.{column.Property} == {Scope(column,"targetParentId!")});";

@@ -80,6 +80,23 @@ internal static class CascadeTreeReadCompilation
         return supported?tree:null;
     }
 
+    /// <summary>共用父参数的原多值控件要求两端所有物理范围都绑定同一已发布树、节点键及祖先路径。</summary>
+    internal static CascadeTreeReadModel? CommonFixedSourceParent(GenerationModel model,TableModel source,PageModel sourcePage,
+        TableModel target,PageModel targetPage)
+    {
+        if(source.IsGlobal||target.IsGlobal||
+            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source) is null)
+            return null;
+        var sourcePaths=sourcePage.Scopes.Where(scope=>scope.Source=="parent")
+            .Select(scope=>SourceParent(model,source,sourcePage,scope.Column)).ToArray();
+        if(sourcePaths.FirstOrDefault() is not {} primary)return null;
+        var targetPaths=targetPage.Scopes.Where(scope=>scope.Source=="parent")
+            .Select(scope=>SourceParent(model,target,targetPage,scope.Column));
+        return sourcePaths.Concat(targetPaths).All(tree=>tree is not null&&
+            tree.TargetPage.Source.Id==primary.TargetPage.Source.Id&&tree.Key.Source.Id==primary.Key.Source.Id&&
+            tree.Parent.Source.Id==primary.Parent.Source.Id)?primary:null;
+    }
+
     /// <summary>只有已发布的文本业务键使用原值比较，字符串存储的整数键沿用规范 ID。</summary>
     internal static bool IsTextSourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)=>
         column.Type=="string?"&&SourceParent(model,table,page,column) is {TextKey:true};

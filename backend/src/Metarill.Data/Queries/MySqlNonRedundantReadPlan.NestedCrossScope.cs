@@ -957,7 +957,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(MultiParentOwner is {} role&&SelectedMultiPage is {} page)
             {
                 // 独立名称计划也沿实际缓存来源复核文本祖先，与整条刷新 SQL 共用证明。
-                if(AllowsStoredExactCheckbox&&!parent.Logical&&
+                if((AllowsStoredExactCheckbox||AllowsExactMultiSelection)&&!parent.Logical&&
                     MultiTargetParentScope.PhysicalSelfTreeKey(catalog,root,parent.Target,parent.Parent,page) is {} treeKey)
                 {
                     if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,role.Owner.Table,role.Column,parent.Parent)?.Id!=treeKey.Id)

@@ -350,12 +350,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var parents=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
         // 自树选值是已发布的物理父键。来源页在多值名称计划中继续证明使用同一节点键。
-        if(checkboxAccount&&!requireCheckboxAccount&&!exactCompoundGlobalParent&&exact.Length==0&&parents.Length>0&&
-            parents.All(term=>storage.PhysicalColumns.Any(column=>column.ColumnName==term.Field&&column.ControlKind=="CascadeTree"&&
-                CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not null))&&
-            MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,table,page) is {} treeParent&&
-            treeParent.AdditionalTargets.Prepend(treeParent).All(scope=>
-                MultiTargetParentScope.PhysicalSelfTreeKey(catalog,table,scope.Target,treeParent.Parent,page) is not null))
+        if(!requireCheckboxAccount&&!exactCompoundGlobalParent&&exact.Length==0&&parents.Length>0&&
+            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page) is not null)
             return true;
         // 字面条件可读取已证明的物理名称副本，父键和账号仍由各自的归属列校验。
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
@@ -631,7 +627,8 @@ public static partial class MySqlNonRedundantReadCompiler
             :MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,table,page)??
                 MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true);
         return page.Extra.GetValueOrDefault("type").ToString()=="2"
-            ?MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,
+            ?MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page)??
+                MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,
                 allowStoredPhysicalParents:table.IsRongyu==1&&(IsProjectFixedMultiPage(catalog,table,page)||
                     IsProjectStoredExactMultiGlobalParent(catalog,table,page)))
             :MultiTargetParentScope.Compile(catalog,table,syntax);
