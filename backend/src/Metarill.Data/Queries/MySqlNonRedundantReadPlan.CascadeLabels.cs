@@ -112,21 +112,22 @@ public static partial class MySqlNonRedundantReadCompiler
         if (controls.Length == 0&&storedControls.Length==0) return;
 
         var paths = catalog.ConfigColumns.Where(column => tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
-            .Select(column => (Column: column, Segments: Text(column, "columnFullName").Split('.')))
+            .Select(column => (Column: column, Segments: RelationStorageColumns.ReadJoinPath(column).Split('.')))
             .Where(item => item.Segments.Length > 1).ToArray();
-        var links = paths.ToLookup(item => item.Segments[^1], item => item.Column, StringComparer.Ordinal);
+        var links = paths.ToLookup(item => item.Segments[^1], item => item.Column, StringComparer.OrdinalIgnoreCase);
+        var logicalMembers = controls.SelectMany(CrossTableStorageColumns.DictionaryLevels)
+            .SelectMany(level => new[] { level.Prefix + "_id", level.Prefix + "_name" }).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // 多段路径可以只借用级联 ID 作为中间键，实际输出是下一个表的任意单值字段。
-        static string ForeignName(string segment) => segment.EndsWith("_id", StringComparison.Ordinal) ? segment : segment + "_id";
-        var foreignKeys = paths.SelectMany(item => item.Segments[..^1]).Select(ForeignName).Distinct(StringComparer.Ordinal)
-            .Where(field => controls.Any(control => control.ColumnName==field||CrossTableStorageColumns.ContainsPathField(control, field))||
-                storedControls.Any(control=>control.ColumnName==field))
-            .ToHashSet(StringComparer.Ordinal);
+        static string ForeignName(string segment) => segment.EndsWith("_id", StringComparison.OrdinalIgnoreCase) ? segment : segment + "_id";
+        var foreignKeys = paths.SelectMany(item => item.Segments[..^1]).Select(ForeignName).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(field => logicalMembers.Contains(field) || controls.Concat(storedControls)
+                .Any(control => control.ColumnName.Equals(field, StringComparison.OrdinalIgnoreCase)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidates = paths.Where(item => item.Segments[..^1].Any(segment => foreignKeys.Contains(ForeignName(segment))))
             .Select(item => item.Column).ToHashSet();
         // 冗余中间表也可能产生叶名终点。这里只搜候选，控件解析和字段公开验证留在正式编译内。
-        var names = controls.Concat(storedControls).Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
-        names.UnionWith(links.Select(group => group.Key).Where(field =>
-            controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field))));
+        var names = controls.Concat(storedControls).Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        names.UnionWith(links.Select(group => group.Key).Where(logicalMembers.Contains));
         names.UnionWith(candidates.Select(column => column.ColumnName));
         var pending = new Queue<string>(names);
         while (pending.TryDequeue(out var name))
@@ -686,12 +687,13 @@ public static partial class MySqlNonRedundantReadCompiler
     internal static bool TryRequireRootCrossJoinProjection(MetadataCatalog catalog,TableMetadata table,ColumnMetadata output)
     {
         if(table is not {IsRongyu:0,IsView:0,IsFunctionTable:0}||!CrossFlag(output,"isJoinColumn")||
-            Text(output,"columnFullName").Split('.') is not [var prefix,var member]||
+            RelationStorageColumns.ReadJoinPath(output).Split('.') is not [var prefix,var member]||
             !MetadataValidation.IsIdentifier(member))return false;
         var slots=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id&&column.ControlKind=="CascadeTree"&&
                 column.IsVirtualColumn==0&&!CrossFlag(column,"isJoinColumn"))
             .SelectMany(CrossTableStorageColumns.DictionaryLevels)
-            .Where(level=>output.ColumnName!=level.Prefix+"_name"&&(prefix==level.Prefix||prefix==level.Prefix+"_id"))
+            .Where(level=>!output.ColumnName.Equals(level.Prefix+"_name",StringComparison.OrdinalIgnoreCase)&&
+                CrossTableStorageColumns.MatchesJoinLayer(prefix,level.Prefix))
             .Select(level=>level.Prefix+"_id").ToHashSet(StringComparer.Ordinal);
         if(slots.Count==0)return false;
         if(slots.Count!=1)throw new InvalidOperationException("联接字段未对应唯一的级联层位。");

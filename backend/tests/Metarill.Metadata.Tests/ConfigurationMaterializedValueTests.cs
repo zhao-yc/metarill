@@ -7927,7 +7927,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,false,true)]
     [InlineData(0,false,true,true)]
     [InlineData(1,false,true,true)]
-    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,bool dictionaryJoin=false,bool derivedTarget=false)
+    [InlineData(0,false,false,false,true)]
+    [InlineData(1,false,true,true,true)]
+    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,
+        bool dictionaryJoin=false,bool derivedTarget=false,bool legacyLayerCase=false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = storage;
@@ -8002,6 +8005,17 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(2,saved.GetProperty("createdCount").GetInt32());
         var metadata = new MetadataRepository(f.Store,f.Registry);
         var published = await metadata.LoadProjectAsync("1");
+        if (legacyLayerCase)
+        {
+            // 模拟已有项目的旧路径。引用检查和生成都须使用相同的物理层位，同时保留配置原文。
+            foreach (var (prefix, fieldName) in new[] { ("country", countryField), ("depot", "rank_no") })
+            {
+                var projection = Assert.Single(published.ConfigColumns, field =>
+                    field.ConfigTableId == "10" && field.ColumnName == prefix + "_" + fieldName);
+                f.Get("config_column", long.Parse(projection.Id, CultureInfo.InvariantCulture))["column_full_name"] = ProjectionPath(prefix, fieldName);
+            }
+            published = await metadata.LoadProjectAsync("1");
+        }
         var owner = published.ConfigTables.Single(table=>table.Id=="10");
         foreach(var projection in published.ConfigColumns.Where(field=>field.ConfigTableId==owner.Id&&field.ColumnName.EndsWith("_rank_no",StringComparison.Ordinal)))
             NonRedundantReads.RequireJoinProjection(published,owner,projection);
@@ -8042,7 +8056,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         foreach (var (prefix,fieldName) in new[]{("country",countryField),("depot","rank_no")})
         {
             var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_"+fieldName);
-            Assert.Equal(prefix+"."+fieldName,projection.Extra["columnFullName"].ToString());
+            Assert.Equal(ProjectionPath(prefix,fieldName),projection.Extra["columnFullName"].ToString());
             Assert.Equal("int32",projection.LogicalType);
             Assert.Empty(projection.ControlKind);
             Assert.Equal(0,projection.IsDbNotNull);
@@ -8081,6 +8095,10 @@ public sealed partial class ConfigurationMaterializedValueTests
             if (Path.GetDirectoryName(output.FullName) == temporaryRoot && output.LinkTarget is null)
                 output.Delete(recursive: true);
         }
+
+        string ProjectionPath(string prefix, string field) => legacyLayerCase
+            ? "\t " + prefix.ToUpperInvariant() + "_ID." + field.ToUpperInvariant() + " \r\n"
+            : prefix + "." + field;
 
         Dictionary<string,object?> AddField(long id,long table,string name,string columnType,string logicalType)
         {

@@ -91,11 +91,11 @@ internal static class RelationPropagationCompilation
     /// <summary>读取与回填按同一个直接联接路径定位级联层的普通字段。</summary>
     private static IEnumerable<(ColumnModel Cache,ColumnModel Value)> CrossTableScalarColumns(TableModel owner,CrossTableLevelModel level)
     {
-        foreach(var cache in owner.Columns.Where(column=>column.Source.ColumnName!=level.Prefix+"_name"&&
+        foreach(var cache in owner.Columns.Where(column=>!column.Source.ColumnName.Equals(level.Prefix+"_name",StringComparison.OrdinalIgnoreCase)&&
             GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
         {
-            var path=cache.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
-            if(path.Length==2&&(path[0]==level.Prefix||path[0]==level.Prefix+"_id")&&
+            var path=RelationStorageColumns.ReadJoinPath(cache.Source).Split('.');
+            if(path.Length==2&&CrossTableStorageColumns.MatchesJoinLayer(path[0],level.Prefix)&&
                 level.Target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,path[1],StringComparison.OrdinalIgnoreCase)) is{} value)
                 yield return(cache,value);
         }

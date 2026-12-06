@@ -74,7 +74,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private bool IsPublishedGlobalCrossJoin(ColumnMetadata output)
         {
             if(output.IsVirtualColumn!=0||!CrossEnabled(output,"isJoinColumn"))return false;
-            var path=Text(output,"columnFullName").Split('.');
+            var path=RelationStorageColumns.ReadJoinPath(output).Split('.');
             if(path.Length!=2||path.Any(segment=>!MetadataValidation.IsIdentifier(segment))||
                 JoinForeign(root,path[0]) is not {} key||!key.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
                 PublishedRootCrossTarget(key,rootAlias) is not{} published)return false;

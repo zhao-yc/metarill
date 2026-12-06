@@ -116,8 +116,10 @@ public sealed class CrossTablePackageTests
     [InlineData(true,true,true,0)]
     [InlineData(false,false,false,1,true)]
     [InlineData(true,true,true,0,true)]
+    [InlineData(false,false,false,1,true,true)]
+    [InlineData(true,true,true,0,true,true)]
     public async Task Redundant_cross_scalar_reloads_propagation_and_maintenance(bool global,bool shared,
-        bool globalSource=false,int targetStorage=1,bool legacyTerminalCase=false)
+        bool globalSource=false,int targetStorage=1,bool legacyTerminalCase=false,bool legacyLayerCase=false)
     {
         const string prefix="cross_scalar_copy";
         const string projectNamespace="Example.CrossScalarCopy";
@@ -129,7 +131,7 @@ public sealed class CrossTablePackageTests
         if(globalSource)catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         new FrontendPackager().Validate(catalog);
 
-        var projectionPath=legacyTerminalCase?"country.RANK_NO":"country.rank_no";
+        var projectionPath=legacyLayerCase?"\t CoUnTrY_ID.RANK_NO \r\n":legacyTerminalCase?"country.RANK_NO":"country.rank_no";
         catalog.ConfigColumns.Add(new(){Id="9301",ConfigTableId="3",ColumnName="rank_no",LogicalType="int32"});
         catalog.ConfigColumns.Add(new(){Id="9302",ConfigTableId="2",ColumnName="country_rank_no",Name="国家排序",
             LogicalType="int32",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
@@ -173,7 +175,10 @@ public sealed class CrossTablePackageTests
     [InlineData("local",false,true)]
     [InlineData("global",false,true)]
     [InlineData("global-project",true,true)]
-    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog(string scope,bool shared,bool globalSource=false)
+    [InlineData("local",false,false,true)]
+    [InlineData("global-project",true,true,true)]
+    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog(string scope,bool shared,
+        bool globalSource=false,bool legacyLayerCase=false)
     {
         const string projectNamespace = "Example.RootCrossJoin";
         var prefix = shared ? SharedCrossFreshCatalogTests.Prefix : "root_cross";
@@ -203,9 +208,10 @@ public sealed class CrossTablePackageTests
         }
         foreach (var (id, role) in new[] { ("9207", "country"), ("9208", "place") })
         {
+            var path = legacyLayerCase ? "\t " + role.ToUpperInvariant() + "_ID.STATUS \r\n" : role + ".status";
             catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "2", ColumnName = role + "_status", Name = role + "状态",
                 LogicalType = "int32", Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement(role + ".status") } });
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(path) } });
             catalog.ConfigPageColumns.Add(new() { Id = "201" + id, ConfigPageId = "201", ConfigColumnId = id, IsShow = 1,
                 IsEdit = 0, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
         }

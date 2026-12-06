@@ -224,10 +224,10 @@ internal static class CrossTableCacheProof
     private static bool MatchesScalarProjection(MetadataCatalog catalog,ColumnMetadata cache,ColumnMetadata value,TableMetadata target,
         MetadataStoragePlan storage,string prefix,RelationCacheDefinition definition)
     {
-        var path=cache.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
-        return Enabled(cache)&&cache.ColumnName!=prefix+"_name"&&cache.IsDbNotNull==0&&cache.LogicalType==value.LogicalType&&
+        var path=RelationStorageColumns.ReadJoinPath(cache).Split('.');
+        return Enabled(cache)&&!cache.ColumnName.Equals(prefix+"_name",StringComparison.OrdinalIgnoreCase)&&cache.IsDbNotNull==0&&cache.LogicalType==value.LogicalType&&
             (value.LogicalType=="string"||MultiValueLabel.IsTyped(value.LogicalType))&&
-            path is [var role,var field]&&(role==prefix||role==prefix+"_id")&&
+            path is [var role,var field]&&CrossTableStorageColumns.MatchesJoinLayer(role,prefix)&&
             string.Equals(field,value.ColumnName,StringComparison.OrdinalIgnoreCase)&&
             !(target.TableName=="yz_manager"&&value.ColumnName=="salt")&&
             (GlobalPhysicalRelationValue.IsScalar(storage,target,value)||

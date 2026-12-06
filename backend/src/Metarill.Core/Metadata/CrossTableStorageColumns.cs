@@ -462,6 +462,11 @@ public static class CrossTableStorageColumns
     public static bool ContainsPathField(ColumnMetadata source,string field)=>
         LevelPrefixes(source).Any(prefix=>field==prefix+"_id"||field==prefix+"_name");
 
+    /// <summary>直接联接允许使用层前缀或物理 ID 字段名，按 MySQL 列名规则匹配已声明层位。</summary>
+    public static bool MatchesJoinLayer(string segment, string prefix) =>
+        segment.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+        segment.Equals(prefix + "_id", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>识别冗余表中声明使用文本业务键的父层；候选和缓存仍须验证完整发布路径。</summary>
     public static bool DeclaresStoredTextKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata slot)=>
         slot.LogicalType=="string"&&DeclaresStoredKey(catalog,table,slot,"string");

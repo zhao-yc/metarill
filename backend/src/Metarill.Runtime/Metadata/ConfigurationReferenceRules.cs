@@ -281,7 +281,7 @@ internal static class ConfigurationReferenceRules
             AddDisplayReferences(source, leaf, ids);
             return ids;
 
-            bool MatchesSlot(CrossTableDictionaryLevel level) => parts[0] == level.Prefix || parts[0] == level.Prefix + "_id";
+            bool MatchesSlot(CrossTableDictionaryLevel level) => CrossTableStorageColumns.MatchesJoinLayer(parts[0], level.Prefix);
         }
 
         // 级联层位可以没有字段记录。直接联接应保护实际控制列、目标字段及层定义使用的键和名称。

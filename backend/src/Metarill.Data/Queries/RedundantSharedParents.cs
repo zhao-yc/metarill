@@ -194,7 +194,7 @@ public static class RedundantSharedParents
         MetadataCatalog catalog,TableMetadata source,ColumnMetadata cache)
     {
         if(source.IsRongyu!=1||!Join(cache)||
-            cache.Extra.GetValueOrDefault("columnFullName").ToString().Split('.') is not [var prefix,var field])return null;
+            RelationStorageColumns.ReadJoinPath(cache).Split('.') is not [var prefix,var field])return null;
 
         var declared=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
         var controls=declared.Where(column=>column.ControlKind=="CascadeTree"&&
@@ -219,7 +219,8 @@ public static class RedundantSharedParents
         var pages=branches.SelectMany(branch=>branch.Levels).Select(level=>level.PageId).Distinct(StringComparer.Ordinal).ToArray();
         return(definition,pages);
 
-        bool Matches(string candidate)=>cache.ColumnName!=candidate+"_name"&&(prefix==candidate||prefix==candidate+"_id");
+        bool Matches(string candidate)=>!cache.ColumnName.Equals(candidate+"_name",StringComparison.OrdinalIgnoreCase)&&
+            CrossTableStorageColumns.MatchesJoinLayer(prefix,candidate);
     }
 
     /// <summary>同一发布链校验来源页、覆盖及物理槽，名称和普通标量均沿实际候选。</summary>
