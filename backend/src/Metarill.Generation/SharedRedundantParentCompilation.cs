@@ -216,13 +216,18 @@ internal static class SharedRedundantParentCompilation
         $"CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,{locking},false)"+
         NonRedundantCrossParentCompilation.PathSuffix(path.Read,path.Index,$"SharedR1ParentKey{page.Source.Id}({parent})");
     internal static string Call(SharedRedundantParentPath path,PageModel page,string locking)=>$"        await {ReadPath(path,page,locking,"parentId")};\n";
-    /// <summary>原多值保存和导入沿来源已发布物理父路径锁定祖先，文本保留原值。</summary>
-    internal static string ValidateTextParent(GenerationModel model,TableModel table,PageModel page,string argument)
+    /// <summary>原多值保存和导入沿每条实际物理父路径锁定祖先，目标固定查询继续接收字符串父参数。</summary>
+    internal static string ValidateBusinessParent(GenerationModel model,TableModel table,PageModel page,string argument)
     {
         var paths=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column)
-            .DistinctBy(column=>column.Source.Id).SelectMany(column=>ForColumn(model,table,page,column));
-        return $"        var targetParentId=SharedR1ParentKey{page.Source.Id}({argument});\n"+
-            string.Join("\n",paths.Select(path=>$"        await {ReadPath(path,page,"true","targetParentId")};"));
+            .DistinctBy(column=>column.Source.Id).SelectMany(column=>ForColumn(model,table,page,column)).ToArray();
+        if(paths.All(path=>!path.Level.Int32Key))
+            return $"        var targetParentId=SharedR1ParentKey{page.Source.Id}({argument});\n"+
+                string.Join("\n",paths.Select(path=>$"        await {ReadPath(path,page,"true","targetParentId")};"));
+        return $"        var sharedParentKey=SharedR1ParentKey{page.Source.Id}({argument});\n"+
+            "        var targetParentId=sharedParentKey.ToString(CultureInfo.InvariantCulture);\n"+
+            string.Join("\n",paths.Select(path=>$"        await CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,true,false)"+
+                NonRedundantCrossParentCompilation.PathSuffix(path.Read,path.Index,"sharedParentKey")+";"));
     }
     /// <summary>实际存储复核沿用原父键，只有已写入的记录可以离开固定筛选。</summary>
     internal static string VerifyCall(GenerationModel model,TableModel table,PageModel page,bool afterWrite=true)=>

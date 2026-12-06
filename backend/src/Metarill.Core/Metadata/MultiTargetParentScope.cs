@@ -472,10 +472,11 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var projectSource=!Global&&source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&targetTable is not null&&!globalDictionary;
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
-        var storedCrossParent=projectSingleSource&&source.IsRongyu==1
-            ?StoredCrossInt32Key??(Logical&&targetTable is {IsRongyu:0}&&
-                LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate?alternate:null)
-            :null;
+        var projectMultiSource=projectSource&&relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource)&&
+            Logical&&targetTable is {IsRongyu:0}&&LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate
+            ?alternate:null;
+        var storedCrossParent=source.IsRongyu==1&&projectSingleSource?StoredCrossInt32Key??sparseCrossKey:sparseCrossKey;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
             (sourcePageId is null||page.Id==sourcePageId)).ToArray();
         var selected=sourcePages.Select(page=>

@@ -68,13 +68,19 @@ internal static class MultiSelectFieldRenderer
             }
             else if(def.LogicalSourceParent&&(def.SharedTextParent is not null||def.SharedInt32CrossParent))
                 result.AppendLine(NonRedundantCrossParentCompilation.ValidateSharedParent(model,table,page,"logicalRelationParentId"));
-            else if(def.SharedTextParent is not null)
+            else if(def.SharedTextParent is not null||def.SharedInt32CrossParent)
             {
                 var storedParent=parentExpression!;
-                result.AppendLine(SharedRedundantParentCompilation.ValidateTextParent(model,table,page,$"entity.{storedParent.Property}"));
-                // 多条冗余来源范围必须与本次读取字典所用的真实文本父值一致。
+                var value=def.SharedInt32CrossParent
+                    ?$"Convert.ToString(entity.{storedParent.Property},CultureInfo.InvariantCulture)":$"entity.{storedParent.Property}";
+                result.AppendLine(SharedRedundantParentCompilation.ValidateBusinessParent(model,table,page,value));
+                // 各物理来源槽可使用不同类型，比较时沿原业务键的精确文本。
                 foreach(var peer in def.CompoundSourceDependencies.Where(column=>column.Source.Id!=storedParent.Source.Id))
-                    result.AppendLine($"        if(!string.Equals(targetParentId,entity.{peer.Property},StringComparison.Ordinal))throw new InvalidOperationException(\"多选来源父字段必须指向同一条记录。\");");
+                {
+                    var peerValue=def.SharedInt32CrossParent
+                        ?$"Convert.ToString(entity.{peer.Property},CultureInfo.InvariantCulture)":$"entity.{peer.Property}";
+                    result.AppendLine($"        if(!string.Equals(targetParentId,{peerValue},StringComparison.Ordinal))throw new InvalidOperationException(\"多选来源父字段必须指向同一条记录。\");");
+                }
             }
             else if (def.TargetParents.Count > 0)
             {

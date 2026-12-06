@@ -49,7 +49,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool SupportsRedundantArrayFilter =>
         FormParentField is not null || SharedLogicalParentScope || HasStoredIdentityScope || HasStoredStaticScope ||
         HasProjectStoredScope || HasStoredGlobalParentScope || HasNonRedundantGlobalPhysicalParentScope || ProjectFormScope ||
-        SharedTextParent is not null || SelfTreeSource;
+        SharedTextParent is not null || SharedInt32CrossParent || SelfTreeSource;
     internal ExactDataManageModel? ExactTarget { get; init; }
     internal IReadOnlyList<(CrossTableReadModel Read,int Index)> LogicalSourcePaths { get; init; } = [];
     internal bool LogicalSourceParent => LogicalSourcePaths.Count>0;
@@ -58,6 +58,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     internal IReadOnlyList<SharedRedundantParentPath> IndependentStoredSourcePaths { get; init; } = [];
     internal ColumnModel? SharedTextParent { get; init; }
+    internal bool SharedInt32CrossParent { get; init; }
     internal ColumnModel? LogicalParentBusinessKey { get; init; }
     internal bool UsesPageTextParent=>LogicalSourceParent&&
         (SharedTextParent is not null||IndependentSourceParent&&SourceParent?.Type=="string?");
@@ -291,7 +292,7 @@ internal static class DatabaseCheckboxCompilation
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
             var storedInt32Parent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
-            var sharedInt32CrossParent=!functionForm&&table.Source.IsRongyu==0&&
+            var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
                 NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
             if(storedInt32Parent is not null&&(!sharedInt32CrossParent||explicitPage!=fixedPage||derived||
@@ -483,7 +484,8 @@ internal static class DatabaseCheckboxCompilation
             var textSource=CrossTableReadCompilation.TextSourceParent(model,table,page);
             if(sourceBindings.Any(binding=>
             {
-                var publishedInt32=sharedInt32CrossParent&&binding.Path is {} path&&path.Read.Levels[path.Index].Int32Key;
+                var publishedInt32=sharedInt32CrossParent&&(table.Source.IsRongyu==1||
+                    binding.Path is {} path&&path.Read.Levels[path.Index].Int32Key);
                 return (binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
                     !publishedInt32&&!(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
                     binding.Column.IsJsonArray||binding.Column.Type is not("long?" or "string?")&&
@@ -501,7 +503,7 @@ internal static class DatabaseCheckboxCompilation
                 namePage?.Scopes.Any(scope=>scope.Source=="parent")!=true;
             // 独立字典不使用来源父参数。来源每个冗余级联父仍须走其实际发布层位。
             var storedPaths=new Dictionary<string,SharedRedundantParentPath>(StringComparer.Ordinal);
-            if(independentDictionary&&table.Source.IsRongyu==1)
+            if((independentDictionary||sharedInt32CrossParent)&&table.Source.IsRongyu==1)
                 foreach(var column in sourceScopeColumns)
                     if(SharedRedundantParentCompilation.ForColumn(model,table,page,column).SingleOrDefault() is {} path)
                         storedPaths.Add(column.Source.Id,path);
@@ -766,8 +768,10 @@ internal static class DatabaseCheckboxCompilation
                 IndependentSourceParent=independentSourceParent,
                 SelfTreeSource=independentSelfTreeSource||sharedSelfTreeParent,
                 SharedSelfTreeParent=sourceTree,
-                IndependentStoredSourcePaths=storedPaths.Values.DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray(),
+                IndependentStoredSourcePaths=independentDictionary
+                    ?storedPaths.Values.DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray():[],
                 SharedTextParent=sharedTextParent,
+                SharedInt32CrossParent=sharedInt32CrossParent,
                 LogicalParentBusinessKey=logicalParentBusinessKey,
                 LogicalSourcePaths=logicalBindings.Select(binding=>binding.Path!.Value)
                     .DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray(),

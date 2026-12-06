@@ -86,7 +86,7 @@ internal static class MultiSelectCompilation
             return null;
         var definition = Resolve(model, table, page, source, forService: true).Definition;
         if(table.Source.IsRongyu!=0&&definition is not {SharedTextParent:not null,Target.Source.IsRongyu:0}&&
-            definition?.SharedSelfTreeParent is null)
+            definition is not {SharedInt32CrossParent:true,Target.Source.IsRongyu:0}&&definition?.SharedSelfTreeParent is null)
             return null;
         if (definition?.TargetParentField is {} field &&
             !page.Searchable.Any(column => column.JsonName == field && ControlRenderer.HasScalarSourceFilter(model, page, column)))
@@ -229,8 +229,8 @@ internal static class MultiSelectCompilation
             var logicalParentBusinessKey=targetAlternateKey is {LogicalType:"int32" or "int64"} key
                 ?targetParents.Single().Columns.Single(column=>column.Source.Id==key.Id):null;
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
-            var sharedInt32CrossParent=storedInt32Parent is not null||same&&!functionForm&&table.Source.IsRongyu==0&&
-                !table.IsGlobal&&!target.IsGlobal&&
+            var sharedInt32CrossParent=storedInt32Parent is not null||same&&!functionForm&&
+                (table.Source.IsRongyu==0||target.Source.IsRongyu==0)&&!table.IsGlobal&&!target.IsGlobal&&
                 (NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
                     target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
             if(sharedInt32CrossParent&&(!same||targetAlternateKey?.LogicalType!="int32"||

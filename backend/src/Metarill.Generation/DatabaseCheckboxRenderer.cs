@@ -76,10 +76,13 @@ internal static class DatabaseCheckboxRenderer
                         :MultiGlobalParentCompilation.Check(plan,"parentKey","locking"));
                 }
             }
-            else if(def.IndependentSourceParent||def.SharedTextParent is not null)
+            else if(def.IndependentSourceParent||def.SharedTextParent is not null||def.SharedInt32CrossParent)
             {
-                var paths=def.IndependentStoredSourcePaths.Count>0?def.IndependentStoredSourcePaths:
-                    SharedRedundantParentCompilation.ForColumn(model,table,page,def.SourceParent);
+                var paths=def.SharedInt32CrossParent
+                    ?def.SourceScopeColumns.SelectMany(column=>SharedRedundantParentCompilation.ForColumn(model,table,page,column))
+                        .DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray()
+                    :def.IndependentStoredSourcePaths.Count>0?def.IndependentStoredSourcePaths:
+                        SharedRedundantParentCompilation.ForColumn(model,table,page,def.SourceParent);
                 foreach(var path in paths)
                     result.Append(SharedRedundantParentCompilation.Call(path,page,"locking"));
             }

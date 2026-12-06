@@ -719,13 +719,81 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
+    /// <summary>冗余来源的原多值控件使用同一发布 INT 父键读取非冗余字典，名称副本沿实际层位维护。</summary>
+    [Theory]
+    [InlineData("OnlyNew", "list")]
+    [InlineData("OverWriteByFirstColumn", "edit", true)]
+    public async Task Stored_source_sparse_multi_targets_share_int32_parent(string import, string export, bool compound = false)
+    {
+        var catalog = Int32MultipleChoiceCatalog(import, export, sourceStorage: 1);
+        if (compound) AddSecondTextAncestor(catalog);
+        const string ns = "Example.StoredSparseInt32MultipleChoices";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = Assert.Single(table.Pages);
+        var multi = MultiSelectCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "704"));
+        var checkbox = DatabaseCheckboxCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "706"));
+        Assert.True(multi.Definition is {SameParent:true,LogicalSourceParent:false,SharedInt32CrossParent:true} &&
+            checkbox.Definition is {LogicalSourceParent:false,LogicalTargetPage:not null,LogicalParentBusinessKey.Property:"BusinessKey"},
+            $"多选：{multi.Reason}；复选：{checkbox.Reason}");
+        Assert.Equal(compound, checkbox.Definition!.CompoundPhysicalSource);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var maintenance = MixedRelationPropagationCompilation.ForModel(model);
+        Assert.Contains("multiitem_names", maintenance.MixedSourceColumns["textrel_source"]);
+        Assert.Contains("checkitem_names", maintenance.MixedSourceColumns["textrel_source"]);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans", flags)!.GetValue(maintenance));
+        var plan = plans["2"]!;
+        Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+        var read = plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+        var reverse = Assert.IsAssignableFrom<System.Collections.IEnumerable>(read.GetType().GetProperty("Reverse", flags)!.GetValue(read));
+        foreach (var field in new[] { "multiitem_names", "checkitem_names" })
+        {
+            var sql = Assert.IsType<string>(read.GetType().GetMethod("Expression", flags)!.Invoke(read, [field]));
+            Assert.Contains("`country_id` AS CHAR", sql);
+            Assert.Contains("`business_key`", sql);
+            if (compound) Assert.Contains("`other_country_id` AS CHAR", sql);
+            Assert.Contains(reverse.Cast<object>(), entry =>
+            {
+                var type = entry.GetType();
+                var outputs = Assert.IsAssignableFrom<IReadOnlyDictionary<string,IReadOnlySet<string>>>(type.GetProperty("Outputs")!.GetValue(entry));
+                var key = type.GetProperty("NodeKey", flags)!.GetValue(entry);
+                return type.GetProperty("TargetTable")!.GetValue(entry) as string == "textrel_country" &&
+                    outputs.ContainsKey(field) && key?.GetType().GetProperty("Column")?.GetValue(key) as string == "business_key";
+            });
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-stored-sparse-int32-multiple");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("sharedParentKey=SharedR1ParentKey201(Convert.ToString(entity.CountryId,CultureInfo.InvariantCulture))", service);
+            Assert.Contains("sharedParentKey=SharedR1ParentKey201(parentId)", service);
+            Assert.Contains("int.Parse(targetParentId!, CultureInfo.InvariantCulture)", service);
+            Assert.Contains("int.Parse(parentId!,CultureInfo.InvariantCulture)", service);
+            if (compound) Assert.Contains("Convert.ToString(entity.OtherCountryId,CultureInfo.InvariantCulture),StringComparison.Ordinal", service);
+            Assert.Contains("ImportMulti201_704Async", service);
+            Assert.Contains("ImportCheckbox201_706Async", service);
+            Assert.Contains("Export201Async", service);
+            Assert.Contains("entity.MultiitemNames,", service);
+            Assert.Contains("entity.CheckitemNames,", service);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>字典改用普通实体主键父字段时，原多选和复选均不能复用来源的 INT 祖先。</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public void Int32_multiple_choices_reject_same_table_primary_parent(int targetStorage)
+    [InlineData(0, 1)]
+    public void Int32_multiple_choices_reject_same_table_primary_parent(int targetStorage, int sourceStorage = 0)
     {
-        var catalog = Int32MultipleChoiceCatalog("OnlyNew", "list", targetStorage);
+        var catalog = Int32MultipleChoiceCatalog("OnlyNew", "list", targetStorage, sourceStorage);
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId is "8306" or "8406");
         catalog.ConfigColumns.RemoveAll(column => column.Id is "8306" or "8406");
         foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "8304" or "8404"))
@@ -751,9 +819,9 @@ public sealed class TextCascadeParentRelationTests
     }
 
     /// <summary>原多值控件使用两张各自发布、具有相同 INT 祖先的字典。</summary>
-    private static MetadataCatalog Int32MultipleChoiceCatalog(string import, string export, int targetStorage = 0)
+    private static MetadataCatalog Int32MultipleChoiceCatalog(string import, string export, int targetStorage = 0, int sourceStorage = 0)
     {
-        var catalog = Catalog(0, import, export);
+        var catalog = Catalog(sourceStorage, import, export);
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" &&
             field.ConfigColumnId is "700" or "701" or "702" or "703");
         catalog.ConfigColumns.RemoveAll(column => column.Id is "700" or "701" or "702" or "703");

@@ -363,12 +363,19 @@ public static partial class MySqlNonRedundantReadCompiler
             if((storedInt32||logicalInt32)&&(!storedInt32||!sharedStoredBusinessParent||
                 controlParents.Any(range=>!pageParent!.HasTarget(range.Target.Id))))
                 throw new InvalidOperationException("多值名称要求来源与冗余字典共用同一已发布 INT 父范围。");
-            var sharedSparseTextParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
+            var sparseInt32=table.IsRongyu==1&&target.IsRongyu==0&&!global&&!GlobalCrossTableTarget.Declared(table)&&
+                pageParent is {Logical:true,Global:false}&&pageParent.LogicalAlternateKey(catalog,target) is {LogicalType:"int32"};
+            var storedSourceInt32=table.IsRongyu==1&&target.IsRongyu==0&&!global&&!GlobalCrossTableTarget.Declared(table)&&
+                sourceBinding is not null&&sourceBinding.AdditionalColumns.Prepend(sourceBinding.Column)
+                    .Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,table,field));
+            var sharedSparseBusinessParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
                 (!global||GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&
                 (!GlobalCrossTableTarget.Declared(table)||global&&
                     GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,table))&&
-                pageParent is {Logical:true,Global:false}&&
-                sourceBinding is {LogicalPages.Count:0}&&UsesSharedSparseBusinessParent(target,selectedScope,pageParent,table,sourceBinding);
+                pageParent is {Logical:true,Global:false}&&sourceBinding is {LogicalPages.Count:0}&&
+                UsesSharedSparseBusinessParent(target,selectedScope,pageParent,table,sourceBinding,int32Key:sparseInt32);
+            if((sparseInt32||storedSourceInt32)&&(!sparseInt32||!sharedSparseBusinessParent))
+                throw new InvalidOperationException("多值名称缓存缺少两端共同发布的 INT 业务父范围。");
             var storedTextPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null
                 ?StoredBusinessCacheParent(table,sourceBinding,target,selectedScope,pageParent):null;
             if(pageParent is {Global:true,SelfTreeBusinessParent:false}&&sourceBinding is {AdditionalColumns.Count:>0}&&!sharedStoredBusinessParent)
@@ -472,7 +479,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 删除树目标时仍按源数组找到消费者，不依赖目标当前还存在。
                 customReverse.Add(new(target.TableName,from,ArrayMember(array,"@target_text"),"predicate",dependency));
                 // 文本祖先使用下方目标路径的真实业务键反查，不能按父节点整数主键匹配来源。
-                if(parent is not null&&sourceParent is not null&&!sharedSparseTextParent&&storedTextPath is null&&!selfTreeParent)
+                if(parent is not null&&sourceParent is not null&&!sharedSparseBusinessParent&&storedTextPath is null&&!selfTreeParent)
                 {
                     var parentFields=nested.PhysicalReferences.Where(item=>item.Table==parent.Parent.TableName).Select(item=>item.Column.Name).ToHashSet(StringComparer.Ordinal);
                     var alternate=parent.Global?null:parent.LogicalAlternateKey(catalog,target);
