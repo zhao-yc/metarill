@@ -253,6 +253,9 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
  const f=fixture();try{await f.loaded();const count=f.requests.length;f.setValid(false);f.state.saveEntity();await f.flush();assert.equal(f.requests.length,count);assert.equal(f.state.activeDetailGroupKey,'other');f.setValid(true);f.state.customerButtonHandler900();assert.equal(f.modals.at(-1).content,'原确认提示');assert.equal(f.requests.length,count);f.modals.at(-1).success({confirm:true});const action=f.requests.at(-1);assert.equal(action.url,'/admin/sys/config_button/execute');assert.equal(action.data.buttonId,'900');assert.strictEqual(action.data.entity,f.state.entity)
  f.modals.at(-1).success({confirm:true});assert.equal(f.requests.length,count+1,'同一详情提示的旧确认只能执行一次')
  f.state.customerButtonHandler900();const cancelled=f.modals.at(-1);cancelled.success({confirm:false});cancelled.success({confirm:true});assert.equal(f.requests.length,count+1,'已经取消的提示不能因迟到回调执行')
+ f.state.customerButtonHandler905();assert.equal(f.modals.at(-1).content,'您确定原默认确认吗？');f.modals.at(-1).success({confirm:false})
+ f.state.customerButtonHandler906();assert.equal(f.modals.at(-1).content,'\u00a0');f.modals.at(-1).success({confirm:false})
+ assert.equal(f.requests.length,count+1,'预览确认文案再取消不会触发业务请求')
  f.state.customerButtonHandler900();const modal=f.modals.at(-1);f.setPermission(false);modal.success({confirm:true});assert.equal(f.requests.at(-1),action)
  }finally{f.app.unmount()}
  console.log('通过：原校验失败不写/跳到错误分组，确认按钮、整entity动作和权限变化阻断迟到确认')

@@ -238,13 +238,17 @@ public sealed class OriginalUniappListTests
             var column=catalog.ConfigColumns.Single(c=>c.ColumnName=="remark");column.ControlKind="ConstDownList";column.ControlDetail="甲|A,乙|B";
             catalog.ConfigPageColumns.Single(c=>c.ConfigPageId=="101"&&c.ConfigColumnId==column.Id).Extra["isInFilter"]=JsonSerializer.SerializeToElement(1);
             catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="btn1",configPageId="101",name="批量确认",place="List",visibleScheme="Normal",isBatchSelectButton=1,isNeedConfirm=1,confirmMsg="按原文确认？",actionType=1,sql="/admin/custom/confirm"}));
-            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="btn2",configPageId="101",name="行内确认",place="EditAndGrid",visibleScheme="AlwaysVisible",type=2,isNeedConfirm=1}));
+            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="btn2",configPageId="101",name="行内确认",place="EditAndGrid",visibleScheme="AlwaysVisible",type=2,isNeedConfirm=1,confirmMsg="\t　"}));
+            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="btn3",configPageId="101",name="列表确认",place="List",visibleScheme="Normal",isNeedConfirm=1,confirmMsg="　",actionType=1,sql="/admin/custom/confirm"}));
             new CSharpGenerator().Generate(catalog,output,"Example.OriginalControls");
             var text=File.ReadAllText(Path.Combine(output,"frontend/pages/yzp/customer-list-101.vue"));
             Assert.Contains("<zxz-uni-data-select v-model='filters.remark' :localdata='remarkRange' filterable />",text);
             Assert.Contains("primaryColor=\"#123456\"",text);Assert.Contains("@click='customerButtonHandlerbtn1'",text);Assert.Contains("list-action-link--warn",text);
             Assert.Contains("const selected=this.captureListActionSelection();",text);Assert.Contains("data:selected",text);
             Assert.Contains("/admin/sys/config_button/execute",text);Assert.Contains("confirmMsg",JsonSerializer.Serialize(catalog));
+            Assert.Contains("content:" + JsonSerializer.Serialize("您确定行内确认吗？"), text);
+            Assert.Contains("content:" + JsonSerializer.Serialize("您确定列表确认吗？"), text);
+            Assert.Contains("content:" + JsonSerializer.Serialize("按原文确认？"), text);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
 
@@ -108,7 +109,8 @@ internal static partial class OriginalUniappListRenderer
     {
         if (ObjInt(button, "isNeedConfirm") != 1) return "";
         var message = ObjText(button, "confirmMsg");
-        if (message.Length == 0) message = "您确定" + ObjText(button, "name") + "吗？";
+        // 原生成器将纯空白提示视为未配置，含有正文的自定义提示按原文使用。
+        if (JavaWhitespace.IsBlank(message)) message = "您确定" + ObjText(button, "name") + "吗？";
         return "let confirmationPending=true;uni.showModal({content:" + J(message) +
             ",success(modal){if(!confirmationPending)return;confirmationPending=false;if(modal.confirm&&available()){";
     }

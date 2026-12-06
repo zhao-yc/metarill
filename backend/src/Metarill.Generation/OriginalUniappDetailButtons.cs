@@ -57,7 +57,11 @@ customerButtonHandler{{id}}() {
             }
             var needsConfirmation = button.TryGetProperty("isNeedConfirm", out var confirm) && Integer(confirm, 0) == 1;
             c.HasConfirmableButton |= needsConfirmation && input is null;
-            descriptors.Add(new {id,name,action,save,confirm=needsConfirmation,confirmMsg=Property(button,"confirmMsg","您确定"+name+"吗？"),target=input is null?Property(button,"sql"):"",close=closeAfterAction});
+            var confirmMsg = Property(button, "confirmMsg", "您确定" + name + "吗？");
+            // 普通按钮沿用原生成器的空白判断，输入弹窗仍由准备接口提供确认文案。
+            if (needsConfirmation && input is null && JavaWhitespace.IsBlank(confirmMsg))
+                confirmMsg = "您确定" + name + "吗？";
+            descriptors.Add(new {id,name,action,save,confirm=needsConfirmation,confirmMsg,target=input is null?Property(button,"sql"):"",close=closeAfterAction});
         }
         if (hasInputDialog)
         {

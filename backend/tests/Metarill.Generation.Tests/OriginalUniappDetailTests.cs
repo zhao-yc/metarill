@@ -210,6 +210,10 @@ public sealed class OriginalUniappDetailTests
         catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="900",name="原确认动作",configPageId=page.Id,place="Edit",visibleScheme="Normal",actionType=1,saveOption="NotSave",isNeedConfirm=1,confirmMsg="原确认提示",type=1}));
         catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="901",name="先保存再执行",configPageId=page.Id,place="EditAndGrid",visibleScheme="Normal",actionType=1,saveOption="Save",isNeedConfirm=0,type=0}));
         catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="904",name="打开关联页",configPageId=page.Id,place="Edit",visibleScheme="Normal",actionType=2,saveOption="NotSave",sql="pages/custom/sample"}));
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new { id = "905", name = "原默认确认", configPageId = page.Id,
+            place = "Edit", visibleScheme = "Normal", actionType = 1, saveOption = "NotSave", isNeedConfirm = 1, confirmMsg = "\t　" }));
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new { id = "906", name = "保留原提示", configPageId = page.Id,
+            place = "Edit", visibleScheme = "Normal", actionType = 1, saveOption = "NotSave", isNeedConfirm = 1, confirmMsg = "\u00a0" }));
         return catalog;
     }
     /// <summary>通过真实Vue3编译和挂载生成脚本，表单外部组件以可控协议模拟校验返回。</summary>
