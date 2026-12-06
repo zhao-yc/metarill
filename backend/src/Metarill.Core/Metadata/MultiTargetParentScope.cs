@@ -214,13 +214,22 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     /// <summary>原多选使用 type=2 字典页，复选也可继续绑定原普通字典页。</summary>
     public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreeMultiPage(
         MetadataCatalog catalog, TableMetadata table, PageMetadata page, bool checkbox = false) =>
-        page.Extra.GetValueOrDefault("type").ToString() == "2"
-            ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,selectPage:true,allowStoredMulti:true)
-            : checkbox ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,
-                selectPage:false,allowStoredMulti:true) : null;
+        CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox,allowExact:false);
+
+    /// <summary>调用方另行绑定实际角色值。这里仅证明精确页的真实匹配列、项目和父键。</summary>
+    public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreeMultiPage(
+        MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool checkbox,bool allowExact)
+    {
+        var selectPage=page.Extra.GetValueOrDefault("type").ToString()=="2";
+        return selectPage||checkbox
+            ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,selectPage:selectPage,
+                allowStoredMulti:true,allowExactPhysical:allowExact&&GlobalCrossTableTarget.DeclaresExactPage(table,page))
+            : null;
+    }
 
     private static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(
-        MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool businessSource,bool selectPage,bool allowStoredMulti=false)
+        MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool businessSource,bool selectPage,
+        bool allowStoredMulti=false,bool allowExactPhysical=false)
     {
         var pageType = page.Extra.GetValueOrDefault("type").ToString();
         if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!((businessSource||allowStoredMulti)&&table.IsRongyu==1))||
@@ -233,8 +242,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         if(!storage.PhysicalColumns.Any(column=>column is {ColumnName:"yz_project_id",LogicalType:"int64" or "string"}&&
             GlobalPhysicalRelationValue.IsScalar(storage,table,column)))return null;
-        var condition=ProjectCheckboxPhysicalConditions(catalog,table,page,allowAccount:true,allowExactPhysical:businessSource,
-            allowGlobalDictionary:true);
+        var condition=ProjectCheckboxPhysicalConditions(catalog,table,page,allowAccount:true,
+            allowExactPhysical:businessSource||allowExactPhysical,allowGlobalDictionary:true);
         return condition is not null&&condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope)
             ?CompileProjectSelfTreeParent(catalog,table,condition,page,allowGlobalTree:true,allowGlobalDictionary:true):null;
     }

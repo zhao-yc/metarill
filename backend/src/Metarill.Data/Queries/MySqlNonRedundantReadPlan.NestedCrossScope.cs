@@ -119,7 +119,8 @@ public static partial class MySqlNonRedundantReadCompiler
             (!global&&projectParent is null||listTrees.Count==0&&listCrosses.Length==0&&listJoins.Count==0&&pageJoins.Count==0))
             throw new NotSupportedException("固定下拉附加条件必须引用已发布的逻辑级联或联接字段。");
         // 实际发布页决定项目和物理父键。原多选的自树业务键也通过同一范围计划执行。
-        var projectTreeMultiParent=global?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page):null;
+        var projectTreeMultiParent=globalExactParent is {SelfTreeBusinessParent:true}?globalExactParent:
+            global?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page):null;
         var physicalParent=globalExactSingle?globalExactParent:projectTreeMultiParent??
             (joinedMultiPage?MultiTargetParentScope.CompileGlobalPage(catalog,table,syntax):
                 global&&pageType!="2"?GlobalCrossTableTarget.SingleParent(catalog,table,page):null);

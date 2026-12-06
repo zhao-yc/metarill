@@ -377,6 +377,18 @@ public sealed class CascadeTreeSourceParentTests
             ? VerifyCheckbox(storage,keyType,true,1,"shared",accountScoped:accountScoped,globalDictionary:true,globalSource:true)
             : VerifyMultiSelect(storage,1,keyType,"shared",accountScoped:accountScoped,globalDictionary:true,globalSource:true);
 
+    /// <summary>同父字典的项目与树父键范围和实际角色精确匹配一同生效。</summary>
+    [Theory]
+    [InlineData(true, 0, 0, "int32")]
+    [InlineData(true, 1, 1, "string")]
+    [InlineData(false, 0, 1, "string")]
+    [InlineData(false, 1, 0, "int32")]
+    public Task Project_bound_global_multi_dictionary_combines_role_exact_scope_and_tree_parent(
+        bool checkbox,int storage,int dictionaryStorage,string keyType)=>
+        checkbox
+            ? VerifyCheckbox(storage,keyType,true,dictionaryStorage,"shared",exactScope:true,globalDictionary:true)
+            : VerifyMultiSelect(storage,dictionaryStorage,keyType,"shared",exactScope:true,globalDictionary:true);
+
     private static async Task VerifyCheckbox(int storage,string keyType,bool scopedDictionary,int dictionaryStorage,string treeScope,
         bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false)
     {
@@ -432,14 +444,14 @@ public sealed class CascadeTreeSourceParentTests
         RedundantMultiNameCacheTests.Published(catalog);
         if(exactScope)catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
         var actor=new RuntimeActor(901,"复选来源树",false,catalog.YzProjectId,"5"){StoreId=accountScoped?TreeStore:null};
-        if (globalDictionary&&dictionaryStorage==0)
+        if (globalDictionary&&dictionaryStorage==0&&!exactScope)
         {
             Assert.NotNull(MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,
                 catalog.ConfigTables.Single(item => item.Id == "4"), targetPage));
             Assert.Throws<NotSupportedException>(() => NonRedundantReads.CompileScopedCheckboxLabel(
                 catalog, "4", "401", "name", ["id", "name", "tree_id"], [], exact:false));
         }
-        if((!globalDictionary||dictionaryStorage==0)&&(treeScope!="ordinary"||accountScoped||exactScope||storedFilter))
+        if((!globalDictionary||dictionaryStorage==0&&!exactScope)&&(treeScope!="ordinary"||accountScoped||exactScope||storedFilter))
             AssertCandidateTreePlan(NonRedundantReads.CompileScopedCheckboxLabel(catalog,"4","401","name",["id","name"],[],
                 exact:exactScope&&dictionaryStorage==0),
                 treeScope,accountScoped?actor:null,storedFilter);
@@ -872,10 +884,10 @@ public sealed class CascadeTreeSourceParentTests
         var owner=model.Tables.Single(item=>item.Source.Id=="2");
         var sourcePage=owner.Pages.Single();
         var actor=new RuntimeActor(901,"同父多选",false,catalog.YzProjectId,"5"){StoreId=accountScoped?TreeStore:null};
-        if (globalDictionary&&targetStorage==0)
+        if (globalDictionary&&targetStorage==0&&!exactScope)
             Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileScopedMultiLabel(
                 catalog,"4","401","name",["id","name","tree_id"],[]));
-        if((!globalDictionary||targetStorage==0)&&(treeScope!="ordinary"||accountScoped||exactScope||storedFilter))
+        if((!globalDictionary||targetStorage==0&&!exactScope)&&(treeScope!="ordinary"||accountScoped||exactScope||storedFilter))
             AssertCandidateTreePlan(exactScope&&targetStorage==0
                 ?NonRedundantReads.CompileExactMultiLabel(catalog,"4","401","name",["id","name"],[])
                 :NonRedundantReads.CompileScopedMultiLabel(catalog,"4","401","name",["id","name"],[]),
@@ -949,8 +961,13 @@ public sealed class CascadeTreeSourceParentTests
             {
                 var readFilters=targetType.GetMethod("ReadFilters401",hidden|System.Reflection.BindingFlags.Static)!;
                 var request=new PageRequest{ParentId=parentId};
-                object?[] filterArguments = globalDictionary ? [request,actor,true]
-                    : exactScope ? [request,actor,"list"] : [request,actor];
+                object?[] filterArguments = (globalDictionary,exactScope) switch
+                {
+                    (true,true) => [request,actor,"list",true],
+                    (true,false) => [request,actor,true],
+                    (false,true) => [request,actor,"list"],
+                    _ => [request,actor]
+                };
                 var filters=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(
                     readFilters.Invoke(readFilters.IsStatic?null:target.GeneratedService,filterArguments));
                 if (globalDictionary)
@@ -958,7 +975,7 @@ public sealed class CascadeTreeSourceParentTests
                     var candidate=Assert.IsType<NonRedundantReadPlan>(targetType.GetField("CandidateReadPlan401",
                         hidden|System.Reflection.BindingFlags.Static)!.GetValue(null));
                     AssertCandidateTreePlan(candidate,treeScope,accountScoped?actor:null);
-                    await ExerciseGlobalMultiOptionReads(target,actor,parentId);
+                    await ExerciseGlobalMultiOptionReads(target,actor,parentId,exactScope);
                 }
                 if(exactScope)
                 {
@@ -1007,6 +1024,8 @@ public sealed class CascadeTreeSourceParentTests
 
             if(exactScope)
             {
+                authorization.AllowExactMatches=false;
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"71\"]"));
                 // 树选择位本身不可兼作这条物理角色范围的匹配列。
                 targetPage.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("tree_id");
                 Assert.Null(MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,
@@ -1034,7 +1053,8 @@ public sealed class CascadeTreeSourceParentTests
     }
 
     /// <summary>原分页和已选回读经过真实生成方法，离线传输核对实际 SQL 作用域与绑定参数。</summary>
-    private static async Task ExerciseGlobalMultiOptionReads(SharedExcelReadTransport target, RuntimeActor actor, string parentId)
+    private static async Task ExerciseGlobalMultiOptionReads(SharedExcelReadTransport target, RuntimeActor actor, string parentId,
+        bool exactRole=false)
     {
         target.Transport.QueryRows=(sql,parameters)=>
         {
@@ -1044,7 +1064,8 @@ public sealed class CascadeTreeSourceParentTests
             var values=parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value).ToArray();
             Assert.Equal(actor.ProjectId,Convert.ToString(parameters["project_scope_number"].Value,CultureInfo.InvariantCulture));
             Assert.Contains(values,value=>Convert.ToString(value,CultureInfo.InvariantCulture)==parentId);
-            if(actor.StoreId is {} store)
+            var scopedStore=exactRole?TreeStore:actor.StoreId;
+            if(scopedStore is {} store)
             {
                 Assert.Contains("b.\x60store_id\x60",sql);
                 Assert.Contains(values,value=>Equals(store,value));

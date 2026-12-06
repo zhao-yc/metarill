@@ -622,7 +622,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         if(GlobalCrossTableTarget.Declared(table))
-            return MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox)??
+            return MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox,allowExact:true)??
                 GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,checkbox,allowExact:true)??
                 MultiTargetParentScope.CompileGlobalPage(catalog,table,syntax,checkbox);
         var selection=page.Extra.GetValueOrDefault("type").ToString()=="2";

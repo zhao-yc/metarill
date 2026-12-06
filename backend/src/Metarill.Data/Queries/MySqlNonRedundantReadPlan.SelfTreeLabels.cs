@@ -439,8 +439,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var publishedTreeParent=control is not null&&(MultiCandidateProjectScoped&&(SelectedMultiPage??MultiCandidatePage) is not null&&
                 MultiCandidateParent is {SelfTreeBusinessParent:true} parent&&parent.HasTarget(control.Id)||
                 !GlobalCrossCandidate&&HasGlobalRowProject(root)&&catalog.ConfigPages.Where(page=>page.ConfigTableId==root.Id)
-                    .Any(page=>(MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,root,page)??
-                        MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,root,page))?.HasTarget(control.Id)==true));
+                    .Any(page=>MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
+                        catalog,root,page,checkbox:true,allowExact:true)?.HasTarget(control.Id)==true));
             if(control is not {ControlKind:"CascadeTree"}||CascadeSourceMode.Read(Definition(control))!="selfTree"||
                 !IsPhysicalTreeKey(root,rootStorage,control,allowIndependentInt32:publishedTreeParent)||column.IsVirtualColumn!=0||
                 column.Id!=control.Id&&(column.LogicalType!="string"||rootStorage.IsPhysical(column)||ExactDataManageValues.IsSensitiveField(column.ColumnName)))

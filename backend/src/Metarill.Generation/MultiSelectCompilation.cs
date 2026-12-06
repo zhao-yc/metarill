@@ -192,7 +192,8 @@ internal static class MultiSelectCompilation
             var compoundLogical=!functionForm&&sourceScopes.Length>1&&sourceParents.Length==1&&
                 sourceScopes.Any(column=>NonRedundantCrossParentCompilation.Managed(model,table,page,column));
             var scopedParent = sharedSelfTreeParent is null ? null : target.IsGlobal
-                ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source)
+                ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
+                    model.Catalog,target.Source,targetPage.Source,checkbox:false,allowExact:exactTarget is not null)
                 : MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
             if(scopedParent is null&&(scoped||compoundLogical&&sharedTextParent is null)&&targetPage.Scopes.Any(scope=>scope.Source=="parent"))
             {

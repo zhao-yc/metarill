@@ -114,7 +114,9 @@ public static class GlobalCrossTableTarget
             var projectMulti=GlobalMultipleRelationTarget.IsProjectPage(table,page,condition,checkboxPage,allowExact:true);
             var storedMultiAccount=GlobalMultipleRelationTarget.IsStoredExactMultiAccountPage(table,page,condition,checkboxPage);
             // 先证明物理父键，再走逻辑单选父范围，避免账号条件把精确复选页误归为普通单选。
-            var physicalParent=table.IsRongyu==0&&!logical&&MultiTargetParentScope.CompileGlobalPage(catalog,table,condition,checkbox:true)
+            var physicalParent=table.IsRongyu==0&&!logical&&
+                (MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox:true,allowExact:true)??
+                    MultiTargetParentScope.CompileGlobalPage(catalog,table,condition,checkbox:true))
                 is {Logical:false} binding&&binding.AdditionalTargets.All(scope=>!scope.Logical)?binding:null;
             parent=physicalParent??SingleParent(catalog,table,page,allowLogical:true,allowExactSingle:true,joinedFields:joinedFields);
             if(parent is null||physicalParent is not null)
@@ -273,7 +275,7 @@ public static class GlobalCrossTableTarget
             requireProject&&!condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return null;
         RequirePublishedSinglePage(catalog,table,page);
         // 同一发布自树的物理业务键沿字典项目约束校验，普通关联仍按父记录主键处理。
-        var parent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox)??
+        var parent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox,allowExact)??
             MultiTargetParentScope.CompileStoredGlobalPage(catalog,table,condition,checkbox);
         if(parent is not {Logical:false}||parent.AdditionalTargets.Any(item=>item.Logical))
             throw new NotSupportedException("冗余全局多值候选必须绑定实际物理父记录。");

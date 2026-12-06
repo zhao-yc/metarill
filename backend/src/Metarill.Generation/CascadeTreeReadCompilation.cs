@@ -72,7 +72,8 @@ internal static class CascadeTreeReadCompilation
             binding.Table==table.Source.TableName||!KeepsStoredTree(model,page,column))
             return null;
         // 显式全局字典的页级项目与实际树父范围都通过发布证明时，向原入口交付业务节点键。
-        if(table.IsGlobal&&(MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,table.Source,page.Source)??
+        if(table.IsGlobal&&(MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
+            model.Catalog,table.Source,page.Source,checkbox:false,allowExact:true)??
             MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,table.Source,page.Source,
                 businessSource:true))?.HasTarget(column.Source.Id)!=true)
             return null;
@@ -94,7 +95,7 @@ internal static class CascadeTreeReadCompilation
         var parent = target.IsGlobal
             ? singleChoice
                 ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source)
-                : MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source,checkbox)
+                : MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source,checkbox,allowExact:true)
             : singleChoice
                 ? MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source)
                 : MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);

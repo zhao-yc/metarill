@@ -306,7 +306,7 @@ public static class GlobalMultipleRelationTarget
         var exactRealtime=exactPage&&!cached&&(target.IsRongyu==0||!checkbox&&target.IsRongyu==1);
         // 普通与全局业务来源共用真实同父证明；固定字典可以只声明父范围和字面条件。
         var projectParentPage=IsProjectParentPage(target,page,condition,checkbox,allowExact:exactPage);
-        var selfTreeParent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,target,page,checkbox);
+        var selfTreeParent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,target,page,checkbox,allowExact:exactPage);
         var staticParentPage=GlobalCrossTableTarget.UsesOnlyParentVariables(condition);
         // 精确字典可由物理门店或商户限定，普通业务来源仍需证明同一持久父键。
         var exactAccountParentPage=exactPage&&UsesAccountAndParent(condition);
