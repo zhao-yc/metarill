@@ -190,9 +190,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ? parent : null;
     }
 
-    /// <summary>项目内多值字典的全部固定父字段可以来自同一棵已发布的项目或全局自树。</summary>
+    /// <summary>多值字典可同时使用真实自树父键和物理账号等值条件，父字段仍须全部来自同一棵发布树。</summary>
     public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
-        ProjectCheckboxPhysicalConditions(catalog,table,page) is {} syntax
+        ProjectCheckboxPhysicalConditions(catalog,table,page,
+            allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1" or "2") is {} syntax
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
 
     /// <summary>原下拉和选档可叠加固定的账号等值，物理父字段仍使用同一个已发布自树业务键。</summary>

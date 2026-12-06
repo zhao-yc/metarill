@@ -350,7 +350,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var parents=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
         // 自树选值是已发布的物理父键。来源页在多值名称计划中继续证明使用同一节点键。
-        if(!requireCheckboxAccount&&!exactCompoundGlobalParent&&exact.Length==0&&parents.Length>0&&
+        if(!exactCompoundGlobalParent&&exact.Length==0&&parents.Length>0&&
+            (!requireCheckboxAccount||syntax.Terms.Any(IsStoredAccount))&&
             MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page) is not null)
             return true;
         // 字面条件可读取已证明的物理名称副本，父键和账号仍由各自的归属列校验。
