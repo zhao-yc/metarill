@@ -32,8 +32,8 @@ internal static class MultiSelectExcelRenderer
         }
         if(multi.SharedSelfTreeParent is not null)
             result.AppendLine($"        var targetParentId={targetParent};await ValidateParents{page.Source.Id}Async(targetParentId,actor,cancellationToken);");
-        else if(multi.SharedTextParent is not null&&multi.LogicalSourceParent)
-            result.AppendLine(NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"parentId"));
+        else if(multi.LogicalSourceParent&&(multi.SharedTextParent is not null||multi.SharedInt32CrossParent))
+            result.AppendLine(NonRedundantCrossParentCompilation.ValidateSharedParent(model,table,page,"parentId"));
         else if(multi.SharedTextParent is not null)
             result.AppendLine(SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId"));
         else if(multi.TargetParents.Count>0)result.AppendLine($"        var targetParentId={targetParent};if(!long.TryParse(targetParentId,NumberStyles.None,CultureInfo.InvariantCulture,out var parentKey)||parentKey<=0)throw PageImportException.Input(PageImportError.Relation);");

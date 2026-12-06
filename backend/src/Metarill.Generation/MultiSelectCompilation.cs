@@ -8,6 +8,7 @@ internal sealed record MultiSelectModel(ColumnModel Source, TableModel Target, P
 {
     internal bool LogicalSourceParent { get; init; }
     internal ColumnModel? SharedTextParent { get; init; }
+    internal bool SharedInt32CrossParent { get; init; }
     internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     internal bool FunctionTextParent { get; init; }
     internal ColumnModel? LogicalParentBusinessKey { get; init; }
@@ -222,6 +223,12 @@ internal static class MultiSelectCompilation
             var logicalParentBusinessKey=targetAlternateKey is {LogicalType:"int32" or "int64"} key
                 ?targetParents.Single().Columns.Single(column=>column.Source.Id==key.Id):null;
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
+            var sharedInt32CrossParent=same&&!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&
+                !table.IsGlobal&&!target.IsGlobal&&(NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
+                    NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
+            if(sharedInt32CrossParent&&(targetAlternateKey?.LogicalType!="int32"||
+                !NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,targetPage)))
+                return Gap("原多选必须使用来源和字典共同发布的跨表 INT 父键。");
             if(!functionForm&&scopedParent is {Global:true,Logical:true}&&targetAlternateKey?.LogicalType=="string"&&sharedTextParent is null)
                 return Gap("全局多选的来源与目标父范围必须使用同一个已发布文本业务键。");
             if(same&&sharedTextParent is null&&sharedSelfTreeParent is null&&
@@ -344,6 +351,7 @@ internal static class MultiSelectCompilation
                 {
                     LogicalSourceParent=logicalSourceParent,
                     SharedTextParent=sharedTextParent,
+                    SharedInt32CrossParent=sharedInt32CrossParent,
                     SharedSelfTreeParent=sharedSelfTreeParent,
                     LogicalParentBusinessKey=logicalParentBusinessKey,
                     CompoundSourceDependencies=compoundSourceDependencies,

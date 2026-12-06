@@ -108,15 +108,19 @@ internal static class NonRedundantCrossParentCompilation
         read.HasTextKeys ? $".PathByKeyAsync({index},{key}{(read.Levels[index].TextKey?"":".ToString(CultureInfo.InvariantCulture)")},cancellationToken)" :
             $".PathAsync({index},{key},cancellationToken)";
 
-    /// <summary>共享文本参数从已授权的来源页验证祖先，在原写入事务锁定真实路径。</summary>
-    internal static string ValidateTextParent(GenerationModel model,TableModel table,PageModel page,string argument)
+    /// <summary>在原写入事务锁定来源页发布的共同业务祖先，沿实际键格式读取。</summary>
+    internal static string ValidateSharedParent(GenerationModel model,TableModel table,PageModel page,string argument)
     {
         var paths=page.Scopes.Where(scope=>scope.Source=="parent")
-            .Select(scope=>Find(model,table,page,scope.Column)??throw new InvalidOperationException("共享文本父缺少来源级联路径。"))
+            .Select(scope=>Find(model,table,page,scope.Column)??throw new InvalidOperationException("共同业务父键缺少来源级联路径。"))
             .DistinctBy(path=>(path.Read.Source.Source.Id,path.Index));
-        return $"        var targetParentId=LogicalParentId{page.Source.Id}({argument});\n"+
-            string.Join("\n",paths.Select(path=>
-                $"        await CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,true,false){PathSuffix(path.Read,path.Index,"targetParentId")};"));
+        var text=CrossTableReadCompilation.TextSourceParent(model,table,page) is not null;
+        var key=text?"targetParentId":"sharedParentKey";
+        // 路径读取使用真实键类型，目标过滤仍接收原接口的规范字符串参数。
+        var parse=$"        var {key}=LogicalParentId{page.Source.Id}({argument});\n";
+        if(!text)parse+="        var targetParentId=sharedParentKey.ToString(CultureInfo.InvariantCulture);\n";
+        return parse+string.Join("\n",paths.Select(path=>
+            $"        await CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,true,false){PathSuffix(path.Read,path.Index,key)};"));
     }
 
     /// <summary>跨表导出需要验证独立物理父记录仍存在且同项目。纯逻辑父继续由路径 SQL 限定。</summary>

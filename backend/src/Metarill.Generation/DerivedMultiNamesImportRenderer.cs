@@ -28,9 +28,9 @@ internal static class DerivedMultiNamesImportRenderer
             $"            if(matches.Records.Count==0){{filters[0]=new({nameColumn},FixedReadComparison.Equal,item.ToString());matches={readMatches};}}\n";
         var validateParent=multi.SharedSelfTreeParent is not null
             ?$"        var targetParentId=parentId;await ValidateParents{page.Source.Id}Async(targetParentId,actor,cancellationToken);"
-            :multi.SharedTextParent is not null
-            ?multi.LogicalSourceParent?NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"parentId"):
-                SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId")
+            :multi.LogicalSourceParent&&(multi.SharedTextParent is not null||multi.SharedInt32CrossParent)
+            ?NonRedundantCrossParentCompilation.ValidateSharedParent(model,table,page,"parentId")
+            :multi.SharedTextParent is not null?SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId")
             :multi.TargetParents.Count==0?"":"        var targetParentId="+(parent is null?"parentId":"parentValue.ToString()")+";if(!long.TryParse(targetParentId,NumberStyles.None,CultureInfo.InvariantCulture,out var parentKey)||parentKey<=0"+canonicalParent+")throw PageImportException.Input(PageImportError.Relation);";
         return $$"""
     /// <summary>名称数组使用固定联接计划，不查询忽略持久化的实体名称属性。</summary>

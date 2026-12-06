@@ -634,6 +634,93 @@ public sealed class TextCascadeParentRelationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
+    /// <summary>原多选与数据库复选从同一稀疏路径取得跨表 INT 祖先。</summary>
+    [Theory]
+    [InlineData("OnlyNew", "list")]
+    [InlineData("OverWriteByFirstColumn", "edit")]
+    public async Task Published_int32_cross_parent_scopes_original_multiple_choices(string import, string export)
+    {
+        var catalog = Int32MultipleChoiceCatalog(import, export);
+        const string ns = "Example.Int32CrossMultipleChoices";
+        var model = GenerationModel.Create(catalog, ns);
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = Assert.Single(source.Pages);
+        var multi = MultiSelectCompilation.Resolve(model, source, page, source.Columns.Single(column => column.Source.Id == "704"));
+        var checkbox = DatabaseCheckboxCompilation.Resolve(model, source, page, source.Columns.Single(column => column.Source.Id == "706"));
+        Assert.True(multi.Definition is {LogicalSourceParent:true,SharedInt32CrossParent:true} &&
+            checkbox.Definition is {LogicalSourceParent:true,UsesPageParentForExport:true,DerivedName:true},
+            $"多选：{multi.Reason}；复选：{checkbox.Reason}");
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-int32-cross-multiple-choices");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("sharedParentKey=LogicalParentId201(logicalRelationParentId)", service);
+            Assert.Contains("sharedParentKey=LogicalParentId201(parentId)", service);
+            Assert.Contains("targetParentId=sharedParentKey.ToString(CultureInfo.InvariantCulture)", service);
+            Assert.Contains("var parentKey=LogicalParentId201(parentId)", service);
+            Assert.Contains("\"country_id\",FixedReadComparison.Equal,int.Parse(targetParentId!, CultureInfo.InvariantCulture)", service);
+            Assert.Contains("\"country_id\",FixedReadComparison.Equal,int.Parse(parentId!,CultureInfo.InvariantCulture)", service);
+            Assert.Contains("DerivedCheckboxRows201_706Async(logicalRelationParentId", service);
+            Assert.Contains("ExportCheckbox201_706Async(entities,actor,request.ParentId", service);
+            Assert.Contains("ImportMulti201_704Async", service);
+            Assert.Contains("ImportCheckbox201_706Async", service);
+            Assert.Contains("Export201Async", service);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>字典改用普通实体主键父字段时，原多选和复选均不能复用来源的 INT 祖先。</summary>
+    [Fact]
+    public void Int32_multiple_choices_reject_same_table_primary_parent()
+    {
+        var catalog = Int32MultipleChoiceCatalog("OnlyNew", "list");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId is "8306" or "8406");
+        catalog.ConfigColumns.RemoveAll(column => column.Id is "8306" or "8406");
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "8304" or "8404"))
+            column.LogicalType = "int64";
+        var model = GenerationModel.Create(catalog, "Example.Int32MultipleWrongParent");
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = Assert.Single(source.Pages);
+        var multi = MultiSelectCompilation.Resolve(model, source, page, source.Columns.Single(column => column.Source.Id == "704"));
+        var checkbox = DatabaseCheckboxCompilation.Resolve(model, source, page, source.Columns.Single(column => column.Source.Id == "706"));
+        Assert.Null(multi.Definition);
+        Assert.Null(checkbox.Definition);
+        Assert.Contains("共同发布的跨表 INT 父键", multi.Reason);
+    }
+
+    /// <summary>原多值控件使用两张各自发布、具有相同 INT 祖先的非冗余字典。</summary>
+    private static MetadataCatalog Int32MultipleChoiceCatalog(string import, string export)
+    {
+        var catalog = Catalog(0, import, export);
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" &&
+            field.ConfigColumnId is "700" or "701" or "702" or "703");
+        catalog.ConfigColumns.RemoveAll(column => column.Id is "700" or "701" or "702" or "703");
+        foreach (var id in new[] { "83", "84" })
+        {
+            ScopeTarget(catalog,id);
+            catalog.ConfigTables.Single(table => table.Id == id).IsRongyu = 0;
+        }
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "business_3" or "45" or "282" or "8304" or "8404"))
+        {
+            column.LogicalType = "int32";
+            column.ColumnLength = "";
+        }
+        foreach (var id in new[] { "704", "706" })
+        {
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == id)
+                .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+            catalog.ConfigColumns.Single(column => column.Id == id).Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
+        }
+
+        return catalog;
+    }
+
     /// <summary>非冗余单值关系从两端稀疏路径还原文本父键，名称和工作簿复用实际目标范围。</summary>
     [Theory]
     [InlineData("OnlyNew","list")]

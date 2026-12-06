@@ -66,8 +66,8 @@ internal static class MultiSelectFieldRenderer
                 foreach(var peer in def.CompoundSourceDependencies.Where(column=>column.Source.Id!=parentExpression.Source.Id))
                     result.AppendLine($"        if(!string.Equals(targetParentId,Convert.ToString(entity.{peer.Property},CultureInfo.InvariantCulture),StringComparison.Ordinal))throw new InvalidOperationException(\"多选来源父字段必须指向同一条记录。\");");
             }
-            else if(def.SharedTextParent is not null&&def.LogicalSourceParent)
-                result.AppendLine(NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"logicalRelationParentId"));
+            else if(def.LogicalSourceParent&&(def.SharedTextParent is not null||def.SharedInt32CrossParent))
+                result.AppendLine(NonRedundantCrossParentCompilation.ValidateSharedParent(model,table,page,"logicalRelationParentId"));
             else if(def.SharedTextParent is not null)
             {
                 var storedParent=parentExpression!;

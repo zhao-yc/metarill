@@ -289,6 +289,8 @@ internal static class DatabaseCheckboxCompilation
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
+            var sharedInt32CrossParent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&namePage is not null&&
+                NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
             // 文本父键沿已证明祖先比较，非冗余字典的名称联接沿同一发布页独立验证。
             if(sharedTextParent is not null&&(name.Type!="string?"&&!scalarLabel||
                 explicitPage!=fixedPage||target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
@@ -464,21 +466,28 @@ internal static class DatabaseCheckboxCompilation
                 scopes=scopes.Concat(physicalPage.Scopes.Where(scope=>scope.Source=="parent"||target.IsGlobal))
                     .DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
             }
-            if((functionForm||sharedTextParent is not null)&&logicalPage is not null)
+            if((functionForm||sharedTextParent is not null||sharedInt32CrossParent)&&logicalPage is not null)
                 scopes=scopes.Concat(logicalPage.Scopes.Where(scope=>scope.Source=="parent"))
                     .DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
-            bool PublishedLogicalParent(ColumnModel column)=>(functionForm||column==sharedTextParent)&&logicalPage is not null&&
+            bool PublishedLogicalParent(ColumnModel column)=>(functionForm||column==sharedTextParent||sharedInt32CrossParent)&&logicalPage is not null&&
                 NonRedundantCrossParentCompilation.Managed(model,target,logicalPage,column);
             if(scopes.Any(scope=>scope.Column.Type is not("long?" or "int?" or "string?")||!NonRedundantReadCompilation.Physical(model,target,scope.Column)&&!PublishedLogicalParent(scope.Column)||scope.Column.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,scope.Column)))return Gap("身份／父范围必须绑定真实物理ID标量或已发布的逻辑父级。");
             TableModel Parent(ColumnModel column)=>model.Tables.SingleOrDefault(parent=>column.Source.LinkConfigTableId.Length>0?parent.Source.Id==column.Source.LinkConfigTableId:parent.Source.TableName+"_id"==column.Source.ColumnName)??throw new InvalidOperationException("复选父范围缺少明确真实父表。");
             var textSource=CrossTableReadCompilation.TextSourceParent(model,table,page);
-            if(sourceBindings.Any(binding=>(binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
-                !(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
-                binding.Column.IsJsonArray||
-                binding.Column.Type is not("long?" or "string?")&&!(binding.Column.Type=="int?"&&binding.Tree is not null)))
+            if(sourceBindings.Any(binding=>
+            {
+                var publishedInt32=sharedInt32CrossParent&&binding.Path is {} path&&path.Read.Levels[path.Index].Int32Key;
+                return (binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
+                    !publishedInt32&&!(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
+                    binding.Column.IsJsonArray||binding.Column.Type is not("long?" or "string?")&&
+                    !(binding.Column.Type=="int?"&&(binding.Tree is not null||publishedInt32));
+            }))
                 return Gap("来源父必须为固定标量ID。");
             var physicalParents=scopes.Where(scope=>scope.Source=="parent").ToArray();
             var pageHasParent=logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true;
+            if(sharedInt32CrossParent&&(!pageHasParent||physicalParents.Any(scope=>!PublishedLogicalParent(scope.Column)||
+                !logicalPage!.Scopes.Contains(scope))))
+                return Gap("复选目标必须沿用字典页共同发布的跨表 INT 父范围。");
             var independentDictionary=physicalParents.Length==0&&!pageHasParent&&
                 namePage?.Scopes.Any(scope=>scope.Source=="parent")!=true;
             // 独立字典不使用来源父参数。来源每个冗余级联父仍须走其实际发布层位。
@@ -652,6 +661,12 @@ internal static class DatabaseCheckboxCompilation
                     _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,scopedPage.Source.Id);
                     globalParentPage=scopedPage;
                 }
+                if(sharedInt32CrossParent)
+                {
+                    var key=binding.LogicalAlternateKey(model.Catalog,target.Source);
+                    if(key is not {LogicalType:"int32"})return Gap("复选字典缺少已发布的 INT 业务键。");
+                    logicalParentBusinessKey=parents.Single().Columns.Single(column=>column.Source.Id==key.Id);
+                }
                 if(owner.AdditionalColumns.Count>0)
                 {
                     // 逻辑字典的父实体可以属于当前项目。稳定的来源代表来自完整同父证明。
@@ -665,7 +680,8 @@ internal static class DatabaseCheckboxCompilation
                 scopes=scopes.Concat(scopedPage.Scopes.Where(scope=>scope.Source=="parent")).DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
             }
             // 控件物理范围必须匹配由路由或详情表单证明的同一张实际父表。
-            if(!functionForm&&!sharedSelfTreeParent&&physicalParents.Any(scope=>scope.Column!=sharedTextParent&&(sourceParent is null||Parent(scope.Column).Source.Id!=parents[0].Source.Id)))
+            if(!functionForm&&!sharedSelfTreeParent&&physicalParents.Any(scope=>scope.Column!=sharedTextParent&&(!sharedInt32CrossParent||!PublishedLogicalParent(scope.Column))&&
+                (sourceParent is null||Parent(scope.Column).Source.Id!=parents[0].Source.Id)))
                 return Gap("原parentId必须由来源页同一真实父表证明，不能猜测其他父范围。");
             // 只有显式关联了实际级联祖先时，原复选可直接沿来源的全局层位校验。
             var explicitGlobalPath=logicalSource&&physicalParents.Length>0&&parents[0].IsGlobal&&
