@@ -482,8 +482,10 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>从原完成动作读取计划的真实 MIME，失败回滚文件行，按原计划重传后可完成。</summary>
-    [Fact]
-    public async Task Original_complete_validates_the_staged_type_from_the_saved_plan()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Original_complete_validates_the_staged_type_from_the_saved_plan(bool rejectStateWrite)
     {
         await FileObjectStorageTests.InRoot(async root =>
         {
@@ -532,7 +534,8 @@ public sealed class FileCommandFactoryTests
                 }
             };
             var writes = new List<object?[]>();
-            provider.Write = command => { writes.Add(command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray()); return 1; };
+            var reject = rejectStateWrite;
+            provider.Write = command => { writes.Add(command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray()); return reject ? 0 : 1; };
             using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
             var metadata = new FileMetadataContext([catalog]);
             var authorization = new Authorization();
@@ -548,6 +551,17 @@ public sealed class FileCommandFactoryTests
             Assert.Null(transport.Put);
 
             transport.Objects[stage] = ([1, 2], null, plannedType);
+            if (rejectStateWrite)
+            {
+                var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => controller.Complete(new(41), default));
+                Assert.Equal("文件操作失败，请稍后重试", rejected.Message);
+                Assert.Equal(1, provider.Last!.Rollbacks);
+                Assert.Equal(0, provider.Last.Commits);
+                Assert.Single(transport.Objects);
+                Assert.DoesNotContain(stage, transport.Objects.Keys);
+                writes.Clear();
+                reject = false;
+            }
             var result = await controller.Complete(new(41), default);
             Assert.Equal(200, result.Code);
             Assert.Equal(plannedType, result.Data!.MimeType);
@@ -558,6 +572,94 @@ public sealed class FileCommandFactoryTests
             Assert.False(transport.Objects.ContainsKey(stage));
         });
     }
+
+    /// <summary>状态写入未命中时拒绝原动作，保留已上传字节供原计划重试，删除必须等墓碑提交。</summary>
+    [Theory]
+    [InlineData("planned", "uploading", false)]
+    [InlineData("planned", "uploaded", true)]
+    [InlineData("uploaded", "ready", true)]
+    [InlineData("ready", "deleted", true)]
+    public Task File_state_changes_require_confirmed_database_writes(string status, string rejectedStatus, bool objectExists) =>
+        FileObjectStorageTests.InRoot(async root =>
+        {
+            const long id = 41;
+            byte[] bytes = [1, 2];
+            var key = Guid.NewGuid().ToString("N") + ".blob";
+            var path = Path.Combine(root, key);
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+            if (status != "planned") await File.WriteAllBytesAsync(path, bytes);
+            var catalog = new MetadataCatalog { YzProjectId = "1" };
+            var infrastructurePath = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+            var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(infrastructurePath), JsonDefaults.Options)!;
+            var reject = true;
+            var provider = new Provider { Read = Read, Write = Write };
+            using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+            var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
+                new FileMetadataContext([catalog]), new SnowflakeIdGenerator(29), new Authorization(), new FileLibraryOptions { RootDirectory = root });
+
+            var failure = await Record.ExceptionAsync(Apply);
+            Assert.Equal(objectExists, File.Exists(path));
+            var rejection = Assert.IsType<BusinessRuleException>(failure);
+            Assert.Equal(status == "planned" ? "文件上传失败，请稍后重试" : "文件操作失败，请稍后重试", rejection.Message);
+            Assert.Equal(1, provider.Last!.Rollbacks);
+            Assert.Equal(0, provider.Last.Commits);
+            if (objectExists) Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+
+            reject = false;
+            await Apply();
+            Assert.Equal(1, provider.Last!.Commits);
+            Assert.Equal(0, provider.Last.Rollbacks);
+            if (status == "ready") Assert.False(File.Exists(path));
+            else Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+            if (status == "uploaded")
+            {
+                // 状态已提交后，同一时间精度内的重复确认可以没有变更。
+                status = "ready";
+                reject = true;
+                Assert.Equal("ready", (await files.CompleteAsync(id)).Status);
+                Assert.Equal(1, provider.Last!.Commits);
+            }
+
+            async Task Apply()
+            {
+                if (status == "planned")
+                {
+                    using var stream = new MemoryStream(bytes);
+                    await files.UploadAsync(id, stream);
+                }
+                else if (status == "uploaded") await files.CompleteAsync(id);
+                else Assert.True((await files.DeleteAsync(id)).StorageRemoved);
+            }
+
+            DbDataReader Read(DbCommand command)
+            {
+                var rows = new DataTable();
+                if (command.CommandText.Contains("FROM `yz_file_ref`", StringComparison.Ordinal)) return rows.CreateDataReader();
+                Assert.Contains("FROM `yz_file_library`", command.CommandText);
+                rows.Columns.Add("id", typeof(long));
+                rows.Columns.Add("owner_id", typeof(long));
+                rows.Columns.Add("yz_project_id", typeof(long));
+                rows.Columns.Add("status", typeof(string));
+                rows.Columns.Add("storage_key", typeof(string));
+                rows.Columns.Add("size", typeof(long));
+                rows.Columns.Add("sha256", typeof(string));
+                rows.Columns.Add("content_type", typeof(string));
+                rows.Columns.Add("access_mode", typeof(string));
+                rows.Columns.Add("name", typeof(string));
+                rows.Columns.Add("delete_no", typeof(DateTime));
+                rows.Columns.Add(FileUploadLifetime.DeadlineColumn, typeof(DateTime));
+                rows.Rows.Add(id, 2L, 1L, status, key, 2L, digest, "application/octet-stream", "PUBLIC", "验收.bin", DBNull.Value,
+                    DateTime.UtcNow.AddMinutes(5));
+                return rows.CreateDataReader();
+            }
+
+            int Write(DbCommand command)
+            {
+                Assert.NotNull(command.Transaction);
+                Assert.Equal(id, command.Parameters["record_id"].Value);
+                return reject && command.Parameters.Cast<DbParameter>().Any(parameter => Equals(parameter.Value, rejectedStatus)) ? 0 : 1;
+            }
+        });
 
     /// <summary>使用真实本地流和文件事务，检查原上传回执、失败清理及权限错误分类。</summary>
     [Theory]

@@ -18,6 +18,9 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
     private const string Folders = "yz_file_library_folder";
     private const string References = "yz_file_ref";
     private string Root => Path.GetFullPath(options.RootDirectory);
+    private const string UploadFailureMessage = "文件上传失败，请稍后重试";
+    private const string OperationFailureMessage = "文件操作失败，请稍后重试";
+
     private readonly FileObjectStorage localStorage = new(new FileLibraryOptions());
     // 旧手写构造仅兼容原本地配置；云端必须使用宿主注册的共享连接，不能静默回退本地。
     private FileObjectStorage Storage => objectStorage ?? (options.Storage.DefaultProfile == "local" && options.Storage.S3Profiles.Count == 0 ? localStorage : throw new InvalidOperationException("宿主尚未注册云文件存储。"));
@@ -79,7 +82,8 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 var destination = FileValidation.StoragePath(Root, FileObjectStorage.ProviderCode(key) == "local" ? key : Guid.NewGuid().ToString("N") + ".blob");
                 temporary = destination + ".part." + Guid.NewGuid().ToString("N");
                 var expected = SqlRowStore.Id(row, "size");
-                await store.UpdateAsync(Files, id, new Dictionary<string, object?> { ["status"] = "uploading" }, cancellationToken);
+                RequireFileStateWrite(await store.UpdateAsync(Files, id,
+                    new Dictionary<string, object?> { ["status"] = "uploading" }, cancellationToken), UploadFailureMessage);
                 long actual = 0;
                 using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan))
@@ -103,7 +107,9 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 // 数据库提交结果不明时保留随机对象供完成或重试核验，不能删除可能已提交的文件。
                 await Storage.CommitWithOwnershipAsync(key, temporary, Root, actual, hash, cancellationToken,
                     cleanOnRollback ? store.Session.AfterConfirmedRollback : null);
-                await store.UpdateAsync(Files, id, new Dictionary<string, object?> { ["status"] = "uploaded", ["sha256"] = hash, ["update_time"] = BusinessCalendar.Now }, cancellationToken);
+                RequireFileStateWrite(await store.UpdateAsync(Files, id,
+                    new Dictionary<string, object?> { ["status"] = "uploaded", ["sha256"] = hash, ["update_time"] = BusinessCalendar.Now },
+                    cancellationToken), UploadFailureMessage);
                 row["status"] = "uploaded"; row["sha256"] = hash;
                 return Describe(row);
             }, cancellationToken);
@@ -124,8 +130,8 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
             FileUploadLifetime.RequireActive(row, DateTimeOffset.UtcNow);
             var digest = await Storage.CompleteDirectAsync(key, Root, SqlRowStore.Id(row, "size"),
                 SqlRowStore.Text(row, "content_type"), SqlRowStore.Text(row, "sha256"), cancellationToken);
-            await store.UpdateAsync(Files, id, new Dictionary<string, object?>
-                { ["status"] = "ready", ["sha256"] = digest, ["update_time"] = BusinessCalendar.Now }, cancellationToken);
+            RequireFileStateWrite(await store.UpdateAsync(Files, id, new Dictionary<string, object?>
+                { ["status"] = "ready", ["sha256"] = digest, ["update_time"] = BusinessCalendar.Now }, cancellationToken), OperationFailureMessage);
             row["status"] = "ready"; row["sha256"] = digest;
             return Describe(row);
         }
@@ -134,7 +140,10 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         if (content.Length != SqlRowStore.Id(row, "size")) throw new InvalidOperationException("已上传对象大小异常。");
         var hash = Convert.ToHexString(await SHA256.HashDataAsync(content, cancellationToken)).ToLowerInvariant();
         if (!string.Equals(hash, SqlRowStore.Text(row, "sha256"), StringComparison.Ordinal)) throw new InvalidOperationException("已上传对象摘要异常。");
-        await store.UpdateAsync(Files, id, new Dictionary<string, object?> { ["status"] = "ready", ["update_time"] = BusinessCalendar.Now }, cancellationToken);
+        var affected = await store.UpdateAsync(Files, id,
+            new Dictionary<string, object?> { ["status"] = "ready", ["update_time"] = BusinessCalendar.Now }, cancellationToken);
+        // 同一时间精度内重复确认可能没有任何变更。首次发布必须实际写入 ready。
+        if (status != "ready" || affected != 0) RequireFileStateWrite(affected, OperationFailureMessage);
         row["status"] = "ready";
         return Describe(row);
     }, cancellationToken);
@@ -184,12 +193,21 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 throw new BusinessRuleException("文件仍被业务记录引用，不能删除。");
             var storageKey = SqlRowStore.Text(row, "storage_key");
             Storage.ValidateKey(storageKey, Root);
-            // 同一对象可重试清理，已经提交的墓碑无需重新写入。
+            // 先确认墓碑实际写入，再在事务提交后清理对象。已提交的墓碑可继续重试清理。
             if (!isDeleted)
-                await store.UpdateAsync(Files, id, new Dictionary<string, object?> { ["status"] = "deleted", ["delete_no"] = BusinessCalendar.Now }, cancellationToken);
+                RequireFileStateWrite(await store.UpdateAsync(Files, id,
+                    new Dictionary<string, object?> { ["status"] = "deleted", ["delete_no"] = BusinessCalendar.Now }, cancellationToken),
+                    OperationFailureMessage);
             return storageKey;
         }, cancellationToken);
         return new FileDeleteResult(id, await Storage.DeleteAsync(key, Root, cancellationToken));
+    }
+
+    /// <summary>状态变更必须命中唯一文件行，零行沿用原操作提示，异常计数视为内部错误。</summary>
+    private static void RequireFileStateWrite(int affected, string failureMessage)
+    {
+        if (affected == 0) throw new BusinessRuleException(failureMessage);
+        if (affected != 1) throw new InvalidOperationException($"文件状态变更预期写入一行，实际影响 {affected} 行。");
     }
 
     /// <summary>Service兼容入口也按真实读取过滤；原HTTP入口另复核控件访问级别。</summary>
