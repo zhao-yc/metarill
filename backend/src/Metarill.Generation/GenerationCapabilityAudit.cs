@@ -7,7 +7,10 @@ internal sealed record GenerationCapabilityGap(
     [property:JsonPropertyName("pageId")]string PageId,
     [property:JsonPropertyName("column")]string Column,
     [property:JsonPropertyName("usage")]string Usage,
-    [property:JsonPropertyName("reason")]string Reason);
+    [property:JsonPropertyName("reason")]string Reason)
+{
+    internal bool MissingCheckboxSourceFilters { get; init; }
+}
 
 /// <summary>原UI分支恢复后，控件存在不等于后端完成；生成提示和完整包门禁共用同一缺口事实。</summary>
 internal static class GenerationCapabilityAudit
@@ -73,7 +76,14 @@ internal static class GenerationCapabilityAudit
             foreach(var source in table.Columns.Where(column=>DatabaseCheckboxCompilation.Generic(table,column)))
             {
                 var checkbox=DatabaseCheckboxCompilation.Resolve(model,table,page,source);
-                if(checkbox.Definition is not{} definition){gaps.Add(new(page.Source.Id,source.Source.ColumnName,"runtime",checkbox.Reason!));continue;}
+                if (checkbox.Definition is not { } definition)
+                {
+                    gaps.Add(new(page.Source.Id, source.Source.ColumnName, "runtime", checkbox.Reason!)
+                    {
+                        MissingCheckboxSourceFilters = checkbox.MissingSourceFilters
+                    });
+                    continue;
+                }
                 try{RequirePublishedRealm(model,table,page);if(definition.Target.Source.YzProjectId!=model.Catalog.YzProjectId||definition.Name.Source.YzProjectId!=model.Catalog.YzProjectId)throw new InvalidOperationException("复选目标表及名称必须明确属于包内项目。");}
                 catch(InvalidOperationException error){gaps.Add(new(page.Source.Id,source.Source.ColumnName,"runtime",error.Message));}
             }

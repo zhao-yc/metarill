@@ -73,7 +73,11 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
         .Concat(SourceScopeColumns).Concat(CompoundSourceDependencies)
         .Concat(SourceParent is null?[]:[SourceParent]).DistinctBy(column=>column.Source.Id);
 }
-internal sealed record DatabaseCheckboxResult(DatabaseCheckboxModel? Definition,string? Reason);
+internal sealed record DatabaseCheckboxResult(DatabaseCheckboxModel? Definition,string? Reason)
+{
+    /// <summary>只标记用户可从当前页面配置修复的已知输入错误。</summary>
+    internal bool MissingSourceFilters { get; init; }
+}
 
 /// <summary>原通用复选按来源字段签发固定候选、写入及Excel范围，账号角色继续走专用协调器。</summary>
 internal static class DatabaseCheckboxCompilation
@@ -406,7 +410,8 @@ internal static class DatabaseCheckboxCompilation
                     .Where(column => !sourceScopeColumns.Contains(column) && !ControlRenderer.HasScalarSourceFilter(model, page, column))
                     .Select(column => column.Source.ColumnName).Distinct(StringComparer.Ordinal).ToArray();
                 if (missingFilters.Length > 0)
-                    return Gap($"启用复选列表筛选时须开启表单依赖字段的标量筛选：{string.Join("、", missingFilters)}。");
+                    return Gap($"启用复选列表筛选时须开启表单依赖字段的标量筛选：{string.Join("、", missingFilters)}。")
+                        with { MissingSourceFilters = true };
             }
             var realtimeRead=table.Source.IsRongyu==0&&!functionForm;
             var globalRealtimeNameOverride=realtimeRead&&target.IsGlobal&&target.Source.IsRongyu==0&&usesNameOverride;

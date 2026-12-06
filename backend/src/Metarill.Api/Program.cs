@@ -188,6 +188,12 @@ app.Use(async(context,next)=>
         }
         context.Response.StatusCode=200;await context.Response.WriteAsJsonAsync(R<object>.Error(message),context.RequestAborted);
     }
+    catch (GenerationSubmissionRejectedException exception)
+    {
+        if (context.Response.HasStarted) throw;
+        context.Response.StatusCode = 200;
+        await context.Response.WriteAsJsonAsync(exception.ToResponse(), context.RequestAborted);
+    }
     catch(Exception exception)when(exception is InvalidOperationException or ArgumentException or NotSupportedException or JsonException)
     {
         if(context.Response.HasStarted)throw;

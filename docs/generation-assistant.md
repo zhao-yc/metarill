@@ -51,6 +51,14 @@ target必须是三层归属验证通过的FullApplication；namespace从目标�
 
 Agent专用POST控制面是 `helper/bind`、`helper/claim`、`helper/report`、`helper/approvals`、`helper/authorize`、`helper/verify-ticket`、`helper/application-report`。Middleware仅为这个准确Controller和方法集合开放控制通道，Controller再次校验真实Agent管理员及account/project/grant；不加入普通生成CRUD能力目录，也不允许Agent借Web原按钮入队。
 
+## B1350 首页生成的配置拒绝回执
+
+首页「生成全部页面」在登记任务前发现复选筛选缺少已发布的依赖字段时，原弹窗显示页面、复选字段及需开放的标量筛选字段。只有持久队列确认原编号没有任务时，HTTP 200／R500 才在 `map` 中返回明确未入队标记。首页收到标记后清除本次查询编号。网络回执丢失、普通异常或原编号已有任务时，沿用原编号只读恢复。
+
+MCP 项目生成返回配置校验失败及 `not_applied`。直接生成包沿用原 JSON 错误协议。单页和按表生成仍以本机合并后的候选目录校验。
+
+2026-12-06，基线 `0697c541` 的前端在确定配置拒绝后仍查询原任务。修复后 33 项 API、12 项生成和 26 项前端定向回归通过。真实 ASP.NET 路由使用离线数据库替身，核对配置错误、补齐后入队、原编号已有任务、直接 ZIP 错误及 MCP 回执。API、CLI 严格构建零警告、零错误，两轮平台与示例的 225 份生成文件逐字一致。真实浏览器和 MySQL 联验留到后续。
+
 ## C107 项目详情同步运行时
 
 项目详情沿用原「同步运行时」按钮、一次确认和刷新回调。原中央按钮编号为 2069009428958547968，仍由 `POST /api/admin/sys/config_button/execute` 处理。`POST /api/admin/custom/index/sync_runtime_project` 保留原项目 `id` 的查询参数或表单入口。两个入口都要求真实管理员 Web 会话、确认头及同一次请求的 UUID。按钮所属项目取已保存的行 ID。本机路径、助手绑定和任务快照由服务端从该账号、当前设备和目标项目的有效配置取得。

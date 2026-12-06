@@ -99,6 +99,10 @@ public sealed partial class ConfigurationMetadataMcpTools
         {
             return Failure("YZP_INVALID_ARGUMENT", "请核对页面标识和助手编号，助手编号须为小写 UUID。", "correct_arguments");
         }
+        catch (GenerationSubmissionRejectedException error)
+        {
+            return Failure("YZP_VALIDATION_FAILED", error.Message, "correct_arguments");
+        }
         catch (BusinessRuleException error)
         {
             return Failure("YZP_VALIDATION_FAILED", error.Message, "correct_arguments");

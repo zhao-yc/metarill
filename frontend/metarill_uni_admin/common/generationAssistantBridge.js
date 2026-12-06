@@ -79,7 +79,13 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
  const call = (url, header, original) => new Promise((resolve,reject) => {
   if (!current()) { reject(new Error('当前项目已变化')); return }
   yzp.request({ url, method: original ? 'POST' : 'GET', ...(original?.data ? { data: original.data } : {}), header, sendSessionId: true, showError: false, showLoading: false, isCurrent: current,
-   success: response => { if (!current()) return; if (response.code === 200) resolve(response.data); else reject(new Error(response.msg || '助手请求未完成')) },
+   success: response => {
+    if (!current()) return;
+    if (response.code === 200) { resolve(response.data); return; }
+    const failure = new Error(response.msg || '助手请求未完成');
+    failure.rejectedBeforeQueue = response.code === 500 && response.map?.generationRejectedBeforeQueue === true;
+    reject(failure);
+   },
    fail: () => reject(new Error('网络结果未知，原任务编号已保留；返回首页仅查询，不重发动作')) })
  })
  /** 状态查询只有固定UUID路径；预览和依赖提示不能复用普通生成成功处理器。 */
@@ -159,6 +165,12 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
    let view
    try { view = await call(scopedPost ? scopedPost.url : generationAssistantActions[action],{ 'X-Yzp-Agent-Request-Id':task.requestId,'X-Yzp-Agent-Confirm':'true','X-Metarill-Assistant-Binding':task.bindingId },scopedPost) }
    catch (failure) {
+    if (failure.rejectedBeforeQueue) {
+     // 服务端确认原编号没有任务，无需在离开页面后恢复查询。
+     remove(uni, task);
+     if (inContext()) error(failure.message);
+     return;
+    }
     if (inContext()) {
      error(failure.message + '；只查询原任务：' + task.requestId)
      watch(task, null, inContext)

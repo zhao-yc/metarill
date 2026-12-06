@@ -50,6 +50,29 @@ test('空绑定、未知状态和BackendOnly失败都不能显示生成成功或
  const second=fixture(); second.helper.start('sync-runtime'); second.bindings(); await turn(); second.requests.at(-1).success({code:500,msg:'平台BackendOnly未写入源码'}); await turn(); assert.equal(second.toasts.filter(item=>item.icon==='success').length,0); assert.match(second.errors[0],/BackendOnly/); assert.equal(second.requests.at(-1).url,'/admin/sys/generation-assistant/requests/'+id)
 })
 
+test('确认未入队的配置错误只提示一次，普通失败仍保留原编号回读',async()=>{
+ const action='generate-all-page', message='页面 201 的字段 checked_ids 须开放 segment 的标量筛选'
+ for(const rejected of [true,false]){
+  const f=fixture()
+  f.helper.start(action); f.bindings(); await turn()
+  const submit=f.requests.at(-1)
+  submit.success({code:500,msg:message,map:rejected?{generationRejectedBeforeQueue:true}:{}})
+  await turn()
+  assert.equal(f.toasts.length,0)
+  if(rejected){
+   assert.deepEqual(f.errors,[message])
+   assert.equal(f.requests.at(-1),submit)
+   assert.deepEqual(f.storage['metarill-generation-pending-v1'],[])
+   f.helper.resume(); await turn()
+   assert.equal(f.requests.at(-1),submit)
+  }else{
+   assert.match(f.errors[0],/只查询原任务/)
+   assert.equal(f.requests.at(-1).url,'/admin/sys/generation-assistant/requests/'+id)
+   assert.equal(f.storage['metarill-generation-pending-v1'][0].requestId,id)
+  }
+ }
+})
+
 /** 在线助手只改原按钮必要handler，原YZP首页DOM/CSS保持e6fe956冻结原字节。 */
 test('在线接线保持原首页模板和样式逐字节不变',async()=>{
  const source=await readFile(new URL('../pages/main/main.vue',import.meta.url),'utf8'); const digest=text=>createHash('sha256').update(text).digest('hex');

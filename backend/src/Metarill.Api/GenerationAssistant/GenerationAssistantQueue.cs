@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Metarill.Generation;
+using Metarill.Core.Metadata;
 using Metarill.Runtime.Agent;
 
 namespace Metarill.Api.GenerationAssistant;
@@ -44,6 +45,31 @@ public sealed partial class GenerationAssistantQueue
 
     /// <summary>Web只对自身账号项目的既有绑定排队；UUID绑定完整快照，重复不会再登记或改内容。</summary>
     public AssistantTaskView Enqueue(AssistantOwner owner, string requestId, string bindingId, GenerationUpdateRequest snapshot) => Locked(() => EnqueueCore(owner,requestId,bindingId,snapshot,null,null));
+
+    /// <summary>当前目录校验失败且原编号没有任务时，返回确定未入队的回执。</summary>
+    internal AssistantTaskView EnqueueProject(AssistantOwner owner, string requestId, string bindingId, MetadataCatalog catalog,
+        string action, string? configPageId = null, IReadOnlyList<string>? uniappPaths = null)
+    {
+        RequireOwner(owner, false);
+        Uuid(requestId);
+        GenerationUpdateRequest snapshot;
+        try
+        {
+            snapshot = LocalGenerationUpdater.CreateRequest(catalog, action, configPageId: configPageId, uniappPaths: uniappPaths);
+        }
+        catch (GenerationConfigurationException error)
+        {
+            var alreadyQueued = Locked(() =>
+            {
+                RequireScope(ReadBinding(bindingId), owner);
+                return File.Exists(Safe("task-" + requestId + ".json"));
+            });
+            // 历史任务仍按原编号回读，当前目录不能撤销已登记的请求。
+            if (alreadyQueued) throw;
+            throw new GenerationSubmissionRejectedException(error.Message, error);
+        }
+        return Enqueue(owner, requestId, bindingId, snapshot);
+    }
 
     /// <summary>分端只能由已逐项目真实认证的服务器协调器入队；当前设备配置及旧关联再次复核，不能沿普通v1入口偷渡。</summary>
     public AssistantTaskView EnqueueRuntime(AssistantOwner owner,string requestId,string bindingId,GenerationUpdateRequest snapshot,AssistantRuntimeOrigin origin,AssistantDeviceScope current)

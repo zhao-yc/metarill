@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -12,8 +14,12 @@ using Metarill.Runtime.Agent;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Security;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Metarill.Runtime.Persistence;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
 using Metarill.Core.Metadata;
@@ -136,6 +142,160 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity with { GrantId = grantId }, "agent", grantId);
         var agentRead = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus(requestId, projects, accessor, logger));
         Assert.Equal("YZP_FORBIDDEN", agentRead.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    /// <summary>真实 Web 路由区分确定未入队、已登记原回执和 ZIP 生成校验。</summary>
+    [Fact]
+    public async Task Original_generation_http_marks_only_confirmed_queue_rejections()
+    {
+        using var fixture = new PrincipalRealmFixture();
+        var project = fixture.DemoProject;
+        var catalog = LinkedCheckboxCatalog(project, fixture.DemoAdmin);
+        await new MetadataRepository(fixture.Store, fixture.Registry).SeedAsync(catalog);
+        var identity = await fixture.Identity(project);
+        const long grantId = 77;
+        fixture.Add("sys_agent_grant", ("id", grantId), ("account_id", identity.Actor.AccountId),
+            ("project_id", long.Parse(project)), ("client_id", AgentOAuthService.ClientId), ("status", "approved"),
+            ("refresh_expires_at", DateTime.UtcNow.AddHours(1)));
+        var owner = new AssistantOwner(identity.Actor.AccountId, project);
+        var queue = Queue();
+        queue.Bind(owner with { GrantId = grantId }, new(binding, "Example.Queue", new string('a', 64)));
+
+        var settings = Path.Combine(root, "settings.json");
+        var previousSettings = Environment.GetEnvironmentVariable("METARILL_SETTINGS");
+        var offline = new { ExpectedDatabase = "offline", ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;" };
+        await File.WriteAllTextAsync(settings, JsonSerializer.Serialize(new { Metarill = new { Database = offline, BusinessDatabase = offline } }));
+        Environment.SetEnvironmentVariable("METARILL_SETTINGS", settings);
+        try
+        {
+            await using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<SqlRowStore>();
+                    services.AddSingleton(fixture.Store);
+                    services.RemoveAll<AuthenticationService>();
+                    services.AddSingleton(fixture.Authentication);
+                    services.RemoveAll<AgentOAuthService>();
+                    services.AddSingleton(fixture.OAuth);
+                    services.RemoveAll<GenerationAssistantQueue>();
+                    services.AddSingleton(queue);
+                }));
+            using var client = host.CreateClient();
+            client.DefaultRequestHeaders.Add("loginStateId", fixture.Token);
+            client.DefaultRequestHeaders.Add("sysParams", Uri.EscapeDataString(JsonSerializer.Serialize(new { yzProjectId = project })));
+            var requestId = Guid.NewGuid().ToString("D");
+            client.DefaultRequestHeaders.Add("X-Yzp-Agent-Request-Id", requestId);
+            client.DefaultRequestHeaders.Add("X-Yzp-Agent-Confirm", "true");
+            client.DefaultRequestHeaders.Add("X-Metarill-Assistant-Binding", binding);
+
+            using var rejected = await client.GetAsync("/api/admin/custom/index/generate_all_page");
+            var body = await FailureBody(rejected);
+            Assert.True(body.GetProperty("map").GetProperty("generationRejectedBeforeQueue").GetBoolean());
+            Assert.Empty(Directory.GetFiles(root, "task-*.json"));
+
+            using var download = await client.PostAsJsonAsync("/api/admin/sys/generation/generate", new { projectId = project });
+            var downloadFailure = await FailureBody(download);
+            Assert.False(downloadFailure.GetProperty("map").TryGetProperty("generationRejectedBeforeQueue", out _));
+
+            var context = new DefaultHttpContext();
+            context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity, "web", null);
+            var tools = host.Services.GetRequiredService<GenerationAssistantProjectRequests>();
+            var mcp = Body(await ConfigurationMetadataMcpTools.GenerateProjectConfig(project, binding, Guid.NewGuid().ToString("D"),
+                true, tools, new HttpContextAccessor { HttpContext = context }, NullLogger<ConfigurationMetadataMcpTools>.Instance, default));
+            var mcpError = mcp.GetProperty("error");
+            Assert.Equal("YZP_VALIDATION_FAILED", mcpError.GetProperty("code").GetString());
+            Assert.Equal("not_applied", mcpError.GetProperty("outcome").GetString());
+            Assert.Contains("segment", mcpError.GetProperty("message").GetString());
+            Assert.Empty(Directory.GetFiles(root, "task-*.json"));
+
+            fixture.Row("config_page_column", 2012103)["is_in_filter"] = 1;
+            using var accepted = await client.GetAsync("/api/admin/custom/index/generate_all_page");
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            var success = await accepted.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(200, success.GetProperty("code").GetInt32());
+            Assert.Equal(requestId, success.GetProperty("data").GetProperty("requestId").GetString());
+            Assert.Equal("queued", success.GetProperty("data").GetProperty("status").GetString());
+
+            // 同编号已有持久任务时，之后的配置错误仍允许前端回读原确认。
+            fixture.Row("config_page_column", 2012103)["is_in_filter"] = 0;
+            using var replay = await client.GetAsync("/api/admin/custom/index/generate_all_page");
+            var replayFailure = await FailureBody(replay);
+            Assert.False(replayFailure.GetProperty("map").TryGetProperty("generationRejectedBeforeQueue", out _));
+            Assert.Equal("queued", queue.Get(owner, requestId).Status);
+            Assert.Single(Directory.GetFiles(root, "task-*.json"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("METARILL_SETTINGS", previousSettings);
+        }
+
+        static async Task<JsonElement> FailureBody(HttpResponseMessage response)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(500, result.GetProperty("code").GetInt32());
+            var message = result.GetProperty("msg").GetString();
+            Assert.Contains("201", message);
+            Assert.Contains("checked_ids", message);
+            Assert.Contains("segment", message);
+            Assert.Contains("标量筛选", message);
+            return result;
+        }
+    }
+
+    /// <summary>两个发布表只保留复选所需字段，来源缺少分组筛选但保留详情表单字段。</summary>
+    private static MetadataCatalog LinkedCheckboxCatalog(string project, string admin)
+    {
+        var catalog = new MetadataCatalog { YzProjectId = project, YzProjectName = "联动复选" };
+        catalog.YzAdminTypes.Add(new() { Id = admin, YzProjectId = project });
+        catalog.ConfigTables.Add(new() { Id = "2", TableName = "source_entry", YzProjectId = project, IsRongyu = 0 });
+        catalog.ConfigTables.Add(new()
+        {
+            Id = "3", TableName = "shared_entry", YzProjectId = project,
+            Extra = new() { ["scopeKind"] = JsonSerializer.SerializeToElement("global") }
+        });
+        catalog.ConfigPages.Add(new() { Id = "201", ConfigTableId = "2", YzProjectId = project, YzAdminTypeId = admin, WhereSql = "yz_project_id=@current_yz_project_id" });
+        catalog.ConfigPages.Add(new() { Id = "301", ConfigTableId = "3", YzProjectId = project, YzAdminTypeId = admin, WhereSql = "status=1" });
+        catalog.ConfigMenus.Add(new() { Id = "701", ConfigPageId = "201", Kind = "GENERATED_PAGE", Name = "来源", YzProjectId = project, YzAdminTypeId = admin });
+        catalog.ConfigMenus.Add(new() { Id = "702", ConfigPageId = "301", Kind = "GENERATED_PAGE", Name = "字典", YzProjectId = project, YzAdminTypeId = admin });
+
+        Add("2", "201", "2101", "id", "int64", hidden: true);
+        Add("2", "201", "2102", "yz_project_id", "int64", hidden: true);
+        Add("2", "201", "2103", "segment", "int32");
+        var checkbox = Add("2", "201", "2104", "checked_ids", "string", filter: true);
+        checkbox.ControlKind = "MultiCheckBoxDatabase";
+        checkbox.LinkConfigTableId = "3";
+        checkbox.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("301");
+        checkbox.ControlDetail = """{"tableId":"3","table":"shared_entry","pageId":"301","nameField":"name","whereSql":"status=1 AND segment=@formParameters.segment"}""";
+        var names = Add("2", "201", "2105", "checked_names", "string", readOnly: true);
+        names.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        names.Extra["columnFullName"] = JsonSerializer.SerializeToElement("checked.name");
+
+        Add("3", "301", "3101", "id", "int64", hidden: true);
+        Add("3", "301", "3102", "yz_project_id", "int64", hidden: true);
+        Add("3", "301", "3103", "name", "string");
+        Add("3", "301", "3104", "status", "int32");
+        Add("3", "301", "3105", "segment", "int32");
+        return catalog;
+
+        ColumnMetadata Add(string table, string page, string id, string name, string type,
+            bool hidden = false, bool readOnly = false, bool filter = false)
+        {
+            var column = new ColumnMetadata
+            {
+                Id = id, ConfigTableId = table, YzProjectId = project, ColumnName = name, Name = name, LogicalType = type,
+                IsDbNotNull = name == "id" ? 1 : 0, ColumnLength = type == "string" ? "max" : ""
+            };
+            catalog.ConfigColumns.Add(column);
+            if (!hidden)
+                catalog.ConfigPageColumns.Add(new()
+                {
+                    Id = page + id, ConfigPageId = page, ConfigColumnId = id, YzProjectId = project, IsEdit = readOnly ? 0 : 1,
+                    Extra = new() { ["isInFilter"] = JsonSerializer.SerializeToElement(filter ? 1 : 0) }
+                });
+            return column;
+        }
     }
 
     private static JsonElement Body(CallToolResult result) =>

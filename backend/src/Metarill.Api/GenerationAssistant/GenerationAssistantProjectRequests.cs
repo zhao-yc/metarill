@@ -1,6 +1,5 @@
 using Metarill.Core.Contracts;
 using Metarill.Runtime.Security;
-using Metarill.Generation;
 using Metarill.Runtime.Agent;
 using Metarill.Runtime.Metadata;
 
@@ -23,8 +22,7 @@ public sealed class GenerationAssistantProjectRequests(GenerationAssistantQueue 
         var catalog = await metadata.LoadProjectAsync(owner.ProjectId, token);
         if (configPageId is not null && !catalog.ConfigPages.Any(page => page.Id == configPageId))
             throw new UnauthorizedAccessException("指定页面不属于当前项目。");
-        var snapshot = LocalGenerationUpdater.CreateRequest(catalog, action, configPageId: configPageId, uniappPaths: uniappPaths);
-        return queue.Enqueue(owner, requestId, bindingId, snapshot);
+        return queue.EnqueueProject(owner, requestId, bindingId, catalog, action, configPageId, uniappPaths);
     }
 
     /// <summary>只展示当前账号与项目内仍获批准的绑定，使调用方可明确选择本机工程。</summary>
