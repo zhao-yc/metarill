@@ -1030,15 +1030,24 @@ public sealed class FileCommandFactoryTests
     [InlineData("account-allowed")]
     [InlineData("account-mismatch")]
     [InlineData("account-missing")]
+    [InlineData("unlink-sync")]
+    [InlineData("unlink-replace")]
+    [InlineData("unlink-clear")]
+    [InlineData("unlink-delete")]
     public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(
         string mode, string displayName = "document.txt", string contentType = "", string? allowedExtension = null)
     {
         const long recordId = 9007199254740993;
         const long fileId = 9007199254740994;
         const long storeId = 9007199254740995;
+        const long firstReference = 81;
+        const long secondReference = 82;
         var account = mode.StartsWith("account-", StringComparison.Ordinal);
         var bulk = mode.StartsWith("bulk-", StringComparison.Ordinal);
-        var selected = bulk ? Enumerable.Range(0, 125).Reverse().Select(offset => fileId + offset).ToArray() : [fileId];
+        var unlink = mode.StartsWith("unlink-", StringComparison.Ordinal);
+        var deleting = mode == "unlink-delete";
+        long[] selected = bulk ? Enumerable.Range(0, 125).Reverse().Select(offset => fileId + offset).ToArray()
+            : mode is "unlink-clear" or "unlink-delete" ? [] : [fileId];
         var stringIds = selected.Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray();
         var stored = JsonSerializer.Serialize(stringIds);
         var catalog = new MetadataCatalog
@@ -1084,6 +1093,11 @@ public sealed class FileCommandFactoryTests
         }
         AddColumns(catalog, "40", "id", "file_id", "page_id", "record_id", "field_name", "yz_project_id", "insert_time", "insert_manager_id", "delete_no");
         AddColumns(catalog, "50", "id", "yz_project_id", "status", "name", "size", "access_mode", "owner_id", "delete_no", "content_type");
+        if (deleting)
+        {
+            catalog.ConfigPages[0].IsDelete = 1;
+            catalog.ConfigColumns.Add(new() { Id = "16", ConfigTableId = "10", ColumnName = "delete_no", LogicalType = "datetime" });
+        }
         if (mode == "legacy-disabled") catalog.ConfigPages[0].Extra["isUpdate"] = System.Text.Json.JsonSerializer.SerializeToElement(0);
         if (mode is "explicit-shown" or "explicit-hidden" or "explicit-hidden-standard")
         {
@@ -1106,7 +1120,7 @@ public sealed class FileCommandFactoryTests
         var options = new DatabaseOptions { ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused", ExpectedDatabase = "offline" };
         using var session = new DatabaseSession(options, null, provider);
         var authorization = new ReferenceSyncAuthorization(mode == "exact-allowed",
-            account && mode != "account-missing" ? storeId : null);
+            account && mode != "account-missing" ? storeId : null, deleting ? "delete" : "update");
         var store = new SqlRowStore(session, catalog);
         var registry = new FileMetadataContext([catalog]);
         var ids = new SnowflakeIdGenerator(29);
@@ -1115,6 +1129,9 @@ public sealed class FileCommandFactoryTests
         var filters = new List<DbCommand>();
         var locked = new List<long>();
         var inserted = new List<long>();
+        var removedReferences = new List<long>();
+        var rejectUnlink = unlink;
+        var deletedAt = BusinessCalendar.Now;
         var requests = new FileReferenceSyncRequest("20", "10", "14", "sync_record", recordId.ToString(), null,
             mode == "wrong-field" ? "other_field" : "attachments", mode == "wrong-values" ? ["1"] : stringIds);
 
@@ -1127,6 +1144,12 @@ public sealed class FileCommandFactoryTests
                 var table = new DataTable();
                 table.Columns.Add("id", typeof(long)); table.Columns.Add("yz_project_id", typeof(long));
                 table.Columns.Add("attachments", typeof(string)); table.Columns.Add("status", typeof(int));
+                if (deleting)
+                {
+                    table.Columns.Add("delete_no", typeof(DateTime));
+                    table.Rows.Add(recordId, 1L, "[\"91\",\"92\"]", 1, deletedAt);
+                    return table.CreateDataReader();
+                }
                 if (account)
                 {
                     table.Columns.Add("store_id", typeof(long));
@@ -1158,16 +1181,60 @@ public sealed class FileCommandFactoryTests
                 return table.CreateDataReader();
             }
             Assert.Contains("FROM `yz_file_ref`", sql);
-            return new DataTable().CreateDataReader();
+            var references = new DataTable();
+            if (unlink)
+            {
+                references.Columns.Add("id", typeof(long));
+                references.Columns.Add("page_id", typeof(long));
+                references.Columns.Add("field_name", typeof(string));
+                references.Rows.Add(firstReference, 20L, "attachments");
+                references.Rows.Add(secondReference, 20L, "attachments");
+            }
+            return references.CreateDataReader();
         };
         provider.Write = command =>
         {
             Assert.Same(session.CurrentTransaction, command.Transaction);
             mutations.Add(command.CommandText);
+            if (command.CommandText.StartsWith("UPDATE `yz_file_ref`", StringComparison.Ordinal))
+            {
+                var id = Convert.ToInt64(command.Parameters["record_id"].Value, CultureInfo.InvariantCulture);
+                removedReferences.Add(id);
+                return rejectUnlink && id == secondReference ? 0 : 1;
+            }
+            if (command.CommandText.StartsWith("UPDATE `sync_record`", StringComparison.Ordinal)) return 1;
             inserted.Add(Convert.ToInt64(command.Parameters["p1"].Value));
             Assert.Contains(command.Parameters.Cast<DbParameter>(), parameter => Equals(parameter.Value, recordId));
             return 1;
         };
+
+        if (unlink)
+        {
+            var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, registry, authorization));
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(ApplyAsync);
+            Assert.Equal("文件操作失败，请稍后重试", failure.Message);
+            Assert.Equal(new[] { firstReference, secondReference }, removedReferences);
+            Assert.Empty(inserted);
+            Assert.Equal(mode == "unlink-sync" ? 2 : 3, mutations.Count);
+            if (mode != "unlink-sync") Assert.StartsWith("UPDATE `sync_record`", mutations[0]);
+            Assert.Equal(1, provider.Last!.Rollbacks);
+            Assert.Equal(0, provider.Last.Commits);
+
+            rejectUnlink = false;
+            removedReferences.Clear();
+            await ApplyAsync();
+            Assert.Equal(new[] { firstReference, secondReference }, removedReferences);
+            Assert.Equal(selected, inserted);
+            Assert.Equal(0, provider.Last!.Rollbacks);
+            Assert.Equal(1, provider.Last.Commits);
+            return;
+
+            async Task ApplyAsync()
+            {
+                if (mode == "unlink-sync") Assert.Equal(200, (await controller.SyncReferences(requests, default)).Code);
+                else await ObserveStandardAsync();
+            }
+        }
 
         if (account)
         {
@@ -1261,9 +1328,17 @@ public sealed class FileCommandFactoryTests
         Task ObserveStandardAsync() => session.InTransactionAsync(async () =>
         {
             var observer = new FileReferenceMutationObserver(store, registry, authorization, ids);
+            var values = deleting ? new Dictionary<string, object?> { ["delete_no"] = deletedAt }
+                : new Dictionary<string, object?> { ["attachments"] = selected };
+            if (unlink)
+            {
+                // 模拟已执行的生成实体更新，要求后续解绑失败使同一个事务回滚。
+                var persisted = deleting ? values : new Dictionary<string, object?> { ["attachments"] = stored };
+                Assert.Equal(1, await store.UpdateAsync("sync_record", recordId, persisted));
+            }
             var context = new RecordMutationContext("20", "sync_record", recordId, "1",
-                new Dictionary<string, object?> { ["attachments"] = selected }, false, session.CurrentTransaction!)
-                { AuthorizationOperation = RecordMutationOperation.Update };
+                values, deleting, session.CurrentTransaction!)
+                { AuthorizationOperation = deleting ? RecordMutationOperation.Delete : RecordMutationOperation.Update };
             await observer.BeforeCommitAsync(context);
             return true;
         });
@@ -4262,8 +4337,8 @@ public sealed class FileCommandFactoryTests
         }
     }
 
-    /// <summary>只放行测试项目的原修改动作。</summary>
-    private sealed class ReferenceSyncAuthorization(bool match, long? storeId = null) : IRuntimeAuthorization
+    /// <summary>只放行当前测试项目明确选用的源记录动作。</summary>
+    private sealed class ReferenceSyncAuthorization(bool match, long? storeId = null, string action = "update") : IRuntimeAuthorization
     {
         internal List<string> Operations { get; } = [];
         internal int ExactCalls;
@@ -4278,7 +4353,7 @@ public sealed class FileCommandFactoryTests
         public void RequirePagePermission(string pageId, string operation)
         {
             Assert.Equal("20", pageId);
-            Assert.Equal("update", operation);
+            Assert.Equal(action, operation);
             Operations.Add(operation);
         }
     }

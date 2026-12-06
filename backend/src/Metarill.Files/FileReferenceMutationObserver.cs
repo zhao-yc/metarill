@@ -158,7 +158,13 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
             }
         }
         foreach (var old in current)
-            await store.UpdateAsync("yz_file_ref", SqlRowStore.Id(old), new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, cancellationToken);
+        {
+            // 已锁定的活动引用必须实际解除。否则业务记录、已解除的引用和新引用不能分开提交。
+            var written = await store.UpdateAsync("yz_file_ref", SqlRowStore.Id(old),
+                new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, cancellationToken);
+            if (written == 0) throw new BusinessRuleException("文件操作失败，请稍后重试");
+            if (written != 1) throw new InvalidOperationException($"解除附件引用预期写入一行，实际影响 {written} 行。");
+        }
         foreach (var (field, fileIds) in requested)
             foreach (var fileId in fileIds)
                 await store.InsertAsync("yz_file_ref", new Dictionary<string, object?>
