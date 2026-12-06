@@ -177,8 +177,10 @@ internal static class MultiSelectCompilation
                 return Gap("共用文本父键的多选需要已证明的标量名称和发布页面条件。");
 
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
-            if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
-            if(!functionForm&&storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
+            // 非冗余来源的候选、写入与实时投影共用已发布的备用页，父业务键仍由下方路径校验。
+            var unsupportedParentOverride=pageOverride&&!liveProjectStoredDictionary;
+            if(sharedTextParent is not null&&unsupportedParentOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
+            if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余 INT 字典需沿用表级发布的物理字段和已证明的候选条件。");
             // 实时名称绑定实际候选页。普通备用页仍须证明同项目，但无需套用默认字典的固定条件。

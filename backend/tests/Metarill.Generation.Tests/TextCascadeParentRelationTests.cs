@@ -812,6 +812,90 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
+    /// <summary>非冗余原多选可在备用冗余字典沿用跨表业务父键，并按实际页读取独立的固定范围。</summary>
+    [Theory]
+    [InlineData(false, "OnlyNew", "list")]
+    [InlineData(false, "OverWriteByFirstColumn", "edit")]
+    [InlineData(true, "OnlyNew", "list")]
+    [InlineData(true, "OverWriteByFirstColumn", "edit")]
+    public async Task Live_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32, string import, string export)
+    {
+        var catalog = int32 ? Int32MultipleChoiceCatalog(import, export, targetStorage:1) : Catalog(0, import, export);
+        if(!int32)
+        {
+            ScopeTarget(catalog,"83");
+            ScopeTarget(catalog,"84");
+        }
+        var defaultPage=catalog.ConfigPages.Single(page=>page.Id=="830");
+        var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(defaultPage))!;
+        alternate.Id="831";
+        catalog.ConfigColumns.Add(new(){Id="8319",ConfigTableId="83",YzProjectId=catalog.YzProjectId,
+            ColumnName="option_stage",LogicalType="int32"});
+        defaultPage.WhereSql+=" AND option_stage=1";
+        alternate.WhereSql+=" AND option_stage=2";
+        catalog.ConfigPages.Add(alternate);
+        foreach(var original in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==defaultPage.Id).ToArray())
+        {
+            var field=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(original))!;
+            field.Id="831"+field.ConfigColumnId;
+            field.ConfigPageId=alternate.Id;
+            catalog.ConfigPageColumns.Add(field);
+        }
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704");
+        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"831"}""");
+        settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+
+        const string ns="Example.LiveAlternateCrossMulti";
+        var model=GenerationModel.Create(catalog,ns);
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var resolved=MultiSelectCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="704"));
+        Assert.True(resolved.Definition is {SameParent:true,LogicalSourceParent:true,UsesTargetPageScope:true},resolved.Reason);
+        Assert.Equal(alternate.Id,resolved.Definition.TargetPage.Source.Id);
+        Assert.Equal(int32,resolved.Definition.SharedInt32CrossParent);
+        Assert.Equal(!int32,resolved.Definition.SharedTextParent is not null);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var bindings=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        var targets=NonRedundantReadCompilation.ProjectMultiTargets(model,source,page);
+        var expected=NamePredicate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-live-cross-alternate-dictionary");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,ns,NonRedundantApplicationFixture.Root());
+            Assert.Equal(expected,NamePredicate(await PublishedReadCatalog(directory)));
+            var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
+            Assert.Contains("textrel_multiitem-list-831.vue",detail);
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("RequirePagePermission(\"831\", \"list\")",service);
+            Assert.Contains("ImportMulti201_704Async",service);
+            Assert.Contains("Export201Async",service);
+            Assert.Contains("option_stage",service);
+            Assert.Contains(int32?"sharedParentKey=LogicalParentId201(parentId)":"targetParentId=LogicalParentId201(parentId)",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        string NamePredicate(MetadataCatalog published)
+        {
+            var plan=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",["multiitem_names"],[],bindings,[],targets);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var mysql=plan.GetType().GetProperty("MySql",flags)!.GetValue(plan)!;
+            var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                mysql.GetType().GetProperty("ArrayNamePredicates",flags)!.GetValue(mysql));
+            var predicate=predicates["multiitem_names"];
+            Assert.Contains("BINARY CAST(multi_value.`country_id` AS CHAR)=BINARY CAST((CASE WHEN",predicate);
+            Assert.Contains("`business_key`",predicate);
+            var stage=System.Text.RegularExpressions.Regex.Match(predicate,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+            Assert.True(stage.Success,predicate);
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                mysql.GetType().GetProperty("Constants",flags)!.GetValue(mysql));
+            Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            return predicate;
+        }
+    }
+
     /// <summary>冗余来源的原多值控件使用同一发布 INT 父键读取字典，名称副本沿实际层位维护。</summary>
     [Theory]
     [InlineData("OnlyNew", "list")]
