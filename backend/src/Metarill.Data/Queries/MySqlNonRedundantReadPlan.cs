@@ -439,13 +439,17 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         if(parent is {Global:true}&&source is {AdditionalColumns.Count:>0})
             RequireCompoundGlobalSourceParent(catalog,tableId,selectedPage!.Id,source);
+        // 带控件附加条件的全局 R0 复选，也要用已发布字典的固定范围重证名称缓存。
+        var globalCheckboxCache = cacheOwner is not null && target.IsRongyu == 0 && selectedPage is not null &&
+            relation is { ControlKind: "MultiCheckBoxDatabase" } &&
+            StoredGlobalCheckboxConditions(catalog, target, selectedPage, relation) is not null;
         return new Builder(catalog,tableId,true,multiLabel:true,cascadeLabelField:field,cascadeCacheOwner:cacheOwner,
             scopedPhysicalCandidate:target.IsRongyu==1&&projectFixedScope,storedMultiParent:storedParent)
         {
             SelectedMultiPage=selectedPage,
             AllowsExactMultiSelection=relation?.ControlKind=="MultiSelectPage",
             AllowsStoredExactCheckbox=relation?.ControlKind=="MultiCheckBoxDatabase",
-            AllowLiteralMultiScope=sharedCheckbox||projectFixedScope||physicalGlobalCheckbox||
+            AllowLiteralMultiScope=sharedCheckbox||projectFixedScope||physicalGlobalCheckbox||globalCheckboxCache||
                 selectedPage is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selectedPage,field) is not null||
                 selectedPage is not null&&(checkbox
                     ?target.IsRongyu==0&&cacheOwner is not null&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)

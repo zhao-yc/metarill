@@ -389,7 +389,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 MultiParentOwner=sourceParent is null?null:(new(table,parentAlias),sourceParent,[]),
                 CrossAliasPrefix=logicalSource?prefixForNames+"cross":"cross",
                 MultiNamePathPage=namePage,
+                // 复选回填按已证明的字典条件和来源实际行重算，固定字典不需要再声明账号或父变量。
                 AllowLiteralMultiScope=sourcePage is not null||fixedParent is not null||sharedCheckbox||projectFixedScope||globalCheckboxParent||
+                    target.IsRongyu==0&&globalConditions is not null||
                     selectedPage is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selectedPage,value.ColumnName) is not null||
                     selectedPage is not null&&(checkbox
                         ?target.IsRongyu==0&&table.IsRongyu==1&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)

@@ -43,9 +43,11 @@ public sealed class GlobalMultipleFreshCatalogTests
         Assert.Empty(GenerationCapabilityAudit.Collect(model));new FrontendPackager().Validate(catalog);
         if(sourceMode==1)
         {
-            var bindings=RelationPropagationCompilation.Bindings(model).Where(item=>item.Target.Source.Id=="3").ToArray();
-            Assert.Equal(3,bindings.Length);
-            Assert.All(bindings,item=>Assert.Equal(label.Id,item.Value.Source.Id));
+            // 同行分组的复选和固定范围多选可能经派生执行器回填，三份依赖都必须登记。
+            var bindings = RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model))
+                .Where(item => item.Target.Source.Id == "3").ToArray();
+            Assert.Equal(new[] { "2202", "2204", "2208" }, bindings.Select(item => item.Foreign.Source.Id).Order(StringComparer.Ordinal));
+            Assert.All(bindings, item => Assert.Equal(label.Id, item.Value.Source.Id));
         }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-integer-labels");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -67,7 +69,15 @@ public sealed class GlobalMultipleFreshCatalogTests
                 var plans=(System.Collections.IDictionary)maintenance.GetType().GetProperty("Plans",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(maintenance)!;
                 var plan=plans["2"]!;
                 Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
-                Assert.NotNull(plan.GetType().GetProperty("Read")!.GetValue(plan));
+                var read = Assert.IsType<Metarill.Data.Queries.MySqlNonRedundantReadPlan>(plan.GetType().GetProperty("Read")!.GetValue(plan));
+                if (targetMode == 0)
+                {
+                    var expression = read.GetType().GetMethod("Expression", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                    var sql = Assert.IsType<string>(expression.Invoke(read, ["checked_names"]));
+                    Assert.Contains("multi_value.`status`", sql, StringComparison.Ordinal);
+                    Assert.Contains("multi_value.`segment`", sql, StringComparison.Ordinal);
+                    Assert.Contains("b.`segment`", sql, StringComparison.Ordinal);
+                }
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
@@ -80,9 +90,6 @@ public sealed class GlobalMultipleFreshCatalogTests
     public async Task Linked_checkbox_loads_initial_form_values_and_ignores_stale_candidates(string slot)
     {
         var catalog=Catalog("cross3");
-        // 原列表也发布了复选筛选，需要可用的同行分组参数。
-        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="2106")
-            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         var segment=catalog.ConfigColumns.Single(column=>column.Id=="2106");
         segment.Extra["isAutoPostBack"]=JsonSerializer.SerializeToElement(1);
         var checkbox=catalog.ConfigColumns.Single(column=>column.Id=="2204");
@@ -110,6 +117,8 @@ public sealed class GlobalMultipleFreshCatalogTests
     public void Linked_checkbox_explains_missing_source_filter_before_writing(bool fullPackage)
     {
         var catalog = Catalog("cross3");
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "2106")
+            .Extra["isSearch"] = JsonSerializer.SerializeToElement(0);
         var output = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-error", Guid.NewGuid().ToString("N"));
         var error = Record.Exception(() =>
         {
@@ -143,7 +152,35 @@ public sealed class GlobalMultipleFreshCatalogTests
             var error=Assert.Throws<NotSupportedException>(()=>GlobalMultipleRelationTarget.Require(c,owner,foreign,target));
             Assert.Equal("全局R0多选要求原type=2页面；复选继续使用独立候选入口。",error.Message);
         }
-        if(kind=="ownerGlobal")c.ConfigTables.Single(x=>x.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");if(kind=="cachedName")c.ConfigColumns.Single(x=>x.ConfigTableId=="3"&&x.ColumnName=="name").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);if(kind=="unpublished")c.ConfigPages.Single(x=>x.Id=="302").YzProjectId="";if(kind=="variable")c.ConfigPages.Single(x=>x.Id=="302").WhereSql="status=1 AND yz_project_id=@current_yz_project_id";if(kind=="multiPage")c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="2202").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"pageId\":\"301\"}");if(kind=="checkboxPage")c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="2204").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"tableId\":\"3\",\"pageId\":\"302\"}");if(kind=="hiddenBad")c.ConfigColumns.Single(x=>x.Id=="2208").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("missing");var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-multiple-reject");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));try{Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidGlobalMultiple",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));}finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+        if (kind == "ownerGlobal")
+            c.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        if (kind == "cachedName")
+            c.ConfigColumns.Single(column => column.ConfigTableId == "3" && column.ColumnName == "name")
+                .Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        if (kind == "unpublished")
+            c.ConfigPages.Single(page => page.Id == "302").YzProjectId = "";
+        if (kind == "variable")
+            c.ConfigPages.Single(page => page.Id == "302").WhereSql = "status=1 AND yz_project_id=@missing_context";
+        if (kind == "multiPage")
+            c.ConfigPageColumns.Single(field => field.ConfigColumnId == "2202").Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement("""{"pageId":"301"}""");
+        if (kind == "checkboxPage")
+            c.ConfigPageColumns.Single(field => field.ConfigColumnId == "2204").Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement("""{"tableId":"3","pageId":"402"}""");
+        if (kind == "hiddenBad")
+            c.ConfigColumns.Single(column => column.Id == "2208").Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("missing");
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-global-multiple-reject");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.ThrowsAny<Exception>(() => new ApplicationPackager().Create(c, output, "Example.InvalidGlobalMultiple", NonRedundantApplicationFixture.Root()));
+            Assert.False(Directory.Exists(output));
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
     }
     /// <summary>四个发布模型覆盖显式／自动名称及目标项目列／来源父，不把租约槽位当成键类型。</summary>
     internal static (bool Automatic,bool NoProject,bool Parent) Definition(string profile)=>profile switch{"cross3"=>(false,false,false),"cross5"=>(true,true,true),"cross6"=>(true,false,false),"cross7"=>(false,true,true),_=>throw new ArgumentOutOfRangeException(nameof(profile))};
@@ -153,6 +190,9 @@ public sealed class GlobalMultipleFreshCatalogTests
         var d=Definition(profile);var c=GlobalSingleFreshCatalogTests.Catalog(profile);c.YzProjectName="全局多值正式验收";var remove=new[]{"2190","2191","2192","2194","2195","2197","2198","2200","2201"};c.ConfigColumns.RemoveAll(x=>remove.Contains(x.Id)||x.ConfigTableId=="6");c.ConfigPageColumns.RemoveAll(x=>remove.Contains(x.ConfigColumnId)||x.ConfigPageId is "601" or "303");c.ConfigTables.RemoveAll(x=>x.Id=="6");c.ConfigPages.RemoveAll(x=>x.Id is "601" or "303");c.ConfigMenus.RemoveAll(x=>x.ConfigPageId is "601" or "303");var shared=c.ConfigColumns.Single(x=>x.ConfigTableId=="3"&&x.ColumnName==GlobalSingleFreshCatalogTests.Definition(profile).NameField);shared.ColumnName="name";
         foreach(var(id,page,target)in new[]{("302","301","3"),("402","401","4")}){var copy=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(c.ConfigPages.Single(x=>x.Id==page)))!;copy.Id=id;copy.Extra["type"]=JsonSerializer.SerializeToElement(2);if(target=="3")copy.WhereSql="status=1 AND segment=1";c.ConfigPages.Add(copy);foreach(var f in c.ConfigPageColumns.Where(x=>x.ConfigPageId==page).ToArray()){var clone=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(f))!;clone.Id=id+f.Id;clone.ConfigPageId=id;c.ConfigPageColumns.Add(clone);}c.ConfigMenus.Add(new(){Id="700"+id,YzProjectId=c.YzProjectId,YzAdminTypeId="5",Name="全局多值"+id,Kind="GENERATED_PAGE",ConfigPageId=id});}
         foreach(var field in c.ConfigPageColumns.Where(field=>field.ConfigPageId is "301" or "302"&&field.ConfigColumnId==shared.Id))field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        // 原列表发布数据库复选时，同行分组必须先作为标量筛选提供给候选请求。
+        c.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "2106")
+            .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
         Relation("2202","shared_ids","共享多选","MultiSelectPage","3","302","");Relation("2204","checked_ids","共享复选","MultiCheckBoxDatabase","3","301","status=1 AND segment=@formParameters.segment");Relation("2206","tenant_ids","项目多选","MultiSelectPage","4","402","");Relation("2208","hidden_ids","隐藏复选","MultiCheckBoxDatabase","3","301","status=1 AND segment=1");c.ConfigColumns.Single(x=>x.Id=="2208").DefaultValue="[\"9007199254745001\"]";c.ConfigPageColumns.RemoveAll(x=>x.ConfigColumnId=="2208");if(!d.Automatic)foreach(var(id,prefix,label)in new[]{("2203","shared","多选名称"),("2205","checked","复选名称"),("2207","tenant","项目名称")}){var name=Column(id,prefix+"_names",label);name.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);name.Extra["columnFullName"]=JsonSerializer.SerializeToElement(prefix+".name");c.ConfigPageColumns.Add(new(){Id="201"+id,YzProjectId=c.YzProjectId,ConfigPageId="201",ConfigColumnId=id,IsEdit=0,Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(id=="2205"?1:0)}});}return c;
         /// <summary>原控件配置按实际目标表页保存，复选自己的where完整保留。</summary>
         void Relation(string id,string field,string label,string kind,string table,string page,string where){var col=Column(id,field,label);col.ControlKind=kind;col.LinkConfigTableId=table;col.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement(page);col.ControlDetail=JsonSerializer.Serialize(new{tableId=table,table=c.ConfigTables.Single(x=>x.Id==table).TableName,pageId=page,nameField="name",whereSql=where,orderBy=kind=="MultiCheckBoxDatabase"?"name asc":"",buttonText="选择记录"});c.ConfigPageColumns.Add(new(){Id="201"+id,YzProjectId=c.YzProjectId,ConfigPageId="201",ConfigColumnId=id,Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)}});}
