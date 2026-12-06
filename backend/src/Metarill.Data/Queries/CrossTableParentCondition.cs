@@ -116,8 +116,14 @@ public static class CrossTableParentCondition
         // 调用方须证明固定页面条件与请求精确权限分别在各自入口执行。
         if(!separateExactScope&&page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&
             exact.ValueKind!=JsonValueKind.Null&&!string.IsNullOrWhiteSpace(exact.ToString()))return(false,null,false);
-        var physical=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,table,column)&&
-            !CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,column.ColumnName)&&
+        // 发布父字段由固定父计划处理，自树节点键不能当作普通筛选列。
+        bool PublishedTreeParent(ColumnMetadata column)=>
+            (multiParent?.Id==column.Id||additionalParents?.Contains(column.ColumnName)==true)&&
+            column.ControlKind=="CascadeTree"&&CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is {} node&&
+            catalog.ConfigTables.SingleOrDefault(candidate=>candidate.TableName==node.Table) is {} parent&&
+            MultiTargetParentScope.PhysicalSelfTreeKey(catalog,table,column,parent,page) is not null;
+        var physical=storage.PhysicalColumns.Where(column=>(GlobalPhysicalRelationValue.IsScalar(storage,table,column)||
+                PublishedTreeParent(column))&&!CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,column.ColumnName)&&
             selfTreeFields?.Contains(column.ColumnName)!=true)
             .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.Ordinal);
         var types=new Dictionary<string,string>(physical,StringComparer.Ordinal);

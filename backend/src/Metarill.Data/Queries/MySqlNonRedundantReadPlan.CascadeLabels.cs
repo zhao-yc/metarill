@@ -349,6 +349,14 @@ public static partial class MySqlNonRedundantReadCompiler
                 .Select(column=>column.ColumnName));
         var parents=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
+        // 自树选值是已发布的物理父键。来源页在多值名称计划中继续证明使用同一节点键。
+        if(checkboxAccount&&!requireCheckboxAccount&&!exactCompoundGlobalParent&&exact.Length==0&&parents.Length>0&&
+            parents.All(term=>storage.PhysicalColumns.Any(column=>column.ColumnName==term.Field&&column.ControlKind=="CascadeTree"&&
+                CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not null))&&
+            MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,table,page) is {} treeParent&&
+            treeParent.AdditionalTargets.Prepend(treeParent).All(scope=>
+                MultiTargetParentScope.PhysicalSelfTreeKey(catalog,table,scope.Target,treeParent.Parent,page) is not null))
+            return true;
         // 字面条件可读取已证明的物理名称副本，父键和账号仍由各自的归属列校验。
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         var joinedFilters=checkboxAccount&&table.IsRongyu==0&&exact.Length==0

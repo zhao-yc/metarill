@@ -101,7 +101,8 @@ internal static partial class BackendRenderer
         var functionCheckboxes=functionCheckboxBindings.Select(binding=>binding.Checkbox).ToArray();
         var scopedCheckboxes=model.Tables.Where(table=>table.Source.IsFunctionTable==0)
             .SelectMany(table=>table.Pages.SelectMany(page=>DatabaseCheckboxCompilation.ForService(model,table,page)))
-            .Where(checkbox=>checkbox.ExactTarget is not null||checkbox.SharedLogicalParentScope||checkbox.SharedDerivedPageScope||
+            .Where(checkbox=>checkbox.ExactTarget is not null||checkbox.SharedSelfTreeParent is not null||
+                checkbox.SharedLogicalParentScope||checkbox.SharedDerivedPageScope||
                 checkbox.DerivedName&&DerivedCheckboxNamesCompilation.UsesScopedCheckboxLabel(model,checkbox)).ToArray();
         var realtimeCheckboxes=model.Tables.Where(table=>table.Source.IsRongyu==0&&table.Source.IsFunctionTable==0)
             .SelectMany(table=>table.Pages.SelectMany(page=>DatabaseCheckboxCompilation.ForService(model,table,page)))
@@ -243,6 +244,9 @@ internal static partial class BackendRenderer
             .Concat(model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
                 .SelectMany(table=>table.Pages.SelectMany(page=>CascadeTreeReadCompilation.ForService(model,table,page))))
             .Select(tree=>tree.TargetPage.Source.Id).ToHashSet(StringComparer.Ordinal);
+        // 同父复选的名称投影在精简目录中也要重新校验真实自树及祖先。
+        cascadeNamePages.UnionWith(scopedCheckboxes.Select(checkbox=>checkbox.SharedSelfTreeParent)
+            .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
         // 级联使用已存的名称或筛选副本时，精简目录仍须保留该层真实字典页。
         cascadeNamePages.UnionWith(candidateLevels.Where(level=>!level.Target.IsGlobal&&
             (ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,level.Target.Source,level.Name.Source)||

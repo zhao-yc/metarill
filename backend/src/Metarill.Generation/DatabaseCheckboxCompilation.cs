@@ -49,12 +49,13 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool SupportsRedundantArrayFilter =>
         FormParentField is not null || SharedLogicalParentScope || HasStoredIdentityScope || HasStoredStaticScope ||
         HasProjectStoredScope || HasStoredGlobalParentScope || HasNonRedundantGlobalPhysicalParentScope || ProjectFormScope ||
-        SharedTextParent is not null || IndependentSelfTreeSource;
+        SharedTextParent is not null || SelfTreeSource;
     internal ExactDataManageModel? ExactTarget { get; init; }
     internal IReadOnlyList<(CrossTableReadModel Read,int Index)> LogicalSourcePaths { get; init; } = [];
     internal bool LogicalSourceParent => LogicalSourcePaths.Count>0;
     internal bool IndependentSourceParent { get; init; }
-    internal bool IndependentSelfTreeSource { get; init; }
+    internal bool SelfTreeSource { get; init; }
+    internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     internal IReadOnlyList<SharedRedundantParentPath> IndependentStoredSourcePaths { get; init; } = [];
     internal ColumnModel? SharedTextParent { get; init; }
     internal ColumnModel? LogicalParentBusinessKey { get; init; }
@@ -272,6 +273,20 @@ internal static class DatabaseCheckboxCompilation
             }
             // 普通物理父范围由实际两端页面证明，逻辑来源继续使用已有的级联路径。
             var sourceScopeColumns=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray();
+            var sourceBindings=sourceScopeColumns.Select(column=>(Column:column,
+                Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
+                Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
+            // 两端的固定父列都必须使用同一个已发布自树节点键，而不仅是引用同一张父表。
+            var sourceTree=sourceBindings.FirstOrDefault().Tree;
+            var targetTreeFields=namePage?.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray()??[];
+            var sharedSelfTreeParent=sourceTree is not null&&!functionForm&&!table.IsGlobal&&!target.IsGlobal&&
+                exactTarget is null&&explicitPage==fixedPage&&namePage is not null&&targetTreeFields.Length>0&&
+                MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(model.Catalog,target.Source,namePage.Source) is not null&&
+                sourceBindings.All(binding=>SameTree(binding.Tree))&&targetTreeFields.All(column=>
+                    SameTree(CascadeTreeReadCompilation.SourceParent(model,target,namePage,column)));
+            bool SameTree(CascadeTreeReadModel? tree)=>tree is not null&&sourceTree is not null&&
+                tree.TargetPage.Source.Id==sourceTree.TargetPage.Source.Id&&tree.Key.Source.Id==sourceTree.Key.Source.Id&&
+                tree.Parent.Source.Id==sourceTree.Parent.Source.Id;
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
@@ -281,7 +296,7 @@ internal static class DatabaseCheckboxCompilation
                 explicitPage!=fixedPage||target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
                     exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))))
                 return Gap("共用文本父键的复选需要表级发布的标量名称和已证明的页面条件。");
-            var ordinaryCompoundParent=!functionForm&&!table.IsGlobal&&exactTarget is null&&namePage is {} actualTarget&&
+            var ordinaryCompoundParent=!sharedSelfTreeParent&&!functionForm&&!table.IsGlobal&&exactTarget is null&&namePage is {} actualTarget&&
                 (sourceScopeColumns.Length>1||actualTarget.Scopes.Count(scope=>scope.Source=="parent")>1)&&
                 !sourceScopeColumns.Any(column=>NonRedundantCrossParentCompilation.Managed(model,table,page,column))
                 ?projectStoredGlobalParent??MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(model.Catalog,target.Source,actualTarget.Source)
@@ -357,7 +372,7 @@ internal static class DatabaseCheckboxCompilation
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
                 namePage?.Scopes.Count(scope=>scope.Source=="parent")>1;
             // 固定联接条件和名称由同一候选计划计算，纯物理字典沿原物理页绑定账号。
-            var logicalPage=joinedLabelPage??(projectJoinedScope||
+            var logicalPage=sharedSelfTreeParent?null:joinedLabelPage??(projectJoinedScope||
                 (sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
                 !(projectStoredScope&&target.Source.IsRongyu==0)&&
                 (compoundTargetParents||FixedPageConditionCompilation.HasMultiTargetScope(model,target,namePage,includeProjectFixedScope:false))&&
@@ -444,7 +459,7 @@ internal static class DatabaseCheckboxCompilation
                 (namePage.Condition is {Syntax.Variables.Count:0}||namePage.Condition is null&&namePage.Scopes.Any(scope=>scope.Source=="parent"))&&
                 !FixedPageConditionCompilation.HasLogicalFields(namePage)&&namePage.Scopes.Count(scope=>scope.Source=="parent")<=1;
             // 普通全局派生名称没有行项目列时，固定发布条件由复选查询显式合并。
-            if((sharedTextParent is not null||realtimeRead||functionForm||globalPage is not null||exactTarget is not null||sharedFixedPage||projectStoredScope||ordinaryCompoundParent is not null||projectForm is not null)&&!scopeAlreadyBound&&namePage is not null&&
+            if((sharedSelfTreeParent||sharedTextParent is not null||realtimeRead||functionForm||globalPage is not null||exactTarget is not null||sharedFixedPage||projectStoredScope||ordinaryCompoundParent is not null||projectForm is not null)&&!scopeAlreadyBound&&namePage is not null&&
                 (functionForm||projectForm is not null||namePage.Condition is not null||namePage.Scopes.Any(scope=>scope.Source=="parent")))
             {
                 physicalPage=namePage;
@@ -459,9 +474,6 @@ internal static class DatabaseCheckboxCompilation
             if(scopes.Any(scope=>scope.Column.Type is not("long?" or "int?" or "string?")||!NonRedundantReadCompilation.Physical(model,target,scope.Column)&&!PublishedLogicalParent(scope.Column)||scope.Column.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,scope.Column)))return Gap("身份／父范围必须绑定真实物理ID标量或已发布的逻辑父级。");
             TableModel Parent(ColumnModel column)=>model.Tables.SingleOrDefault(parent=>column.Source.LinkConfigTableId.Length>0?parent.Source.Id==column.Source.LinkConfigTableId:parent.Source.TableName+"_id"==column.Source.ColumnName)??throw new InvalidOperationException("复选父范围缺少明确真实父表。");
             var textSource=CrossTableReadCompilation.TextSourceParent(model,table,page);
-            var sourceBindings=sourceScopeColumns.Select(column=>(Column:column,
-                Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
-                Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
             if(sourceBindings.Any(binding=>(binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
                 !(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
                 binding.Column.IsJsonArray||
@@ -478,8 +490,10 @@ internal static class DatabaseCheckboxCompilation
                     if(SharedRedundantParentCompilation.ForColumn(model,table,page,column).SingleOrDefault() is {} path)
                         storedPaths.Add(column.Source.Id,path);
             var independentSelfTreeSource=independentDictionary&&sourceBindings.Any(binding=>binding.Tree is not null);
+            if(sharedSelfTreeParent&&physicalParents.Any(scope=>!targetTreeFields.Contains(scope.Column)))
+                return Gap("复选控件的自树父字段必须与字典发布范围一致。");
             // 目标有自身父条件时，两端仍需先证明使用同一个实际业务键。
-            if(!independentDictionary&&sourceBindings.Any(binding=>binding.Tree is {Key.IsId:false}))
+            if(!independentDictionary&&!sharedSelfTreeParent&&sourceBindings.Any(binding=>binding.Tree is not null))
                 return Gap("复选目标父尚未证明使用与来源自树相同的业务键。");
             // 一个父参数只能对应同一个已发布键；独立字典不会用该参数过滤自身。
             CrossTableLevelModel? CrossLevel(ColumnModel column,(CrossTableReadModel Read,int Index)? path)=>
@@ -495,7 +509,7 @@ internal static class DatabaseCheckboxCompilation
             // 目标只有一个 parentId；用可还原的逻辑键作为来源代表，其他同父范围仍逐条验证。
             var logicalBindings=sourceBindings.Where(binding=>binding.Path is not null).ToArray();
             var logicalSource=logicalBindings.Length>0;
-            var sourceParent=logicalBindings.FirstOrDefault().Column??(projectStoredScope
+            var sourceParent=logicalBindings.FirstOrDefault().Column??(projectStoredScope||sharedSelfTreeParent
                 ?sourceScopeColumns.MinBy(column=>column.Source.Id,StringComparer.Ordinal):sourceScopeColumns.FirstOrDefault());
             var ordinaryCompoundSource=ordinaryCompoundParent is not null&&sourceScopeColumns.Length>1;
             if(ordinaryCompoundSource)
@@ -511,7 +525,7 @@ internal static class DatabaseCheckboxCompilation
                 sourceParent=sourceScopeColumns.Single(column=>column.Source.Id==owner.Column.Id);
             }
             var independentSourceParent=independentSelfTreeSource||independentDictionary&&(logicalSource||textSource is not null||storedPaths.Count>0);
-            if(textSource is not null&&!independentSourceParent&&sharedTextParent is null)
+            if(textSource is not null&&!independentSourceParent&&!sharedSelfTreeParent&&sharedTextParent is null)
                 return Gap("复选目标父尚未证明使用与来源相同的文本业务键。");
             if(logicalSource&&!independentSourceParent&&physicalParents.Length==0&&!pageHasParent)
                 return Gap("来源逻辑父键须对应明确的控件或目标页父范围。");
@@ -653,7 +667,7 @@ internal static class DatabaseCheckboxCompilation
                 scopes=scopes.Concat(scopedPage.Scopes.Where(scope=>scope.Source=="parent")).DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
             }
             // 控件物理范围必须匹配由路由或详情表单证明的同一张实际父表。
-            if(!functionForm&&physicalParents.Any(scope=>scope.Column!=sharedTextParent&&(sourceParent is null||Parent(scope.Column).Source.Id!=parents[0].Source.Id)))
+            if(!functionForm&&!sharedSelfTreeParent&&physicalParents.Any(scope=>scope.Column!=sharedTextParent&&(sourceParent is null||Parent(scope.Column).Source.Id!=parents[0].Source.Id)))
                 return Gap("原parentId必须由来源页同一真实父表证明，不能猜测其他父范围。");
             // 只有显式关联了实际级联祖先时，原复选可直接沿来源的全局层位校验。
             var explicitGlobalPath=logicalSource&&physicalParents.Length>0&&parents[0].IsGlobal&&
@@ -716,7 +730,7 @@ internal static class DatabaseCheckboxCompilation
                 HasJoinedLabelScope=joinedLabelPage is not null,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
                     (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1||
-                     independentSelfTreeSource&&!logicalSource)&&sourceScopeColumns.Length>1,
+                     sharedSelfTreeParent||independentSelfTreeSource&&!logicalSource)&&sourceScopeColumns.Length>1,
                 ProjectFormScope=projectForm is not null,
                 GlobalRealtimeNameOverride=globalRealtimeNameOverride,
                 GlobalPageOverride=globalPageOverride,
@@ -724,7 +738,8 @@ internal static class DatabaseCheckboxCompilation
                     logicalPage.Scopes.Any(scope=>scope.Source=="parent"&&NonRedundantCrossParentCompilation.Managed(model,target,logicalPage,scope.Column)),
                 ExactTarget=exactTarget,
                 IndependentSourceParent=independentSourceParent,
-                IndependentSelfTreeSource=independentSelfTreeSource,
+                SelfTreeSource=independentSelfTreeSource||sharedSelfTreeParent,
+                SharedSelfTreeParent=sharedSelfTreeParent?sourceTree:null,
                 IndependentStoredSourcePaths=storedPaths.Values.DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray(),
                 SharedTextParent=sharedTextParent,
                 LogicalParentBusinessKey=logicalParentBusinessKey,
@@ -836,7 +851,8 @@ internal static class DatabaseCheckboxCompilation
             }
             var actual=named.Select(item=>item.Definition).ToList();
             var alternate=named.FirstOrDefault(item=>item.Definition.UsesNameOverride);
-            if(alternate.Definition is null)alternate=named.FirstOrDefault(item=>item.Definition.ProjectFormScope||item.Definition.HasProjectJoinedScope);
+            if(alternate.Definition is null)alternate=named.FirstOrDefault(item=>item.Definition.ProjectFormScope||
+                item.Definition.HasProjectJoinedScope||item.Definition.SharedSelfTreeParent is not null);
             string? fixedPage=null;
             string? fixedParent=null;
             if(alternate.Definition is {} changed)

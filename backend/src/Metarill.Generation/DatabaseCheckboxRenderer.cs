@@ -52,7 +52,7 @@ internal static class DatabaseCheckboxRenderer
                 .AppendLine("        ValidateActor(actor);if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException(\"数据库复选要求真实当前身份。\");")
                 .AppendLine("        if(locking&&session.CurrentTransaction is null)throw new InvalidOperationException(\"复选最终校验必须加入实际写事务。\");");
             if(def.SourceParent is null)result.AppendLine("        if(!string.IsNullOrWhiteSpace(parentId))throw new ArgumentException(\"当前复选来源未声明父范围。\");");
-            else if(def.IndependentSelfTreeSource)
+            else if(def.SelfTreeSource)
             {
                 // 自树父参数是来源页实际发布的节点键，沿原页面访问范围核验并锁定祖先。
                 result.AppendLine($"        await ValidateParents{page.Source.Id}Async(parentId,actor,cancellationToken,locking:locking);");
@@ -118,7 +118,7 @@ internal static class DatabaseCheckboxRenderer
             {
                 // 物理字典的字符串父键与回填共用规范十进制比较，避免数据库文本排序规则扩大范围。
                 if(source=="parent"&&column.Type=="string?")
-                    result.AppendLine($"        query=global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!{(def.SharedTextParent==column||def.UsesPageTextParent&&def.Target.Source.IsRongyu==1?",businessKey:true":"")});");
+                    result.AppendLine($"        query=global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!{(def.SharedTextParent==column||def.SharedSelfTreeParent is {TextKey:true}||def.UsesPageTextParent&&def.Target.Source.IsRongyu==1?",businessKey:true":"")});");
                 else
                     result.AppendLine($"        query=query.Where(row=>row.{column.Property}=={Scope(column,source=="project"?"actor.ProjectId":"parentId!")});");
             }

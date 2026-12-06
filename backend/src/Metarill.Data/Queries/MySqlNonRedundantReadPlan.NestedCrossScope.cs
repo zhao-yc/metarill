@@ -957,6 +957,17 @@ public static partial class MySqlNonRedundantReadCompiler
             if(MultiParentOwner is {} role&&SelectedMultiPage is {} page)
             {
                 // 独立名称计划也沿实际缓存来源复核文本祖先，与整条刷新 SQL 共用证明。
+                if(AllowsStoredExactCheckbox&&!parent.Logical&&
+                    MultiTargetParentScope.PhysicalSelfTreeKey(catalog,root,parent.Target,parent.Parent,page) is {} treeKey)
+                {
+                    if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,role.Owner.Table,role.Column,parent.Parent)?.Id!=treeKey.Id)
+                        throw new InvalidOperationException("复选名称的来源父字段与字典不使用同一个自树业务键。");
+                    // 名称读取及重算使用完整已发布自树路径，也登记叶和祖先变化的反向依赖。
+                    var visible=SelfTreeLabelExpression(root,rootAlias,parent.Target,null,conditionOwner:role.Owner);
+                    var fromSource=role.Owner.Alias+"."+Q(role.Column.ColumnName);
+                    cascadeCacheOwnerFields.Add(role.Column.ColumnName);
+                    return "("+visible+") IS NOT NULL AND "+SameSingleParent(target,fromSource);
+                }
                 var sourceParent=new MultiSourceParent(role.Column,[]){AdditionalColumns=role.Additional};
                 var path=StoredMultiTextPath??StoredTextCacheParent(role.Owner.Table,sourceParent,root,page,parent);
                 if(path is not null)

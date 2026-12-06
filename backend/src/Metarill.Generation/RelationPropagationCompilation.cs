@@ -383,6 +383,13 @@ internal static class RelationPropagationCompilation
         foreach(var binding in definitions.Where(item=>item.Multiple))
         {
             var target=model.Tables.Single(table=>table.Source.Id==binding.TargetTableId);
+            if(binding.CheckboxTargetPageId is {} sharedPage&&binding.CheckboxSourceParentId is not null)
+            {
+                var dictionary=target.Pages.Single(page=>page.Source.Id==sharedPage);
+                checkboxNamePages.UnionWith(dictionary.Scopes.Where(scope=>scope.Source=="parent")
+                    .Select(scope=>CascadeTreeReadCompilation.SourceParent(model,target,dictionary,scope.Column))
+                    .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
+            }
             if(binding.CheckboxTargetPageId is {} checkboxPage&&target.Source.IsRongyu==0)
             {
                 var dictionary=target.Pages.Single(page=>page.Source.Id==checkboxPage).Source;

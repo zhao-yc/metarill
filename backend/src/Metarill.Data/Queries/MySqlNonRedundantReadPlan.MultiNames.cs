@@ -329,9 +329,12 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,selectedScope)
                 :null;
             var pageParent=fixedParent?.Target??formPageParent??(selectedScope is null?null:MultiParent(catalog,selectedScope,checkbox));
+            var selfTreeParent=checkbox&&pageParent is {Logical:false}&&selectedScope is not null&&
+                MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,pageParent.Target,pageParent.Parent,selectedScope) is not null;
             var controlParents=CheckboxControlParents(target,control);
             var parent=pageParent??controlParents.FirstOrDefault();
-            if(parent is not null&&controlParents.Any(candidate=>candidate.Parent.Id!=parent.Parent.Id))
+            if(parent is not null&&controlParents.Any(candidate=>candidate.Parent.Id!=parent.Parent.Id||
+                selfTreeParent&&!parent.HasTarget(candidate.Target.Id)))
                 throw new InvalidOperationException("复选目标页与控件必须绑定同一实际来源父表。");
             // 复选的物理表单父键必须经过实际字典页和来源详情的共同证明，名称读取按来源行绑定。
             var projectCheckbox=checkbox&&projectFixedScope;
@@ -381,7 +384,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 exactSingleCandidate:storedGlobalExact)
             {
                 SelectedMultiPage=selectedPage,
-                MultiCandidateParent=fixedParent?.Target,
+                MultiCandidateParent=selfTreeParent?pageParent:fixedParent?.Target,
                 SharedStoredMultiTextParent=sharedStoredTextParent,
                 StoredMultiTextPath=storedTextPath,
                 AllowsExactMultiSelection=!checkbox,
@@ -462,7 +465,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 删除树目标时仍按源数组找到消费者，不依赖目标当前还存在。
                 customReverse.Add(new(target.TableName,from,ArrayMember(array,"@target_text"),"predicate",dependency));
                 // 文本祖先使用下方目标路径的真实业务键反查，不能按父节点整数主键匹配来源。
-                if(parent is not null&&sourceParent is not null&&!sharedSparseTextParent&&storedTextPath is null)
+                if(parent is not null&&sourceParent is not null&&!sharedSparseTextParent&&storedTextPath is null&&!selfTreeParent)
                 {
                     var parentFields=nested.PhysicalReferences.Where(item=>item.Table==parent.Parent.TableName).Select(item=>item.Column.Name).ToHashSet(StringComparer.Ordinal);
                     var alternate=parent.Global?null:parent.LogicalAlternateKey(catalog,target);

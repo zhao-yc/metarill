@@ -199,7 +199,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var fields=RelationStorageColumns.Expand(table,columns);
         var condition=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName));
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
-        var physical=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,table,column))
+        var parents=condition.Terms.Where(ParentTerm).Select(term=>term.Field).ToHashSet(StringComparer.Ordinal);
+        var physical=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,table,column)||
+                parents.Contains(column.ColumnName)&&IsStoredSelfTreeSelection(storage,column))
             .Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         // 已发布的名称副本只能参加固定筛选，不能作为表单变量、项目或父记录的权威字段。
@@ -228,6 +230,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var logicalInt32=logical&&column.LogicalType=="int32";
         if(!originalKey&&!checkboxKey&&!logicalInt32)throw Invalid();
         var declared=logical?null:DeclaredPhysicalParent(catalog,column);
+        if(checkboxKey&&declared is null&&column.ControlKind=="CascadeTree"&&
+            CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is {} tree)
+            declared=catalog.ConfigTables.SingleOrDefault(candidate=>candidate.TableName==tree.Table&&
+                PhysicalSelfTreeKey(catalog,table,column,candidate) is not null);
         var parent=logical?CrossParent(catalog,columns,column):(PhysicalKey(catalog,table,column)||checkboxKey)
             ?declared??catalog.ConfigTables.SingleOrDefault(item=>References(column,item)):null;
         if(parent is null||parent.IsView!=0||parent.IsFunctionTable!=0||
@@ -331,7 +337,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         bool allowProjectPhysicalCheckbox=false,bool allowLogicalListForm=false)
     {
         var columns=catalog.ConfigColumns.Where(item=>item.ConfigTableId==source.Id).ToArray();
-        var keys=columns.Where(column=>(PhysicalKey(catalog,source,column)||checkbox&&CheckboxKey(catalog,source,column,target:false))&&References(column,Parent)).ToArray();
+        var keys=columns.Where(column=>((PhysicalKey(catalog,source,column)||checkbox&&CheckboxKey(catalog,source,column,target:false))&&
+            References(column,Parent))||checkbox&&PhysicalSelfTreeKey(catalog,source,column,Parent) is not null).ToArray();
         var explicitKeys=keys.Where(column=>column.LinkConfigTableId==Parent.Id).ToArray();
         var allFields=RelationStorageColumns.Expand(source,columns);
         // 项目内物理组合只扩展普通字典，显式全局字典继续要求原发布证明。
@@ -425,8 +432,40 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             selected.Any(item=>item.Page is not null)&&selected.Any(item=>item.Page is null)||
             selected.Any(item=>!item.AdditionalColumns.Select(column=>column.Id)
                 .SequenceEqual(selected[0].AdditionalColumns.Select(column=>column.Id),StringComparer.Ordinal)))throw Invalid();
+        if(checkbox&&!Logical&&selected.All(item=>item.Page is null))
+        {
+            var target=targetTable??throw Invalid();
+            var key=PhysicalSelfTreeKey(catalog,target,Target,Parent)?.Id;
+            if(AdditionalTargets.Any(scope=>scope.Logical||PhysicalSelfTreeKey(catalog,target,scope.Target,Parent)?.Id!=key)||
+                selected.Select((item,index)=>(item,Page:sourcePages[index])).Any(entry=>
+                    entry.item.AdditionalColumns.Prepend(entry.item.Column!).Any(column=>
+                        PhysicalSelfTreeKey(catalog,source,column,Parent,entry.Page)?.Id!=key)))
+                throw Invalid();
+        }
         return new(selected[0].Column!,selected.Select(item=>item.Page).OfType<PageMetadata>().ToArray())
             {AdditionalColumns=selected[0].AdditionalColumns,SourcePages=sourcePages};
+    }
+
+    /// <summary>区分实际物理自树节点业务键与普通实体主键，页覆盖不能重定向拓扑。</summary>
+    public static ColumnMetadata? PhysicalSelfTreeKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata column,
+        TableMetadata parent,PageMetadata? page=null)
+    {
+        if(table.IsView!=0||table.IsFunctionTable!=0||table.Id==parent.Id||
+            !IsStoredSelfTreeSelection(MetadataStoragePolicy.ForTable(catalog,table),column)||
+            CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not {} binding||
+            binding.Table!=parent.TableName||column.LinkConfigTableId.Length>0&&column.LinkConfigTableId!=parent.Id)
+            return null;
+        if(page is not null)
+        {
+            var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)
+                ?.Extra.GetValueOrDefault("controlDetail").ToString();
+            if(page.ConfigTableId!=table.Id||!CascadeTreeStorageColumns.KeepsDefinition(column.ControlDetail,overlay))
+                throw Invalid();
+        }
+        var key=CascadeTreeStorageColumns.ResolveNodeKey(catalog,parent,binding.Key).Key;
+        if(key.LogicalType=="string"?column.LogicalType!="string":column.LogicalType=="int32"&&key.LogicalType!="int32")
+            throw Invalid();
+        return key;
     }
 
     private static bool References(ColumnMetadata column,TableMetadata table)=>column.LinkConfigTableId.Length>0
@@ -443,11 +482,24 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         column.LogicalType is not ("int64" or "string")||!column.ColumnName.EndsWith("_id",StringComparison.Ordinal);
 
     /// <summary>约定名仍可推导父表，自定义字段必须显式引用同一实体。</summary>
-    private static bool CheckboxKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata column,bool target)=>
-        (column.LogicalType is "int64" or "string"||target&&column.LogicalType=="int32")&&
-        (column.ColumnName.EndsWith("_id",StringComparison.Ordinal)||column.LinkConfigTableId.Length>0)&&
-        column.ColumnName!="yz_project_id"&&GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,table),table,column)&&
-        !CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,column.ColumnName);
+    private static bool CheckboxKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata column,bool target)
+    {
+        var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        return (column.LogicalType is "int64" or "string"||target&&column.LogicalType=="int32")&&
+            (column.ColumnName.EndsWith("_id",StringComparison.Ordinal)||column.LinkConfigTableId.Length>0)&&
+            column.ColumnName!="yz_project_id"&&(GlobalPhysicalRelationValue.IsScalar(storage,table,column)||
+                target&&IsStoredSelfTreeSelection(storage,column))&&
+            !CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,column.ColumnName);
+    }
+
+    /// <summary>自树选值只在发布父参数中作为物理标量，其他通用关系仍采用原标量规则。</summary>
+    private static bool IsStoredSelfTreeSelection(MetadataStoragePlan storage,ColumnMetadata column)=>
+        column.ControlKind=="CascadeTree"&&column.LogicalType is ("int32" or "int64" or "string")&&
+        column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&column.ColumnName!="yz_project_id"&&
+        column.IsVirtualColumn==0&&storage.IsPhysical(column)&&
+        !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)&&
+        !(column.Extra.TryGetValue("isJoinColumn",out var joined)&&(joined.ValueKind==System.Text.Json.JsonValueKind.True||joined.ToString()=="1"))&&
+        CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not null;
 
 
     private static InvalidOperationException Invalid()=>new("多值目标页父参数要求同一真实父表，以及所有来源入口一致的父键。");
