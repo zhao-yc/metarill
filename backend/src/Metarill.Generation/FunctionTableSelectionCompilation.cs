@@ -40,7 +40,7 @@ internal static class FunctionTableSelectionCompilation
     {
         if (!targetPage.Scopes.Any(scope => scope.Source == "parent")) return null;
         // 已落库的冗余父列仍按实际发布的级联业务键解释。
-        if (NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, targetPage.Source, allowGlobalParent: true) is { } storedParent)
+        if (NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, targetPage.Source) is { } storedParent)
             return storedParent;
         var condition = FixedConditionPlan.Compile(targetPage.Source.WhereSql, target.Columns.Select(column => column.Source.ColumnName));
         var parent=DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??

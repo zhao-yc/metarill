@@ -989,6 +989,13 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
             }
             var predicate="("+target+") IS NOT NULL";
+            if (parent.StoredCrossInt32Key is not null && GlobalCrossTableTarget.Declared(root))
+            {
+                // 完整的物理路径按候选账号绑定，在数据和 COUNT 中同时验证实际业务键。
+                if (candidateParents.Any(path => path.ColumnId == parent.Target.Id) && MultiParentOwner is null)
+                    return predicate;
+                throw new NotSupportedException("全局冗余候选缺少完整的 INT 祖先路径。");
+            }
             // 投影已校验整条可见路径，业务键不能再用父表整数主键限制一次。
             var verifiedBusinessPath=SharedStoredMultiBusinessParent||parent.Logical&&parent.Target.LogicalType=="string"&&
                 (selectedMultiParentText||HasTextParentPath(crossProjections.Where(item=>item.Key.StartsWith(rootAlias+":",StringComparison.Ordinal))
@@ -1551,7 +1558,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var additional=additionalScopes is {Count:>0}
                 ?additionalScopes.Select(scope=>scope.Target.ColumnName).ToHashSet(StringComparer.Ordinal):null;
             // 读取和缓存都按同一个实际父页计算，全局父的各外键或逻辑层位不得各自选择发布页。
-            if(additional is not null&&additionalScopes![0] is {Global:true,SelfTreeBusinessParent:false})
+            if(additional is not null&&additionalScopes![0] is {Global:true,SelfTreeBusinessParent:false,StoredCrossInt32Key:null})
                 _=PublishedMultiGlobalParent(catalog,table.Id,page.Id);
             // 原下拉可引用普通业务页。已选名称和缓存沿该页与候选一致的联接范围。
             var global=GlobalCrossTableTarget.Declared(table);

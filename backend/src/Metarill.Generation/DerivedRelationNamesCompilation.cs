@@ -38,8 +38,8 @@ internal static class DerivedRelationNamesCompilation
 
     /// <summary>功能表的物理父字段按已验证的标量过滤，业务键仍沿字典发布的祖先路径复核。</summary>
     private static bool UsesFunctionProjectParent(RelationModel relation)=>
-        relation.FunctionForm&&!relation.Target.IsGlobal&&relation.FixedParent is {Logical:false} parent&&
-        (!parent.Global||parent.StoredCrossInt32Key is not null);
+        relation.FunctionForm&&relation.FixedParent is {Logical:false} parent&&
+        ((!relation.Target.IsGlobal&&!parent.Global)||parent.StoredCrossInt32Key is not null);
 
     /// <summary>控件独立父字段和功能表的项目内物理父键由候选过滤器承接。</summary>
     internal static bool EmbedsParentScope(RelationModel relation)=>
@@ -48,7 +48,8 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>冗余全局字典的物理父范围由普通全局候选编译，保留实际发布页约束。</summary>
     internal static bool UsesStoredGlobalParentPlan(RelationModel relation)=>
         relation.Target.IsGlobal&&relation.Target.Source.IsRongyu==1&&
-        relation.FixedParent is {Global:true,Logical:false}&&relation.ControlParentPageId is null&&!IsGlobalExactSingle(relation);
+        relation.FixedParent is {Global:true,Logical:false,StoredCrossInt32Key:null}&&
+        relation.ControlParentPageId is null&&!IsGlobalExactSingle(relation);
 
     /// <summary>普通候选的逻辑条件来自发布页、父级或原控件查询。</summary>
     internal static bool UsesLogicalPage(RelationModel relation)=>

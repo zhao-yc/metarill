@@ -236,6 +236,12 @@ public static class NonRedundantReads
             _=>throw new NotSupportedException("该数据库尚未完成固定全局候选读取适配。")
         };
     }
+    /// <summary>功能表可使用显式项目限定的全局字典，最终按数据层真实级联父路径证明。</summary>
+    public static MultiTargetParentScope? CompileFunctionStoredInt32Parent(MetadataCatalog metadata, TableMetadata target,
+        PageMetadata page) => GlobalCrossTableTarget.Declared(target)
+        ? MySqlNonRedundantReadCompiler.GlobalStoredInt32Parent(metadata, target, page, out _, allowExact: true)
+        : MySqlNonRedundantReadCompiler.ProjectStoredInt32Parent(metadata, target, page, allowGlobalParent: true);
+
     /// <summary>候选附带已发布的后续单值关系，页面和输出范围由生成器指定。</summary>
     public static NonRedundantReadPlan CompileGlobalCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets)=>

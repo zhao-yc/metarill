@@ -132,9 +132,11 @@ internal static class MultiSelectCompilation
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var storedInt32Parent=target.Source.IsRongyu==1&&!table.IsGlobal
-                ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,targetPage.Source,
-                    allowGlobalParent:functionForm):null;
+            var storedInt32Parent = functionForm
+                ? Metarill.Data.Queries.NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, targetPage.Source)
+                : target.Source.IsRongyu == 1 && !table.IsGlobal
+                    ? Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, targetPage.Source)
+                    : null;
             var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
             var globalExactRead=(table.Source.IsRongyu==0&&(table.IsGlobal||changedName)||

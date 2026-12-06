@@ -14,6 +14,24 @@ public static partial class MySqlNonRedundantReadCompiler
         return StoredCrossDictionaryParent(catalog,target,page,condition,control,allowTextKey:false,allowGlobalParent:allowGlobalParent);
     }
 
+    /// <summary>保留结构发布范围，并从数据层实际路径复核全局字典的 INT 父键。</summary>
+    internal static MultiTargetParentScope? GlobalStoredInt32Parent(MetadataCatalog catalog, TableMetadata target, PageMetadata page,
+        out IReadOnlyList<RedundantSharedParentPlan> paths, bool allowExact)
+    {
+        paths = [];
+        var scope = GlobalCrossTableTarget.StoredCascadeInt32Parent(catalog, target, page, allowExact);
+        if (scope is null) return null;
+        var plans = RedundantSharedParents.Compile(catalog, target.Id, page.Id);
+        var fields = scope.AdditionalTargets.Prepend(scope);
+        var selected = fields.Select(item => plans.GetValueOrDefault(item.Target.Id)).ToArray();
+        if (selected.Any(plan => plan?.Levels[^1] is not { Int32Key: true } ancestor ||
+            ancestor.TableId != scope.Parent.Id || ancestor.KeyColumn != scope.StoredCrossInt32Key!.ColumnName) ||
+            selected.Select(plan => RedundantSharedParents.Identity(plan!)).Distinct(StringComparer.Ordinal).Count() != 1)
+            throw new NotSupportedException("全局冗余字典的实际 INT 父路径不一致。");
+        paths = selected.OfType<RedundantSharedParentPlan>().ToArray();
+        return scope;
+    }
+
     /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
     private static MultiTargetParentScope? StoredCrossDictionaryParent(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
         FixedConditionPlan condition,FixedConditionPlan? control,bool allowTextKey,bool allowGlobalParent=false)

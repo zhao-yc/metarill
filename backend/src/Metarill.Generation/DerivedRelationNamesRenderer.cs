@@ -18,7 +18,9 @@ internal static class DerivedRelationNamesRenderer
         var storedGlobalCascade=DerivedRelationNamesCompilation.UsesSharedGlobalStoredFilters(model,relation);
         var globalAccount=DerivedRelationNamesCompilation.HasGlobalAccountScope(relation.Target,relation.TargetPage);
         var validateCurrent=exact is not null||accountParent||logical||relation.CompoundProjectSource||relation.CompoundProjectTarget||
-            relation.CanonicalProjectParent||relation.FixedGlobalSelection||DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan(relation)||FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
+            relation.CanonicalProjectParent||relation.FixedGlobalSelection||DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan(relation)||
+            relation.Target.IsGlobal&&relation.FixedParent?.StoredCrossInt32Key is not null||
+            FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
         var projectTargets=DerivedRelationNamesCompilation.ProjectCandidateTargets(model,relation,exact);
         var bindParent=validateCurrent||projectTargets.Count>0?".BindAccount(actor)":"";
         var globalExact=DerivedRelationNamesCompilation.IsGlobalExactSingle(relation);

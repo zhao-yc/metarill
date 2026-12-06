@@ -212,6 +212,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId&&item.ConfigTableId==tableId)
             ??throw new InvalidOperationException("全局候选页必须属于固定目标表。");
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
+        var storedInt32Parent = GlobalStoredInt32Parent(catalog, table, page, out var storedInt32Paths,
+            allowExact: exactSingleCandidate);
         if(table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table)&&!deferCascadeNames&&!exactSingleCandidate)
         {
             // 实际字典页开放的自动层名与原候选、回读及 Excel 共用完整级联路径。
@@ -242,7 +244,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 GlobalCrossTableTarget.IsListParentPage(catalog,table,page));
         var builder=new Builder(catalog,tableId,rootAlias:rootAlias,aliasPrefix:aliasPrefix,candidatePage:page,
             deferCascadeNames:deferCascadeNames,exactSingleCandidate:exactSingleCandidate,
-            accountPhysicalCandidate:storedSingle||storedCascadeDictionary,globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))
+            accountPhysicalCandidate:storedSingle||storedCascadeDictionary||storedInt32Parent is not null,
+            globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table),storedMultiParent:storedInt32Parent,
+            candidateParents:storedInt32Paths)
         {
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
             UseStoredGlobalParent=useStoredGlobalParent,
@@ -582,7 +586,14 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new InvalidOperationException("固定读取要求非冗余实体表或明确发布的物理候选。");
             if (candidatePage is not null)
             {
-                if (exactSingleCandidate)
+                if (storedMultiParent is { StoredCrossInt32Key: not null } typedParent)
+                {
+                    // INT 字典始终使用实际发布项目，父记录的发布校验由原级联计划执行。
+                    MultiCandidateParent = typedParent;
+                    MultiCandidatePage = candidatePage;
+                    explicitProjectCandidate = true;
+                }
+                else if (exactSingleCandidate)
                 {
                     var exactParent=GlobalCrossTableTarget.ExactPageParent(catalog,root,candidatePage);
                     // 原多选的项目和账号条件在候选、联接名称及当前锁读中共用实际字典页。
@@ -678,11 +689,12 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var column = Column(root,field);
                 var rootStorage = storage[root.Id];
-                // 全局冗余单值页的树父键来自实际发布证明，只能用于内部范围。
-                var publishedTreeKey=physicalCandidate&&!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
-                    MultiCandidateParent is {SelfTreeBusinessParent:true} publishedTree&&publishedTree.HasTarget(column.Id)&&
+                // 全局冗余字典的树和跨表父键只用于验证实际发布的内部范围。
+                var publishedParentKey=physicalCandidate&&!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
+                    MultiCandidateParent is {SelfTreeBusinessParent:true} or {StoredCrossInt32Key:not null} &&
+                    MultiCandidateParent.HasTarget(column.Id)&&
                     rootStorage.IsPhysical(column);
-                return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) || publishedTreeKey ||
+                return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) || publishedParentKey ||
                     scopedPhysicalCandidate && rootStorage.IsPhysical(column) &&
                     (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
                         (candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||

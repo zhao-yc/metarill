@@ -126,7 +126,8 @@ public static class GlobalCrossTableTarget
         }
         var value=page.Extra["exactDataManageMatchField"];
         var field=value.ValueKind==JsonValueKind.String?ExactDataManageValues.Field(value.GetString()):"";
-        var declared=ConditionColumns(catalog,table,allowLogical:true);
+        var declared=parent?.StoredCrossInt32Key is not null ? RelationStorageColumns.ForTable(catalog,table) :
+            ConditionColumns(catalog,table,allowLogical:true);
         var match=declared.SingleOrDefault(column=>column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var path=CrossTableStorageColumns.IsLogicalPathField(table,declared,field)||
@@ -269,6 +270,8 @@ public static class GlobalCrossTableTarget
         bool checkbox,bool requireProject,bool allowExact)
     {
         if(!Declared(table)||table.IsRongyu!=1||page.ConfigTableId!=table.Id)return null;
+        if (StoredCascadeInt32Parent(catalog, table, page, allowExact) is { } storedInt32)
+            return storedInt32;
         var columns=ConditionColumns(catalog,table,allowLogical:false);
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         if(!GlobalMultipleRelationTarget.IsStoredParentPage(table,page,condition,checkbox,allowExact)||
@@ -282,6 +285,49 @@ public static class GlobalCrossTableTarget
         RequireTarget(catalog,table,page,false,allowAccount:true,allowMultiParent:true,
             allowStoredSingleParent:true,allowPhysicalMultiParent:true,checkboxParent:checkbox,publishedPhysicalParent:parent,
             allowExactSingle:allowExact&&DeclaresExactPage(table,page));
+        return parent;
+    }
+
+    /// <summary>已发布的全局冗余候选可使用实际项目范围内已保存的级联 INT 父键。</summary>
+    public static MultiTargetParentScope? StoredCascadeInt32Parent(MetadataCatalog catalog, TableMetadata table,
+        PageMetadata page, bool allowExact = false)
+    {
+        if (!Declared(table) || !CrossTableStorageColumns.DeclaresStoredInt32Parent(catalog, table, page)) return null;
+        if (!allowExact && HasExactMatch(page)) return null;
+        if (!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog, table))
+            throw new NotSupportedException("全局冗余级联字典要求各发布页面具有真实项目范围。");
+
+        RequirePublishedSinglePage(catalog,table,page);
+        var storage = MetadataStoragePolicy.ForTable(catalog, table);
+        var columns = RelationStorageColumns.ForTable(catalog, table);
+        var condition = FixedConditionPlan.Compile(page.WhereSql, columns.Select(column => column.ColumnName));
+        var levels = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id && column.ControlKind == "CascadeTree")
+            .SelectMany(CrossTableStorageColumns.DictionaryLevels).ToArray();
+        var scopes = condition.Terms.Where(term => term.Values.Any(value =>
+            value.Kind == FixedConditionValueKind.Variable && MultiTargetParentScope.IsParameter(value.Text)))
+            .OrderBy(term => term.Field, StringComparer.Ordinal).Select(term =>
+        {
+            var slot = columns.Single(column => column.ColumnName == term.Field);
+            var roles = levels.Where(level => level.Prefix + "_id" == slot.ColumnName)
+                .Select(level => (level.Table, level.IdField)).Distinct().ToArray();
+            if (term.Comparison != FixedConditionComparison.Equal || term.Values.Count != 1 ||
+                roles.Length != 1 || !CrossTableStorageColumns.DeclaresStoredInt32Key(catalog, table, slot) ||
+                !storage.IsPhysical(slot))
+                throw new NotSupportedException("全局冗余级联字典的父字段必须绑定唯一实际 INT 层位。");
+            var target = catalog.ConfigTables.Single(item => item.TableName == roles[0].Table);
+            var (key, _) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, roles[0].IdField);
+            if (key.LogicalType != "int32" || target.YzProjectId != catalog.YzProjectId ||
+                target.IsView != 0 || target.IsFunctionTable != 0)
+                throw new NotSupportedException("全局冗余级联字典声明了无效的 INT 祖先。");
+            return new MultiTargetParentScope(target, slot, false) { StoredCrossInt32Key = key };
+        }).ToArray();
+        var parent = scopes[0];
+        if (scopes.Any(scope => scope.Parent.Id != parent.Parent.Id ||
+            scope.StoredCrossInt32Key!.Id != parent.StoredCrossInt32Key!.Id))
+            throw new NotSupportedException("同页的全局冗余级联父字段须使用同一个 INT 祖先业务键。");
+        parent = parent with { AdditionalTargets = scopes[1..] };
+        RequireTarget(catalog, table, page, false, allowAccount: true, allowExactSingle: allowExact,
+            allowStoredProject: true, publishedPhysicalParent: parent);
         return parent;
     }
 
@@ -493,7 +539,8 @@ public static class GlobalCrossTableTarget
         if(!Declared(table)||(table.IsRongyu!=1&&!(allowR0&&table.IsRongyu==0))||table.IsView!=0||table.IsFunctionTable!=0)throw new NotSupportedException("全局跨表目标要求显式声明的普通R0或R1实体。");
         if(table.IsRongyu==0)GlobalDerivedRelationSource.RequireTable(catalog,table);
         if(table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||page.ConfigTableId!=table.Id)throw new InvalidOperationException("全局跨表表及页面必须明确发布在当前模型中。");
-        var columns=ConditionColumns(catalog,table,allowLogical);
+        var columns=publishedPhysicalParent?.StoredCrossInt32Key is not null ? RelationStorageColumns.ForTable(catalog,table) :
+            ConditionColumns(catalog,table,allowLogical);
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var allowed=columns.Where(column=>storage.IsPhysical(column)&&column.IsVirtualColumn==0||
             LogicalConditionField(table,columns,column,allowLogical,allowSelfTree)||joinedFields?.Contains(column.ColumnName)==true).Select(column=>column.ColumnName);

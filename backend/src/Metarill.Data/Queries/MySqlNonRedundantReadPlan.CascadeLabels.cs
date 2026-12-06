@@ -502,6 +502,14 @@ public static partial class MySqlNonRedundantReadCompiler
         if(page.YzProjectId.Length>0&&page.YzProjectId!=catalog.YzProjectId)
             throw new UnauthorizedAccessException("多值目标页不属于已发布项目。");
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
+        if (GlobalCrossTableTarget.Declared(table) && CrossTableStorageColumns.DeclaresStoredInt32Parent(catalog, table, page))
+        {
+            var read = CompileGlobalCandidate(catalog, tableId, pageId, outputs,
+                dependencies.Concat(importFields ?? []).Distinct(StringComparer.Ordinal).ToArray(),
+                deferCascadeNames: false, singleTargets: singleTargets, exactSingleCandidate: exactMultiSelection);
+            read.RequireScalarLabelOrigin(field);
+            return read;
+        }
         allowLiteralMultiScope|=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,field) is not null;
         // 原单选和多选的字典页联接条件共用候选计划，导入单独扩充反查所需字段。
         if(page.Extra.GetValueOrDefault("type").ToString()==importPageType&&

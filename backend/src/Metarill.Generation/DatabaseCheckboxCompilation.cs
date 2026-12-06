@@ -297,8 +297,7 @@ internal static class DatabaseCheckboxCompilation
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
             var functionStoredParent = functionForm && namePage is not null
-                ? Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, namePage.Source,
-                    allowGlobalParent: true)
+                ? Metarill.Data.Queries.NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, namePage.Source)
                 : null;
             var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&

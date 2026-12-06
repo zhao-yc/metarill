@@ -220,8 +220,10 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("checkbox", false, true)]
     [InlineData("list", true, false, true)]
     [InlineData("checkbox", false, true, true)]
+    [InlineData("list", true, true, true, true)]
+    [InlineData("checkbox", false, true, true, true)]
     public async Task Function_options_use_published_stored_int32_parent(string control, bool exact, bool globalAncestor = false,
-        bool originalAssociation = false)
+        bool originalAssociation = false, bool globalDictionary = false)
     {
         var list = control == "list";
         var catalog = list ? WithFunctionList(Catalog(), "logical") : WithScopedCheckbox(WithCascades(Catalog()), 0);
@@ -247,7 +249,12 @@ public sealed class FunctionTableGenerationTests : IDisposable
             }
         }
         if (accountScope) ConfigureStoredInt32DealerOwnership(catalog, globalAncestor);
-        if (globalAncestor)
+        if (globalDictionary)
+        {
+            PublishGlobalStoredBusinessDictionary(catalog);
+            AssertGlobalStoredBusinessDictionaryScope(catalog);
+        }
+        if (globalAncestor && !globalDictionary)
         {
             var target = catalog.ConfigTables.Single(table => table.Id == "1");
             Assert.Throws<InvalidOperationException>(() => NonRedundantReads.CompileProjectStoredInt32Parent(catalog, target, targetPage));
@@ -1027,8 +1034,10 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("single", true, true, "function_country")]
     [InlineData("multi", false, false, "function_country")]
     [InlineData("single", true, true, "function_country_renamed")]
+    [InlineData("single", true, true, "function_country", true)]
+    [InlineData("multi", false, true, "function_country", true)]
     public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact, bool globalAncestor = false,
-        string? originalAssociation = null)
+        string? originalAssociation = null, bool globalDictionary = false)
     {
         var catalog = WithSingleSelection(Catalog(), "logical");
         ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
@@ -1040,6 +1049,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
             PublishGlobalBusinessSelectionParent(catalog);
             ConfigureStoredInt32DealerOwnership(catalog, globalAncestor);
         }
+        if (globalDictionary) PublishGlobalStoredBusinessDictionary(catalog);
         // 本用例只验证原弹层，功能表上的另一个数据库复选字段独立覆盖。
         catalog.ConfigColumns.RemoveAll(field => field.Id == "38");
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "38");
@@ -1058,6 +1068,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
             targetPage.Extra["type"] = JsonSerializer.SerializeToElement(2);
         }
 
+        if (globalDictionary) AssertGlobalStoredBusinessDictionaryScope(catalog);
         new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
         var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/CustomerService.g.cs"));
         Assert.Contains("!int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture", code);
@@ -1194,6 +1205,52 @@ public sealed class FunctionTableGenerationTests : IDisposable
         catalog.ConfigColumns.Add(new(){Id="119",ConfigTableId="1",ColumnName="dealer_id",LogicalType=globalAncestor?"string":"int64"});
         foreach (var customerPage in catalog.ConfigPages.Where(page => page.ConfigTableId == "1"))
             customerPage.WhereSql = string.IsNullOrWhiteSpace(customerPage.WhereSql) ? dealerScope : customerPage.WhereSql + " AND " + dealerScope;
+    }
+
+    /// <summary>实际候选字典显式声明全局，发布页仍按真实项目及当前经销商筛选记录。</summary>
+    private static void PublishGlobalStoredBusinessDictionary(MetadataCatalog catalog)
+    {
+        catalog.ConfigTables.Single(table => table.Id == "1").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        // 原默认下拉没有独立业务字典页，本夹具只验证明确发布的父范围。
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "24");
+        catalog.ConfigPageColumns.RemoveAll(column => column.ConfigColumnId == "24");
+    }
+
+    /// <summary>读取计划绑定真实项目和经销商，并要求候选按父参数提供实际范围。</summary>
+    private static void AssertGlobalStoredBusinessDictionaryScope(MetadataCatalog catalog)
+    {
+        var page = catalog.ConfigPages.Single(candidate => candidate.Id == "103");
+        NonRedundantReadPlan Compile() => page.Extra.ContainsKey("exactDataManageMatchField")
+            ? NonRedundantReads.CompileGlobalExactSingleCandidate(catalog, "1", "103", ["id", "name"], [], null)
+            : NonRedundantReads.CompileGlobalCandidate(catalog, "1", "103", ["id", "name"], [], null);
+        var read = Compile();
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var mysql = read.GetType().GetProperty("MySql", hidden)!.GetValue(read)!;
+        var scope = Assert.IsType<string>(mysql.GetType().GetProperty("Scope", hidden)!.GetValue(mysql));
+        Assert.Contains("b.`yz_project_id`=@project_scope_number", scope);
+        Assert.Contains("b.`dealer_id`", scope);
+        Assert.Contains("b.`delete_no` IS NULL", scope);
+        Assert.Equal("country_id", mysql.GetType().GetProperty("RequiredMultiParent", hidden)!.GetValue(mysql));
+        var paths = Assert.IsAssignableFrom<IReadOnlyList<RedundantSharedParentPlan>>(
+            mysql.GetType().GetProperty("CandidateParents", hidden)!.GetValue(mysql));
+        var ancestor = Assert.Single(Assert.Single(paths).Levels);
+        Assert.Equal("business_key", ancestor.KeyColumn);
+        Assert.Contains("dealer_id=@current_dealer_id", ancestor.ConditionDefinition);
+        Assert.DoesNotContain("global_parent.`id`", scope);
+        var actor = new RuntimeActor(7, "验收账号", false, "100", "70") { DealerId = 3, StoreId = 8 };
+        Assert.Throws<UnauthorizedAccessException>(() => read.BindAccount(actor with { DealerId = null }));
+        Assert.NotNull(read.BindAccount(actor));
+
+        var published = page.WhereSql;
+        try
+        {
+            page.WhereSql = published.Replace("yz_project_id=@current_yz_project_id AND ", "", StringComparison.Ordinal);
+            Assert.NotEqual(published, page.WhereSql);
+            var error = Assert.Throws<NotSupportedException>(() =>
+                Compile());
+            Assert.Contains("真实项目范围", error.Message);
+        }
+        finally { page.WhereSql = published; }
     }
 
     /// <summary>用原级联第一层发布全局字典，业务键使用实际单列唯一约束。</summary>
