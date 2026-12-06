@@ -247,8 +247,10 @@ public static class GlobalCrossTableTarget
             RequireProjectMultiCandidate(catalog,table,page,checkbox);
             return;
         }
+        var treeParent = MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox);
         RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,allowMultiParent:true,
-            allowPhysicalMultiParent:true,checkboxParent:checkbox,joinedFields:joinedFields);
+            allowPhysicalMultiParent:true,checkboxParent:checkbox,joinedFields:joinedFields,
+            publishedPhysicalParent:treeParent,allowStoredProject:treeParent is not null);
     }
 
     /// <summary>冗余全局多值候选必须证明发布后台及实际物理父键；字典只执行页面显式声明的项目范围。</summary>
@@ -282,10 +284,15 @@ public static class GlobalCrossTableTarget
     /// <summary>完整展开自树叶名或跨表层位的读取入口可使用该类全局候选条件。</summary>
     public static void RequireSelfTreeConditionCandidate(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
         bool allowMultiParent=false,bool checkbox=false)
-        =>RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,allowMultiParent:allowMultiParent,
+    {
+        var treeParent = allowMultiParent
+            ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox)
+            : null;
+        RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,allowMultiParent:allowMultiParent,
             allowSelfTree:true,allowPhysicalMultiParent:allowMultiParent,checkboxParent:checkbox,
-            joinedFields:PageJoinedConditionFields(catalog,table,page),
-            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true));
+            joinedFields:PageJoinedConditionFields(catalog,table,page),publishedPhysicalParent:treeParent,
+            allowStoredProject:treeParent is not null||IsProjectSinglePage(catalog,table,page,allowListPage:true));
+    }
 
     /// <summary>全局非冗余页可按账号和真实物理父键限定单值候选。</summary>
     public static MultiTargetParentScope? PhysicalAccountParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>

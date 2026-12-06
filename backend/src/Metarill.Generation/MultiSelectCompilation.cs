@@ -159,7 +159,7 @@ internal static class MultiSelectCompilation
             var projectOnlyOverride=pageOverride&&table.Source.IsRongyu==0&&!table.IsGlobal&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectOnlyStoredMultiSelectPage(model.Catalog,target.Source,targetPage.Source);
             // 非冗余来源的备用全局字典页使用自己的查询和范围，持久名称副本仍使用表级页。
-            var globalPageRead=pageOverride&&table.Source.IsRongyu==0&&target.IsGlobal;
+            var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
                 (target.Source.IsRongyu==0||projectOnlyOverride||
                     Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,target.Source,targetPage.Source));
@@ -191,8 +191,9 @@ internal static class MultiSelectCompilation
             var sourceParents=sourceScopes.Select(column=>SourceParent(column).Source.Id).Distinct().Order().ToArray();
             var compoundLogical=!functionForm&&sourceScopes.Length>1&&sourceParents.Length==1&&
                 sourceScopes.Any(column=>NonRedundantCrossParentCompilation.Managed(model,table,page,column));
-            var scopedParent=sharedSelfTreeParent is null?null:
-                MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
+            var scopedParent = sharedSelfTreeParent is null ? null : target.IsGlobal
+                ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source)
+                : MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
             if(scopedParent is null&&(scoped||compoundLogical&&sharedTextParent is null)&&targetPage.Scopes.Any(scope=>scope.Source=="parent"))
             {
                 var syntax=FixedConditionPlan.Compile(targetPage.Source.WhereSql,target.Columns.Select(column=>column.Source.ColumnName));

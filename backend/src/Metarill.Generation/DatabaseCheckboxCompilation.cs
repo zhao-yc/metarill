@@ -280,7 +280,7 @@ internal static class DatabaseCheckboxCompilation
             var sourceTree=!functionForm&&namePage is not null&&
                 (explicitPage==fixedPage||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
-                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage,allowGlobalCheckbox:true):null;
+                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage,checkbox:true):null;
             var sharedSelfTreeParent=sourceTree is not null;
             // 原候选与当前读需要同一联接条件，即使显示名本身是物理字段。
             var selfTreeJoinedScope=sharedSelfTreeParent&&FixedPageConditionCompilation.HasJoinedFields(namePage!);

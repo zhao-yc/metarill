@@ -227,6 +227,9 @@ public static partial class MySqlNonRedundantReadCompiler
         if(storedCascadeDictionary&&(!GlobalCrossTableTarget.Declared(table)||storedFilters is not {Count:>0}))
             throw new NotSupportedException("共用全局字典缺少已发布的物理条件副本。");
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
+        if(!exactSingleCandidate&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page) is not null)
+            return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
+                rootAlias:rootAlias,aliasPrefix:aliasPrefix,singleTargets:singleTargets);
         if(!exactSingleCandidate&&GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
             return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
                 rootAlias:rootAlias,aliasPrefix:aliasPrefix,singleTargets:singleTargets);

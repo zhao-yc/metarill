@@ -118,10 +118,11 @@ public static partial class MySqlNonRedundantReadCompiler
         if(listFields is not null&&!globalExactSingle&&!projectSingle&&
             (!global&&projectParent is null||listTrees.Count==0&&listCrosses.Length==0&&listJoins.Count==0&&pageJoins.Count==0))
             throw new NotSupportedException("固定下拉附加条件必须引用已发布的逻辑级联或联接字段。");
-        // 全局单值候选从自身发布页证明物理父键；旧多选仍满足原独立页合同。
-        var physicalParent=globalExactSingle?globalExactParent:
-            joinedMultiPage?MultiTargetParentScope.CompileGlobalPage(catalog,table,syntax):
-            global&&pageType!="2"?GlobalCrossTableTarget.SingleParent(catalog,table,page):null;
+        // 实际发布页决定项目和物理父键。原多选的自树业务键也通过同一范围计划执行。
+        var projectTreeMultiParent=global?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page):null;
+        var physicalParent=globalExactSingle?globalExactParent:projectTreeMultiParent??
+            (joinedMultiPage?MultiTargetParentScope.CompileGlobalPage(catalog,table,syntax):
+                global&&pageType!="2"?GlobalCrossTableTarget.SingleParent(catalog,table,page):null);
         var accountParentPage=accountParentPageType is not null;
         var checkbox=accountParentPageType=="2"&&IsPublishedCheckboxTarget(catalog,table,pageId);
         var hasParentScope=physicalParent is not null||accountParentPage||displayBindings is not null||
@@ -221,8 +222,8 @@ public static partial class MySqlNonRedundantReadCompiler
             MultiCandidateParent=projectSingle&&(parent?.AdditionalTargets.Count is not >0||
                 parent is {Global:true,SelfTreeBusinessParent:true})?null:parent,
             MultiCandidatePage=page,
-            PublishedSelfTreeProjectScope=projectCascadeScope&&treeNames.Count>0,
-            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectMultiScope||
+            PublishedSelfTreeProjectScope=projectTreeMultiParent is not null||projectCascadeScope&&treeNames.Count>0,
+            MultiCandidateProjectScoped=projectTreeMultiParent is not null||projectBusinessRows||projectSelectionRows||projectListScope||projectMultiScope||
                 projectCascadeScope||multiProject||parent is {Logical:false}&&
                 (accountParentPageType=="2"&&GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax)||
                  physicalParent is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||

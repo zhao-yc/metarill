@@ -72,8 +72,9 @@ internal static class CascadeTreeReadCompilation
             binding.Table==table.Source.TableName||!KeepsStoredTree(model,page,column))
             return null;
         // 显式全局字典的页级项目与实际树父范围都通过发布证明时，向原入口交付业务节点键。
-        if(table.IsGlobal&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(
-            model.Catalog,table.Source,page.Source,businessSource:true)?.HasTarget(column.Source.Id)!=true)
+        if(table.IsGlobal&&(MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,table.Source,page.Source)??
+            MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,table.Source,page.Source,
+                businessSource:true))?.HasTarget(column.Source.Id)!=true)
             return null;
         var tree=Resolve(model,table,page,column).Definition;
         // Resolve 已按全局字典的真实发布页校验共享或项目范围，父校验继续复用该读取计划。
@@ -86,13 +87,17 @@ internal static class CascadeTreeReadCompilation
 
     /// <summary>共用父参数的原关系控件要求两端物理范围绑定同一发布树、节点键及祖先路径。</summary>
     internal static CascadeTreeReadModel? CommonFixedSourceParent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage,bool singleChoice=false,bool allowGlobalCheckbox=false)
+        TableModel target,PageModel targetPage,bool singleChoice=false,bool checkbox=false)
     {
         // 全局来源与字典分别用实际发布页核对项目和树父；来源证明由 SourceParent 逐字段完成。
-        if(source.IsGlobal&&!target.IsGlobal||target.IsGlobal&&!singleChoice&&!allowGlobalCheckbox)return null;
-        var parent=target.IsGlobal?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source):
-            singleChoice?MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source):
-            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
+        if(source.IsGlobal&&!target.IsGlobal)return null;
+        var parent = target.IsGlobal
+            ? singleChoice
+                ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source)
+                : MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source,checkbox)
+            : singleChoice
+                ? MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source)
+                : MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
         if(parent is not {SelfTreeBusinessParent:true})return null;
         var sourcePaths=sourcePage.Scopes.Where(scope=>scope.Source=="parent")
             .Select(scope=>SourceParent(model,source,sourcePage,scope.Column)).ToArray();
