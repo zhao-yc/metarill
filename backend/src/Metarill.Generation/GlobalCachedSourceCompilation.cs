@@ -86,12 +86,24 @@ internal static class GlobalCachedSourceCompilation
         var original=JsonNode.Parse(string.IsNullOrWhiteSpace(foreign.Source.ControlDetail)?"{}":foreign.Source.ControlDetail);
         if(JsonNode.DeepEquals(configured,original))return;
 
-        // 页级候选排序由关系编译器逐列验证。它只调整返回次序，不参与物理名称副本的身份判断。
-        if(foreign.Source.ControlKind=="List"&&configured is JsonObject orderOverlay&&orderOverlay.Remove("orderBy"))
+        // 排序和辅助展示只作用于候选。辅助字段先按原字典验证，关系定义仍由剩余配置核对。
+        if(foreign.Source.ControlKind=="List"&&configured is JsonObject listOverlay)
         {
-            if(orderOverlay.Count==0)return;
-            if(original is JsonObject originalList)originalList.Remove("orderBy");
-            if(JsonNode.DeepEquals(orderOverlay,original))return;
+            var hasOrder=listOverlay.Remove("orderBy");
+            var hasOptionDetail=listOverlay.Remove(ListOptionDetailDefinition.Key);
+            if(hasOptionDetail&&ListOptionDetailDefinition.Read(overlay) is {} auxiliary)
+                _=ListOptionDetailDefinition.Require(binding.Target.Source,
+                    binding.Target.Columns.Select(column=>column.Source).ToArray(),auxiliary);
+            if(hasOrder||hasOptionDetail)
+            {
+                if(listOverlay.Count==0)return;
+                if(original is JsonObject originalList)
+                {
+                    originalList.Remove("orderBy");
+                    originalList.Remove(ListOptionDetailDefinition.Key);
+                }
+                if(JsonNode.DeepEquals(listOverlay,original))return;
+            }
         }
 
         // 各下拉页可选择已开放的名称，持久副本所用目标、存储列及附加条件仍受固定证明约束。
