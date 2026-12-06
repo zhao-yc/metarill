@@ -275,8 +275,11 @@ public static partial class MySqlNonRedundantReadCompiler
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         var parent=MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,table,page)??
             throw new InvalidOperationException("物理单值字典缺少实际发布的自树业务父键。");
+        // 固定页可以用已证明的名称副本筛选。筛选依赖不能成为本计划的响应字段。
+        var filters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page)
+            .Where(field=>!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)).ToArray();
         return CompileRelationScope(catalog,tableId,outputs,[],dependencies,false,scopedPhysicalCandidate:true,
-            physicalTreeScope:(parent,page));
+            storedConditionCaches:filters,physicalTreeScope:(parent,page));
     }
 
     /// <summary>实际冗余单值字典允许读取发布的联接名称和条件副本。</summary>

@@ -1244,9 +1244,19 @@ public sealed class CascadeTreeSourceParentTests
         int sourceStorage,string keyType,string control,string treeScope,bool exactScope)=>
         VerifySingleChoice(sourceStorage,0,keyType,control,false,treeScope,exactScope,joinedLabel:true,nestedLabel:true);
 
+    /// <summary>原字典已保存的显示副本可以与实际自树父键、物理角色范围共同限定候选。</summary>
+    [Theory]
+    [InlineData(0,"int32","List","project",true)]
+    [InlineData(1,"string","SelectPage","shared",true)]
+    [InlineData(0,"int64","List","ordinary",false)]
+    [InlineData(1,"int32","SelectPage","ordinary",true)]
+    public Task Original_single_choice_uses_stored_filter_and_self_tree_parent(
+        int sourceStorage,string keyType,string control,string treeScope,bool exactScope)=>
+        VerifySingleChoice(sourceStorage,1,keyType,control,false,treeScope,exactScope:exactScope,storedFilter:true);
+
     private static async Task VerifySingleChoice(
         int sourceStorage,int targetStorage,string keyType,string control,bool accountScoped,string treeScope,bool exactScope=false,
-        bool joinedLabel=false,bool nestedLabel=false)
+        bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false)
     {
         const string ns="Example.SingleTreeParent";
         var text=keyType=="string";
@@ -1296,7 +1306,8 @@ public sealed class CascadeTreeSourceParentTests
             new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",IsShow=1}
         ]);
         if(exactScope)AddMultiExactScope(catalog,targetPage);
-        if(joinedLabel)AddJoinedSingleTreeLabel(catalog);
+        if(joinedLabel||storedFilter)AddSingleTreeLabelCatalog(catalog,storedFilter);
+        if(storedFilter)targetPage.WhereSql+=" AND label_record_title='有效字典'";
         if(nestedLabel)AddIntermediateSingleTreeDictionary(catalog);
         RedundantMultiNameCacheTests.Published(catalog);
         if(exactScope)catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
@@ -1309,6 +1320,9 @@ public sealed class CascadeTreeSourceParentTests
         if(exactScope&&targetStorage==1)
             Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompilePhysicalSingleTreeRelation(
                 catalog,"4","401",["id","tree_id"],["store_id"]));
+        if(storedFilter)
+            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompilePhysicalSingleTreeRelation(
+                catalog,"4","401",["id","label_record_title"],["store_id"]));
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
         var detail=OriginalUniappDetailRenderer.Render(model,owner,sourcePage,[]);
@@ -1324,8 +1338,8 @@ public sealed class CascadeTreeSourceParentTests
             var actor=new RuntimeActor(901,"同父单选",false,catalog.YzProjectId,"5"){StoreId=accountScoped?store:null};
             var authorization=new CheckboxSourceAuthorization(actor,allowTargetList:true,allowTreeList:true,exactScope:exactScope);
             using var runtime=new SharedExcelReadTransport(assembly,ns,"SingleTreeParentSource",actor:actor,authorization:authorization);
-            if(exactScope||joinedLabel)
-                BindSingleTreeDictionary(runtime,parentId,text,targetStorage==1?treeScope:null,exactScope,joinedLabel,nestedLabel);
+            if(exactScope||joinedLabel||storedFilter)
+                BindSingleTreeDictionary(runtime,parentId,text,targetStorage==1?treeScope:null,exactScope,joinedLabel,nestedLabel,storedFilter);
             // 另一项目的祖先在共享树可见，按项目发布时只能验证本项目的完整路径。
             const string otherProject="8";
             object foreignRoot=text?"外部根":13L;
@@ -1335,6 +1349,7 @@ public sealed class CascadeTreeSourceParentTests
             SeedTag(71L,leaf,store);
             SeedTag(72L,root,store);
             if(exactScope)SeedTag(73L,leaf,store+1);
+            if(storedFilter)SeedTag(74L,leaf,store);
             if(accountScoped)
             {
                 SeedTag(73L,leaf,store+1);
@@ -1371,6 +1386,8 @@ public sealed class CascadeTreeSourceParentTests
                     runtime.SelectedOptions("28",new(){ParentId=parentId,SelectedIds=["72"]}));
                 if(accountScoped||exactScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>
                     runtime.SelectedOptions("28",new(){ParentId=parentId,SelectedIds=["73"]}));
+                if(storedFilter)await Assert.ThrowsAsync<InvalidOperationException>(()=>
+                    runtime.SelectedOptions("28",new(){ParentId=parentId,SelectedIds=["74"]}));
                 await Assert.ThrowsAsync<ArgumentException>(()=>
                     runtime.SelectedOptions("28",new(){ParentId=parentId,TargetParentId="51",SelectedIds=["71"]}));
                 if(treeScope=="project")await Assert.ThrowsAsync<RecordParentScopeException>(()=>
@@ -1392,6 +1409,7 @@ public sealed class CascadeTreeSourceParentTests
             await Validate(71L);
             await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate(72L));
             if(accountScoped||exactScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate(73L));
+            if(storedFilter)await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate(74L));
             if(exactScope)
             {
                 authorization.AllowExactMatches=false;
@@ -1400,7 +1418,7 @@ public sealed class CascadeTreeSourceParentTests
             }
             Assert.Contains("lock:SingleTreeParentTree",runtime.Reads);
             if(!exactScope&&!joinedLabel)Assert.Contains("lock:SingleTreeParentTag",runtime.Reads);
-            AssertSingleNamePlans(assembly,service.GetType(),sourceStorage,accountScoped?actor:null,treeScope,joinedLabel,nestedLabel);
+            AssertSingleNamePlans(assembly,service.GetType(),sourceStorage,accountScoped?actor:null,treeScope,joinedLabel,nestedLabel,storedFilter);
             if(sourceStorage==1)
             {
                 var sourceService=await File.ReadAllTextAsync(Path.Combine(directory,"generated","Services","SingleTreeParentSourceService.g.cs"));
@@ -1450,6 +1468,7 @@ public sealed class CascadeTreeSourceParentTests
                 var fields=new Dictionary<string,object?>{
                     ["Id"]=id,["TreeId"]=key,["Name"]="同名标签",["YzProjectId"]=catalog.YzProjectId};
                 if(accountScoped||exactScope)fields["StoreId"]=storeId;
+                if(storedFilter)fields["LabelRecordTitle"]=id==74L?"已停用":"有效字典";
                 runtime.Add("SingleTreeParentTag",fields);
             }
 
@@ -1479,11 +1498,17 @@ public sealed class CascadeTreeSourceParentTests
 
     /// <summary>替身按固定计划验证父键、角色绑定和锁，从同一可见集合返回名称及 ID。</summary>
     private static void BindSingleTreeDictionary(SharedExcelReadTransport runtime,string parentId,bool text,string? physicalTreeScope,
-        bool exactScope,bool joinedLabel,bool nestedLabel)
+        bool exactScope,bool joinedLabel,bool nestedLabel,bool storedFilter)
     {
         runtime.AdditionalFixedPredicate=(type,sql,values)=>
         {
             if(sql=="1=0")return _=>false;
+            if(storedFilter&&sql.Contains("`label_record_title`",StringComparison.Ordinal))
+            {
+                Assert.Equal("SingleTreeParentTag",type.Name);
+                Assert.Equal("有效字典",Assert.Single(values).Value);
+                return row=>Equals("有效字典",type.GetProperty("LabelRecordTitle")!.GetValue(row));
+            }
             var match=System.Text.RegularExpressions.Regex.Match(sql,@"^\x60store_id\x60\s*IN\s*\(\s*@(?<key>\w+)\s*\)$");
             if(!match.Success)return null;
             Assert.Equal("SingleTreeParentTag",type.Name);
@@ -1515,6 +1540,12 @@ public sealed class CascadeTreeSourceParentTests
                 Assert.Contains(alias+".`label_status`",sql);
                 Assert.Contains(values,value=>Equals(value,17)||Equals(value,17L));
             }
+            if(storedFilter)
+            {
+                Assert.Contains("b.`label_record_title`",sql);
+                Assert.Contains("有效字典",values);
+                Assert.DoesNotContain("JOIN `single_tree_parent_label`",sql);
+            }
             if(nestedLabel)
             {
                 Assert.Contains("LEFT JOIN `single_tree_parent_intermediate`",sql);
@@ -1523,7 +1554,7 @@ public sealed class CascadeTreeSourceParentTests
             }
             if(sql.Contains("FOR UPDATE",StringComparison.Ordinal)||sql.Contains("FOR SHARE",StringComparison.Ordinal))
                 Assert.NotNull(runtime.Session.CurrentTransaction);
-            return Rows(sql,values.Contains(71L)||!values.Any(value=>Equals(value,72L)||Equals(value,73L)));
+            return Rows(sql,values.Contains(71L)||!values.Any(value=>Equals(value,72L)||Equals(value,73L)||Equals(value,74L)));
 
             static System.Data.DataTable Rows(string sql,bool visible)
             {
@@ -1544,10 +1575,15 @@ public sealed class CascadeTreeSourceParentTests
         };
     }
 
-    /// <summary>字典显示名来自真实单值联接，其终点单独发布固定状态与项目范围。</summary>
-    private static void AddJoinedSingleTreeLabel(MetadataCatalog catalog)
+    /// <summary>发布单值联接终点，验证实时名称或保存后的字典筛选副本。</summary>
+    private static void AddSingleTreeLabelCatalog(MetadataCatalog catalog,bool storedFilter)
     {
         var display=catalog.ConfigColumns.Single(column=>column.Id=="42");
+        if(storedFilter)
+        {
+            display=new(){Id="48",ConfigTableId="4",ColumnName="label_record_title",LogicalType="string"};
+            catalog.ConfigColumns.Add(display);
+        }
         display.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
         display.Extra["columnFullName"]=JsonSerializer.SerializeToElement("label_record.title");
         catalog.ConfigTables.Add(new(){Id="5",TableName="single_tree_parent_label",IsRongyu=1});
@@ -1594,7 +1630,7 @@ public sealed class CascadeTreeSourceParentTests
 
     /// <summary>生成宿主从精简目录重建名称计划。读取、导出与持久副本使用树路径，逆向键使用真实节点业务列。</summary>
     private static void AssertSingleNamePlans(System.Reflection.Assembly assembly,Type service,int storage,
-        RuntimeActor? scopedActor,string treeScope,bool joinedLabel=false,bool nestedLabel=false)
+        RuntimeActor? scopedActor,string treeScope,bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false)
     {
         const System.Reflection.BindingFlags internalInstance=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
         const System.Reflection.BindingFlags internalStatic=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
@@ -1644,6 +1680,11 @@ public sealed class CascadeTreeSourceParentTests
             Assert.DoesNotContain(".`label_status`",Assert.IsType<string>(
                 terminal.GetType().GetProperty("From")!.GetValue(terminal)));
         }
+        if(storedFilter)
+            Assert.Contains(reverse.Cast<object>(),item=>
+                Equals("single_tree_parent_tag",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
+                outputs.TryGetValue("tag_name",out var fields)&&fields.Contains("label_record_title"));
         if(nestedLabel)
         {
             var intermediate=Assert.Single(reverse.Cast<object>(),item=>
@@ -1676,6 +1717,13 @@ public sealed class CascadeTreeSourceParentTests
             Assert.Contains("WITH RECURSIVE",sql);
             Assert.Contains("node_business_key",sql);
             Assert.Contains("tree_id` AS CHAR)=BINARY CAST(",sql);
+            if(storedFilter)
+            {
+                Assert.Contains(".`label_record_title`",sql);
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                    plan.GetType().GetProperty("Constants",internalInstance)!.GetValue(plan));
+                Assert.Contains("有效字典",constants.Values);
+            }
             if(joinedLabel)
             {
                 Assert.Contains(".`title`",sql);

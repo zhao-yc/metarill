@@ -1549,7 +1549,12 @@ public static partial class MySqlNonRedundantReadCompiler
             var pageJoins=global?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page):
                 IsSingleDictionaryPage(page)?ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,page)
                     :ProjectScopedSingleRelationTarget.JoinedTextPageFields(catalog,table,page);
-            var condition=CascadeScopeCondition(table,storage[table.Id],members,syntax,parentField,fields,additional,pageJoins);
+            // 实际同父字典页的名称副本是物理筛选列，递归回填仍登记该列的反查。
+            var storedFilters=table.IsRongyu==1&&parentField is not null&&
+                MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,table,page) is not null
+                ?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page):null;
+            var condition=CascadeScopeCondition(table,storage[table.Id],members,syntax,parentField,fields,additional,
+                storedFilters is {Count:>0}?storedFilters:pageJoins);
             var logical=RequireCrossCondition(table,page,condition,parentField,fields,additional,pageJoins);
             if(GlobalCrossTableTarget.Declared(table))scopedGlobalCrossTarget=true;
             // 已保存副本沿来源行归属重算。候选及写入使用当前身份的实际精确匹配值。
@@ -1567,7 +1572,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax));
                 var visible=PhysicalAccountCacheCondition(table,alias,page,row,parentField,
                     allowFixedOnly:allowFixedOnly||!GlobalCrossTableTarget.Declared(table),separateExactScope:storedExact,
-                    additionalParents:additional,globalMultiProject:projectScope);
+                    additionalParents:additional,globalMultiProject:projectScope,allowStoredPageCaches:storedFilters is {Count:>0});
                 if(projectScope)
                     visible=string.Join(" AND ",new[]{Scope(table,alias),visible}.Where(part=>part.Length>0));
                 if(additional is null)return visible;

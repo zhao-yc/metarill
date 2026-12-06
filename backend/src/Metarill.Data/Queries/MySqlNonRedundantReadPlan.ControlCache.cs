@@ -178,7 +178,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 UsesSharedStoredTextParent(source,parentSource,target,page,parent);
             if(!global&&parent is {Global:true}&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target)&&!sharedTextParent)
                 throw new InvalidOperationException("冗余字典的全局文本父必须沿同一实际发布路径读取。");
+            // 实时回显只继承实际同父字典页已证明的物理副本条件。
+            var storedFilters=parent is {SelfTreeBusinessParent:true}
+                ?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page):null;
             if (terms.Any(term=>!GlobalPhysicalRelationValue.IsScalar(storage[target.Id],target,Column(target,term.Field))&&
+                !(storedFilters?.Contains(term.Field)==true&&pageCondition.Terms.Contains(term))&&
                 !(parent is {Logical:false}&&(!parent.Global||parent.SelfTreeBusinessParent)&&parent.HasTarget(Column(target,term.Field).Id)&&
                     term.Values is [{Kind:FixedConditionValueKind.Variable,Text:var variable}]&&MultiTargetParentScope.IsParameter(variable)&&
                     MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,Column(target,term.Field),parent.Parent,page) is not null)&&
