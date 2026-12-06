@@ -5,6 +5,51 @@ namespace Metarill.Data.Queries;
 
 public static partial class MySqlNonRedundantReadCompiler
 {
+    /// <summary>识别项目内冗余字典实际发布的 INT 父列，由两端调用方继续核对祖先身份。</summary>
+    internal static MultiTargetParentScope? ProjectStoredInt32Parent(MetadataCatalog catalog,TableMetadata target,
+        PageMetadata page,FixedConditionPlan? condition=null,FixedConditionPlan? control=null)
+    {
+        if(page.ConfigTableId!=target.Id||target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
+        condition??=FixedConditionPlan.Compile(page.WhereSql,RelationStorageColumns.ForTable(catalog,target).Select(field=>field.ColumnName));
+        return StoredCrossDictionaryParent(catalog,target,page,condition,control,allowTextKey:false);
+    }
+
+    /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
+    private static MultiTargetParentScope? StoredCrossDictionaryParent(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
+        FixedConditionPlan condition,FixedConditionPlan? control,bool allowTextKey)
+    {
+        if(target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
+        static bool ParentTerm(FixedConditionTerm term)=>term.Values.Any(value=>
+            value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text));
+        var terms=condition.Terms.Where(ParentTerm).ToArray();
+        var columns=RelationStorageColumns.ForTable(catalog,target);
+        var fields=terms.Select(term=>columns.Single(field=>field.ColumnName.Equals(term.Field,StringComparison.OrdinalIgnoreCase))).OrderBy(field=>field.Id,StringComparer.Ordinal).ToArray();
+        var int32Key=fields.Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,field));
+        if(!int32Key&&(!allowTextKey||
+            !fields.Any(field=>CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,field))))return null;
+        var plans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
+        var paths=fields.Select(field=>plans.GetValueOrDefault(field.Id)).ToArray();
+        // 原全局文本祖先沿全局字典的专用发布和授权计划执行。
+        if(!int32Key&&paths.Any(path=>path is not null&&GlobalCrossTableTarget.Declared(catalog.ConfigTables.Single(table=>table.Id==path.Levels[^1].TableId))))
+            return null;
+        if(paths.Any(path=>path is null||!(int32Key?path.Levels[^1].Int32Key:path.Levels[^1].TextKey))||
+            paths.Select(path=>RedundantSharedParents.Identity(path!)).Distinct(StringComparer.Ordinal).Count()!=1||
+            control?.Terms.Any(term=>ParentTerm(term)&&(term.Comparison!=FixedConditionComparison.Equal||
+                term.Values.Count!=1||!terms.Any(published=>published.Field==term.Field)))==true)
+            throw new InvalidOperationException("冗余字典只能使用实际发布的业务祖先及相同的父条件。");
+        var level=paths[0]!.Levels[^1];
+        var parent=catalog.ConfigTables.Single(table=>table.Id==level.TableId);
+        if(GlobalCrossTableTarget.Declared(parent))
+            throw new InvalidOperationException("项目内 INT 字典的父范围需要实际项目归属。");
+        var key=int32Key?RelationStorageColumns.ForTable(catalog,parent).Single(field=>field.ColumnName==level.KeyColumn):null;
+        return new(parent,fields[0],false)
+        {
+            StoredCrossInt32Key=key,
+            AdditionalTargets=fields.Skip(1).Select(field=>new MultiTargetParentScope(parent,field,false)
+                {StoredCrossInt32Key=key}).ToArray()
+        };
+    }
+
     private sealed partial class Builder
     {
         /// <summary>页面和控件共用实际父键，允许控件单独限定目标物理父级。</summary>
@@ -273,7 +318,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,page) is {Global:true} tree)
                 return SingleParentWithControl(target,relation,page,tree,control);
             if(source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&
-                StoredCrossDictionaryParent(target,page,pageCondition,control,allowTextKey:source.IsRongyu==0) is {} crossParent)
+                StoredCrossDictionaryParent(catalog,target,page,pageCondition,control,allowTextKey:source.IsRongyu==0) is {} crossParent)
                 return crossParent;
             var storedGlobalParent=allowStoredGlobalParent&&source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
                 ?MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,pageCondition):null;
@@ -281,40 +326,6 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,page)??storedGlobalParent
                 :MultiTargetParentScope.CompileListPage(catalog,target,pageCondition.Terms.Concat(control.Terms),
                     allowGlobalParent:target.IsRongyu==0||storedGlobalParent is not null);
-        }
-
-        /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
-        private MultiTargetParentScope? StoredCrossDictionaryParent(TableMetadata target,PageMetadata page,
-            FixedConditionPlan condition,FixedConditionPlan control,bool allowTextKey)
-        {
-            if(target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
-            static bool ParentTerm(FixedConditionTerm term)=>term.Values.Any(value=>
-                value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text));
-            var terms=condition.Terms.Where(ParentTerm).ToArray();
-            var fields=terms.Select(term=>Column(target,term.Field)).OrderBy(field=>field.Id,StringComparer.Ordinal).ToArray();
-            var int32Key=fields.Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,field));
-            if(!int32Key&&(!allowTextKey||
-                !fields.Any(field=>CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,field))))return null;
-            var plans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
-            var paths=fields.Select(field=>plans.GetValueOrDefault(field.Id)).ToArray();
-            // 原全局文本祖先沿全局字典的专用发布和授权计划执行。
-            if(!int32Key&&paths.Any(path=>path is not null&&GlobalCrossTableTarget.Declared(tables[path.Levels[^1].TableId])))
-                return null;
-            if(paths.Any(path=>path is null||!(int32Key?path.Levels[^1].Int32Key:path.Levels[^1].TextKey))||
-                paths.Select(path=>RedundantSharedParents.Identity(path!)).Distinct(StringComparer.Ordinal).Count()!=1||
-                control.Terms.Any(term=>ParentTerm(term)&&(term.Comparison!=FixedConditionComparison.Equal||
-                    term.Values.Count!=1||!terms.Any(published=>published.Field==term.Field))))
-                throw new InvalidOperationException("冗余字典只能使用实际发布的业务祖先及相同的父条件。");
-            var parent=tables[paths[0]!.Levels[^1].TableId];
-            if(GlobalCrossTableTarget.Declared(parent))
-                throw new InvalidOperationException("项目内 INT 字典的父范围需要实际项目归属。");
-            var key=int32Key?Column(parent,paths[0]!.Levels[^1].KeyColumn):null;
-            return new(parent,fields[0],false)
-            {
-                StoredCrossInt32Key=key,
-                AdditionalTargets=fields.Skip(1).Select(field=>new MultiTargetParentScope(parent,field,false)
-                    {StoredCrossInt32Key=key}).ToArray()
-            };
         }
 
         /// <summary>从实际发布元数据复核两端路径，只有相同业务键可直接比较。</summary>

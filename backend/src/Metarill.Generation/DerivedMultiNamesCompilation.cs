@@ -12,7 +12,7 @@ internal static class DerivedMultiNamesCompilation
     /// <summary>全局精确多选的页级名称与保存复用实际字典计划。</summary>
     internal static bool UsesFixedRead(GenerationModel model,MultiSelectModel multi)=>
         multi.SharedSelfTreeParent is not null?Declared(model,multi.Target,multi.Name):
-        (multi.SharedTextParent is null||multi.Target.Source.IsRongyu==0)&&
+        (multi.SharedTextParent is null&&!multi.SharedInt32CrossParent||multi.Target.Source.IsRongyu==0)&&
         (multi.UsesGlobalExactRead||Declared(model,multi.Target,multi.Name)||
             FixedPageConditionCompilation.HasMultiTargetScope(model,multi.Target,multi.TargetPage));
 

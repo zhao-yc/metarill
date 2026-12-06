@@ -289,8 +289,15 @@ internal static class DatabaseCheckboxCompilation
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var sharedInt32CrossParent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&namePage is not null&&
+            var storedInt32Parent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
+                ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
+            var sharedInt32CrossParent=!functionForm&&table.Source.IsRongyu==0&&
+                (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
                 NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
+            if(storedInt32Parent is not null&&(!sharedInt32CrossParent||explicitPage!=fixedPage||derived||
+                FixedPageConditionCompilation.HasLogicalFields(namePage!)||
+                exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
+                return Gap("冗余复选字典必须与来源共用实际发布的 INT 父键和物理候选范围。");
             // 文本父键沿已证明祖先比较，非冗余字典的名称联接沿同一发布页独立验证。
             if(sharedTextParent is not null&&(name.Type!="string?"&&!scalarLabel||
                 explicitPage!=fixedPage||target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
@@ -372,7 +379,7 @@ internal static class DatabaseCheckboxCompilation
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
                 namePage?.Scopes.Count(scope=>scope.Source=="parent")>1;
             // 固定联接条件和名称由同一候选计划计算，纯物理字典沿原物理页绑定账号。
-            var logicalPage=sharedSelfTreeParent?null:joinedLabelPage??(projectJoinedScope||
+            var logicalPage=sharedSelfTreeParent||storedInt32Parent is not null?null:joinedLabelPage??(projectJoinedScope||
                 (sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
                 !(projectStoredScope&&target.Source.IsRongyu==0)&&
                 (compoundTargetParents||FixedPageConditionCompilation.HasMultiTargetScope(model,target,namePage,includeProjectFixedScope:false))&&
@@ -485,8 +492,10 @@ internal static class DatabaseCheckboxCompilation
                 return Gap("来源父必须为固定标量ID。");
             var physicalParents=scopes.Where(scope=>scope.Source=="parent").ToArray();
             var pageHasParent=logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true;
-            if(sharedInt32CrossParent&&(!pageHasParent||physicalParents.Any(scope=>!PublishedLogicalParent(scope.Column)||
-                !logicalPage!.Scopes.Contains(scope))))
+            if(sharedInt32CrossParent&&(storedInt32Parent is null
+                ?!pageHasParent||physicalParents.Any(scope=>!PublishedLogicalParent(scope.Column)||!logicalPage!.Scopes.Contains(scope))
+                :physicalPage is null||physicalParents.Any(scope=>!storedInt32Parent.HasTarget(scope.Column.Source.Id)||
+                    !physicalPage.Scopes.Contains(scope))))
                 return Gap("复选目标必须沿用字典页共同发布的跨表 INT 父范围。");
             var independentDictionary=physicalParents.Length==0&&!pageHasParent&&
                 namePage?.Scopes.Any(scope=>scope.Source=="parent")!=true;
@@ -544,9 +553,10 @@ internal static class DatabaseCheckboxCompilation
                     _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,namePage!.Source.Id);
                 globalParentPage=namePage;
             }
-            var compoundPublishedSource=false;
+            var compoundPublishedSource=storedInt32Parent is not null&&logicalBindings.Length>1;
             ColumnModel? functionParentBusinessKey = null;
-            ColumnModel? logicalParentBusinessKey=null;
+            var logicalParentBusinessKey=storedInt32Parent?.StoredCrossInt32Key is {} storedKey
+                ?parents.Single().Columns.Single(column=>column.Source.Id==storedKey.Id):null;
             if(functionForm&&physicalParents.Length>0)
             {
                 var targetParent=physicalParents[0].Column;
@@ -680,7 +690,8 @@ internal static class DatabaseCheckboxCompilation
                 scopes=scopes.Concat(scopedPage.Scopes.Where(scope=>scope.Source=="parent")).DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
             }
             // 控件物理范围必须匹配由路由或详情表单证明的同一张实际父表。
-            if(!functionForm&&!sharedSelfTreeParent&&physicalParents.Any(scope=>scope.Column!=sharedTextParent&&(!sharedInt32CrossParent||!PublishedLogicalParent(scope.Column))&&
+            if(!functionForm&&!sharedSelfTreeParent&&physicalParents.Any(scope=>scope.Column!=sharedTextParent&&
+                (!sharedInt32CrossParent||storedInt32Parent is null&&!PublishedLogicalParent(scope.Column))&&
                 (sourceParent is null||Parent(scope.Column).Source.Id!=parents[0].Source.Id)))
                 return Gap("原parentId必须由来源页同一真实父表证明，不能猜测其他父范围。");
             // 只有显式关联了实际级联祖先时，原复选可直接沿来源的全局层位校验。

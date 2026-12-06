@@ -375,6 +375,9 @@ public static partial class MySqlNonRedundantReadCompiler
         // 无父复选可以只声明物理常量。旧账号探测入口仍按原合同要求账号等值。
         if(parents.Length==0)return (exact.Length==0||table.IsRongyu==0)&&
             (!checkboxAccount||!requireCheckboxAccount||usesDictionaryAccount);
+        // 两种多值字典沿用单值字典的同一发布证明，物理字段本身不足以确认父键。
+        if(!exactCompoundGlobalParent&&exact.Length==0&&ProjectStoredInt32Parent(catalog,table,page,syntax) is not null)
+            return !requireCheckboxAccount||usesDictionaryAccount;
         var binding=checkboxAccount
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
             :MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true);
@@ -628,6 +631,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var selection=page.Extra.GetValueOrDefault("type").ToString()=="2";
         if((checkbox||selection)&&MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page) is {} treeParent)
             return treeParent;
+        if((checkbox||selection)&&ProjectStoredInt32Parent(catalog,table,page,syntax) is {} storedInt32)
+            return storedInt32;
         if(checkbox)return IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:true,allowStoredTextParent:true)||
             IsProjectExactCheckboxGlobalParent(catalog,table,page)
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)

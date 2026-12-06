@@ -638,9 +638,13 @@ public sealed class TextCascadeParentRelationTests
     [Theory]
     [InlineData("OnlyNew", "list")]
     [InlineData("OverWriteByFirstColumn", "edit")]
-    public async Task Published_int32_cross_parent_scopes_original_multiple_choices(string import, string export)
+    [InlineData("OnlyNew", "list", 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", 1, true)]
+    public async Task Published_int32_cross_parent_scopes_original_multiple_choices(string import, string export,
+        int targetStorage = 0, bool compoundTarget = false)
     {
-        var catalog = Int32MultipleChoiceCatalog(import, export);
+        var catalog = Int32MultipleChoiceCatalog(import, export, targetStorage);
+        if (compoundTarget) AddStoredDictionarySecondaryPaths(catalog, "83", "84");
         const string ns = "Example.Int32CrossMultipleChoices";
         var model = GenerationModel.Create(catalog, ns);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -648,23 +652,44 @@ public sealed class TextCascadeParentRelationTests
         var multi = MultiSelectCompilation.Resolve(model, source, page, source.Columns.Single(column => column.Source.Id == "704"));
         var checkbox = DatabaseCheckboxCompilation.Resolve(model, source, page, source.Columns.Single(column => column.Source.Id == "706"));
         Assert.True(multi.Definition is {LogicalSourceParent:true,SharedInt32CrossParent:true} &&
-            checkbox.Definition is {LogicalSourceParent:true,UsesPageParentForExport:true,DerivedName:true},
+            checkbox.Definition is {LogicalSourceParent:true,UsesPageParentForExport:true},
             $"多选：{multi.Reason}；复选：{checkbox.Reason}");
+        Assert.Equal(targetStorage == 0, checkbox.Definition!.DerivedName);
+        if (targetStorage == 1) Assert.NotNull(checkbox.Definition.PhysicalTargetPage);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var bindings = NonRedundantCrossTableCompilation.Bindings(model, source, page);
+        var targets = NonRedundantReadCompilation.ProjectMultiTargets(model, source, page);
+        Assert.Equal(2, targets.Count);
+        var filters = targetStorage == 1 ? StoredFilters(catalog) : [];
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-int32-cross-multiple-choices");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
         {
             new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            if (targetStorage == 1) Assert.Equal(filters, StoredFilters(await PublishedReadCatalog(directory)));
             var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/TextrelSourceService.g.cs"));
             Assert.Contains("sharedParentKey=LogicalParentId201(logicalRelationParentId)", service);
             Assert.Contains("sharedParentKey=LogicalParentId201(parentId)", service);
             Assert.Contains("targetParentId=sharedParentKey.ToString(CultureInfo.InvariantCulture)", service);
             Assert.Contains("var parentKey=LogicalParentId201(parentId)", service);
-            Assert.Contains("\"country_id\",FixedReadComparison.Equal,int.Parse(targetParentId!, CultureInfo.InvariantCulture)", service);
-            Assert.Contains("\"country_id\",FixedReadComparison.Equal,int.Parse(parentId!,CultureInfo.InvariantCulture)", service);
-            Assert.Contains("DerivedCheckboxRows201_706Async(logicalRelationParentId", service);
+            if (targetStorage == 0)
+            {
+                Assert.Contains("\"country_id\",FixedReadComparison.Equal,int.Parse(targetParentId!, CultureInfo.InvariantCulture)", service);
+                Assert.Contains("\"country_id\",FixedReadComparison.Equal,int.Parse(parentId!,CultureInfo.InvariantCulture)", service);
+                Assert.Contains("DerivedCheckboxRows201_706Async(logicalRelationParentId", service);
+            }
+            else
+            {
+                Assert.Contains("row.CountryId == int.Parse(targetParentId!, CultureInfo.InvariantCulture)", service);
+                Assert.Contains("row.CountryId==int.Parse(parentId!,CultureInfo.InvariantCulture)", service);
+                Assert.Contains("CheckboxScope201_706Async(logicalRelationParentId", service);
+                if (compoundTarget)
+                {
+                    Assert.Contains("ApplyTextParent(query,session,\"other_country_id\",targetParentId!)", service);
+                    Assert.Contains("ApplyTextParent(query,session,\"other_country_id\",parentId!)", service);
+                }
+            }
             Assert.Contains("ExportCheckbox201_706Async(entities,actor,request.ParentId", service);
             Assert.Contains("ImportMulti201_704Async", service);
             Assert.Contains("ImportCheckbox201_706Async", service);
@@ -673,13 +698,34 @@ public sealed class TextCascadeParentRelationTests
                 await NonRedundantApplicationFixture.BuildAsync(directory, operation);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+
+        string[] StoredFilters(MetadataCatalog metadata)
+        {
+            var plan = Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(metadata, "2",
+                ["multiitem_names", "checkitem_names"], [], bindings, [], targets);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var mysql = plan.GetType().GetProperty("MySql", flags)!.GetValue(plan)!;
+            var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                mysql.GetType().GetProperty("ArrayNamePredicates", flags)!.GetValue(mysql));
+            Assert.Equal(2, predicates.Count);
+            Assert.All(predicates.Values, sql =>
+            {
+                Assert.Contains("BINARY CAST(multi_value.`country_id` AS CHAR)=BINARY CAST((CASE WHEN", sql);
+                Assert.Contains("`business_key`", sql);
+                Assert.DoesNotContain("multi_parent.", sql);
+                if (compoundTarget) Assert.Contains("BINARY CAST(multi_value.`other_country_id` AS CHAR)", sql);
+            });
+            return predicates.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value).ToArray();
+        }
     }
 
     /// <summary>字典改用普通实体主键父字段时，原多选和复选均不能复用来源的 INT 祖先。</summary>
-    [Fact]
-    public void Int32_multiple_choices_reject_same_table_primary_parent()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Int32_multiple_choices_reject_same_table_primary_parent(int targetStorage)
     {
-        var catalog = Int32MultipleChoiceCatalog("OnlyNew", "list");
+        var catalog = Int32MultipleChoiceCatalog("OnlyNew", "list", targetStorage);
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId is "8306" or "8406");
         catalog.ConfigColumns.RemoveAll(column => column.Id is "8306" or "8406");
         foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "8304" or "8404"))
@@ -692,10 +738,20 @@ public sealed class TextCascadeParentRelationTests
         Assert.Null(multi.Definition);
         Assert.Null(checkbox.Definition);
         Assert.Contains("共同发布的跨表 INT 父键", multi.Reason);
+        if (targetStorage == 1)
+        {
+            foreach (var (column, name, dictionary) in new[] { ("704", "multiitem_names", "830"), ("706", "checkitem_names", "840") })
+            {
+                var binding = new Metarill.Data.Queries.NonRedundantMultiTargetScope(column, "201", dictionary, true);
+                var error = Assert.Throws<InvalidOperationException>(() => Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(
+                    catalog, "2", [name], [], [], [], [binding]));
+                Assert.Contains("共用同一已发布 INT 父范围", error.Message);
+            }
+        }
     }
 
-    /// <summary>原多值控件使用两张各自发布、具有相同 INT 祖先的非冗余字典。</summary>
-    private static MetadataCatalog Int32MultipleChoiceCatalog(string import, string export)
+    /// <summary>原多值控件使用两张各自发布、具有相同 INT 祖先的字典。</summary>
+    private static MetadataCatalog Int32MultipleChoiceCatalog(string import, string export, int targetStorage = 0)
     {
         var catalog = Catalog(0, import, export);
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" &&
@@ -704,7 +760,7 @@ public sealed class TextCascadeParentRelationTests
         foreach (var id in new[] { "83", "84" })
         {
             ScopeTarget(catalog,id);
-            catalog.ConfigTables.Single(table => table.Id == id).IsRongyu = 0;
+            catalog.ConfigTables.Single(table => table.Id == id).IsRongyu = targetStorage;
         }
         foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "business_3" or "45" or "282" or "8304" or "8404"))
         {

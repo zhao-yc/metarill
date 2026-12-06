@@ -352,10 +352,17 @@ public static partial class MySqlNonRedundantReadCompiler
                 parent?.Source(catalog,table,relation,sourcePage);
             var sourceParent=sourceBinding?.Column;
             var logicalSource=sourceBinding?.LogicalPages.Count>0;
-            // 目标只在实际来源路径与物理字典页都证明同一个文本祖先时才能复用来源的可见性。
-            var sharedStoredTextParent=target.IsRongyu==1&&!global&&selectedScope is not null&&
+            // 两端都证明同一业务祖先后，物理字典可以使用稀疏来源已校验的可见路径。
+            var storedInt32=pageParent?.StoredCrossInt32Key is not null;
+            var logicalInt32=target.IsRongyu==1&&!global&&pageParent is not null&&sourceBinding is {LogicalPages.Count:>0}&&
+                MultiTargetParentScope.Compile(catalog,table,FixedConditionPlan.Compile(
+                    sourceBinding.Column.ColumnName+"=@parentId",columns[table.Id].Keys))?.LogicalAlternateKey(catalog,table)?.LogicalType=="int32";
+            var sharedStoredBusinessParent=target.IsRongyu==1&&!global&&selectedScope is not null&&
                 pageParent is {Logical:false}&&sourceBinding is {LogicalPages.Count:>0}&&
-                UsesSharedStoredBusinessParent(table,sourceBinding,target,selectedScope,pageParent);
+                UsesSharedStoredBusinessParent(table,sourceBinding,target,selectedScope,pageParent,int32Key:storedInt32);
+            if((storedInt32||logicalInt32)&&(!storedInt32||!sharedStoredBusinessParent||
+                controlParents.Any(range=>!pageParent!.HasTarget(range.Target.Id))))
+                throw new InvalidOperationException("多值名称要求来源与冗余字典共用同一已发布 INT 父范围。");
             var sharedSparseTextParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
                 (!global||GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&
                 (!GlobalCrossTableTarget.Declared(table)||global&&
@@ -364,7 +371,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 sourceBinding is {LogicalPages.Count:0}&&UsesSharedSparseBusinessParent(target,selectedScope,pageParent,table,sourceBinding);
             var storedTextPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null
                 ?StoredBusinessCacheParent(table,sourceBinding,target,selectedScope,pageParent):null;
-            if(pageParent is {Global:true,SelfTreeBusinessParent:false}&&sourceBinding is {AdditionalColumns.Count:>0}&&!sharedStoredTextParent)
+            if(pageParent is {Global:true,SelfTreeBusinessParent:false}&&sourceBinding is {AdditionalColumns.Count:>0}&&!sharedStoredBusinessParent)
                 RequireCompoundGlobalSourceParent(catalog,target.Id,selectedScope!.Id,sourceBinding);
             var sourceParentSql=sourceBinding is {LogicalPages.Count:>0} or {AdditionalColumns.Count:>0}
                 ?SingleSourceParentValue(table,owner,sourceBinding):null;
@@ -385,7 +392,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 SelectedMultiPage=selectedPage,
                 MultiCandidateParent=selfTreeParent?pageParent:fixedParent?.Target,
-                SharedStoredMultiTextParent=sharedStoredTextParent,
+                SharedStoredMultiBusinessParent=sharedStoredBusinessParent,
                 StoredMultiTextPath=storedTextPath,
                 AllowsExactMultiSelection=!checkbox,
                 AllowsStoredExactCheckbox=checkbox,

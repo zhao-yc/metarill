@@ -131,6 +131,8 @@ internal static class MultiSelectCompilation
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
+            var storedInt32Parent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&!table.IsGlobal
+                ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,targetPage.Source):null;
             var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
             var globalExactRead=(table.Source.IsRongyu==0&&(table.IsGlobal||changedName)||
@@ -144,7 +146,7 @@ internal static class MultiSelectCompilation
                 (pageId==root.PageId||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
-            var scoped=sharedSelfTreeParent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
+            var scoped=sharedSelfTreeParent is null&&storedInt32Parent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
                 (globalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,target,targetPage));
             // 文本父身份独立于名称联接，非冗余目标的名称终点由固定读取计划复核。
             if(sharedTextParent is not null&&(name.Type!="string?"&&!scalarLabel||
@@ -156,13 +158,16 @@ internal static class MultiSelectCompilation
             var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
             if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
+            if(storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
+                exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
+                return Gap("冗余 INT 字典需沿用表级发布的物理字段和已证明的候选条件。");
             // 实时名称绑定实际候选页。普通备用页仍须证明同项目，但无需套用默认字典的固定条件。
             var projectOnlyOverride=pageOverride&&table.Source.IsRongyu==0&&!table.IsGlobal&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectOnlyStoredMultiSelectPage(model.Catalog,target.Source,targetPage.Source);
             // 非冗余来源的备用全局字典页使用自己的查询和范围，持久名称副本仍使用表级页。
             var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
-                (target.Source.IsRongyu==0||projectOnlyOverride||
+                (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||
                     Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,target.Source,targetPage.Source));
             if(!functionForm&&pageOverride&&!pageRead&&(scoped||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate))))
                 return Gap("限定范围的目标页必须与表级读取和缓存绑定一致。");
@@ -192,10 +197,10 @@ internal static class MultiSelectCompilation
             var sourceParents=sourceScopes.Select(column=>SourceParent(column).Source.Id).Distinct().Order().ToArray();
             var compoundLogical=!functionForm&&sourceScopes.Length>1&&sourceParents.Length==1&&
                 sourceScopes.Any(column=>NonRedundantCrossParentCompilation.Managed(model,table,page,column));
-            var scopedParent = sharedSelfTreeParent is null ? null : target.IsGlobal
-                ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
+            var scopedParent=storedInt32Parent??(sharedSelfTreeParent is null?null:target.IsGlobal
+                ?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
                     model.Catalog,target.Source,targetPage.Source,checkbox:false,allowExact:exactTarget is not null)
-                : MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
+                :MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source));
             if(scopedParent is null&&(scoped||compoundLogical&&sharedTextParent is null)&&targetPage.Scopes.Any(scope=>scope.Source=="parent"))
             {
                 var syntax=FixedConditionPlan.Compile(targetPage.Source.WhereSql,target.Columns.Select(column=>column.Source.ColumnName));
@@ -219,14 +224,16 @@ internal static class MultiSelectCompilation
             var globalRecordParent=scopedParent is {Global:true,SelfTreeBusinessParent:false};
             if(globalRecordParent)_=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id);
             // 来源父参数进入固定字典时，存在性校验必须使用同一实际整数业务键。
-            var targetAlternateKey=scopedParent is {Logical:true}?scopedParent.LogicalAlternateKey(model.Catalog,target.Source):null;
+            var targetAlternateKey=storedInt32Parent?.StoredCrossInt32Key??
+                (scopedParent is {Logical:true}?scopedParent.LogicalAlternateKey(model.Catalog,target.Source):null);
             var logicalParentBusinessKey=targetAlternateKey is {LogicalType:"int32" or "int64"} key
                 ?targetParents.Single().Columns.Single(column=>column.Source.Id==key.Id):null;
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
-            var sharedInt32CrossParent=same&&!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&
-                !table.IsGlobal&&!target.IsGlobal&&(NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
-                    NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
-            if(sharedInt32CrossParent&&(targetAlternateKey?.LogicalType!="int32"||
+            var sharedInt32CrossParent=storedInt32Parent is not null||same&&!functionForm&&table.Source.IsRongyu==0&&
+                !table.IsGlobal&&!target.IsGlobal&&
+                (NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
+                    target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
+            if(sharedInt32CrossParent&&(!same||targetAlternateKey?.LogicalType!="int32"||
                 !NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,targetPage)))
                 return Gap("原多选必须使用来源和字典共同发布的跨表 INT 父键。");
             if(!functionForm&&scopedParent is {Global:true,Logical:true}&&targetAlternateKey?.LogicalType=="string"&&sharedTextParent is null)

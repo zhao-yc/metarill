@@ -952,8 +952,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 parent.AdditionalTargets.Any(scope=>scope.Logical&&scope.Target.ColumnName==field));
         internal (CascadeCacheOwner Owner,ColumnMetadata Column,IReadOnlyList<ColumnMetadata> Additional)? MultiParentOwner{get;init;}
 
-        /// <summary>混合存储的实时数组从实际来源还原已验证文本祖先，目标仍使用物理父列。</summary>
-        private bool SharedStoredMultiTextParent { get; init; }
+        /// <summary>混合存储的实时数组从实际来源还原已验证的业务祖先，目标仍使用物理父列。</summary>
+        private bool SharedStoredMultiBusinessParent { get; init; }
         private RedundantSharedParentPlan? StoredMultiTextPath { get; init; }
 
         /// <summary>父表沿用实际项目范围。逻辑父按已发布的业务键核对存在性，文本路径沿用完整可见性证明。</summary>
@@ -989,21 +989,21 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
             }
             var predicate="("+target+") IS NOT NULL";
-            // 投影已校验整条可见路径。文本业务键不能再用父表整数主键限制一次。
-            var textPath=SharedStoredMultiTextParent||parent.Logical&&parent.Target.LogicalType=="string"&&
+            // 投影已校验整条可见路径，业务键不能再用父表整数主键限制一次。
+            var verifiedBusinessPath=SharedStoredMultiBusinessParent||parent.Logical&&parent.Target.LogicalType=="string"&&
                 (selectedMultiParentText||HasTextParentPath(crossProjections.Where(item=>item.Key.StartsWith(rootAlias+":",StringComparison.Ordinal))
                     .Select(item=>item.Value),parent.Target.ColumnName));
             if(!parent.Logical&&!parent.Global){Use(root,parent.Target);Touch(rootAlias,parent.Target.ColumnName);}
-            if(!parent.Global&&!textPath)
+            if(!parent.Global&&!verifiedBusinessPath)
             {
                 var alias=aliasPrefix+"multi_parent";
-                var parentKey=parent.LogicalAlternateKey(catalog,root)??Column(parent.Parent,"id");
+                var parentKey=parent.StoredCrossInt32Key??parent.LogicalAlternateKey(catalog,root)??Column(parent.Parent,"id");
                 Use(parent.Parent,parentKey);
                 var key=alias+"."+Q(parentKey.ColumnName);
                 var same=parent.Target.LogicalType=="string"?"BINARY CAST("+key+" AS CHAR)=BINARY ("+target+")":key+"="+target;
                 predicate="EXISTS (SELECT 1 FROM "+Q(parent.Parent.TableName)+" "+alias+" WHERE "+same+" AND "+key+">0 AND "+Scope(parent.Parent,alias)+PublishedJoinLock+")";
             }
-            else if(parent.Global&&!parent.Logical&&!textPath)predicate=PhysicalGlobalParentPredicate(parent,target);
+            else if(parent.Global&&!parent.Logical&&!verifiedBusinessPath)predicate=PhysicalGlobalParentPredicate(parent,target);
             if(MultiParentOwner is not {} binding)return predicate;
             var (owner,source,additional)=binding;
             cascadeCacheOwnerFields.Add(source.ColumnName);

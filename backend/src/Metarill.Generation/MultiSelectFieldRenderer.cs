@@ -20,7 +20,7 @@ internal static class MultiSelectFieldRenderer
             // 同父自树的物理名称无需联接；派生名称和已选 ID 必须在同一固定查询中校验。
             var scoped=def.SharedSelfTreeParent is not null
                 ?DerivedMultiNamesCompilation.Declared(model,def.Target,def.Name)
-                :(def.SharedTextParent is null||def.Target.Source.IsRongyu==0)&&
+                :(def.SharedTextParent is null&&!def.SharedInt32CrossParent||def.Target.Source.IsRongyu==0)&&
                     (def.UsesGlobalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,def.Target,def.TargetPage));
             result.Append(scoped?"":FixedPageConditionCompilation.Declaration(def.TargetPage,"MultiPageCondition"+suffix))
                 .Append(SharedRedundantParentCompilation.AccountDeclaration(model,def.Target,def.TargetPage,"MultiAccountParentScope"+suffix))
@@ -171,11 +171,16 @@ internal static class MultiSelectFieldRenderer
     }
 
     /// <summary>同一目标父谓词用于多选保存和 Excel；普通物理父依旧按声明字段比较。</summary>
-    internal static string ParentFilter(MultiSelectModel def,ColumnModel column,string indent)=>def.SharedTextParent==column||
-        def.SharedSelfTreeParent is {TextKey:true}||
-        def is {SharedTextParent:not null,LogicalSourceParent:true,Target.Source.IsRongyu:1}&&column.Type=="string?"
-        ?$"{indent}query=global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},targetParentId!,businessKey:true);"
-        :$"{indent}query = query.Where(row => row.{column.Property} == {Scope(column,"targetParentId!")});";
+    internal static string ParentFilter(MultiSelectModel def,ColumnModel column,string indent)
+    {
+        var textBusinessKey=def.SharedTextParent==column||def.SharedSelfTreeParent is {TextKey:true}||
+            def is {SharedTextParent:not null,LogicalSourceParent:true,Target.Source.IsRongyu:1}&&column.Type=="string?";
+        var storedIntegerText=def is {SharedInt32CrossParent:true,Target.Source.IsRongyu:1}&&column.Type=="string?";
+        // 字符串存储的整数业务父键须使用规范十进制文本的精确比较。
+        return textBusinessKey||storedIntegerText
+            ?$"{indent}query=global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},targetParentId!{(textBusinessKey?",businessKey:true":"")});"
+            :$"{indent}query = query.Where(row => row.{column.Property} == {Scope(column,"targetParentId!")});";
+    }
 
     /// <summary>保存和名称导入按同一个发布范围比较全局文本父键，保留原字节。</summary>
     internal static string FixedScopeFilter(MultiSelectModel def,ColumnModel column,string source)=>

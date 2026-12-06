@@ -564,6 +564,10 @@ public static class NonRedundantReads
     public static bool IsProjectOnlyStoredMultiSelectPage(MetadataCatalog metadata,TableMetadata target,PageMetadata page)=>
         MySqlNonRedundantReadCompiler.IsProjectOnlyStoredMultiSelectPage(metadata,target,page);
 
+    /// <summary>从已发布的冗余字典页取得真实 INT 业务父键及所有物理父列。</summary>
+    public static MultiTargetParentScope? CompileProjectStoredInt32Parent(MetadataCatalog metadata,TableMetadata target,PageMetadata page)=>
+        MySqlNonRedundantReadCompiler.ProjectStoredInt32Parent(metadata,target,page);
+
     /// <summary>实际绑定的项目内多选字典可把物理常量和父键纳入名称及匹配计划。</summary>
     public static bool IsProjectFixedMultiSelectTarget(MetadataCatalog metadata,TableMetadata target,PageMetadata page)=>
         page.Extra.GetValueOrDefault("type").ToString()=="2"&&IsScopedMultiSelectTarget(metadata,target,page.Id)&&

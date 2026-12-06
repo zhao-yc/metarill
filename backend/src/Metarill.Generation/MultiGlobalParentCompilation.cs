@@ -156,6 +156,7 @@ internal static class MultiGlobalParentCompilation
         var syntax=FixedConditionPlan.Compile(page.Source.WhereSql,table.Columns.Select(column=>column.Source.ColumnName));
         return table.IsGlobal?GlobalCrossTableTarget.StoredMultiParent(model.Catalog,table.Source,page.Source,checkbox:true,allowExact:true)??
             MultiTargetParentScope.CompileGlobalPage(model.Catalog,table.Source,syntax,checkbox:true):
+            NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,table.Source,page.Source)??
             MultiTargetParentScope.CompileCheckboxPage(model.Catalog,table.Source,syntax,allowGlobalParent:true,
                 allowStoredPhysicalParents:NonRedundantReads.IsProjectExactCheckboxGlobalParent(model.Catalog,table.Source,page.Source));
     }
@@ -191,9 +192,9 @@ internal static class MultiGlobalParentCompilation
             if(!publishedCheckbox&&!NonRedundantReads.IsProjectFixedMultiSelectTarget(catalog,table.Source,page.Source)&&
                 !NonRedundantReads.IsProjectStoredExactMultiGlobalParent(catalog,table.Source,page.Source))return null;
             var syntax=FixedConditionPlan.Compile(page.Source.WhereSql,table.Columns.Select(column=>column.Source.ColumnName));
-            return publishedCheckbox
+            return NonRedundantReads.CompileProjectStoredInt32Parent(catalog,table.Source,page.Source)??(publishedCheckbox
                 ?MultiTargetParentScope.CompileCheckboxPage(catalog,table.Source,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
-                :MultiTargetParentScope.CompileSelectionPage(catalog,table.Source,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true);
+                :MultiTargetParentScope.CompileSelectionPage(catalog,table.Source,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true));
         }
         if(checkbox&&(page.Source.Extra.GetValueOrDefault("type").ToString() is not ("" or "0" or "1")||
             !NonRedundantReads.IsScopedMultiTarget(model.Catalog,table.Source,page.Source.Id)))return null;
