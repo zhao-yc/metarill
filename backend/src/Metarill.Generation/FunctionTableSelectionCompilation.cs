@@ -87,14 +87,8 @@ internal static class FunctionTableSelectionCompilation
     /// <summary>功能表父值来自当前页唯一可读的标量，沿用原字段页的关联表名和约定字段名。</summary>
     internal static ColumnModel? FindParentField(PageModel page, ColumnModel source, TableMetadata parent, bool allowInt32)
     {
-        var fields = page.Readable.Where(column => column.Source.Id != source.Source.Id && !column.IsJsonArray &&
-            (column.Type is "long?" or "string?" || allowInt32 && column.Type == "int?") &&
-            TargetsParent(column.Source)).Take(2).ToArray();
+        var fields = page.Readable.Where(column => !column.IsJsonArray &&
+            MetadataColumnTypePolicy.SuppliesFunctionParent(column.Source, source.Source.Id, parent, allowInt32)).Take(2).ToArray();
         return fields.Length == 1 ? fields[0] : null;
-
-        // 显式 ID 优先；有明确的关联表名时只按该表匹配，不能退回字段名猜测。
-        bool TargetsParent(ColumnMetadata field) => field.LinkConfigTableId.Length > 0
-            ? field.LinkConfigTableId == parent.Id
-            : MetadataNames.LegacySingleTargetName(field) == parent.TableName;
     }
 }

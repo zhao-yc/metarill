@@ -184,7 +184,7 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>读取锁定的项目目录，业务节点键也保留其发布的唯一索引证明。</summary>
-    private static async Task<MetadataCatalog> ReadConditionCatalogAsync(SqlRowStore store, long project, CancellationToken token)
+    internal static async Task<MetadataCatalog> ReadConditionCatalogAsync(SqlRowStore store, long project, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         return new()

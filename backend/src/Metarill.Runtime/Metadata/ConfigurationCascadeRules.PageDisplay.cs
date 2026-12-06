@@ -44,13 +44,17 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>保存配置和对比计划共用实际下发的 INT 字典验证。</summary>
-    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page)
+    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page) =>
+        PublishedStoredFunctionParent(catalog, table, page) is not null;
+
+    /// <summary>只有实际编译通过的冗余字典才需要依赖原功能表的父值绑定。</summary>
+    internal static MultiTargetParentScope? PublishedStoredFunctionParent(MetadataCatalog catalog, TableMetadata table, PageMetadata page)
     {
-        try { return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page) is not null; }
+        try { return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
             // 尚未发布的草稿沿用既有字段检查，生成时仍必须证明完整的父范围。
-            return false;
+            return null;
         }
     }
 
@@ -75,36 +79,47 @@ internal static partial class ConfigurationCascadeRules
                 !controls.TryGetValue(field.ConfigColumnId, out var source) || page.ConfigTableId != source.ConfigTableId)
                 continue;
             var overlay = field.Extra.GetValueOrDefault("controlDetail").ToString();
-            if (ReferencesFunctionDictionary(source, overlay, target, original) &&
+            if (ResolveFunctionDictionary(previous, source, overlay)?.Page.Id == original.Id &&
                 !HasAlternateFunctionDictionaryParent(updated, target, candidate, source.ControlKind))
                 throw new BusinessRuleException($"功能表页面 {page.Id} 的字段 {source.ColumnName} 正在使用字典页 {original.Id} 的实际父键，请保留有效的父级关联。");
         }
     }
 
     /// <summary>按原控件及页面覆盖的有效绑定定位字典，旧无效声明留给原配置校验。</summary>
-    private static bool ReferencesFunctionDictionary(ColumnMetadata source, string overlay, TableMetadata target, PageMetadata page)
+    internal static (TableMetadata Table, PageMetadata Page)? ResolveFunctionDictionary(MetadataCatalog catalog,
+        ColumnMetadata source, string overlay)
     {
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
         try
         {
             if (source.ControlKind == "List")
-                return ConfigurationListRules.ReadDefinition(source, overlay) is { } list && list.PageId == page.Id &&
-                    (list.TableId.Length == 0 || list.TableId == target.Id) &&
-                    (list.TableName.Length == 0 || list.TableName == target.TableName);
+                return ConfigurationListRules.ReadDefinition(source, overlay) is { } list
+                    ? Resolve(list.PageId, target => (list.TableId.Length == 0 || list.TableId == target.Id) &&
+                        (list.TableName.Length == 0 || list.TableName == target.TableName))
+                    : null;
             if (source.ControlKind == "MultiCheckBoxDatabase")
             {
                 var checkbox = DatabaseCheckboxDefinition.Parse(source.ControlDetail).WithPageOverride(overlay);
-                if ((checkbox.PageId.Length > 0 ? checkbox.PageId : linkedPage) != page.Id) return false;
                 var (ids, names, _) = checkbox.TargetReferences(source);
-                return ids.All(id => id == target.Id) && names.All(name => name == target.TableName);
+                return Resolve(checkbox.PageId.Length > 0 ? checkbox.PageId : linkedPage, target =>
+                    ids.All(id => id == target.Id) && names.All(name => name == target.TableName));
             }
+            if (SelectionControlDetail.TargetPageType(source.ControlKind) is null) return null;
             var baseline = SelectionControlDetail.Resolve(source.ControlDetail, null, linkedPage);
             var selection = SelectionControlDetail.Resolve(source.ControlDetail, overlay, linkedPage);
-            return selection.PageId == page.Id && baseline.MatchesTarget(source, selection, target);
+            return Resolve(selection.PageId, target => baseline.MatchesTarget(source, selection, target));
         }
         catch (Exception error) when (error is BusinessRuleException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
-            return false;
+            return null;
+        }
+
+        (TableMetadata, PageMetadata)? Resolve(string pageId, Func<TableMetadata, bool> matches)
+        {
+            var page = catalog.ConfigPages.SingleOrDefault(item => item.Id == pageId);
+            if (page is null) return null;
+            var target = catalog.ConfigTables.SingleOrDefault(item => item.Id == page.ConfigTableId);
+            return target is not null && matches(target) ? (target, page) : null;
         }
     }
 

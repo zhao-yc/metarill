@@ -3235,6 +3235,108 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>详情设置必须保留正在使用的唯一父值，批量换绑允许完成同一原操作。</summary>
+    [Theory]
+    [InlineData("List", 0, "mcp_hide")]
+    [InlineData("SelectPage", 1, "batch_hide")]
+    [InlineData("MultiSelectPage", 2, "mcp_delete")]
+    [InlineData("MultiCheckBoxDatabase", 2, "retarget")]
+    [InlineData("SelectPage", 1, "mcp_enable")]
+    [InlineData("SelectPage", 1, "batch_hide", false)]
+    public async Task Function_details_preserve_a_unique_published_int_parent(string kind, int pageType, string edit,
+        bool globalDictionary = true)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType, redundant: 1, crossTable: true);
+        PublishStoredGlobalCascadeDictionary(f);
+        if (!globalDictionary) f.Get("config_table", 11)["scope_kind"] = "";
+        f.Get("config_table", 10)["is_rongyu"] = 1;
+        var source = f.Get("config_column", 20);
+        var multi = kind is "MultiCheckBoxDatabase" or "MultiSelectPage";
+        source["control_kind"] = kind;
+        source["column_name"] = multi ? "department_ids" : "department_id";
+        source["logical_type"] = multi ? "string" : "int64";
+        source["column_type"] = multi ? "nvarchar" : "bigint";
+        source["link_config_table_id"] = 11L;
+        source["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        f.Get("config_page_column", 40)["is_in_grid"] = 0;
+        // 角色字段使用原「关联表」，第二个字段使用显式表 ID，两者都可提供同一祖先值。
+        f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "review_country_id"), ("logical_type", "int32"), ("column_type", "int"),
+            ("join_table", "country"), ("link_config_table_id", null), ("control_kind", "Text"),
+            ("is_virtual_column", 0), ("is_join_column", 0)));
+        f.Add("config_column", Row(("id", 23L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "alternate_country_id"), ("logical_type", "int32"), ("column_type", "int"), ("link_config_table_id", 13L)));
+        f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 22L), ("is_in_edit", 1), ("is_in_grid", 0)));
+        f.Add("config_page_column", Row(("id", 43L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 23L), ("is_in_edit", 0), ("is_in_grid", 0)));
+        await VerifyStoredGlobalCascadeDictionaryAsync(f);
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var mcp = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(Change);
+        Assert.Contains("页面 30", failure.Message);
+        Assert.Contains("唯一", failure.Message);
+        Assert.Contains((string)source["column_name"]!, failure.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var page = await workbench.PageFieldsAsync("30");
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+        {
+            new { id = "42", isInEdit = 0 },
+            new { id = "43", isInEdit = 1 }
+        }), page.Revision);
+        Assert.Equal(0, f.Get("config_page_column", 42)["is_in_edit"]);
+        Assert.Equal(1, f.Get("config_page_column", 43)["is_in_edit"]);
+        page = await workbench.PageFieldsAsync("30");
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+        {
+            new { id = "40", isInEdit = 0 },
+            new { id = "43", isInEdit = 0 }
+        }), page.Revision);
+
+        async Task Change()
+        {
+            switch (edit)
+            {
+                case "mcp_hide":
+                    await mcp.UpdateAsync("42", JsonSerializer.SerializeToElement(new { isInEdit = 0 }), default);
+                    break;
+                case "mcp_delete":
+                    await mcp.DeleteAsync("42", default);
+                    break;
+                case "mcp_enable":
+                    await mcp.UpdateAsync("43", JsonSerializer.SerializeToElement(new { isInEdit = 1 }), default);
+                    break;
+                case "batch_hide":
+                    var initial = await workbench.PageFieldsAsync("30");
+                    await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { new { id = "42", isInEdit = 0 } }),
+                        initial.Revision);
+                    break;
+                default:
+                    await f.Session.InTransactionAsync(async () =>
+                    {
+                        var original = f.Get("config_column", 22);
+                        var patch = Row(("link_config_table_id", 12L));
+                        var merged = new Dictionary<string, object?>(original) { ["link_config_table_id"] = 12L };
+                        var editor = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6217714881724416").Id;
+                        await guard.BeforeWriteAsync(new(editor, "config_column", RecordMutationOperation.Update, 22,
+                            f.Authorization.RequireAdministrator(), original, merged, patch.Keys.ToHashSet(StringComparer.Ordinal),
+                            f.Session.CurrentTransaction!));
+                        return await f.Store.UpdateAsync("config_column", 22, patch) == 1;
+                    });
+                    break;
+            }
+        }
+    }
+
     /// <summary>使用真实物理项目列、INT 祖先键、唯一索引和实际字典层。</summary>
     private static void PublishStoredGlobalCascadeDictionary(Fixture f)
     {

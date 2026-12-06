@@ -1,3 +1,4 @@
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
@@ -48,6 +49,7 @@ internal static class ConfigurationFunctionFormRules
         var lost = previous.Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).Where(id => !retained.Contains(id)).ToHashSet();
         var fields = columns.Where(row => !MetadataNames.IsSystemColumn(SqlRowStore.Text(row, "column_name")))
             .ToDictionary(row => SqlRowStore.Id(row));
+        await RequireRetainedDictionaryParentAsync(store, project, SqlRowStore.Id(page), fields, fields, previous, active, token);
         var names = DisplayNames(fields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
         var removed = lost.Where(fields.ContainsKey).Select(id => fields[id])
             .Where(field => !names.Contains(SqlRowStore.Text(field, "column_name"))).ToArray();
@@ -74,7 +76,8 @@ internal static class ConfigurationFunctionFormRules
         long columnId, IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?>? replacement,
         CancellationToken token)
     {
-        if (replacement is not null && new[] { "column_name", "logical_type", "column_type", "control_kind", "control_detail", "is_join_column" }
+        if (replacement is not null && new[] { "column_name", "logical_type", "column_type", "control_kind", "control_detail", "is_join_column",
+            "link_config_table_id", "link_config_page_id", "join_table" }
             .All(field => SqlRowStore.Text(original, field) == SqlRowStore.Text(replacement, field)))
             return;
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
@@ -107,7 +110,8 @@ internal static class ConfigurationFunctionFormRules
             foreach (var page in group)
             {
                 var pageId = SqlRowStore.Id(page);
-                var active = byPage[pageId];
+                var active = byPage[pageId].ToArray();
+                await RequireRetainedDictionaryParentAsync(store, project, pageId, originalFields, currentFields, active, active, token);
                 var currentNames = DisplayNames(currentFields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
                 var consumers = active.Select(mapping => currentFields.GetValueOrDefault(SqlRowStore.Id(mapping, "config_column_id")))
                     .OfType<Dictionary<string, object?>>().ToArray();
@@ -116,6 +120,61 @@ internal static class ConfigurationFunctionFormRules
                 await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
                     SqlRowStore.Text(owner, "table_name"), currentFields, LostControlInputs(lost), active, token);
             }
+        }
+    }
+
+    /// <summary>比较改动前后的有效详情，保留已有冗余级联字典所需的唯一父字段。</summary>
+    private static async Task RequireRetainedDictionaryParentAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlyDictionary<long, Dictionary<string, object?>> previousFields,
+        IReadOnlyDictionary<long, Dictionary<string, object?>> currentFields,
+        IReadOnlyCollection<IReadOnlyDictionary<string, object?>> previousMappings,
+        IReadOnlyCollection<IReadOnlyDictionary<string, object?>> currentMappings, CancellationToken token)
+    {
+        var previous = VisibleFields(previousFields, previousMappings);
+        var current = VisibleFields(currentFields, currentMappings);
+        // 父值只取实际开放的标量字段，普通详情样式或排序不需要重新锁读字典目录。
+        if (previous.Count == current.Count &&
+            previous.All(field => current.TryGetValue(field.Key, out var next) && ReferenceEquals(field.Value.Column, next.Column)))
+            return;
+
+        MetadataCatalog? catalog = null;
+        foreach (var (id, field) in current)
+        {
+            var kind = SqlRowStore.Text(field.Column, "control_kind");
+            if (kind is not ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase") ||
+                !previous.TryGetValue(id, out var oldField) || SqlRowStore.Text(oldField.Column, "control_kind") != kind)
+                continue;
+
+            catalog ??= await ConfigurationCascadeRules.ReadConditionCatalogAsync(store, project, token);
+            var oldControl = MetadataRepository.DecodeRow<ColumnMetadata>(oldField.Column);
+            var control = MetadataRepository.DecodeRow<ColumnMetadata>(field.Column);
+            var target = ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, control, field.Overlay);
+            if (target is not { } dictionary ||
+                ConfigurationCascadeRules.ResolveFunctionDictionary(catalog, oldControl, oldField.Overlay)?.Page.Id != dictionary.Page.Id ||
+                ConfigurationCascadeRules.PublishedStoredFunctionParent(catalog, dictionary.Table, dictionary.Page) is not { } parent)
+                continue;
+
+            if (MatchingInputs(previous, parent.Parent, oldControl.Id) == 1 &&
+                MatchingInputs(current, parent.Parent, control.Id) != 1)
+                throw new BusinessRuleException($"功能表页面 {pageId} 的字段 {control.ColumnName} 使用字典页 {dictionary.Page.Id}，请保留唯一可读的父字段。");
+        }
+
+        static int MatchingInputs(Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> fields,
+            TableMetadata parent, string consumerId) =>
+            fields.Values.Select(field => MetadataRepository.DecodeRow<ColumnMetadata>(field.Column))
+                .Count(field => MetadataColumnTypePolicy.SuppliesFunctionParent(field, consumerId, parent, allowInt32: true));
+
+        static Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> VisibleFields(
+            IReadOnlyDictionary<long, Dictionary<string, object?>> fields, IEnumerable<IReadOnlyDictionary<string, object?>> mappings)
+        {
+            var result = new Dictionary<long, (Dictionary<string, object?>, string)>();
+            foreach (var mapping in mappings)
+            {
+                var id = SqlRowStore.Id(mapping, "config_column_id");
+                if (fields.TryGetValue(id, out var column))
+                    result.TryAdd(id, (column, SqlRowStore.Text(mapping, "control_detail")));
+            }
+            return result;
         }
     }
 

@@ -274,6 +274,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await RequirePreservedPageFieldOverrideAsync(validation, project, token);
         var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
             ? current : null;
+        // 功能表启用另一个父字段也会使现存控件失去唯一绑定，新增或跨页挂载先按目标详情复核。
+        if (validation.Operation != RecordMutationOperation.Delete && ConfigurationFieldVisibilityRules.Edits(current) &&
+            (!updatesOriginal || !ConfigurationFieldVisibilityRules.Edits(original) || nextPageId != pageId))
+            await ConfigurationFunctionFormRules.CheckMappingAsync(store, project, nextPageId, validation.RecordId, current, token);
         var keepsDisplay = wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId;
         if (keepsDisplay && (!ConfigurationFieldVisibilityRules.Edits(original) || ConfigurationFieldVisibilityRules.Edits(current)))
         {

@@ -66,6 +66,19 @@ public static class MetadataColumnTypePolicy
         string.Equals(logical,"string",StringComparison.OrdinalIgnoreCase) && column.IsVirtualColumn == 0 &&
         !ArrayFieldControl.UsesJsonArray("string", column.ControlKind) && column.ControlKind is not ("Title" or "Tab");
 
+    /// <summary>功能表运行时与生成器使用同一标量类型和原关联表规则确定父值来源。</summary>
+    public static bool SuppliesFunctionParent(ColumnMetadata field, string consumerId, TableMetadata parent, bool allowInt32)
+    {
+        if (field.Id == consumerId || MetadataNames.IsSystemColumn(field.ColumnName)) return false;
+        var type = field.LogicalType.ToLowerInvariant();
+        var scalar = type is "id" or "long" or "bigint" or "int64" or "point" ||
+            allowInt32 && type is ("integer" or "int" or "int32") ||
+            type is ("string" or "text" or "json" or "varchar") && !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.ControlKind);
+        return scalar && (field.LinkConfigTableId.Length > 0
+            ? field.LinkConfigTableId == parent.Id
+            : MetadataNames.LegacySingleTargetName(field) == parent.TableName);
+    }
+
     /// <summary>防止空串标志与实际文本或其他列类型同时声明。</summary>
     public static void RequireEmptyStringDefault(ColumnMetadata column, string logical)
     {
