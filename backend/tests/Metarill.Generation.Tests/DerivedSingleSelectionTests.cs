@@ -704,19 +704,31 @@ public sealed class DerivedSingleSelectionTests
                 Assert.Matches(@"BINARY CAST\((?!b\.)\w+\.`store_id` AS CHAR\)=BINARY CAST\(b\.`store_id` AS CHAR\)", label);
 
 
-                if(repeatedScope)
+                if (repeatedScope)
                 {
-                    var original=foreign.ControlDetail;
-                    try
-                    {
-                        foreign.ControlDetail=original.Replace("status = 1","status = 2",StringComparison.Ordinal);
-                        var cacheBinding=new Metarill.Data.Relations.RelationCacheDefinition(source.Id,foreign.Id,
-                            dictionary.Id,binding.Value.Source.Id,binding.Cache.Source.Id,true);
-                        var narrower=Assert.Throws<NotSupportedException>(()=>
-                            Metarill.Data.Relations.DerivedCrossTableCaches.Validate(catalog,[cacheBinding],[]));
-                        Assert.Contains("未被名称回填的固定目标范围覆盖",narrower.Message);
-                    }
-                    finally { foreign.ControlDetail=original; }
+                    // Excel 附加条件允许不同于发布页。名称回填仍从已存 ID 和原字典页取得结果。
+                    var changedCatalog = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+                    var changedForeign = changedCatalog.ConfigColumns.Single(column => column.Id == foreign.Id);
+                    changedForeign.ControlDetail = changedForeign.ControlDetail.Replace("status = 1", "status = 2", StringComparison.Ordinal);
+                    Assert.NotEqual(foreign.ControlDetail, changedForeign.ControlDetail);
+                    var cacheBinding = new Metarill.Data.Relations.RelationCacheDefinition(source.Id, foreign.Id,
+                        dictionary.Id, binding.Value.Source.Id, binding.Cache.Source.Id, true);
+                    var changedMaintenance = Metarill.Data.Relations.RelationMaintenanceCatalog
+                        .CompileWithDerivedCrossTables(changedCatalog, [], [cacheBinding]);
+                    var changedPlans = Assert.IsAssignableFrom<System.Collections.IDictionary>(
+                        changedMaintenance.GetType().GetProperty("Plans", hidden)!.GetValue(changedMaintenance));
+                    var changedPlan = changedPlans[source.Id]!;
+                    Assert.Null(changedPlan.GetType().GetProperty("Error")!.GetValue(changedPlan));
+                    var changedRead = changedPlan.GetType().GetProperty("Read")!.GetValue(changedPlan)!;
+                    var changedLabel = Assert.IsType<string>(changedRead.GetType().GetMethod("Expression", hidden)!
+                        .Invoke(changedRead, [cacheName]));
+                    Assert.Equal(label, changedLabel);
+                    var constants = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+                        read.GetType().GetProperty("Constants", hidden)!.GetValue(read));
+                    var changedConstants = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(
+                        changedRead.GetType().GetProperty("Constants", hidden)!.GetValue(changedRead));
+                    Assert.Equal(constants.OrderBy(item => item.Key, StringComparer.Ordinal),
+                        changedConstants.OrderBy(item => item.Key, StringComparer.Ordinal));
                 }
 
                 var sourcePage = catalog.ConfigPages.Single(page => page.Id == "101");
