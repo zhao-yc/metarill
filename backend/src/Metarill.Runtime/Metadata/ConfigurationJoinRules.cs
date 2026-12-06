@@ -91,8 +91,8 @@ internal static class ConfigurationJoinRules
             (column.ConfigTableId == owner || consumers.Contains(column.Id))).ToArray();
     }
 
-    /// <summary>删除页时补查未显式登记页 ID 的固定回填，实际使用的范围不可随删除自动消失。</summary>
-    internal static async Task<ColumnMetadata?> FindScopedPageConsumerAsync(SqlRowStore store, MetadataCatalog catalog,
+    /// <summary>检查实际使用的目标页，以及移除全局来源页后继续使用的名称副本。</summary>
+    internal static async Task<ColumnMetadata?> CheckPageRemovalAsync(SqlRowStore store, MetadataCatalog catalog,
         IReadOnlyDictionary<string, TableMetadata> tables, long project, string pageId, CancellationToken token)
     {
         var page = catalog.ConfigPages.SingleOrDefault(item => item.Id == pageId);
@@ -112,6 +112,18 @@ internal static class ConfigurationJoinRules
             {
                 // 历史无效草稿无法证明实际发布页，继续检查其他使用方。
             }
+        }
+
+        var owner = tables[page.ConfigTableId];
+        if (owner.IsRongyu == 1 && GlobalCrossTableTarget.Declared(owner) &&
+            catalog.ConfigPages.Any(other => other.ConfigTableId == owner.Id && other.Id != pageId))
+        {
+            // 模拟页面及所属映射的整笔软删，避免剩余总览退回到无法编译的表级字典。
+            RequirePreservedPlans(catalog, tables, candidates, () =>
+            {
+                catalog.ConfigPages.Remove(page);
+                catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == pageId);
+            }, "删除来源页面");
         }
         return null;
     }

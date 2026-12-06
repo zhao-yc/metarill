@@ -535,7 +535,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 (target.Kind != ConfigurationRelationReferenceKind.Table || column.ConfigTableId != target.Id))
             .OrderByDescending(ConfigurationReferenceRules.IsJoinColumn).FirstOrDefault();
         if (dependent is null && target.Kind == ConfigurationRelationReferenceKind.Page)
-            dependent = await ConfigurationJoinRules.FindScopedPageConsumerAsync(store, catalog, tables, project, target.Id, token);
+            dependent = await ConfigurationJoinRules.CheckPageRemovalAsync(store, catalog, tables, project, target.Id, token);
         if (dependent is not null)
         {
             var kind = ConfigurationReferenceRules.IsJoinColumn(dependent) ? "联接字段" : "关联字段";

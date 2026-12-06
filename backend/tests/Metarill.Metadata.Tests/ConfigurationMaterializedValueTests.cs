@@ -8912,23 +8912,63 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.IsType<DateTime>(f.Get("config_page", 31)["delete_no"]);
         Assert.IsType<DateTime>(f.Get("config_page_column", 72)["delete_no"]);
 
-        Task Delete(long id) => mcp
-            ? pages.DeleteAsync(id.ToString(CultureInfo.InvariantCulture), default)
-            : f.Session.InTransactionAsync(async () =>
-            {
-                const string page = "6191175925956608";
-                const RecordMutationOperation operation = RecordMutationOperation.Delete;
-                var actor = f.Authorization.RequireAdministrator();
-                var original = f.Get("config_page", id);
-                var patch = Row(("delete_no", DateTime.UtcNow));
-                await guard.BeforeMutationAsync(new(page, "config_page", operation, actor, f.Session.CurrentTransaction!));
-                await guard.BeforeWriteAsync(new(page, "config_page", operation, id, actor, original, original,
-                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
-                Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
-                await f.Observer.BeforeCommitAsync(new(page, "config_page", id, actor.ProjectId, patch, true, f.Session.CurrentTransaction!));
-                return true;
-            });
+        Task Delete(long id) => mcp ? pages.DeleteAsync(id.ToString(CultureInfo.InvariantCulture), default)
+            : DeleteFromOriginalPageAsync(f, guard, id);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deleting_a_global_source_page_preserves_the_dictionary_of_surviving_name_views(bool mcp)
+    {
+        using var f = new Fixture();
+        AddGlobalNameSummaryDirectory(f);
+        // 表级字典依赖门店，当前实际字典没有此限制。保留总览并删除唯一实际入口会使回填继承错误范围。
+        f.Get("config_page", 31)["where_sql"] = "yz_project_id=@current_yz_project_id AND store_id=@current_store_id";
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        await RequireGlobalSummaryDictionary(metadata);
+        var afterRemoval = await metadata.LoadProjectAsync("1");
+        afterRemoval.ConfigPages.RemoveAll(page => page.Id == "30");
+        afterRemoval.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "30");
+        var compileFailure = Record.Exception(() => NonRedundantReads.RequireJoinProjection(afterRemoval,
+            afterRemoval.ConfigTables.Single(table => table.Id == "10"), afterRemoval.ConfigColumns.Single(column => column.Id == "104")));
+        Assert.True(compileFailure is InvalidOperationException or NotSupportedException, compileFailure?.Message ?? "回填计划应当失效");
+
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var pages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Delete);
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var replacement = await Actions(f).CopyPageAsync("30");
+        await Delete();
+        Assert.IsType<DateTime>(f.Get("config_page", 30)["delete_no"]);
+        Assert.IsType<DateTime>(f.Get("config_page_column", 77)["delete_no"]);
+        Assert.Null(f.Get("config_page", long.Parse(replacement.PageId, CultureInfo.InvariantCulture)).GetValueOrDefault("delete_no"));
+        await RequireGlobalSummaryDictionary(metadata);
+
+        Task Delete() => mcp ? pages.DeleteAsync("30", default) : DeleteFromOriginalPageAsync(f, guard, 30L);
+    }
+
+    /// <summary>沿用原生成页删除的项目锁、写前校验和事务内软删联动。</summary>
+    private static Task DeleteFromOriginalPageAsync(Fixture f, ConfigurationMutationGuard guard, long id) =>
+        f.Session.InTransactionAsync(async () =>
+        {
+            const string page = "6191175925956608";
+            const RecordMutationOperation operation = RecordMutationOperation.Delete;
+            var actor = f.Authorization.RequireAdministrator();
+            var original = f.Get("config_page", id);
+            var patch = Row(("delete_no", DateTime.UtcNow));
+            await guard.BeforeMutationAsync(new(page, "config_page", operation, actor, f.Session.CurrentTransaction!));
+            await guard.BeforeWriteAsync(new(page, "config_page", operation, id, actor, original, original,
+                patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
+            await f.Observer.BeforeCommitAsync(new(page, "config_page", id, actor.ProjectId, patch, true, f.Session.CurrentTransaction!));
+            return true;
+        });
 
     /// <summary>单页覆盖修改不能让已发布的表级名称副本出现彼此矛盾的候选页。</summary>
     [Theory]
