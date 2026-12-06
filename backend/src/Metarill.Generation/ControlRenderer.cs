@@ -141,6 +141,28 @@ internal static class ControlRenderer
         };
     }
 
+    /// <summary>原下拉及其复选筛选共用本页草稿，核对条件所需的字段能提供实际标量。</summary>
+    private static string? ListFilterDependencyGap(GenerationModel model, PageModel page, ColumnModel column)
+    {
+        if (SelectionNameFilterCompilation.EffectiveFilterKind(model, page, column) != "List") return null;
+
+        var table = model.Tables.Single(item => item.Source.Id == page.Source.ConfigTableId);
+        if (PlatformTableCopy.IsMenuPicker(table.Source, page.Source) && column.JsonName is "yzProjectId" or "yzAdminTypeId")
+            return null;
+
+        var relation = RelationCompilation.ForPage(model, page, scopeSourceId: column.Source.Id).SingleOrDefault();
+        if (relation?.Conditions?.Forms is not { Count: > 0 } forms) return null;
+        var missing = forms
+            .Where(binding => !RelationConditionsCompilation.UsesRouteParent(page, relation, binding))
+            .Select(binding => binding.Column)
+            .DistinctBy(field => field.Source.Id)
+            .Where(field => !HasScalarSourceFilter(model, page, field))
+            .Select(field => field.Source.ColumnName)
+            .ToArray();
+        return missing.Length == 0 ? null :
+            $"关联候选需要在当前列表开放标量筛选：{string.Join("、", missing)}。";
+    }
+
     /// <summary>只为后端确实开放且前端已支持的筛选生成输入；复杂 JSON 控件不伪装成文本筛选。</summary>
     public static ControlResult RenderFilter(GenerationModel model, PageModel page, ColumnModel column)
     {
@@ -150,6 +172,7 @@ internal static class ControlRenderer
         ControlResult Wrap(string content) => new($"<uni-forms-item label=\"{label}\" name=\"{column.JsonName}\">{content}</uni-forms-item>");
         var fixedCatalog = FixedOptionCatalogCompilation.Resolve(model, page, column);
         if (fixedCatalog.Declared) return fixedCatalog.Definition is not null ? Wrap("<text>受控模板版本候选</text>") : new("", fixedCatalog.Reason);
+        if (ListFilterDependencyGap(model, page, column) is { } listGap) return new("", listGap);
         if (UsesScalarCheckboxFilter(column)) return Wrap(""); // 原多选组件由列表模板渲染。
         if (SelectionNameFilterCompilation.UsesMultiIdTextInput(model,page,column)||
             SelectionNameFilterCompilation.UsesListIdTextInput(model,page,column)||

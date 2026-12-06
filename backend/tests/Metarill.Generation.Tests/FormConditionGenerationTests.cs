@@ -277,6 +277,83 @@ public sealed class FormConditionGenerationTests
         }
     }
 
+    /// <summary>原列表必须提供候选所需的标量，两种筛选控件都不能发布无法输入的条件。</summary>
+    [Theory]
+    [InlineData(false, "missing", false)]
+    [InlineData(true, "missing", false)]
+    [InlineData(false, "range", false)]
+    [InlineData(true, "range", false)]
+    [InlineData(false, "text", true)]
+    [InlineData(true, "text", true)]
+    public async Task Original_list_filter_publishes_only_usable_candidate_dependencies(bool checkbox, string dependencyKind, bool valid)
+    {
+        var catalog = Catalog();
+        var relationship = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var dependency = catalog.ConfigColumns.Single(column => column.Id == "27");
+        var dependencyField = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == dependency.Id);
+        var relationshipField = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == relationship.Id);
+        relationshipField.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        if (checkbox) relationship.Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
+        relationship.ControlDetail = """
+            {"tableId":"3","nameField":"name","whereSql":"parent_id=@parentId AND alias=@formParameters.allowed"}
+            """;
+        if (dependencyKind != "missing")
+        {
+            dependencyField.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+            dependency.LogicalType = catalog.ConfigColumns.Single(column => column.Id == "35").LogicalType = "date";
+            dependency.DefaultValue = "2026-12-06";
+            dependency.ControlKind = "date";
+            if (dependencyKind == "text") dependencyField.Extra["controlKind"] = JsonSerializer.SerializeToElement("Text");
+        }
+        foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
+        catalog.YzAdminTypes.Add(new() { Id = "5", YzProjectId = catalog.YzProjectId, Name = "联动测试后台" });
+        foreach (var page in catalog.ConfigPages)
+        {
+            page.YzProjectId = catalog.YzProjectId;
+            page.YzAdminTypeId = "5";
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-filter-dependencies");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            var result = new CSharpGenerator().Generate(catalog, generated, "Example.FilterDependencies");
+            if (valid)
+            {
+                new FrontendPackager().Validate(catalog);
+                Assert.DoesNotContain(result.Warnings, warning => warning.Contains("标量筛选", StringComparison.Ordinal));
+                var list = await File.ReadAllTextAsync(Path.Combine(generated, "frontend/pages/yzp/relation_source-list-201.vue"));
+                Assert.Contains(checkbox ? "\"name\":\"allowed\"" : "\"field\":\"allowed\",\"table\":\"relationSource\"", list);
+                Assert.Contains("v-model='filters.allowed' confirm-type='search'", list);
+                return;
+            }
+
+            bool IncludesMissingFilter(string message) =>
+                message.Contains("201", StringComparison.Ordinal) &&
+                message.Contains("target_id", StringComparison.Ordinal) &&
+                message.Contains("allowed", StringComparison.Ordinal) &&
+                message.Contains("标量筛选", StringComparison.Ordinal);
+            Assert.Contains(result.Warnings, IncludesMissingFilter);
+            using var capabilities = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(generated, "generation-capabilities.json")));
+            Assert.Contains(capabilities.RootElement.GetProperty("unsupportedControls").EnumerateArray(), item =>
+                item.GetProperty("pageId").GetString() == "201" && item.GetProperty("column").GetString() == "target_id" &&
+                item.GetProperty("usage").GetString() == "filter" &&
+                item.GetProperty("reason").GetString()!.Contains("allowed", StringComparison.Ordinal));
+
+            var full = Path.Combine(directory, "full");
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                new ApplicationPackager().Create(catalog, full, "Example.FilterDependencies", NonRedundantApplicationFixture.Root()));
+            Assert.True(IncludesMissingFilter(error.Message), error.Message);
+            Assert.False(Directory.Exists(full));
+            Assert.Empty(Directory.EnumerateDirectories(directory, "full.staging-*"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>未配置自动回传或只开放列表的依赖继续使用原槽。</summary>
     [Theory]
     [InlineData("query")]
