@@ -399,10 +399,15 @@ internal static class DatabaseCheckboxCompilation
                 !(table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&namePage!.Scopes.Contains(scope))))
                 return Gap("复选的控件父范围必须与发布的文本父字段一致。");
             // 发布字典的账号范围不能替代原列表向复选候选传递的同行表单值。
-            if((projectStoredScope||projectForm is not null||globalConditions is not null)&&page.Searchable.Contains(source)&&
-                conditions is {} controlCondition&&controlCondition.Forms.Any(binding=>
-                !sourceScopeColumns.Contains(binding.Column)&&!ControlRenderer.HasScalarSourceFilter(model,page,binding.Column)))
-                return Gap("启用复选列表筛选时须开启表单依赖字段的标量筛选。");
+            if ((projectStoredScope || projectForm is not null || globalConditions is not null) &&
+                page.Searchable.Contains(source) && conditions is { } controlCondition)
+            {
+                var missingFilters = controlCondition.Forms.Select(binding => binding.Column)
+                    .Where(column => !sourceScopeColumns.Contains(column) && !ControlRenderer.HasScalarSourceFilter(model, page, column))
+                    .Select(column => column.Source.ColumnName).Distinct(StringComparer.Ordinal).ToArray();
+                if (missingFilters.Length > 0)
+                    return Gap($"启用复选列表筛选时须开启表单依赖字段的标量筛选：{string.Join("、", missingFilters)}。");
+            }
             var realtimeRead=table.Source.IsRongyu==0&&!functionForm;
             var globalRealtimeNameOverride=realtimeRead&&target.IsGlobal&&target.Source.IsRongyu==0&&usesNameOverride;
             var controlRead=realtimeRead&&(conditions is not null||

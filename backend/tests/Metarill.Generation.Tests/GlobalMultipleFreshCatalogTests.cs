@@ -80,6 +80,9 @@ public sealed class GlobalMultipleFreshCatalogTests
     public async Task Linked_checkbox_loads_initial_form_values_and_ignores_stale_candidates(string slot)
     {
         var catalog=Catalog("cross3");
+        // 原列表也发布了复选筛选，需要可用的同行分组参数。
+        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="2106")
+            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         var segment=catalog.ConfigColumns.Single(column=>column.Id=="2106");
         segment.Extra["isAutoPostBack"]=JsonSerializer.SerializeToElement(1);
         var checkbox=catalog.ConfigColumns.Single(column=>column.Id=="2204");
@@ -89,7 +92,8 @@ public sealed class GlobalMultipleFreshCatalogTests
         var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            new CSharpGenerator().Generate(catalog,output,"Example.LinkedCheckbox");
+            var packager = new ApplicationPackager();
+            Assert.True(packager.Create(catalog, output, "Example.LinkedCheckbox", NonRedundantApplicationFixture.Root()).FrontendIncluded);
             var probe=NonRedundantApplicationFixture.Start("node",output);
             probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"GeneratedLinkedCheckboxProbe.mjs"));
             probe.ArgumentList.Add(output);
@@ -98,6 +102,30 @@ public sealed class GlobalMultipleFreshCatalogTests
         finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+
+    /// <summary>原列表未开放必要筛选时，直接生成与正式包均定位到页面、复选和缺少的分组。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Linked_checkbox_explains_missing_source_filter_before_writing(bool fullPackage)
+    {
+        var catalog = Catalog("cross3");
+        var output = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-error", Guid.NewGuid().ToString("N"));
+        var error = Record.Exception(() =>
+        {
+            if (fullPackage)
+                new ApplicationPackager().Create(catalog, output, "Example.LinkedCheckbox", NonRedundantApplicationFixture.Root());
+            else
+                new CSharpGenerator().Generate(catalog, output, "Example.LinkedCheckbox");
+        });
+
+        Assert.NotNull(error);
+        Assert.Contains("201", error.Message);
+        Assert.Contains("checked_ids", error.Message);
+        Assert.Contains("segment", error.Message);
+        Assert.Contains("标量筛选", error.Message);
+        Assert.False(Directory.Exists(output));
+    }
 
     /// <summary>隐藏全局复选也不能绕过发布证明；全局消费者、缓存目标和矛盾覆盖仍拒绝。</summary>
     [Theory][InlineData("ownerGlobal")][InlineData("targetR0WithoutSelectionPage")][InlineData("cachedName")][InlineData("unpublished")][InlineData("variable")][InlineData("multiPage")][InlineData("checkboxPage")][InlineData("hiddenBad")]

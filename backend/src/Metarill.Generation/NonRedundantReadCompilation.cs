@@ -211,8 +211,13 @@ internal static partial class NonRedundantReadCompilation
             throw new InvalidOperationException("非冗余筛选字段类型尚未接线。普通 JSON 文本筛选不能使用受管数组。");
         if(page.Scopes.Any(scope=>!Physical(model,table,scope.Column)))throw new InvalidOperationException("非冗余父范围必须绑定物理外键。");
         if(ManagerCredentialCompilation.IsTable(table)||FixedRoleCheckboxCompilation.ForPage(model,table,page) is not null||FixedRoleAdminNameCompilation.ForPage(model,table,page) is not null||FixedOptionCatalogCompilation.ForPage(model,page).Count!=0)throw new InvalidOperationException("非冗余固定安全模块及目录读取尚需独立验收。");
-        foreach(var checkbox in table.Columns.Where(column=>column.Source.ControlKind=="MultiCheckBoxDatabase"))
-            if(DatabaseCheckboxCompilation.Resolve(model,table,page,checkbox).Definition is null)throw new InvalidOperationException("非冗余数据库复选缺少已证明的字段与候选范围。");
+        // 直接生成与完整包用同一份复选证明。先定位页面及控件，再报告不可用的具体范围。
+        foreach (var checkbox in table.Columns.Where(column => column.Source.ControlKind == "MultiCheckBoxDatabase"))
+        {
+            var proof = DatabaseCheckboxCompilation.Resolve(model, table, page, checkbox);
+            if (proof.Definition is null)
+                throw new InvalidOperationException($"页面 {page.Source.Id} 的字段 {checkbox.Source.ColumnName}：{proof.Reason}");
+        }
         foreach(var multi in table.Columns.Where(column=>column.Source.ControlKind=="MultiSelectPage"))
             if(MultiSelectCompilation.Resolve(model,table,page,multi,forService:true).Definition is null)throw new InvalidOperationException("非冗余多选缺少已证明的字段与候选范围。");
         foreach(var tree in table.Columns.Where(column=>column.Source.ControlKind=="CascadeTree"))
