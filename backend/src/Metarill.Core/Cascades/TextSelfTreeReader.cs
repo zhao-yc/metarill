@@ -55,6 +55,24 @@ public sealed class TextSelfTreeReader(
         return paths[leaf]??throw new InvalidOperationException("级联路径有循环、超过64层，或节点不在当前可读范围。");
     }
 
+    /// <summary>页面父参数保留业务键原值，空白值在构造查询前拒绝。</summary>
+    public static string RequireParentKey(string? value)=>
+        Blank(value)??throw new ArgumentException("当前页面要求非空文本父键。",nameof(value));
+
+    /// <summary>同一节点路径也用于父范围判断，断链或循环视为无有效范围。</summary>
+    public Task<CascadeTreePath?> TryExistingPathAsync(string key,CancellationToken cancellationToken=default)=>
+        TryExistingPathAsync(key,fetch,cancellationToken,joiner);
+
+    /// <summary>附件以固定查询委托复用相同的真实祖先遍历。</summary>
+    public static async Task<CascadeTreePath?> TryExistingPathAsync(string key,
+        Func<IReadOnlyList<string>,CancellationToken,Task<IReadOnlyList<TextCascadeTreeNode>>> read,
+        CancellationToken cancellationToken,string joiner="/")
+    {
+        RequireParentKey(key);
+        var paths=await ReadPathsAsync([key],read,joiner,cancellationToken);
+        return paths[key];
+    }
+
     /// <summary>沿固定父键按真实主键向后分页，始终验证整棵子树。</summary>
     public async Task<IReadOnlyList<string>> FilterIdsAsync(string selected,bool exact,CancellationToken cancellationToken=default)
     {
@@ -100,7 +118,12 @@ public sealed class TextSelfTreeReader(
     public async Task<IReadOnlyDictionary<string,string>> DisplayAsync(IReadOnlyList<string> selected,CancellationToken cancellationToken=default)=>
         (await ReadPathsAsync(selected,cancellationToken)).ToDictionary(pair=>pair.Key,pair=>pair.Value?.DisplayText??"",StringComparer.Ordinal);
 
-    private async Task<IReadOnlyDictionary<string,CascadeTreePath?>> ReadPathsAsync(IReadOnlyList<string> selected,CancellationToken cancellationToken)
+    private Task<IReadOnlyDictionary<string,CascadeTreePath?>> ReadPathsAsync(IReadOnlyList<string> selected,CancellationToken cancellationToken)=>
+        ReadPathsAsync(selected,fetch,joiner,cancellationToken);
+
+    private static async Task<IReadOnlyDictionary<string,CascadeTreePath?>> ReadPathsAsync(IReadOnlyList<string> selected,
+        Func<IReadOnlyList<string>,CancellationToken,Task<IReadOnlyList<TextCascadeTreeNode>>> fetch,string joiner,
+        CancellationToken cancellationToken)
     {
         var cache=new Dictionary<string,TextCascadeTreeNode?>(StringComparer.Ordinal);
         var frontier=selected.Where(key=>Blank(key) is not null).Distinct(StringComparer.Ordinal).ToArray();
@@ -122,10 +145,10 @@ public sealed class TextSelfTreeReader(
             }
             frontier=next.Where(key=>!cache.ContainsKey(key)).ToArray();
         }
-        return selected.Distinct(StringComparer.Ordinal).ToDictionary(key=>key,key=>ReadCachedPath(key,cache),StringComparer.Ordinal);
+        return selected.Distinct(StringComparer.Ordinal).ToDictionary(key=>key,key=>ReadCachedPath(key,cache,joiner),StringComparer.Ordinal);
     }
 
-    private CascadeTreePath? ReadCachedPath(string leaf,IReadOnlyDictionary<string,TextCascadeTreeNode?> cache)
+    private static CascadeTreePath? ReadCachedPath(string leaf,IReadOnlyDictionary<string,TextCascadeTreeNode?> cache,string joiner)
     {
         var path=new List<CascadeTreePathNode>();
         var visited=new HashSet<string>(StringComparer.Ordinal);

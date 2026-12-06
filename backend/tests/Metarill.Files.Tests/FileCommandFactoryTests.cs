@@ -4736,6 +4736,95 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(before,seen.Count);
     }
 
+    /// <summary>附件回读和锁写分别执行文本键 SQL，每一层都绑定发布字典的实际范围。</summary>
+    [Theory]
+    [InlineData(0,0,false,"ordinary")]
+    [InlineData(1,1,true,"ordinary")]
+    [InlineData(0,1,true,"project")]
+    [InlineData(1,0,false,"shared")]
+    public async Task File_parent_reads_the_original_text_self_tree_key(int storage,int targetStorage,bool locking,string targetScope)
+    {
+        const string leaf=" 001-A & ";
+        const string root="00-Root";
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var source=catalog.ConfigTables.Single(table=>table.Id=="1");
+        var target=catalog.ConfigTables.Single(table=>table.Id=="4");
+        source.IsRongyu=storage;
+        target.IsRongyu=targetStorage;
+        if(targetScope!="ordinary")
+            target.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
+        control.LogicalType="string";
+        control.ColumnLength="48";
+        control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_shared_place","idField":"node_key","parentField":"tree_parent_id"}}""";
+        catalog.ConfigColumns.RemoveAll(column=>column.Id=="16");
+        catalog.ConfigPageColumns.RemoveAll(column=>column.ConfigColumnId=="16");
+        catalog.ConfigColumns.AddRange([
+            new(){Id="file_text_node",ConfigTableId="4",ColumnName="node_key",LogicalType="string",
+                ColumnLength="48",IsDbNotNull=1,YzProjectId=catalog.YzProjectId},
+            new(){Id="file_text_parent",ConfigTableId="4",ColumnName="tree_parent_id",LogicalType="string",
+                ColumnLength="48",YzProjectId=catalog.YzProjectId}
+        ]);
+        var dictionary=catalog.ConfigPages.Single(page=>page.ConfigTableId=="4");
+        if(targetScope=="shared")dictionary.WhereSql="enabled=1";
+        if(targetScope=="project")dictionary.WhereSql="enabled=1 AND yz_project_id=@current_yz_project_id";
+        catalog.ConfigPageColumns.Add(new(){Id="file_text_parent_field",ConfigPageId=dictionary.Id,ConfigColumnId="file_text_parent",IsShow=1});
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            id="file_text_tree_index",configTableId="4",indexName="uq_node_key",isUnique=1}));
+        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            configIndexId="file_text_tree_index",configColumnId="file_text_node",sortNo=1}));
+        var scope=Assert.Single(FileReferenceScope.CompilePage(catalog,source,
+            catalog.ConfigPages.Single(page=>page.Id=="103")).Parents);
+        Assert.NotNull(scope.TextSelfTree);
+
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var actor=new RuntimeActor(12,"附件文本自树父范围",false,catalog.YzProjectId,"9");
+        var seen=new List<string>();
+        var hideAncestor=false;
+        provider.Read=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("`file_shared_place`",command.CommandText);
+            Assert.Contains("`enabled`",command.CommandText);
+            Assert.Contains("`delete_no` IS NULL",command.CommandText);
+            Assert.Equal(targetScope!="shared",command.CommandText.Contains("`yz_project_id`",StringComparison.Ordinal));
+            if(targetScope!="shared")
+                Assert.Equal(long.Parse(actor.ProjectId,System.Globalization.CultureInfo.InvariantCulture),
+                    Assert.IsType<long>(command.Parameters["project_scope_number"].Value));
+            Assert.Equal(locking,command.CommandText.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+            var predicate=System.Text.RegularExpressions.Regex.Match(command.CommandText,
+                @"BINARY\s+\([^)]*`node_key`\)\s+IN\s*\(BINARY\s+@([A-Za-z_0-9]+)\)");
+            Assert.True(predicate.Success,command.CommandText);
+            var key=Assert.IsType<string>(command.Parameters[predicate.Groups[1].Value].Value);
+            seen.Add(key);
+            return key switch
+            {
+                leaf=>Row(("id",52L),("node_key",key),("tree_parent_id",root)),
+                root when !hideAncestor=>Row(("id",51L),("node_key",key),("tree_parent_id",(object?)null)),
+                _=>new DataTable().CreateDataReader()
+            };
+        };
+        Assert.Throws<UnauthorizedAccessException>(()=>scope.ReadStoredKey(RowOf("   ")));
+        Assert.Throws<UnauthorizedAccessException>(()=>scope.ReadStoredKey(RowOf(52L)));
+        Assert.Empty(seen);
+        Assert.Equal(leaf,scope.ReadStoredKey(RowOf(leaf)).Identity);
+        Assert.True(await Read(leaf));
+        Assert.Equal(new[]{leaf,root},seen);
+        Assert.False(await Read(leaf.Trim()));
+        Assert.False(await Read(leaf.ToLowerInvariant()));
+        Assert.False(await Read("52"));
+        hideAncestor=true;
+        Assert.False(await Read(leaf));
+
+        static IReadOnlyDictionary<string,object?> RowOf(object value)=>new Dictionary<string,object?>{{"place_id",value}};
+        Task<bool> Read(string value)
+        {
+            var record=RowOf(value);
+            return session.InTransactionAsync(()=>scope.ExistsAsync(session,scope.ReadStoredKey(record),actor,locking,default,record,null));
+        }
+    }
+
     private sealed class Provider:IDatabaseProvider
     {
         internal int Commands,Connections;internal Exception? Failure;internal Connection? Last;

@@ -205,19 +205,21 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
     /// <summary>父键只取已锁源记录；父锁在文件/引用之前取得，当前读拒绝并发删除后的父行。</summary>
     private async Task<string[]> LockParentsAsync(RecordMutationContext context, FilePageScope scope, IReadOnlyDictionary<string, object?> record, RuntimeActor actor, CancellationToken token)
     {
-        var parents = scope.Parents.Select(parent => (Scope: parent, Id: parent.ReadStoredId(record))).ToArray();
+        var parents = scope.Parents.Select(parent => (Scope: parent, Key: parent.ReadStoredKey(record))).ToArray();
         var logical=await FileCrossParentScope.KeyValuesAsync(scope.Crosses,store,record,actor,true,token);
-        var ids=parents.Select(parent=>parent.Id.ToString(CultureInfo.InvariantCulture))
+        var ids=parents.Select(parent=>parent.Key.Identity)
             .Concat(scope.GlobalParents.Select(parent=>FileReferenceScope.CanonicalId(record.GetValueOrDefault(parent.ColumnName)).ToString(CultureInfo.InvariantCulture)))
             .Concat(logical).ToArray();
         // 同一页面的@parentId只有一个实际值，多条等值条件不得被解释为互不相干的父身份。
         if (ids.Distinct(StringComparer.Ordinal).Skip(1).Any()) throw new UnauthorizedAccessException("实际记录不满足同一父记录范围。");
         // 同一字典页上的不同下拉可以有各自的附加条件，写入时每个条件都要执行。
-        foreach(var parent in parents.DistinctBy(parent=>(parent.Scope.Parent.Id,parent.Id,parent.Scope.PublishedPageId,
-            ControlSource:parent.Scope.PublishedForms is null?null:parent.Scope.Source.Id))
-            .OrderBy(parent=>parent.Scope.Parent.TableName,StringComparer.Ordinal).ThenBy(parent=>parent.Id))
+        foreach(var parent in parents.DistinctBy(parent=>(parent.Scope.Parent.Id,parent.Key,parent.Scope.PublishedPageId,
+            ControlSource:parent.Scope.PublishedForms is not null||parent.Scope.SelfTree is not null||parent.Scope.TextSelfTree is not null
+                ?parent.Scope.Source.Id:null))
+            .OrderBy(parent=>parent.Scope.Parent.TableName,StringComparer.Ordinal).ThenBy(parent=>parent.Key.Id)
+            .ThenBy(parent=>parent.Key.Text,StringComparer.Ordinal))
         {
-            if(!await parent.Scope.ExistsAsync(store.Session,parent.Id,actor,true,token,record,authorization))
+            if(!await parent.Scope.ExistsAsync(store.Session,parent.Key,actor,true,token,record,authorization))
                 throw new UnauthorizedAccessException("父记录不存在、已删除或不属于当前项目。");
         }
         return ids;

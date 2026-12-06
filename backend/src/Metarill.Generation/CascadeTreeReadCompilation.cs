@@ -14,9 +14,10 @@ internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target
     internal bool TextKey=>Key.Source.LogicalType=="string";
     internal bool Int32Key=>Key.Type=="int?";
 
-    /// <summary>写前准备和实际父校验都按发布节点位宽解析原字符串参数。</summary>
-    internal string ParseNumericParent(string value)=>
-        $"global::Metarill.Data.Queries.NumericSelfTreeParentPlan.ParseKey({value},{(Int32Key?"true":"false")})";
+    /// <summary>按发布节点的实际类型解析原字符串父参数，文本业务键保留原值。</summary>
+    internal string ParseParent(string value)=>TextKey
+        ?$"global::Metarill.Core.Cascades.TextSelfTreeReader.RequireParentKey({value})"
+        :$"global::Metarill.Data.Queries.NumericSelfTreeParentPlan.ParseKey({value},{(Int32Key?"true":"false")})";
 
     /// <summary>来源仍用长整数协议，实际节点列以物理类型绑定。调用处先检查取值范围。</summary>
     internal string BindNumericKey(string value)=>Int32Key?$"(int){value}":value;
@@ -60,8 +61,8 @@ internal static class CascadeTreeReadCompilation
         model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&
             field.ConfigColumnId==source.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
 
-    /// <summary>独立整数自树选值担任父范围，沿用实际业务节点键和已发布的目标页。</summary>
-    internal static CascadeTreeReadModel? NumericSourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
+    /// <summary>独立自树选值担任父范围时，沿用实际业务节点键和发布目标页。</summary>
+    internal static CascadeTreeReadModel? SourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
     {
         if(column.Type is not("int?" or "long?" or "string?")||column.Source.ControlKind!="CascadeTree"||
             NonRedundantCrossTableSubset.Declared(column)||table.IsGlobal||table.Source.IsView!=0||
@@ -72,9 +73,16 @@ internal static class CascadeTreeReadCompilation
             return null;
         var tree=Resolve(model,table,page,column).Definition;
         // Resolve 已按全局字典的真实发布页校验共享或项目范围，父校验继续复用该读取计划。
-        return tree is {Key.Type:"int?" or "long?"}&&(column.Type!="int?"||tree.Int32Key)&&
-            (column.Source.LinkConfigTableId.Length==0||column.Source.LinkConfigTableId==tree.Target.Source.Id)?tree:null;
+        if(tree is null||column.Source.LinkConfigTableId.Length>0&&column.Source.LinkConfigTableId!=tree.Target.Source.Id)
+            return null;
+        var supported=tree.TextKey?column.Type=="string?":
+            tree.Key.Type is ("int?" or "long?")&&(column.Type!="int?"||tree.Int32Key);
+        return supported?tree:null;
     }
+
+    /// <summary>只有已发布的文本业务键使用原值比较，字符串存储的整数键沿用规范 ID。</summary>
+    internal static bool IsTextSourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)=>
+        column.Type=="string?"&&SourceParent(model,table,page,column) is {TextKey:true};
 
     /// <summary>目标页必须唯一且明确可读；模糊范围不能退化为表级宽查询。</summary>
     internal static CascadeTreeReadResult Resolve(GenerationModel model,TableModel table,PageModel page,ColumnModel source,bool usePageDetail=true)

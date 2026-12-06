@@ -23,8 +23,10 @@ internal static class SelectionPageRenderer
         var globalParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null;
         var hasLogicalParent=NonRedundantCrossParentCompilation.Enabled(model,table,page);
         var redundantListParent=SharedRedundantParentCompilation.HasListParentScope(model,table,page);
-        var combinedParent=globalParent&&hasLogicalParent||redundantListParent;
-        var snapshot=globalParent||redundantListParent||CascadeTreeQueryCompilation.Snapshot(model,table,page);
+        var selfTreeParent=page.Scopes.Any(scope=>scope.Source=="parent"&&
+            CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null);
+        var combinedParent=globalParent&&hasLogicalParent||redundantListParent||selfTreeParent;
+        var snapshot=globalParent||redundantListParent||selfTreeParent||CascadeTreeQueryCompilation.Snapshot(model,table,page);
         var result = new StringBuilder()
             .AppendLine("    /// <summary>多选页各读取入口共享真实父记录校验，读取不申请记录写锁。</summary>")
             .AppendLine($"    private async Task ValidateSelectionParents{suffix}Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken)")

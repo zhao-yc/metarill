@@ -70,9 +70,8 @@ internal static partial class OriginalUniappListRenderer
             switch (action)
             {
                 case 1:
-                    var parent=page.Scopes.Any(scope=>scope.Source=="parent"&&(
-                        NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
-                        SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)))
+                    var parent=page.Scopes.Any(scope=>scope.Source=="parent"&&
+                        CrossTableReadCompilation.IsTextParent(model,table,page,scope.Column))
                         ?"encodeURIComponent(parentId || '')":"parentId";
                     methods.Append("yzp.request({url:").Append(J(target+"?parentId=")).Append('+').Append(parent).Append(",sendSessionId:true,method:'POST',isCurrent:current,");
                     if (batchButton) methods.Append("data:selected,");

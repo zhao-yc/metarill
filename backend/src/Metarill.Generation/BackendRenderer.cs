@@ -344,7 +344,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     {
         var sharedRedundant=SharedRedundantParentCompilation.Enabled(model,table,page);
         var selfTreeParents=page.Scopes.Where(scope=>scope.Source=="parent")
-            .Select(scope=>CascadeTreeReadCompilation.NumericSourceParent(model,table,page,scope.Column))
+            .Select(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column))
             .OfType<CascadeTreeReadModel>().ToDictionary(plan=>plan.Source.Source.Id,StringComparer.Ordinal);
         // 已发布的级联父在下方逐条验证，避免额外生成按表主键解释的全局父计划。
         var allParentsUseTextCascades=sharedRedundant&&page.Scopes.Where(scope=>scope.Source=="parent")
@@ -395,10 +395,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         {
             if(selfTreeParents.TryGetValue(column.Source.Id,out var tree))
             {
-                var suffix=page.Source.Id+"_"+tree.Source.Source.Id;
-                var failure=ParentScopeFailure("\"自树父记录不存在、已删除或不在当前发布范围。\"",locking);
-                var key=tree.ParseNumericParent("parentId");
-                result.AppendLine($"        if(await CascadeReader{suffix}(actor,{locking},false,false).TryExistingPathAsync({key},cancellationToken) is null)throw {failure};");
+                result.Append(SelfTreeParentCheck(page,tree,locking));
                 continue;
             }
             var redundantParents=SharedRedundantParentCompilation.ForColumn(model,table,page,column);if(redundantParents.Count>0){foreach(var redundantParent in redundantParents)result.Append(SharedRedundantParentCompilation.Call(redundantParent,page,locking));continue;}
@@ -454,6 +451,14 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         if (!page.Scopes.Any(scope => scope.Source == "parent")) result.AppendLine("        await Task.CompletedTask;");
         return result.AppendLine("    }").ToString();
     }
+    /// <summary>业务和关联候选共用来源树的发布范围及全部祖先校验。</summary>
+    private static string SelfTreeParentCheck(PageModel page,CascadeTreeReadModel tree,string locking)
+    {
+        var suffix=page.Source.Id+"_"+tree.Source.Source.Id;
+        var failure=ParentScopeFailure("\"自树父记录不存在、已删除或不在当前发布范围。\"",locking);
+        return $"        if(await CascadeReader{suffix}(actor,{locking},false,false).TryExistingPathAsync({tree.ParseParent("parentId")},cancellationToken) is null)throw {failure};\n";
+    }
+
     /// <summary>真实发布的本页物理父字段既决定实时名称，也必须留在写入范围中。</summary>
     private static bool UsesPublishedPhysicalMultiSource(GenerationModel model,TableModel table,PageModel page)=>
         page.Scopes.Any(scope=>scope.Source=="parent")&&
@@ -483,7 +488,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     private static bool UsesFixedTextParent(GenerationModel model,TableModel table,PageModel page)=>
         page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Type=="string?")&&
         (page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Type=="string?"&&
-                CascadeTreeReadCompilation.NumericSourceParent(model,table,page,scope.Column) is not null)||
+                CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is {TextKey:false})||
             Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,table.Source,page.Source)||
             FixedPageConditionCompilation.HasStoredGlobalMultiParentScope(table,page)||
             UsesPublishedPhysicalMultiSource(model,table,page)||UsesPublishedPhysicalSingleSource(model,table,page)||
@@ -492,7 +497,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
 
     /// <summary>物理父页的列表、计数及汇总使用同一已发布父范围。</summary>
     internal static bool HasPublishedPhysicalReadParent(GenerationModel model,TableModel table,PageModel page)=>
-        page.Scopes.Any(scope=>scope.Source=="parent"&&CascadeTreeReadCompilation.NumericSourceParent(model,table,page,scope.Column) is not null)||
+        page.Scopes.Any(scope=>scope.Source=="parent"&&CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null)||
         MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
         ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source) is not null||
         FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
@@ -521,7 +526,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
             if(source=="project")result.AppendLine($"        {(selectionRows?"if (!candidateRows) ":"")}query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "actor.ProjectId")});");
-            else if(SharedRedundantParentCompilation.IsText(model,table,page,column))
+            else if(SharedRedundantParentCompilation.IsText(model,table,page,column)||
+                CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column))
                 result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!,businessKey:true);");
             else if(fixedTextParent&&column.Type=="string?")
                 result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
@@ -734,8 +740,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .Append(PageInitialization(model,table,page,initializedImportColumn)).Append(Audit(table, true));
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
             {
-                var textParent=NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
-                    SharedRedundantParentCompilation.IsText(model,table,page,column);
+                var textParent=CrossTableReadCompilation.IsTextParent(model,table,page,column);
                 result.AppendLine($"        if ({CrossTableWriteRenderer.BlankCheck(textParent)}(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
                     .AppendLine($"        entity.{column.Property} = {(textParent?"parentId!":ScopeValue(column, "parentId"))};");
             }
@@ -808,7 +813,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .Append(NonRedundantCrossTableCompilation.RequireReplacementAfterHook(model,table,page))
                 .Append(RelationConditionsCompilation.ValidateMutation(model,table,page)).Append(ManagerCredentialCompilation.DigestCall(table,false)).Append(BoundRelationValidationRenderer.Call(model, table, page, false, true)).AppendLine($"        await ValidateRelations{page.Source.Id}Async(entity, actor, false, submitted, cancellationToken{(ImportRenderer.RelationOperationAware(model,table,page)?", authorizationOperation":"")}{SharedCrossTableRenderer.Argument(model,table,page)}{NonRedundantCrossParentCompilation.RelationParentArgument(model,table,page)});").Append(BoundRelationValidationRenderer.Call(model, table, page, false, false)).Append(RequiredValidation(model, table, page, true));
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
-                result.AppendLine($"        if ({NonRedundantCrossParentCompilation.SubmittedCondition(model,table,page,column)}entity.{column.Property} != {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId!"))}) throw new InvalidOperationException(\"不能修改页面归属字段。\");");
+                result.AppendLine($"        if ({NonRedundantCrossParentCompilation.SubmittedCondition(model,table,page,column)}entity.{column.Property} != {(CrossTableReadCompilation.IsTextParent(model,table,page,column)?"parentId!":ScopeValue(column, "parentId!"))}) throw new InvalidOperationException(\"不能修改页面归属字段。\");");
             result.Append(CrossTableWriteRenderer.ScopeCheck(model,table,page)).Append(NonRedundantCrossTableCompilation.PackCall(model,table,page)).Append(buttonUpdate?$"        if(businessButtonId is not null)RequireButtonRecordAccess{suffix}(request.Id,businessButtonId,actor);\n":"").Append(AccountScopeCheck(table,page)).Append(KeepPageProject(table,page)).Append(WriteCall(page, "Update", "originalScopeValues",businessButton:buttonUpdate?"businessButtonId":null)).Append(buttonUpdate?$"        if(businessButtonId is not null)await RequireButtonCurrent{suffix}Async(request.Id,businessButtonId,actor,cancellationToken);\n":"").AppendLine("        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);").Append(TimeFieldCompilation.AfterWrite(model,table,true))
                 .Append(PersistedDecimalRefreshCall(model, table, updating: true))
                 .Append(CrossTableWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page),WriteOperation("update"),buttonUpdate?"businessButtonId":null))
@@ -904,7 +909,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach (var (column, _) in page.Scopes.Where(scope => scope.Source == "parent"))
         {
             if (NonRedundantCrossParentCompilation.Managed(model, table, page, column)) continue;
-            var parent = SharedRedundantParentCompilation.IsText(model, table, page, column)
+            var parent = CrossTableReadCompilation.IsTextParent(model, table, page, column)
                 ? "parentId!" : ScopeValue(column, "parentId!");
             result.AppendLine($"        if(entity.{column.Property}!={parent})throw new InvalidOperationException(\"不能修改页面归属字段。\");");
         }
@@ -1298,6 +1303,14 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var owner=model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId);
             if(sourceContext)
             {
+                var trees=page.Scopes.Where(scope=>scope.Source=="parent")
+                    .Select(scope=>CascadeTreeReadCompilation.SourceParent(model,owner,page,scope.Column))
+                    .OfType<CascadeTreeReadModel>().Where(tree=>tree.Target==parent).ToArray();
+                if(trees.Length>0)
+                {
+                    foreach(var tree in trees)result.Append(SelfTreeParentCheck(page,tree,current?"locking":"false"));
+                    return;
+                }
                 result.Append(SharedRedundantParentCompilation.RequireListParent(model,owner,page,current?"locking":"false",parent));
                 var paths=page.Scopes.Where(scope=>scope.Source=="parent")
                     .Select(scope=>NonRedundantCrossParentCompilation.Find(model,owner,page,scope.Column))

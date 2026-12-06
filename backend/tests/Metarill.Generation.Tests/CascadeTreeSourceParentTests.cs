@@ -9,6 +9,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Queries;
 using Metarill.Data.Schema;
 using Metarill.Core.Exports;
 using Metarill.Runtime.Exports;
@@ -121,6 +122,124 @@ public sealed class CascadeTreeSourceParentTests
                     ["YzProjectId"]=long.Parse(project??catalog.YzProjectId,CultureInfo.InvariantCulture),
                     ["ParentFixedTreeParentTreeId"]=parent});
             }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>原父详情向子页传业务文本，查询、导入校验和导出使用完整树路径。</summary>
+    [Theory]
+    [InlineData(0,"ordinary")]
+    [InlineData(1,"ordinary")]
+    [InlineData(0,"project")]
+    [InlineData(1,"shared")]
+    public async Task Independent_text_tree_choice_drives_the_original_source_parent(int storage,string targetScope)
+    {
+        const string ns="Example.TextTreeParent";
+        const string node=" 001-A & ";
+        const string root="00-Root";
+        const string hiddenParent="Missing-root";
+        var catalog=RedundantMultiNameCacheTests.Published(NonRedundantSelfTreeTests.Catalog("text_tree_parent","string","string"));
+        var table=catalog.ConfigTables.Single(item=>item.Id=="2");
+        table.IsRongyu=storage;
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","string");
+        var targetPage=catalog.ConfigPages.Single(item=>item.Id=="301");
+        if(targetScope!="ordinary")
+            catalog.ConfigTables.Single(item=>item.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(targetScope=="shared")
+            targetPage.WhereSql="status=1";
+        targetPage.IsNew=targetPage.IsSave=1;
+        catalog.ConfigPageColumns.Add(new(){Id="parent_business",ConfigPageId="301",ConfigColumnId="alternate_tree_key",IsShow=1,IsEdit=1});
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.WhereSql+=" AND tree_id=@parent_id";
+        page.Extra.Remove("type");
+        page.IsNew=page.IsSave=page.IsExport=page.IsImport=1;
+        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new{
+            id="child_tree",parentConfigPageId="301",childConfigPageId="201",childPageOpenType=2,yzProjectId=catalog.YzProjectId}));
+        var model=GenerationModel.Create(catalog,ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+        var child=Assert.Single(ChildrenCompilation.Compile(model));
+        Assert.Equal("node_business_key",child.ParentBusinessKey?.Source.ColumnName);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-text-tree-source-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor=new RuntimeActor(901,"文本树来源父级",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"TextTreeParentSource",actor:actor);
+            Add(51,root,null);
+            Add(52,node,root);
+            Add(53,"broken",hiddenParent);
+            Add(54,"foreign-root",null,"8");
+            Add(55,"foreign-branch","foreign-root");
+            var service=runtime.GeneratedService;
+            var method=service.GetType().GetMethod("ValidateParents201Async",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+            await Validate(node,false);
+            Assert.Equal(2,runtime.ReadCalls.Count(call=>call.Entity=="TextTreeParentTree"));
+            var reads=runtime.ReadCalls.Count;
+            await Assert.ThrowsAsync<ArgumentException>(()=>Validate("  ",false));
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Import([new(){{"名称","空白"}}],"  "));
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Export(new PageRequest{ParentId="  "}));
+            Assert.Equal(reads,runtime.ReadCalls.Count);
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Validate(node.Trim(),false));
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Validate(node.ToLowerInvariant(),false));
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Validate("52",false));
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Validate("broken",false));
+            if(targetScope=="shared")await Validate("foreign-branch",false);
+            else await Assert.ThrowsAsync<RecordParentScopeException>(()=>Validate("foreign-branch",false));
+            await runtime.Session.InTransactionAsync(async()=>
+            {
+                await Validate(node,true);
+                return true;
+            });
+            Assert.Equal(2,runtime.Reads.Count(read=>read=="lock:TextTreeParentTree"));
+            Assert.Equal("导入成功0条数据",await runtime.Import([],node));
+            if(storage==1)
+            {
+                AddSource(101,node,"原样命中");
+                AddSource(102,node.Trim(),"空格不同");
+                AddSource(103,node.ToLowerInvariant(),"大小写不同");
+                var export=await runtime.Export(new PageRequest{ParentId=node});
+                Assert.Contains("原样命中",Assert.Single(export.Rows));
+            }
+            else
+            {
+                var filters=service.GetType().GetMethod("ReadFilters201",
+                    System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic)!;
+                var bound=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(
+                    filters.Invoke(null,[new PageRequest{ParentId=node},actor]));
+                Assert.Equal(new[]{node},Assert.IsAssignableFrom<IReadOnlyList<string>>(
+                    Assert.Single(bound,filter=>filter.Field=="tree_id").Value));
+            }
+
+            var compiled=model.Tables.Single(item=>item.Source.Id=="2");
+            var sourcePage=compiled.Pages.Single();
+            var list=OriginalUniappListRenderer.Render(model,compiled,sourcePage);
+            var detail=OriginalUniappDetailRenderer.Render(model,compiled,sourcePage,[]);
+            Assert.Contains("this.isMissingListParent()",list);
+            Assert.Contains("encodeURIComponent(this.parent_id)",detail);
+            var parentDetail=OriginalUniappDetailRenderer.Render(model,
+                model.Tables.Single(item=>item.Source.Id=="3"),child.Parent,[child]);
+            Assert.Contains("nodeBusinessKey",parentDetail);
+            Assert.Contains("isTextParentKey(value)?value",parentDetail);
+            var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/TextTreeParentSourceService.g.cs"));
+            Assert.Contains(@"entity.TreeId = parentId!;",code);
+            Assert.Contains(@"parentId!,businessKey:true",code);
+
+            async Task Validate(string parent,bool locking)=>
+                await (Task)method.Invoke(service,[parent,actor,CancellationToken.None,locking])!;
+            void Add(long row,string key,string? parent,string? project=null)=>
+                runtime.Add("TextTreeParentTree",new Dictionary<string,object?>{
+                    ["Id"]=row,["NodeBusinessKey"]=key,["Name"]="树节点"+row,["Status"]=1,
+                    ["YzProjectId"]=long.Parse(project??catalog.YzProjectId,CultureInfo.InvariantCulture),
+                    ["ParentTextTreeParentTreeId"]=parent});
+            void AddSource(long row,string key,string name)=>
+                runtime.Add("TextTreeParentSource",new Dictionary<string,object?>{
+                    ["Id"]=row,["TreeId"]=key,["TreeName"]="树名",["Name"]=name,
+                    ["YzProjectId"]=long.Parse(catalog.YzProjectId,CultureInfo.InvariantCulture)});
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

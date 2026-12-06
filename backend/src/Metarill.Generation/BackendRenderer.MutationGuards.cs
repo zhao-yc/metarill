@@ -21,8 +21,8 @@ internal static partial class BackendRenderer
         {
             if (source == "parent")
             {
-                var tree = CascadeTreeReadCompilation.NumericSourceParent(model, table, page, column);
-                var value = tree?.ParseNumericParent(parentId) ?? ScopeValue(column, parentId);
+                var tree = CascadeTreeReadCompilation.SourceParent(model, table, page, column);
+                var value = tree?.ParseParent(parentId) ?? ScopeValue(column, parentId);
                 result.AppendLine($"        if ({parentId} is not null) mutationScopeValues[{Literal(column.Source.ColumnName)}] = {value};");
             }
             else if (source == "project") result.AppendLine($"        mutationScopeValues[{Literal(column.Source.ColumnName)}] = {ScopeValue(column, "actor.ProjectId")};");

@@ -36,15 +36,16 @@ internal static class ChildrenCompilation
             foreach (var scope in scopes)
             {
                 var column = scope.Column;
+                var tree = CascadeTreeReadCompilation.SourceParent(model, child.Table, child.Page, column);
                 var level = CrossParentLevel(model, child.Table, child.Page, column);
                 var linkedTableId = column.Source.LinkConfigTableId;
                 // 物理父级复用业务读写的关联证明，旧目标页声明也优先于列名约定。
-                var matchesParent = level is null
+                var matchesParent = tree is not null ? tree.Target == parent.Table : level is null
                     ? RelationCompilation.PhysicalParent(model, column) == parent.Table
                     : level.Target == parent.Table && (string.IsNullOrWhiteSpace(linkedTableId) || linkedTableId == parent.Table.Source.Id);
-                parentKeys.Add(level?.AlternateKey);
+                parentKeys.Add(tree?.Key ?? level?.AlternateKey);
                 // 保留原字符串外键的物理归属检查及整数范围合同。
-                var supported = column.Type is "long" or "long?"
+                var supported = tree is not null || column.Type is "long" or "long?"
                     || column.Type == "string?" && NonRedundantReadCompilation.Physical(model, child.Table, column)
                         && !GenerationModel.Enabled(column.Source.Extra, "isJoinColumn");
                 if (!matchesParent || !supported) throw new InvalidOperationException("子页面父范围与父表不匹配：" + id);

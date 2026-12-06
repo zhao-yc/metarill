@@ -7,12 +7,35 @@ using Metarill.Core.Security;
 
 namespace Metarill.Runtime.Files;
 
+/// <summary>同一页可比较父键原值，数值键仍按整数顺序取得文件父锁。</summary>
+internal readonly record struct FileParentKey(long Id,string? Text=null)
+{
+    internal string Identity=>Text??Id.ToString(CultureInfo.InvariantCulture);
+}
+
 internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Parent, ColumnMetadata? Project, bool HasSoftDelete,
     string? PublishedPageId = null, FixedConditionSqlPlan? PublishedCondition = null, NonRedundantReadPlan? PublishedRead = null,
     GlobalListParentRecordPlan? PublishedRecord = null, GlobalExactListParentPlan? PublishedExact = null,
     IReadOnlyDictionary<string,ColumnMetadata>? PublishedForms = null)
 {
     internal NumericSelfTreeParentPlan? SelfTree { get; init; }
+    internal TextSelfTreeParentPlan? TextSelfTree { get; init; }
+
+    /// <summary>已发布的文本祖先路径保留实际存储值及字节，其余父键使用原数值合同。</summary>
+    internal FileParentKey ReadStoredKey(IReadOnlyDictionary<string,object?> record)
+    {
+        if(TextSelfTree is null)return new(ReadStoredId(record));
+        if(record.GetValueOrDefault(Source.ColumnName) is not string key||JavaWhitespace.IsBlank(key))
+            throw new UnauthorizedAccessException("文件来源的文本树父键无效。");
+        return new(0,key);
+    }
+
+    /// <summary>按来源字段声明选择实际字典读取计划。</summary>
+    internal Task<bool> ExistsAsync(DatabaseSession session,FileParentKey key,RuntimeActor actor,bool locking,
+        CancellationToken token,IReadOnlyDictionary<string,object?> record,IRuntimeAuthorization? authorization)=>
+        TextSelfTree is { } tree
+            ?key.Text is { } text?tree.ExistsAsync(session,text,actor,locking,token):Task.FromResult(false)
+            :ExistsAsync(session,key.Id,actor,locking,token,record,authorization);
 
     /// <summary>来源快照同时投影真实父键和已发布的条件依赖。</summary>
     internal IEnumerable<string> StoredFields =>
@@ -202,6 +225,11 @@ internal static class FileReferenceScope
                 if(MySqlNonRedundantReadCompiler.CompileNumericSelfTreeParent(catalog,table,page,column) is{} tree)
                 {
                     result.Add(new(column,tree.Target,null,false){SelfTree=tree});
+                    continue;
+                }
+                if(MySqlNonRedundantReadCompiler.CompileTextSelfTreeParent(catalog,table,page,column) is{} textTree)
+                {
+                    result.Add(new(column,textTree.Target,null,false){TextSelfTree=textTree});
                     continue;
                 }
                 var declaredParent=MultiTargetParentScope.DeclaredPhysicalParent(catalog,column);

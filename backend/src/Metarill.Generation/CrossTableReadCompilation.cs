@@ -189,15 +189,19 @@ internal static class CrossTableReadCompilation
         return true;
     }
 
+    /// <summary>共用原文本业务键的校验和 URI 编码，实际字典范围仍由各自路径验证。</summary>
+    internal static bool IsTextParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)=>
+        NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
+        SharedRedundantParentCompilation.IsText(model,table,page,column)||
+        CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column);
+
     /// <summary>识别页面已发布的文本级联父，普通文本外键仍按各自原有协议处理。</summary>
     internal static ColumnModel? TextSourceParent(GenerationModel model,TableModel table,PageModel page)
     {
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column)
             .DistinctBy(column=>column.Source.Id).OrderBy(column=>column.Source.Id,StringComparer.Ordinal).ToArray();
         // 每条已发布路径都使用文本键时，原父参数保留字符串。普通文本列仍可承载整数父键。
-        return parents.Length>0&&parents.All(column=>column.Type=="string?"&&
-            (NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
-                SharedRedundantParentCompilation.IsText(model,table,page,column)))?parents[0]:null;
+        return parents.Length>0&&parents.All(column=>column.Type=="string?"&&IsTextParent(model,table,page,column))?parents[0]:null;
     }
 
     /// <summary>不接受JSON最后值覆盖，结构与读取采用相同键解释。</summary>

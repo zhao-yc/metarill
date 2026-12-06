@@ -61,15 +61,15 @@ internal static class FileReferenceReadAuthorization
                     try{actual=FileValidation.ParseFileIds(record.GetValueOrDefault(field.ColumnName));}
                     catch(InvalidOperationException){continue;} // 仅把损坏的存储文件值作为拒权，不吞数据库或连接错误。
                     if(!actual.Contains(fileId))continue;
-                    var parents = scopes.Select(parent => (Scope: parent, Id: parent.ReadStoredId(record))).ToArray();
+                    var parents = scopes.Select(parent => (Scope: parent, Key: parent.ReadStoredKey(record))).ToArray();
                     var logical=await FileCrossParentScope.KeyValuesAsync(scope.Crosses,store,record,actor,currentRead,token);
-                    if(parents.Select(parent=>parent.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    if(parents.Select(parent=>parent.Key.Identity)
                         .Concat(scope.GlobalParents.Select(parent=>FileReferenceScope.CanonicalId(record.GetValueOrDefault(parent.ColumnName)).ToString(System.Globalization.CultureInfo.InvariantCulture)))
                         .Concat(logical).Distinct(StringComparer.Ordinal).Skip(1).Any())continue;
                     var valid=true;
                     foreach(var parent in parents)
                     {
-                        if(!await parent.Scope.ExistsAsync(store.Session,parent.Id,actor,currentRead,token,record,authorization)){valid=false;break;}
+                        if(!await parent.Scope.ExistsAsync(store.Session,parent.Key,actor,currentRead,token,record,authorization)){valid=false;break;}
                     }
                     if(valid)return true;
                 }

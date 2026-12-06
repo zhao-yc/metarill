@@ -52,7 +52,7 @@ internal static class RedundantSelfTreeSubset
         foreach(var scope in page.Scopes.Where(s=>s.Source=="parent"))
         {
             var column=table.Columns.Single(c=>c.Source.Id==scope.Column.Source.Id);
-            if(CascadeTreeReadCompilation.NumericSourceParent(model,table,page,column) is not null)continue;
+            if(CascadeTreeReadCompilation.SourceParent(model,table,page,column) is not null)continue;
             if(column.IsId||column.IsManagedCascadeName||column.IsJsonArray||column.Source.ControlKind=="CascadeTree"||column.Type is not("string?" or "long?")||!physical.IsPhysical(column.Source)||GenerationModel.Enabled(column.Source.Extra,"isJoinColumn"))throw new NotSupportedException("自树父参数需要独立已声明的物理标量外键。");
             var target=model.Tables.SingleOrDefault(t=>column.Source.LinkConfigTableId.Length>0?t.Source.Id==column.Source.LinkConfigTableId:t.Source.TableName+"_id"==column.Source.ColumnName);if(target is null||target.Source.Id==table.Source.Id||target.IsGlobal||target.Source.IsView!=0||target.Source.IsFunctionTable!=0||target.Source.YzProjectId!=model.Catalog.YzProjectId)throw new NotSupportedException("自树父参数没有独立普通实体归属证明。");
             var ts=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);if(!target.Columns.Any(c=>c.IsId&&c.Type=="long"&&ts.IsPhysical(c.Source)&&!GenerationModel.Enabled(c.Source.Extra,"isJoinColumn"))||!target.Columns.Any(c=>c.Source.ColumnName=="yz_project_id"&&(c.Type is "string?" or "long?")&&ts.IsPhysical(c.Source)&&!GenerationModel.Enabled(c.Source.Extra,"isJoinColumn")))throw new NotSupportedException("自树父表缺少物理主键或项目身份。");

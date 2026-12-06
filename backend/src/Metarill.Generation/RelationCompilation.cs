@@ -573,6 +573,8 @@ internal static class RelationCompilation
     /// <summary>父范围必须引用真实已声明的表与项目键，不能按请求选择父定义。</summary>
     private static TableModel Parent(GenerationModel model, ColumnModel column, TableModel? owner=null, PageModel? page=null)
     {
+        if(owner is not null&&page is not null&&CascadeTreeReadCompilation.SourceParent(model,owner,page,column) is {} tree)
+            return tree.Target;
         // 隐式跨表父位沿已证明读取链解析，不能靠列名前缀猜目标表。
         var cross=owner is not null&&page is not null?NonRedundantCrossParentCompilation.Find(model,owner,page,column):null;
         var redundant=owner is not null&&page is not null?SharedRedundantParentCompilation.ForColumn(model,owner,page,column).FirstOrDefault():null;

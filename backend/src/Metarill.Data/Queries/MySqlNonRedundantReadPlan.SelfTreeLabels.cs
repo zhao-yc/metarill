@@ -53,6 +53,31 @@ public sealed record Int32SelfTreeParentPlan(TableMetadata Target,ColumnMetadata
     public static int ParseKey(string? value)=>(int)NumericSelfTreeParentPlan.ParseKey(value,narrow:true);
 }
 
+/// <summary>文件读取和写入按实际文本节点及祖先字节匹配，复用字典发布范围。</summary>
+public sealed record TextSelfTreeParentPlan(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Parent,
+    NonRedundantReadPlan Read,FixedConditionSqlPlan? Condition)
+{
+    /// <summary>当前读锁定实际祖先，普通读取沿调用方的原快照。</summary>
+    public async Task<bool> ExistsAsync(DatabaseSession session,string key,RuntimeActor actor,bool locking,CancellationToken token)
+    {
+        var plan=Read.BindAccount(actor);
+        var condition=Condition?.BindAccount(actor);
+        var reader=new NonRedundantReader(session);
+        return await TextSelfTreeReader.TryExistingPathAsync(key,FindAsync,token) is not null;
+
+        async Task<IReadOnlyList<TextCascadeTreeNode>> FindAsync(IReadOnlyList<string> keys,CancellationToken cancellation)
+        {
+            FixedReadFilter[] filters=[FixedReadFilter.ForTextTree(Key.ColumnName,keys)];
+            var rows=locking
+                ?await reader.CurrentRowsAsync(plan,filters,[],keys.Count+1,cancellation,actor.ProjectId,condition)
+                :await reader.RowsAsync(plan,filters,[],keys.Count+1,cancellation,actor.ProjectId,condition);
+            return rows.Select(row=>new TextCascadeTreeNode(
+                NonRedundantReads.Value<string>(row,Key.ColumnName)!,NonRedundantReads.Value<long>(row,"id"),
+                null,NonRedundantReads.Value<string>(row,Parent.ColumnName))).ToArray();
+        }
+    }
+}
+
 public static partial class MySqlNonRedundantReadCompiler
 {
     private sealed record SelfTreeLabelProof(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Name,ColumnMetadata Parent,
@@ -66,9 +91,21 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>文件父范围选择实际发布的业务节点，只承接独立树的整数业务键。</summary>
     public static NumericSelfTreeParentPlan? CompileNumericSelfTreeParent(MetadataCatalog catalog,TableMetadata source,
-        PageMetadata page,ColumnMetadata control)
+        PageMetadata page,ColumnMetadata control)=>
+        CompileIndependentTreeParent(catalog,source,page,control,textKey:false) is {} plan
+            ?new(plan.Tree.Target,plan.Tree.Key,plan.Tree.Parent,plan.Read,plan.Condition):null;
+
+    /// <summary>文件父范围沿用独立自树的实际文本键和目标页。</summary>
+    public static TextSelfTreeParentPlan? CompileTextSelfTreeParent(MetadataCatalog catalog,TableMetadata source,
+        PageMetadata page,ColumnMetadata control)=>
+        CompileIndependentTreeParent(catalog,source,page,control,textKey:true) is {} plan
+            ?new(plan.Tree.Target,plan.Tree.Key,plan.Tree.Parent,plan.Read,plan.Condition):null;
+
+    private static (SelfTreeLabelProof Tree,NonRedundantReadPlan Read,FixedConditionSqlPlan? Condition)?
+        CompileIndependentTreeParent(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control,bool textKey)
     {
-        if(control.LogicalType is not("int32" or "int64" or "string")||!IsSelfTreeControl(control))return null;
+        if((textKey?control.LogicalType!="string":control.LogicalType is not("int32" or "int64" or "string"))||
+            !IsSelfTreeControl(control))return null;
         if(control.LogicalType!="int32")
         {
             if(GlobalCrossTableTarget.Declared(source)||
@@ -76,7 +113,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 return null;
             var target=catalog.ConfigTables.SingleOrDefault(table=>table.TableName==node.Table);
             if(target is null||!catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&
-                string.Equals(column.ColumnName,node.Key,StringComparison.OrdinalIgnoreCase)&&column.LogicalType is "int32" or "int64"))
+                string.Equals(column.ColumnName,node.Key,StringComparison.OrdinalIgnoreCase)&&
+                    (textKey?column.LogicalType=="string":column.LogicalType is "int32" or "int64")))
                 return null;
         }
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==control.Id)
@@ -85,24 +123,22 @@ public static partial class MySqlNonRedundantReadCompiler
             page.ConfigTableId!=source.Id||GlobalCrossTableTarget.Declared(source)||
             !IsPhysicalTreeKey(source,MetadataStoragePolicy.ForTable(catalog,source),control,allowIndependentInt32:true)||
             !CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay))
-            throw new NotSupportedException("独立整数自树父范围缺少正式的物理选值列或固定拓扑。");
+            throw new NotSupportedException("独立自树父范围缺少正式的物理选值列或固定拓扑。");
         var tree=SelfTreeLabel(catalog,control);
-        if(tree.Key.LogicalType is not("int32" or "int64")||control.LogicalType=="int32"&&tree.Key.LogicalType!="int32"||
-            tree.Target.Id==source.Id)
+        if((textKey?tree.Key.LogicalType!="string":tree.Key.LogicalType is not("int32" or "int64"))||
+            control.LogicalType=="int32"&&tree.Key.LogicalType!="int32"||tree.Target.Id==source.Id)
             throw new NotSupportedException("独立自树父范围须引用物理类型匹配的已发布业务节点。");
         // 项目内字典继续使用真实行项目。全局字典由实际发布页决定是否限制项目。
         string[] outputs=["id",tree.Key.ColumnName,tree.Parent.ColumnName];
         if(tree.Scoped)
-            return new(tree.Target,tree.Key,tree.Parent,
-                NonRedundantReads.CompileSelfTreePageCandidate(catalog,tree.Target.Id,tree.Page.Id,outputs,[]),null);
+            return (tree,NonRedundantReads.CompileSelfTreePageCandidate(catalog,tree.Target.Id,tree.Page.Id,outputs,[]),null);
         if(GlobalCrossTableTarget.Declared(tree.Target))
-            return new(tree.Target,tree.Key,tree.Parent,
-                NonRedundantReads.CompileGlobalCandidate(catalog,tree.Target.Id,tree.Page.Id,outputs),null);
+            return (tree,NonRedundantReads.CompileGlobalCandidate(catalog,tree.Target.Id,tree.Page.Id,outputs),null);
         var dependencies=tree.Condition?.Fields.ToArray()??[];
         var read=tree.Target.IsRongyu==1
             ?NonRedundantReads.CompilePhysicalRelation(catalog,tree.Target.Id,outputs,dependencies)
             :NonRedundantReads.Compile(catalog,tree.Target.Id,outputs,dependencies);
-        return new(tree.Target,tree.Key,tree.Parent,read,tree.Condition);
+        return (tree,read,tree.Condition);
     }
 
     /// <summary>只将原控件的叶子名称标为逻辑来源，完整路径显示文本仍由原前端合同输出。</summary>

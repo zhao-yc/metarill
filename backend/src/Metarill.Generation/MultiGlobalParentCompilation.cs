@@ -74,7 +74,7 @@ internal static class MultiGlobalParentCompilation
         var parentCount=parents.Length;
         if(parentCount==0)return null;
         // 自树父值匹配业务节点及实际祖先，不能按同名实体主键编译成单值父。
-        if(parentCount==1&&CascadeTreeReadCompilation.NumericSourceParent(model,table,page,parents[0].Column) is not null)
+        if(parentCount==1&&CascadeTreeReadCompilation.SourceParent(model,table,page,parents[0].Column) is not null)
             return null;
         // 精确条件约束当前业务行。自树原来的独立父页校验仍使用已发布的物理 List 父角色。
         if(GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)&&
@@ -134,7 +134,7 @@ internal static class MultiGlobalParentCompilation
         var key=parents[0].Column;
         if(MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,key.Source) is not {} parentTable||
             !GlobalCrossTableTarget.Declared(parentTable)||
-            CascadeTreeReadCompilation.NumericSourceParent(model,table,page,key) is not null||
+            CascadeTreeReadCompilation.SourceParent(model,table,page,key) is not null||
             CrossTableStorageColumns.IsLogicalPathField(table.Source,model.Catalog.ConfigColumns,key.Source.ColumnName))
             return null;
         // 多选页的普通物理父仍按独立范围校验。实际级联控件托管的末级父键也须沿固定祖先路径。

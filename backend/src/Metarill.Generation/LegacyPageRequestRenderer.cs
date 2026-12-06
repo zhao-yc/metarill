@@ -8,8 +8,7 @@ internal static class LegacyPageRequestRenderer
     /// <summary>仅发布期证明为文本业务键的父字段按原字节校验。</summary>
     private static string[] TextParentFields(GenerationModel model,TableModel table,PageModel page) =>
         page.Scopes.Where(scope=>scope.Source=="parent"&&
-            (NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
-                SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)))
+            CrossTableReadCompilation.IsTextParent(model,table,page,scope.Column))
             .Select(scope=>scope.Column.JsonName).ToArray();
 
     /// <summary>ASP.NET Core 会把纯空格查询值绑定为 null，文本父键保留原查询值交由原范围校验。</summary>

@@ -20,7 +20,8 @@ internal static partial class BackendRenderer
     {
         var columns=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column)
             .Where(column=>!NonRedundantCrossParentCompilation.Managed(model,table,page,column)&&
-                !SharedRedundantParentCompilation.IsText(model,table,page,column)).ToArray();
+                !SharedRedundantParentCompilation.IsText(model,table,page,column)&&
+                !CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column)).ToArray();
         if(columns.Length==0)return "";
         // 多字段共用 parentId，必须适配最窄的物理列。字符串存储的普通父键仍按长整数解释。
         var integerType=columns.Any(column=>column.Type=="int?")?"int":"long";

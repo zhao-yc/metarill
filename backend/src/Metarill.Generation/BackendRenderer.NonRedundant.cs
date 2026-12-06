@@ -503,7 +503,9 @@ internal static class GeneratedNonRedundantReadCatalog
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
             if(source=="parent"&&NonRedundantCrossParentCompilation.Managed(model,table,page,column))continue;
-            if(source=="parent"&&fixedTextParent&&column.Type=="string?")
+            if(source=="parent"&&CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column))
+                result.AppendLine($"        query=NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!,businessKey:true);");
+            else if(source=="parent"&&fixedTextParent&&column.Type=="string?")
                 result.AppendLine($"        query=NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
             else
             {
@@ -530,7 +532,8 @@ internal static class GeneratedNonRedundantReadCatalog
         if(NonRedundantCrossParentCompilation.Enabled(model,table,page))result.AppendLine($"        _=LogicalParentId{suffix}(request.ParentId);");
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
-            if(source=="parent"&&NonRedundantCrossParentCompilation.IsText(model,table,page,column))
+            if(source=="parent"&&(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
+                CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column)))
                 result.AppendLine($"        result.Add(FixedReadFilter.ForTextTree({Literal(column.Source.ColumnName)},[request.ParentId!]));");
             else if(source=="parent"&&fixedTextParent&&column.Type=="string?")
                 result.AppendLine($"        result.Add(FixedReadFilter.ForTextParent({Literal(column.Source.ColumnName)},request.ParentId!));");
@@ -650,7 +653,8 @@ internal static class GeneratedNonRedundantReadCatalog
             foreach(var (column,source) in fixedQuery.IdentityScopes)
             {
                 // 写后回显的窄查询也要核对已发布的文本父键，不能借排序规则命中近似记录。
-                if(source=="parent"&&NonRedundantCrossParentCompilation.IsText(model,table,page,column))
+                if(source=="parent"&&(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
+                    CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column)))
                 {
                     result.AppendLine($"        filters.Add(FixedReadFilter.ForTextTree({Literal(column.Source.ColumnName)},[parentId!]));");
                     continue;

@@ -106,9 +106,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
 """);
         c.Data.Append($"page_is_update:{ChildrenCompilation.CanUpdate(page).ToString().ToLowerInvariant()},page_is_save:{ChildrenCompilation.CanUpdate(page).ToString().ToLowerInvariant()},page_is_delete:{(table.Source.IsFunctionTable==0&&page.Source.IsDelete==1).ToString().ToLowerInvariant()},page_is_new:{(table.Source.IsFunctionTable==0&&page.Source.IsNew==1).ToString().ToLowerInvariant()},page_is_copy:{(table.Source.IsFunctionTable==0&&page.Source.IsCopy==1).ToString().ToLowerInvariant()},page_is_function_table:{(table.Source.IsFunctionTable==1).ToString().ToLowerInvariant()},detailGridColumns:{c.GridColumns},permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{{}},");
         // 业务父键可以含空格、加号和 URL 保留符，记录主键仍按原模板解释。
-        var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&(
-            NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
-            SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)));
+        var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&
+            CrossTableReadCompilation.IsTextParent(model,table,page,scope.Column));
         if (c.UsesTextParentKeyCheck || textParent || children.Any(child => child.ParentBusinessKey?.Type == "string?"))
             c.Imports.AppendLine("import { isTextParentKey } from '@/common/yzp_runtime/listPageRuntime';");
         var childMarkup=Children(c);var values=new Dictionary<string,string>

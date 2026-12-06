@@ -175,7 +175,8 @@ internal static partial class BackendRenderer
         foreach(var(column,source)in fixedQuery.IdentityScopes)
         {
             // 与详情沿用同一逻辑父范围，稀疏祖先的业务键保留原文本及大小写。
-            if(source=="parent"&&NonRedundantCrossParentCompilation.IsText(model,table,page,column))
+            if(source=="parent"&&(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||
+                CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column)))
             {
                 result.AppendLine($"        filters.Add(FixedReadFilter.ForTextTree({Literal(column.Source.ColumnName)},[parentId!]));");
                 continue;

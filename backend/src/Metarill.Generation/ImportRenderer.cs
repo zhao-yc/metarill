@@ -290,7 +290,8 @@ public sealed partial class {{page.Name}}ImportRequest
                     ?? (BackendRenderer.HasColumnDefault(parent) ? BackendRenderer.DefaultExpression(parent) : $"default({parent.Type})");
                 var value="existing is null ? "+fallback+" : existing."+parent.Property;
                 if(parent.Source.ColumnName=="yz_project_id")value=ScopeValue(parent,"actor.ProjectId");
-                else if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==parent.Source.Id))value=ScopeValue(parent,"parentId!");
+                else if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==parent.Source.Id))
+                    value=CrossTableReadCompilation.IsTextParent(model,table,page,parent)?"parentId!":ScopeValue(parent,"parentId!");
                 // 覆盖首检不读取与匹配键无关的新增初始值，避免拦截本来可修改的旧记录。
                 var defer = overwrite && initializer is not null && !dependency.MatchFields.Contains(parent.Source.Id);
                 result.AppendLine($"        {(defer ? "if (!keyOnly) " : "")}relationContext[{Literal(parent.JsonName)}] = JsonSerializer.SerializeToElement({value}, JsonOptions);");
@@ -442,8 +443,7 @@ public sealed partial class {{page.Name}}ImportRequest
         var slots=plans.SelectMany(plan=>plan.Levels).Select(level=>level.Id.Source.Id).ToHashSet(StringComparer.Ordinal);
         return string.Concat(page.Scopes.Where(scope=>slots.Contains(scope.Column.Source.Id)).Select(scope=>
         {
-            var value=scope.Source=="parent"&&(NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
-                SharedRedundantParentCompilation.IsText(model,table,page,scope.Column))?parent+"!":
+            var value=scope.Source=="parent"&&CrossTableReadCompilation.IsTextParent(model,table,page,scope.Column)?parent+"!":
                 ScopeValue(scope.Column,scope.Source=="parent"?parent+"!":"actor.ProjectId");
             return $"{indent}{dictionary}[{Literal(scope.Column.JsonName)}]=JsonSerializer.SerializeToElement({value},JsonOptions);\n";
         }));
