@@ -231,7 +231,8 @@ internal static class ExportRenderer
         {
             var id = IdExpression(column, "entity");
             var lookup = $"{access} is null ? null : names{column.Property}.GetValueOrDefault(({(RelationConditionsCompilation.HasForms(relation)?"CacheKey":"TargetParent")}{column.Property}(entity), {id}))";
-            // 联接整数名称缺失时沿原投影留空，防止回退的外键在重导时碰巧命中另一个业务编号。
+            // 原 _id 关系导出辅助名称。名称缺失时留空，避免重导把外键文本当成另一条记录的名称。
+            if (column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal)) return lookup;
             return relation.NameColumn.Type == "string?" ? lookup + $" ?? Convert.ToString({access}, CultureInfo.InvariantCulture)" : lookup;
         }
         if (column.UsesLegacyMediaExcelUrl)
