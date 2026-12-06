@@ -56,6 +56,18 @@ internal static class CascadeTreeReadCompilation
         model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&
             field.ConfigColumnId==source.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
 
+    /// <summary>使用独立 INT 自树选值作为父范围时，沿用实际树节点键和已发布的目标页。</summary>
+    internal static CascadeTreeReadModel? Int32SourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
+    {
+        if(column.Type!="int?"||column.Source.ControlKind!="CascadeTree"||
+            NonRedundantCrossTableSubset.Declared(column)||table.IsGlobal||table.Source.IsView!=0||
+            table.Source.IsFunctionTable!=0||!KeepsStoredTree(model,page,column))
+            return null;
+        var tree=Resolve(model,table,page,column).Definition;
+        return tree is {Int32Key:true}&&!tree.Target.IsGlobal&&tree.Target.Source.Id!=table.Source.Id
+            ?tree:null;
+    }
+
     /// <summary>目标页必须唯一且明确可读；模糊范围不能退化为表级宽查询。</summary>
     internal static CascadeTreeReadResult Resolve(GenerationModel model,TableModel table,PageModel page,ColumnModel source,bool usePageDetail=true)
     {

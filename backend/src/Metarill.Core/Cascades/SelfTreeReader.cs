@@ -75,7 +75,20 @@ public sealed class SelfTreeReader(
         CascadeTreeNode.OrderCandidates(nodes, orderedIds);
 
     /// <summary>循环、断链和超过64层均整体拒绝，路径不得静默截断。</summary>
-    public async Task<CascadeTreePath> PathAsync(long? leafId,CancellationToken cancellationToken=default)
+    public async Task<CascadeTreePath> PathAsync(long? leafId,CancellationToken cancellationToken=default)=>
+        (await ReadPathAsync(leafId,find,displayJoiner,false,cancellationToken))!;
+
+    /// <summary>父范围将不可见节点视为缺失，仍拒绝非法键和循环。</summary>
+    public Task<CascadeTreePath?> TryExistingPathAsync(long leafId,CancellationToken cancellationToken=default)=>
+        ReadPathAsync(leafId,find,displayJoiner,true,cancellationToken);
+
+    /// <summary>附件只提供固定节点查询，复用相同祖先遍历。</summary>
+    public static Task<CascadeTreePath?> TryExistingPathAsync(long leafId,
+        Func<long,CancellationToken,Task<CascadeTreeNode?>> read,CancellationToken cancellationToken)=>
+        ReadPathAsync(leafId,read,"/",true,cancellationToken);
+
+    private static async Task<CascadeTreePath?> ReadPathAsync(long? leafId,Func<long,CancellationToken,Task<CascadeTreeNode?>> read,
+        string joiner,bool allowMissing,CancellationToken cancellationToken)
     {
         if(leafId is null)return new([],"");
         var path=new List<CascadeTreePathNode>();var visited=new HashSet<long>();var current=leafId;
@@ -83,13 +96,14 @@ public sealed class SelfTreeReader(
         {
             cancellationToken.ThrowIfCancellationRequested();
             if(id<=0 || !visited.Add(id) || path.Count>=MaximumDepth) throw new InvalidOperationException("级联路径存在循环或超过64层。");
-            var row=await find(id,cancellationToken);
+            var row=await read(id,cancellationToken);
+            if(row is null&&allowMissing)return null;
             if(row is null || row.Id!=id)throw new InvalidOperationException("级联记录不存在、已删除或不在当前可读范围。");
             path.Add(new(Text(id),row.Name));current=Parent(row.ParentId);
         }
         path.Reverse();
         // 展示文案沿用原版跳过空白层，完整路径仍保留节点和真实名称供写入、Excel 校验。
-        return new(path,string.Join(displayJoiner,path.Where(row=>!JavaWhitespace.IsBlank(row.Name)).Select(row=>row.Name)));
+        return new(path,string.Join(joiner,path.Where(row=>!JavaWhitespace.IsBlank(row.Name)).Select(row=>row.Name)));
     }
 
     /// <summary>根节点兼容原空文本与NULL，非空父键必须是有效正整数。</summary>

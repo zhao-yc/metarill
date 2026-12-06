@@ -43,6 +43,66 @@ public sealed class CascadeTreeSourceParentTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>独立树的 INT 业务节点同时作为来源固定父级时，必须读取真实业务键及其祖先。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Independent_int32_tree_choice_drives_the_original_source_parent(int storage)
+    {
+        const string ns="Example.FixedTreeParent";
+        var catalog=RedundantMultiNameCacheTests.Published(NonRedundantSelfTreeTests.Catalog("fixed_tree_parent","int32","int64"));
+        var table=catalog.ConfigTables.Single(item=>item.Id=="2");
+        table.IsRongyu=storage;
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","int32");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.WhereSql+=" AND tree_id=@parent_id";
+        page.Extra.Remove("type");
+        page.IsNew=page.IsSave=page.IsExport=page.IsImport=1;
+        var model=GenerationModel.Create(catalog,ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-int32-tree-source-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor=new RuntimeActor(901,"自树来源父级",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"FixedTreeParentSource",actor:actor);
+            Add(51,11,null);
+            Add(52,int.MaxValue,11);
+            Add(53,int.MaxValue-1,12);
+            var method=runtime.GeneratedService.GetType().GetMethod("ValidateParents201Async",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+            await Read("2147483647",false);
+            Assert.Equal(2,runtime.ReadCalls.Count(call=>call.Entity=="FixedTreeParentTree"));
+            var reads=runtime.ReadCalls.Count;
+            await Assert.ThrowsAsync<ArgumentException>(()=>Read("2147483648",false));
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Import([new(){{"名称","越界"}}],"2147483648"));
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Export(new PageRequest{ParentId="2147483648"}));
+            Assert.Equal(reads,runtime.ReadCalls.Count);
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Read("52",false));
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Read("2147483646",false));
+            await runtime.Session.InTransactionAsync(async()=>
+            {
+                await Read("2147483647",true);
+                return true;
+            });
+            Assert.Equal(2,runtime.Reads.Count(read=>read=="lock:FixedTreeParentTree"));
+
+            async Task Read(string parent,bool locking)=>
+                await (Task)method.Invoke(runtime.GeneratedService,[parent,actor,CancellationToken.None,locking])!;
+            void Add(long row,int key,long? parent)
+            {
+                runtime.Add("FixedTreeParentTree",new Dictionary<string,object?>{
+                    ["Id"]=row,["NodeBusinessKey"]=key,["Name"]="树节点"+key,["Status"]=1,
+                    ["YzProjectId"]=long.Parse(catalog.YzProjectId,CultureInfo.InvariantCulture),
+                    ["ParentFixedTreeParentTreeId"]=parent});
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>两种来源父键/树键共用三表，归属列仍来自页面whereSql而非级联请求。</summary>
     internal static MetadataCatalog Catalog(string prefix,string type)
     {

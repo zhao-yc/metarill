@@ -48,6 +48,11 @@ internal static class NonRedundantSelfTreeSubset
         foreach(var scope in page.Scopes.Where(scope=>scope.Source=="parent"))
         {
             var column=scope.Column;
+            if(CascadeTreeReadCompilation.Int32SourceParent(model,table,page,column) is {} tree)
+            {
+                parents.Add(tree.Target);
+                continue;
+            }
             if(column.IsId||column.Type is not("string?" or "long?" or "int?")||
                 !NonRedundantReadCompilation.Physical(model,table,column)||GenerationModel.Enabled(column.Source.Extra,"isJoinColumn"))
                 throw new InvalidOperationException("非冗余父范围必须是真实单值外键。");

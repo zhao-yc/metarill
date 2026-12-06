@@ -12,6 +12,8 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
     GlobalListParentRecordPlan? PublishedRecord = null, GlobalExactListParentPlan? PublishedExact = null,
     IReadOnlyDictionary<string,ColumnMetadata>? PublishedForms = null)
 {
+    internal Int32SelfTreeParentPlan? SelfTree { get; init; }
+
     /// <summary>来源快照同时投影真实父键和已发布的条件依赖。</summary>
     internal IEnumerable<string> StoredFields =>
         (PublishedExact?.SourceFields ?? PublishedRecord?.SourceFields ??
@@ -21,6 +23,8 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
     internal long ReadStoredId(IReadOnlyDictionary<string, object?> record)
     {
         var value = record.GetValueOrDefault(Source.ColumnName);
+        if(SelfTree is not null)
+            return value is int key&&key>0?key:throw new UnauthorizedAccessException("文件来源的 INT 树父键无效。");
         return Project is null || Source.LogicalType.ToLowerInvariant() is "string" or "text" or "varchar"
             ? FileReferenceScope.CanonicalId(value)
             : FileReferenceScope.PositiveId(value);
@@ -30,6 +34,8 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
     internal async Task<bool> ExistsAsync(DatabaseSession session, long id, RuntimeActor actor, bool locking, CancellationToken token,
         IReadOnlyDictionary<string,object?>? record=null,IRuntimeAuthorization? authorization=null)
     {
+        if(SelfTree is { } tree)
+            return await tree.ExistsAsync(session,id,actor,locking,token);
         if(PublishedExact is { } exact)
             return await exact.ExistsAsync(session,id,actor,authorization,locking,token,
                 record??throw new UnauthorizedAccessException("父范围缺少实际来源记录。"));
@@ -181,6 +187,11 @@ internal static class FileReferenceScope
                 if(project)continue;
                 if(redundant.TryGetValue(column.Id,out var physicalParent)){crosses.Add(new FileCrossParentScope(physicalParent));continue;}
                 if(FileCrossParentScope.Compile(catalog,table,page,column) is{} cross){crosses.Add(cross);continue;}
+                if(MySqlNonRedundantReadCompiler.CompileInt32SelfTreeParent(catalog,table,page,column) is{} tree)
+                {
+                    result.Add(new(column,tree.Target,null,false){SelfTree=tree});
+                    continue;
+                }
                 var declaredParent=MultiTargetParentScope.DeclaredPhysicalParent(catalog,column);
                 var parents=declaredParent is not null?[declaredParent]:
                     catalog.ConfigTables.Where(candidate=>!string.IsNullOrWhiteSpace(column.LinkConfigTableId)?candidate.Id==column.LinkConfigTableId:candidate.TableName+"_id"==column.ColumnName).ToArray();

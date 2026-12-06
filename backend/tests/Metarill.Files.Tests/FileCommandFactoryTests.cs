@@ -4646,6 +4646,72 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(3,reads);
     }
 
+    /// <summary>附件沿独立树的真实业务节点逐层核验，主键和越界值均不能替代。</summary>
+    [Theory]
+    [InlineData(0,false,0)]
+    [InlineData(1,true,0)]
+    [InlineData(0,false,1)]
+    [InlineData(1,true,1)]
+    public async Task File_parent_reads_an_independent_int32_self_tree(int storage,bool locking,int targetStorage)
+    {
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var source=catalog.ConfigTables.Single(table=>table.Id=="1");
+        source.IsRongyu=storage;
+        catalog.ConfigTables.Single(table=>table.Id=="4").IsRongyu=targetStorage;
+        var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
+        control.LogicalType="int32";
+        control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_shared_place","idField":"node_key","parentField":"tree_parent_id"}}""";
+        catalog.ConfigColumns.RemoveAll(column=>column.Id=="16");
+        catalog.ConfigPageColumns.RemoveAll(column=>column.ConfigColumnId=="16");
+        catalog.ConfigColumns.AddRange([
+            new(){Id="tree_node_key",ConfigTableId="4",ColumnName="node_key",LogicalType="int32",IsDbNotNull=1,YzProjectId=catalog.YzProjectId},
+            new(){Id="tree_parent_key",ConfigTableId="4",ColumnName="tree_parent_id",LogicalType="int32",YzProjectId=catalog.YzProjectId}
+        ]);
+        var dictionary=catalog.ConfigPages.Single(page=>page.ConfigTableId=="4");
+        catalog.ConfigPageColumns.Add(new(){Id="tree_parent_field",ConfigPageId=dictionary.Id,ConfigColumnId="tree_parent_key",IsShow=1});
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            id="file_int_tree_index",configTableId="4",indexName="uq_node_key",isUnique=1}));
+        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
+            configIndexId="file_int_tree_index",configColumnId="tree_node_key",sortNo=1}));
+        var page=catalog.ConfigPages.Single(item=>item.Id=="103");
+        var scope=Assert.Single(FileReferenceScope.CompilePage(catalog,source,page).Parents);
+        Assert.NotNull(scope.SelfTree);
+        Assert.Throws<UnauthorizedAccessException>(()=>scope.ReadStoredId(new Dictionary<string,object?>{{"place_id",1L}}));
+        Assert.Equal((long)int.MaxValue,scope.ReadStoredId(new Dictionary<string,object?>{{"place_id",int.MaxValue}}));
+
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var actor=new RuntimeActor(12,"附件自树父范围",false,catalog.YzProjectId,"9");
+        var seen=new List<int>();
+        var hideAncestor=false;
+        provider.Read=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("`file_shared_place`",command.CommandText);
+            Assert.Contains("`enabled`",command.CommandText);
+            Assert.Contains("`delete_no` IS NULL",command.CommandText);
+            Assert.Equal(locking,command.CommandText.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+            var predicate=System.Text.RegularExpressions.Regex.Match(command.CommandText,@"`node_key`\s*=\s*@([A-Za-z_0-9]+)");
+            Assert.True(predicate.Success,command.CommandText);
+            var key=Assert.IsType<int>(command.Parameters[predicate.Groups[1].Value].Value);
+            seen.Add(key);
+            return key switch
+            {
+                int.MaxValue=>Row(("id",52L),("node_key",key),("tree_parent_id",11)),
+                11 when !hideAncestor=>Row(("id",51L),("node_key",key),("tree_parent_id",(object?)null)),
+                _=>new DataTable().CreateDataReader()
+            };
+        };
+        Task<bool> Read(long id)=>session.InTransactionAsync(()=>scope.ExistsAsync(session,id,actor,locking,default));
+        Assert.True(await Read(int.MaxValue));
+        Assert.Equal(new[]{int.MaxValue,11},seen);
+        hideAncestor=true;
+        Assert.False(await Read(int.MaxValue));
+        var before=seen.Count;
+        Assert.False(await Read((long)int.MaxValue+1));
+        Assert.Equal(before,seen.Count);
+    }
+
     private sealed class Provider:IDatabaseProvider
     {
         internal int Commands,Connections;internal Exception? Failure;internal Connection? Last;

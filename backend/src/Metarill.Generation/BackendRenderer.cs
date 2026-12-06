@@ -343,6 +343,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     private static string ParentValidation(GenerationModel model, TableModel table, PageModel page)
     {
         var sharedRedundant=SharedRedundantParentCompilation.Enabled(model,table,page);
+        var selfTreeParents=page.Scopes.Where(scope=>scope.Source=="parent")
+            .Select(scope=>CascadeTreeReadCompilation.Int32SourceParent(model,table,page,scope.Column))
+            .OfType<CascadeTreeReadModel>().ToDictionary(plan=>plan.Source.Source.Id,StringComparer.Ordinal);
         // 已发布的级联父在下方逐条验证，避免额外生成按表主键解释的全局父计划。
         var allParentsUseTextCascades=sharedRedundant&&page.Scopes.Where(scope=>scope.Source=="parent")
             .All(scope=>SharedRedundantParentCompilation.IsText(model,table,page,scope.Column));
@@ -351,7 +354,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var buttonParent=page.Scopes.Any(scope=>scope.Source=="parent")&&BusinessRecordButtons(model,page).Count>0;
         var projectSelectionParent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source);
         var mixedControlParent=SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page);
-        var supportsReadOnlyParent=multiGlobal is not null||projectSelectionParent is not null||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
+        var supportsReadOnlyParent=selfTreeParents.Count>0||multiGlobal is not null||projectSelectionParent is not null||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
             GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||sharedRedundant||
             NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent||AgentCopyParent(model,table,page)||mixedControlParent;
         var locking=supportsReadOnlyParent?"locking":"true";
@@ -390,6 +393,13 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var number = 0;
         foreach (var (column, source) in page.Scopes.Where(scope => scope.Source == "parent"))
         {
+            if(selfTreeParents.TryGetValue(column.Source.Id,out var tree))
+            {
+                var suffix=page.Source.Id+"_"+tree.Source.Source.Id;
+                var failure=ParentScopeFailure("\"自树父记录不存在、已删除或不在当前发布范围。\"",locking);
+                result.AppendLine($"        if(await CascadeReader{suffix}(actor,{locking},false,false).TryExistingPathAsync(global::Metarill.Data.Queries.Int32SelfTreeParentPlan.ParseKey(parentId),cancellationToken) is null)throw {failure};");
+                continue;
+            }
             var redundantParents=SharedRedundantParentCompilation.ForColumn(model,table,page,column);if(redundantParents.Count>0){foreach(var redundantParent in redundantParents)result.Append(SharedRedundantParentCompilation.Call(redundantParent,page,locking));continue;}
             if(NonRedundantCrossParentCompilation.Managed(model,table,page,column))
             {
@@ -479,6 +489,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
 
     /// <summary>物理父页的列表、计数及汇总使用同一已发布父范围。</summary>
     internal static bool HasPublishedPhysicalReadParent(GenerationModel model,TableModel table,PageModel page)=>
+        page.Scopes.Any(scope=>scope.Source=="parent"&&CascadeTreeReadCompilation.Int32SourceParent(model,table,page,scope.Column) is not null)||
         MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
         ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source) is not null||
         FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||

@@ -18,6 +18,9 @@ public sealed class FixedConditionSqlPlan
     private FixedConditionSqlPlan(IReadOnlyList<Term> terms,IReadOnlyList<string> variables){this.terms=terms;Variables=variables;}
     [JsonIgnore] public IReadOnlyList<string> Variables{get;}
 
+    /// <summary>固定条件的字段依赖供读取计划注册，无需重新解析页面文本。</summary>
+    internal IEnumerable<string> Fields=>terms.Select(term=>term.Field).Distinct(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>只编译已证明字段的逻辑类型；未知类型或无效字面量在发出命令前拒绝。</summary>
     public static FixedConditionSqlPlan Compile(FixedConditionPlan syntax,IReadOnlyDictionary<string,string> logicalTypes)
     {
