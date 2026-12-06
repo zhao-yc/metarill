@@ -406,7 +406,7 @@ internal static class RelationPropagationCompilation
             }
             var relation=model.Catalog.ConfigColumns.Single(column=>column.Id==binding.ForeignColumnId);
             if(binding.ScopedSinglePageId is {} singlePage&&target.Pages.Single(page=>page.Source.Id==singlePage) is {} single&&
-                MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,single.Source) is not null)
+                MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,single.Source) is not null)
             {
                 checkboxNamePages.Add(singlePage);
                 checkboxNamePages.UnionWith(single.Scopes.Where(scope=>scope.Source=="parent")

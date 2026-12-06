@@ -1,3 +1,5 @@
+using Metarill.Core.Security;
+
 namespace Metarill.Core.Metadata;
 
 /// <summary>原多值目标页的父参数绑定同一业务父表，可由实际物理列或稀疏级联还原。</summary>
@@ -190,6 +192,12 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         ProjectCheckboxPhysicalConditions(catalog,table,page) is {} syntax?CompileProjectSelfTreeParent(catalog,table,syntax,page):null;
 
+    /// <summary>原下拉和选档可叠加固定的账号等值，物理父字段仍使用同一个已发布自树业务键。</summary>
+    public static MultiTargetParentScope? CompileProjectSelfTreeSinglePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        ProjectCheckboxPhysicalConditions(catalog,table,page,
+            allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1") is {} syntax
+            ?CompileProjectSelfTreeParent(catalog,table,syntax,page):null;
+
     /// <summary>每个父条件均须使用同一自树业务键，不能和普通外键主键混用。</summary>
     private static MultiTargetParentScope? CompileProjectSelfTreeParent(MetadataCatalog catalog,TableMetadata table,
         FixedConditionPlan condition,PageMetadata? page=null)
@@ -207,8 +215,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ?parent:null;
     }
 
-    /// <summary>普通字典页只允许项目归属、物理父字段和固定物理条件。</summary>
-    internal static FixedConditionPlan? ProjectCheckboxPhysicalConditions(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    /// <summary>固定字典页证明物理范围。仅明确支持账号条件的控件可启用已发布的账号等值。</summary>
+    internal static FixedConditionPlan? ProjectCheckboxPhysicalConditions(MetadataCatalog catalog,TableMetadata table,
+        PageMetadata page,bool allowAccount=false)
     {
         if (table.IsRongyu is not (0 or 1) || table.IsView!=0 || table.IsFunctionTable!=0 ||
             GlobalCrossTableTarget.Declared(table) || page.ConfigTableId!=table.Id ||
@@ -227,14 +236,22 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             .Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         // 已发布的名称副本只能参加固定筛选，不能作为表单变量、项目或父记录的权威字段。
-        if (condition.Variables.Any(variable=>!IsParameter(variable) &&
-                !variable.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase)) ||
+        if (condition.Terms.Any(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
+                !IsParameter(value.Text)&&!value.Text.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase))&&
+                !IsPhysicalAccountCondition(term)) ||
             condition.Terms.Any(term=>CrossTableStorageColumns.IsLogicalPathField(table,columns,term.Field) ||
                 !physical.Contains(term.Field) && (!storedFilters.Contains(term.Field) ||
                     term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))))
             return null;
 
         return condition;
+
+        bool IsPhysicalAccountCondition(FixedConditionTerm term)=>
+            allowAccount&&term.Comparison==FixedConditionComparison.Equal&&
+            term.Values is [{Kind:FixedConditionValueKind.Variable,Text:var variable}]&&
+            term.Field!="yz_project_id"&&AccountConditionVariables.IsPageField(variable,term.Field)&&
+            storage.PhysicalColumns.Any(column=>column.ColumnName==term.Field&&column.LogicalType is "int32" or "int64" or "string"&&
+                GlobalPhysicalRelationValue.IsScalar(storage,table,column));
     }
 
     private static MultiTargetParentScope? Compile(MetadataCatalog catalog,TableMetadata table,FixedConditionPlan condition,bool checkbox)

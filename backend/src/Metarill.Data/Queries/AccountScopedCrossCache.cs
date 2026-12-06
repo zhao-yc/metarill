@@ -75,7 +75,7 @@ public sealed class AccountScopedCrossCache
         var targets = Physical(catalog, target);
         var sources = Physical(catalog, source);
         var types=targets.ToDictionary(pair=>pair.Key,pair=>pair.Value.LogicalType,StringComparer.Ordinal);
-        if(multiParent is not null&&MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,targetPage) is {} tree)
+        if(multiParent is not null&&MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,targetPage) is {} tree)
         {
             // 固定自树父仅为已证明的关联占位，账号归属仍只能来自独立物理标量。
             foreach(var scope in tree.AdditionalTargets.Prepend(tree))

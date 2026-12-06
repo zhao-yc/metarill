@@ -91,7 +91,7 @@ onPopSelect{{{id}}}(row) { this.permissionVersion++;if(this.{{{ro}}} || !this._s
     private static string TargetParent(OriginalDetailContext c,ColumnModel foreign,TableModel targetTable,PageModel target)
     {
         // 两页已经校验同一棵树和业务键时，直接沿用原页参数，无需读取其他来源页面的配置。
-        if(CascadeTreeReadCompilation.CommonFixedSourceParent(c.Model,c.Table,c.Page,targetTable,target) is not null)
+        if(CascadeTreeReadCompilation.CommonFixedSourceParent(c.Model,c.Table,c.Page,targetTable,target,singleChoice:true) is not null)
             return "parent_id";
         // 非冗余单选复用该关系在当前页已经证明的父层位，不从稀疏字段的表关联猜测。
         var relation=c.Table.Source.IsRongyu==0

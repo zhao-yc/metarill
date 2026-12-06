@@ -80,13 +80,15 @@ internal static class CascadeTreeReadCompilation
         return supported?tree:null;
     }
 
-    /// <summary>共用父参数的原多值控件要求两端所有物理范围都绑定同一已发布树、节点键及祖先路径。</summary>
+    /// <summary>共用父参数的原关系控件要求两端物理范围绑定同一发布树、节点键及祖先路径。</summary>
     internal static CascadeTreeReadModel? CommonFixedSourceParent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage)
+        TableModel target,PageModel targetPage,bool singleChoice=false)
     {
-        if(source.IsGlobal||target.IsGlobal||
-            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source) is null)
-            return null;
+        if(source.IsGlobal||target.IsGlobal)return null;
+        var parent=singleChoice
+            ?MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source)
+            :MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
+        if(parent is null)return null;
         var sourcePaths=sourcePage.Scopes.Where(scope=>scope.Source=="parent")
             .Select(scope=>SourceParent(model,source,sourcePage,scope.Column)).ToArray();
         if(sourcePaths.FirstOrDefault() is not {} primary)return null;
