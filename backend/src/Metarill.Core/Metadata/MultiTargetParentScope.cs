@@ -215,14 +215,15 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreeMultiPage(
         MetadataCatalog catalog, TableMetadata table, PageMetadata page, bool checkbox = false) =>
         page.Extra.GetValueOrDefault("type").ToString() == "2"
-            ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,selectPage:true)
-            : checkbox ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page) : null;
+            ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,selectPage:true,allowStoredMulti:true)
+            : checkbox ? CompileProjectBoundGlobalSelfTreePage(catalog,table,page,businessSource:false,
+                selectPage:false,allowStoredMulti:true) : null;
 
     private static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(
-        MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool businessSource,bool selectPage)
+        MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool businessSource,bool selectPage,bool allowStoredMulti=false)
     {
         var pageType = page.Extra.GetValueOrDefault("type").ToString();
-        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!(businessSource&&table.IsRongyu==1))||
+        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!((businessSource||allowStoredMulti)&&table.IsRongyu==1))||
             (selectPage ? pageType!="2" : pageType is not ("" or "0" or "1"))||
             table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
             !ReferenceEquals(catalog.ConfigTables.SingleOrDefault(item=>item.Id==table.Id),table)||

@@ -272,7 +272,9 @@ public static class GlobalCrossTableTarget
         if(!GlobalMultipleRelationTarget.IsStoredParentPage(table,page,condition,checkbox,allowExact)||
             requireProject&&!condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return null;
         RequirePublishedSinglePage(catalog,table,page);
-        var parent=MultiTargetParentScope.CompileStoredGlobalPage(catalog,table,condition,checkbox);
+        // 同一发布自树的物理业务键沿字典项目约束校验，普通关联仍按父记录主键处理。
+        var parent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,table,page,checkbox)??
+            MultiTargetParentScope.CompileStoredGlobalPage(catalog,table,condition,checkbox);
         if(parent is not {Logical:false}||parent.AdditionalTargets.Any(item=>item.Logical))
             throw new NotSupportedException("冗余全局多值候选必须绑定实际物理父记录。");
         RequireTarget(catalog,table,page,false,allowAccount:true,allowMultiParent:true,

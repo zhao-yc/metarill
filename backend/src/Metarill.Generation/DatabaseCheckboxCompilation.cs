@@ -777,7 +777,8 @@ internal static class DatabaseCheckboxCompilation
     private static bool CanSharePhysicalNames(DatabaseCheckboxModel definition)
     {
         // 精确权限由每次请求绑定。副本范围必须能用实际来源行重算。
-        var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
+        var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope||
+            definition.Target is {IsGlobal:true,Source.IsRongyu:1}&&definition.SharedSelfTreeParent is not null;
         // 固定项目内字典的标量和文本显示可共用实际发布页与来源条件。
         var fixedProjectScalar=(definition.HasProjectJoinedScope||
             definition.HasProjectStoredScope&&definition.Target.Source.IsRongyu==1)&&definition.TypedLabel&&!definition.Name.IsId;

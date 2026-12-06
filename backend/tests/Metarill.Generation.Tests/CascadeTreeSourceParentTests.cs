@@ -353,11 +353,23 @@ public sealed class CascadeTreeSourceParentTests
             ? VerifyCheckbox(storage, keyType, true, 0, "shared", accountScoped:accountScoped, globalDictionary:true, globalSource:true)
             : VerifyMultiSelect(storage, 0, keyType, "shared", accountScoped:accountScoped, globalDictionary:true, globalSource:true);
 
+    /// <summary>冗余字典按实际发布项目选择同一自树业务父级，继续使用原多值入口。</summary>
+    [Theory]
+    [InlineData(true, 0, "int32", false)]
+    [InlineData(true, 1, "string", true)]
+    [InlineData(false, 0, "string", true)]
+    [InlineData(false, 1, "int32", false)]
+    public Task Project_bound_stored_global_multi_dictionary_uses_the_same_tree_parent(
+        bool checkbox,int storage,string keyType,bool accountScoped)=>
+        checkbox
+            ? VerifyCheckbox(storage,keyType,true,1,"shared",accountScoped:accountScoped,globalDictionary:true)
+            : VerifyMultiSelect(storage,1,keyType,"shared",accountScoped:accountScoped,globalDictionary:true);
+
     private static async Task VerifyCheckbox(int storage,string keyType,bool scopedDictionary,int dictionaryStorage,string treeScope,
         bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false)
     {
         const string ns="Example.CheckboxTreeParent";
-        var sharedTreeWithoutProject=treeScope=="shared"&&storage==1&&dictionaryStorage==1;
+        var sharedTreeWithoutProject=!globalDictionary&&treeScope=="shared"&&storage==1&&dictionaryStorage==1;
         var text=keyType=="string";
         object root=text?"00-root":11L;
         object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
@@ -408,14 +420,14 @@ public sealed class CascadeTreeSourceParentTests
         RedundantMultiNameCacheTests.Published(catalog);
         if(exactScope)catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
         var actor=new RuntimeActor(901,"复选来源树",false,catalog.YzProjectId,"5"){StoreId=accountScoped?TreeStore:null};
-        if (globalDictionary)
+        if (globalDictionary&&dictionaryStorage==0)
         {
             Assert.NotNull(MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,
                 catalog.ConfigTables.Single(item => item.Id == "4"), targetPage));
             Assert.Throws<NotSupportedException>(() => NonRedundantReads.CompileScopedCheckboxLabel(
                 catalog, "4", "401", "name", ["id", "name", "tree_id"], [], exact:false));
         }
-        if(treeScope!="ordinary"||accountScoped||exactScope||storedFilter)
+        if((!globalDictionary||dictionaryStorage==0)&&(treeScope!="ordinary"||accountScoped||exactScope||storedFilter))
             AssertCandidateTreePlan(NonRedundantReads.CompileScopedCheckboxLabel(catalog,"4","401","name",["id","name"],[],
                 exact:exactScope&&dictionaryStorage==0),
                 treeScope,accountScoped?actor:null,storedFilter);
@@ -802,7 +814,7 @@ public sealed class CascadeTreeSourceParentTests
         bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false)
     {
         const string ns="Example.PopupTreeParent";
-        var sharedTreeWithoutProject=treeScope=="shared"&&sourceStorage==1&&targetStorage==1;
+        var sharedTreeWithoutProject=!globalDictionary&&treeScope=="shared"&&sourceStorage==1&&targetStorage==1;
         var text=keyType=="string";
         object root=text?"00-root":11L;
         object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
@@ -848,10 +860,10 @@ public sealed class CascadeTreeSourceParentTests
         var owner=model.Tables.Single(item=>item.Source.Id=="2");
         var sourcePage=owner.Pages.Single();
         var actor=new RuntimeActor(901,"同父多选",false,catalog.YzProjectId,"5"){StoreId=accountScoped?TreeStore:null};
-        if (globalDictionary)
+        if (globalDictionary&&targetStorage==0)
             Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileScopedMultiLabel(
                 catalog,"4","401","name",["id","name","tree_id"],[]));
-        if(treeScope!="ordinary"||accountScoped||exactScope||storedFilter)
+        if((!globalDictionary||targetStorage==0)&&(treeScope!="ordinary"||accountScoped||exactScope||storedFilter))
             AssertCandidateTreePlan(exactScope&&targetStorage==0
                 ?NonRedundantReads.CompileExactMultiLabel(catalog,"4","401","name",["id","name"],[])
                 :NonRedundantReads.CompileScopedMultiLabel(catalog,"4","401","name",["id","name"],[]),
@@ -911,6 +923,13 @@ public sealed class CascadeTreeSourceParentTests
                 }
                 Assert.Single((await Selected("71")).Cast<object>());
                 await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("72"));
+                if(globalDictionary)
+                {
+                    await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("78"));
+                    var count=await (Task<long>)targetType.GetMethod("Count401Async")!.Invoke(target.GeneratedService,
+                        [new PageRequest{ParentId=parentId},actor,CancellationToken.None])!;
+                    Assert.Equal(1L,count);
+                }
                 if(accountScoped||exactScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("76"));
                 if(storedFilter)await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("77"));
             }
