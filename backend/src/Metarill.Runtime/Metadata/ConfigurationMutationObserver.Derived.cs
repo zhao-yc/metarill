@@ -30,6 +30,11 @@ public sealed partial class ConfigurationMutationObserver
                 key is "query_default_value" or "is_in_filter" or "is_search" or "config_column_id" or "config_page_id" or "control_kind")))
             MetadataFilterDefault.Validate(MetadataRepository.DecodeRow<ColumnMetadata>(column),
                 MetadataRepository.DecodeRow<PageColumnMetadata>(row));
+        if (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
+            key is "default_value" or "is_in_edit" or "is_edit" or "config_column_id" or "config_page_id"))
+            await ConfigurationFormDefaultRules.RequireAsync(store, MetadataRepository.DecodeRow<TableMetadata>(owner),
+                MetadataRepository.DecodeRow<PageMetadata>(page), MetadataRepository.DecodeRow<ColumnMetadata>(column),
+                MetadataRepository.DecodeRow<PageColumnMetadata>(row), token);
         // 只验证实际编辑的覆盖，未触及明细继续沿用原保存值。
         if (!context.IsCreate && !context.SubmittedFields.ContainsKey("config_column_id") &&
             !context.SubmittedFields.ContainsKey("control_detail")) return;

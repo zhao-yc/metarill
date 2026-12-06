@@ -228,24 +228,13 @@ internal static partial class BackendRenderer
         };
     }
     /// <summary>配置可用布尔字面值或原控件的 0／1。请求继续由 DTO 的严格转换器验证。</summary>
-    internal static bool ReadBooleanConstant(ColumnModel column, string value) => value switch
-    {
-        "0" => false,
-        "1" => true,
-        _ when bool.TryParse(value, out var boolean) => boolean,
-        _ => throw new InvalidOperationException("布尔常量必须为 true、false、0 或 1：" + column.Source.ColumnName)
-    };
+    internal static bool ReadBooleanConstant(ColumnModel column, string value) =>
+        MetadataFormDefault.ReadBoolean(column.Source.ColumnName, value);
 
-    /// <summary>生成前按目标位宽规范整数。原表单曾允许整值的小数或指数写法，保留其精确整数值。</summary>
-    internal static string ReadIntegerDefault(ColumnModel column, string value, bool formDefault = false)
-    {
-        var int32 = column.Type == "int?";
-        var valid = long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ||
-            (int32 && formDefault && ExactNumericValue.TryInt64(value, out integer));
-        if (!valid || int32 && integer is (< int.MinValue or > int.MaxValue))
-            throw new InvalidOperationException("整数默认值与字段位宽不一致：" + column.Source.ColumnName);
-        return integer.ToString(CultureInfo.InvariantCulture);
-    }
+    /// <summary>生成实体默认值时确认目标位宽，并按固定文化转换为 C# 字面量。</summary>
+    private static string ReadIntegerDefault(ColumnModel column, string value) =>
+        MetadataFormDefault.ReadInteger(column.Source.ColumnName, value, int32: column.Type == "int?")
+            .ToString(CultureInfo.InvariantCulture);
 
     /// <summary>常量映射使用可精确往返的有限双精度值，生成代码和原表单使用同一个数值。</summary>
     internal static double ReadDoubleConstant(ColumnModel column, string value)

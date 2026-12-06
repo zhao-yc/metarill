@@ -142,7 +142,8 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                     fromTable, token) is { } joinScope)
                     await SaveInheritedScopeAsync(joinScope);
             }
-            var layout=await ValidatePageFieldsAsync(row,project,token);
+            var layout = await ValidatePageFieldsAsync(row, project, table,
+                changedTable || context.SubmittedFields.ContainsKey("is_not_generate_detail_page"), token);
             // 只归一明确写入的布局；普通改名不重写历史配置，失败仍由原事务整笔回滚。
             if(context.IsCreate||context.SubmittedFields.ContainsKey("detail_layout"))
                 if(await store.UpdateAsync("config_page",context.RecordId,new Dictionary<string,object?>{{"detail_layout",JsonSerializer.Serialize(layout,JsonDefaults.Options)}},token)!=1)
@@ -247,6 +248,20 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                 MetadataFilterDefault.Validate(definition, MetadataRepository.DecodeRow<PageColumnMetadata>(field));
         }
         var changed = context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal);
+        var changesFormShape = changed.Overlaps(["logical_type", "column_type", "column_name", "control_kind", "is_join_column"]);
+        if (!context.IsCreate && (changesFormShape || changed.Contains("default_value")))
+        {
+            var owner = MetadataRepository.DecodeRow<TableMetadata>(tables[0]);
+            var definition = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            definition.LogicalType = type;
+            foreach (var field in references.PageFields)
+            {
+                var mapping = MetadataRepository.DecodeRow<PageColumnMetadata>(field);
+                if (!changesFormShape && MetadataFormDefault.HasOverride(mapping)) continue;
+                var page = MetadataRepository.DecodeRow<PageMetadata>(references.Pages[SqlRowStore.Id(field, "config_page_id")]);
+                await ConfigurationFormDefaultRules.RequireAsync(store, owner, page, definition, mapping, token);
+            }
+        }
         await SynchronizeColumnValuesAsync(row, references.PageFields, changed, token);
         await SynchronizeIndexColumnValuesAsync(row, references.IndexFields, changed, token);
     }
@@ -318,16 +333,21 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
         await OwnedRowAsync("yz_admin_type",Convert.ToInt64(admin),project,token);
     }
-    /// <summary>页面换表前检查全部既有字段，不能保留旧表引用或静默挪动页面字段。</summary>
-    private async Task<DetailLayoutConfiguration> ValidatePageFieldsAsync(IReadOnlyDictionary<string,object?> page,long project,CancellationToken token)
+    /// <summary>页面换表检查现有归属，启用生成详情时核对映射当前生效的默认值。</summary>
+    private async Task<DetailLayoutConfiguration> ValidatePageFieldsAsync(Dictionary<string, object?> page, long project,
+        TableMetadata owner, bool validateFormDefaults, CancellationToken token)
     {
-        var table=SqlRowStore.Id(page,"config_table_id");
-        var layout=DetailLayoutConfiguration.Parse(SqlRowStore.Text(page,"detail_layout"));
+        var table = SqlRowStore.Id(page, "config_table_id");
+        var layout = DetailLayoutConfiguration.Parse(SqlRowStore.Text(page, "detail_layout"));
+        var definition = validateFormDefaults ? MetadataRepository.DecodeRow<PageMetadata>(page) : null;
         foreach(var field in await store.ReadForUpdateAsync("config_page_column",new Dictionary<string,object?>{{"config_page_id",SqlRowStore.Id(page)}},token))
         {
             RequireProject(field,project);layout.RequireGroup(SqlRowStore.Text(field,"detail_group_key"));
             var column=await OwnedRowAsync("config_column",SqlRowStore.Id(field,"config_column_id"),project,token);
             if(SqlRowStore.Id(column,"config_table_id")!=table)throw new InvalidOperationException("页面已有字段属于其他表，不能直接修改页面所属表。");
+            if (definition is not null)
+                await ConfigurationFormDefaultRules.RequireAsync(store, owner, definition,
+                    MetadataRepository.DecodeRow<ColumnMetadata>(column), MetadataRepository.DecodeRow<PageColumnMetadata>(field), token);
         }
         return layout;
     }
@@ -341,7 +361,8 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
     }
     /// <summary>字段换表前核验页面与索引聚合，不能让原字段引用跨表或跨项目。</summary>
-    private async Task<(List<Dictionary<string, object?>> PageFields, List<Dictionary<string, object?>> IndexFields, bool HasEnabledIndex)>
+    private async Task<(List<Dictionary<string, object?>> PageFields, List<Dictionary<string, object?>> IndexFields,
+        bool HasEnabledIndex, Dictionary<long, Dictionary<string, object?>> Pages)>
         ValidateColumnReferencesAsync(IReadOnlyDictionary<string,object?> column,long project,CancellationToken token)
     {
         var table=SqlRowStore.Id(column,"config_table_id");var id=SqlRowStore.Id(column);
@@ -361,12 +382,14 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             if(index is null||SqlRowStore.Id(index,"config_table_id")!=table)throw new InvalidOperationException("字段仍被原表索引引用，不能直接修改字段所属表。");
         }
         var locked=new List<Dictionary<string,object?>>();
+        var pages = new Dictionary<long, Dictionary<string, object?>>();
         foreach(var discovered in fields.OrderBy(field=>SqlRowStore.Id(field)))
         {
             var field=await OwnedRowAsync("config_page_column",SqlRowStore.Id(discovered),project,token);
             if(SqlRowStore.Id(field,"config_column_id")!=id)throw new InvalidOperationException("页面字段关联已变化，请重试。");
             var page=await OwnedRowAsync("config_page",SqlRowStore.Id(field,"config_page_id"),project,token);
             if(SqlRowStore.Id(page,"config_table_id")!=table)throw new InvalidOperationException("字段仍被原表页面引用，不能直接修改字段所属表。");
+            pages.TryAdd(SqlRowStore.Id(page), page);
             locked.Add(field);
         }
         var lockedIndexFields = new List<Dictionary<string, object?>>();
@@ -380,7 +403,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             hasEnabledIndex |= !index.TryGetValue("is_enabled", out var enabled) || MetadataWorkbenchRules.StoredFlag(enabled) != 0;
             lockedIndexFields.Add(field);
         }
-        return (locked, lockedIndexFields, hasEnabledIndex);
+        return (locked, lockedIndexFields, hasEnabledIndex, pages);
     }
     /// <summary>从属记录按真实归属校验，过滤查询不能掩盖已存在的跨项目引用。</summary>
     private static void RequireProject(IReadOnlyDictionary<string,object?> row,long project)

@@ -43,35 +43,27 @@ internal static class OriginalUniappDetailFields
     /// <summary>原详情默认值按字段明细保留；数组控件首次新增使用数组，读取已有null不在此处改写。</summary>
     private static string Default(OriginalDetailField f)
     {
-        if (f.Column.Source.ControlKind is "Image" or "MultiImage" or "Upload" or "Video" or "FileLibrary" or "MultiCheckBoxDatabase" or "MultiSelectPage") return "[]";
+        if (MetadataFormDefault.StartsWithEmptyArray(f.Column.Source)) return "[]";
         // 配置中的零字节字面量转换为原表单与请求使用的空 Base64 文本。
         if (f.Column.Type == "byte[]?" && f.Default == Metarill.Core.Contracts.BinaryFieldValue.EmptyDefault) return Js("");
-        // 原布尔选项严格按数字 0／1 选中；普通布尔字段按 JSON 布尔值提交。
-        if (f.Column.Type == "bool?")
+        switch (MetadataFormDefault.ReadScalar(f.Column.Source, f.Default))
         {
-            if (string.IsNullOrWhiteSpace(f.Default) || f.Default.Trim() == "null") return "null";
-            var flag = BackendRenderer.ReadBooleanConstant(f.Column, f.Default);
-            return BackendRenderer.UsesBooleanOptionWireFormat(f.Column)
-                ? (flag ? "1" : "0")
-                : (flag ? "true" : "false");
+            // 布尔选项用数字 0／1，普通布尔字段用 JSON 布尔值。
+            case bool flag:
+                return BackendRenderer.UsesBooleanOptionWireFormat(f.Column)
+                    ? (flag ? "1" : "0")
+                    : (flag ? "true" : "false");
+            case decimal amount:
+                var text = Js(DecimalText(amount));
+                return f.Column.Source.ControlKind is "ConstList" or "ConstDownList" ? text : $"yzp.decimalFormValue({text})";
+            case double floating:
+                return floating == 0 ? "0" : ExactNumericValue.FormatDouble(floating);
+            case long integer:
+                var value = integer.ToString(CultureInfo.InvariantCulture);
+                // 64 位整数和级联 ID 继续用字符串，避免浏览器舍入。
+                return f.Column.Type == "int?" && f.Column.Source.ControlKind != "CascadeTree" ? value : Js(value);
         }
-        if (f.Column.Type == "decimal?" && !string.IsNullOrWhiteSpace(f.Default))
-        {
-            var text = Js(DecimalText(f.Column, f.Default));
-            return f.Column.Source.ControlKind is "ConstList" or "ConstDownList" ? text : $"yzp.decimalFormValue({text})";
-        }
-        // double默认值按有限binary64解析，保持原控件及数值绑定，避免误用decimal范围拒绝。
-        if(f.Column.Type=="double?"&&!string.IsNullOrWhiteSpace(f.Default))
-        {
-            if(!Metarill.Core.Contracts.ExactNumericValue.TryDouble(f.Default,out var floating))throw new InvalidOperationException("原详情浮点默认值无效："+f.Column.Source.ColumnName);
-            return floating==0?"0":global::Metarill.Core.Contracts.ExactNumericValue.FormatDouble(floating);
-        }
-        if (f.Column.Type is "long" or "long?" or "int?" && !string.IsNullOrWhiteSpace(f.Default))
-        {
-            var value = BackendRenderer.ReadIntegerDefault(f.Column, f.Default, formDefault: true);
-            // 级联默认值和用户选中的值使用同一种字符串 ID，首次路径回读也沿用原协议。
-            return f.Column.Type is "long" or "long?" || f.Column.Source.ControlKind == "CascadeTree" ? Js(value) : value;
-        }
+        if (f.Column.Type == "bool?") return "null";
         if (f.Column.IsMonthDate && DateTime.TryParseExact(f.Default, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
             return Js(month.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         // 默认值继续通过原 v-model 提交，使用宿主可无损接收微秒的 ISO 文本。
@@ -279,8 +271,10 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
 
     /// <summary>原控件使用等值规范文本匹配常量，编译时拒绝会舍入的配置。</summary>
     private static string DecimalText(ColumnModel column, string value) => ExactNumericValue.TryDecimal(value, out var number)
-        ? number.ToString("0.############################", CultureInfo.InvariantCulture)
+        ? DecimalText(number)
         : throw new InvalidOperationException("原详情小数无法精确表示：" + column.Source.ColumnName);
+
+    private static string DecimalText(decimal number) => number.ToString("0.############################", CultureInfo.InvariantCulture);
     private static string Stem(ColumnModel column) => column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? column.Source.ColumnName[..^4] : column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) ? column.Source.ColumnName[..^3] : column.Source.ColumnName;
 
     /// <summary>文件库沿用原v-model、上下文和全部控件props，默认保护访问与可信后端一致。</summary>

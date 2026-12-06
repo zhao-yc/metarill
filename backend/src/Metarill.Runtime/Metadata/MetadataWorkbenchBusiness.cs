@@ -118,6 +118,20 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                         MetadataFilterDefault.Validate(definition, mapping);
                     }
                 }
+                // 启用原详情时，批量入口与逐行保存使用同一默认值规则。
+                if (patch.Values.TryGetValue("is_in_edit", out var edit) && Equals(edit, 1))
+                {
+                    var mapping = MetadataRepository.DecodeRow<PageColumnMetadata>(field);
+                    if (!mapping.IsVisibleInEdit())
+                    {
+                        mapping.Extra["isInEdit"] = JsonSerializer.SerializeToElement(1);
+                        await ConfigurationFormDefaultRules.RequireAsync(store,
+                            MetadataRepository.DecodeRow<TableMetadata>(scope.Table),
+                            MetadataRepository.DecodeRow<PageMetadata>(scope.Page),
+                            MetadataRepository.DecodeRow<ColumnMetadata>(scope.Columns.Single(row => SqlRowStore.Id(row) == column)),
+                            mapping, cancellationToken);
+                    }
+                }
                 if (wasVisible && !willBeVisible) hiding.Add(column);
                 if (!wasVisible && willBeVisible) publishing.Add(column);
             }

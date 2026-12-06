@@ -44,7 +44,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     {
         var settings = Model.Catalog.ConfigPageColumns.Single(item => item.ConfigPageId == Page.Source.Id && item.ConfigColumnId == column.Source.Id);
         var detail = ControlDetail(column, settings);
-        var @default = settings.Extra.TryGetValue("defaultValue", out var value) && value.ValueKind != JsonValueKind.Null ? value.ToString() : column.Source.DefaultValue;
+        var @default = MetadataFormDefault.ConfiguredValue(column.Source, settings);
         var span = Integer(column.Source.Extra, "colSpan", 1); span = Math.Min(GridColumns, Math.Max(span, 1));
         var derived=Derived(column);
         // 原冗余页面按页级只读标志生成原输入/校验；派生列的服务端写保护不能改变原DOM。
@@ -56,7 +56,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     private bool Derived(ColumnModel column)
     {
         if(Table.Source.IsRongyu!=0)return false;
-        if(Enabled(column.Source.Extra,"isJoinColumn") || column.Source.ColumnName is "insert_manager_real_name" or "update_manager_real_name" or "insert_user_name" or "update_user_name" || column.Source.ControlKind is "Title" or "Tab")return true;
+        if(MetadataFormDefault.IsNonRedundantDisplay(column.Source))return true;
         // 共享组中短控件自己的主字段仍是原控件，不能被另一个成员的祖先归属隐藏。
         if(column.Source.ControlKind=="CascadeTree"&&SharedCrossTableCompilation.ForSource(Model,Table,Page,column.Source.Id) is not null)return false;
         foreach(var cascade in Table.Columns.Where(item=>item.Source.ControlKind=="CascadeTree"&&item.Source.Id!=column.Source.Id))
@@ -98,7 +98,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     internal static string Js(object? value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
     internal static string Html(string? value) => SecurityElement.Escape(value ?? "") ?? "";
     /// <summary>原详情生成开关统一决定页面文件、路由和列表入口。</summary>
-    internal static bool EmitsPage(PageMetadata page) => !Enabled(page.Extra, "isNotGenerateDetailPage");
+    internal static bool EmitsPage(PageMetadata page) => MetadataFormDefault.EmitsDetail(page);
     internal static bool Enabled(IReadOnlyDictionary<string, JsonElement> extra, string key) => Integer(extra, key, 0) == 1;
     internal static string Text(IReadOnlyDictionary<string, JsonElement> extra, string key) => extra.TryGetValue(key, out var value) && value.ValueKind != JsonValueKind.Null ? value.ValueKind == JsonValueKind.String ? value.GetString()! : value.ToString() : "";
     /// <summary>旧元数据开关允许整数/布尔，布局枚举拒绝浮点或不可解释的文本。</summary>
