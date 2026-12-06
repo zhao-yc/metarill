@@ -345,9 +345,9 @@ internal static partial class NonRedundantReadCompilation
         CrossTableStorageColumns.IsLogicalPathField(relation.Target.Source,
             relation.Target.Columns.Select(column=>column.Source),relation.NameColumn.Source.ColumnName);
 
-    /// <summary>即使没有附加筛选，发布后的 SQL 也须沿实际来源页验证全局目标。</summary>
+    /// <summary>全局目标的同父树路径与字典页覆盖均须随读取保留实际来源页。</summary>
     internal static bool UsesPageBoundGlobalSingle(RelationModel relation)=>
-        relation.Target.IsGlobal&&(relation.ListPageOverride||relation.SelectionPageOverride);
+        relation.Target.IsGlobal&&(relation.ListPageOverride||relation.SelectionPageOverride||relation.SharedSelfTreeParent is not null);
 
     /// <summary>原下拉可以仅在控件中限定目标，读取名称时也要保留该范围。</summary>
     internal static bool UsesProjectControlRead(RelationModel relation)=>

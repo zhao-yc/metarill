@@ -88,7 +88,8 @@ internal static class CascadeTreeReadCompilation
     internal static CascadeTreeReadModel? CommonFixedSourceParent(GenerationModel model,TableModel source,PageModel sourcePage,
         TableModel target,PageModel targetPage,bool singleChoice=false)
     {
-        if(source.IsGlobal||target.IsGlobal&&!singleChoice)return null;
+        // 全局来源与字典分别用实际发布页核对项目和树父；来源证明由 SourceParent 逐字段完成。
+        if(source.IsGlobal&&!target.IsGlobal||target.IsGlobal&&!singleChoice)return null;
         var parent=target.IsGlobal?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source):
             singleChoice?MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source):
             MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);

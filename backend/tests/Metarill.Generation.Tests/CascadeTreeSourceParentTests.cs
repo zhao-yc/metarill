@@ -1405,9 +1405,18 @@ public sealed class CascadeTreeSourceParentTests
         int sourceStorage,string keyType,string control)=>
         VerifySingleChoice(sourceStorage,0,keyType,control,false,"shared",globalDictionary:true);
 
+    /// <summary>按项目发布的全局业务页验证原单选字典的同一树父与实际行项目。</summary>
+    [Theory]
+    [InlineData("int32","List",true)]
+    [InlineData("string","SelectPage",false)]
+    public Task Original_global_source_uses_project_bound_global_single_dictionary_under_self_tree_parent(
+        string keyType,string control,bool overridePage)=>
+        VerifySingleChoice(0,0,keyType,control,false,"shared",globalDictionary:true,overridePage:overridePage,globalSource:true);
+
     private static async Task VerifySingleChoice(
         int sourceStorage,int targetStorage,string keyType,string control,bool accountScoped,string treeScope,bool exactScope=false,
-        bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false)
+        bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false,
+        bool overridePage=false,bool globalSource=false)
     {
         const string ns="Example.SingleTreeParent";
         var text=keyType=="string";
@@ -1415,7 +1424,9 @@ public sealed class CascadeTreeSourceParentTests
         object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
         var parentId=Convert.ToString(leaf,CultureInfo.InvariantCulture)!;
         var catalog=NonRedundantSelfTreeTests.Catalog("single_tree_parent",keyType,keyType);
-        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=sourceStorage;
+        var sourceTable=catalog.ConfigTables.Single(item=>item.Id=="2");
+        sourceTable.IsRongyu=sourceStorage;
+        if(globalSource)sourceTable.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         var page=catalog.ConfigPages.Single(item=>item.Id=="201");
         page.WhereSql+=" AND tree_id=@parent_id";
         page.Extra.Remove("type");
@@ -1458,6 +1469,17 @@ public sealed class CascadeTreeSourceParentTests
             new(){Id="20128",ConfigPageId="201",ConfigColumnId="28",IsShow=1,IsEdit=1},
             new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",IsShow=1}
         ]);
+        if(overridePage)
+        {
+            var foreign=catalog.ConfigColumns.Single(column=>column.Id=="28");
+            foreign.ControlDetail="""{"tableId":"4","pageId":"402","nameField":"name"}""";
+            foreign.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("402");
+            catalog.ConfigPages.Add(new(){Id="402",ConfigTableId="4",WhereSql=targetPage.WhereSql+" AND name='其他字典'",
+                Extra=new(){["type"]=targetPage.Extra["type"]}});
+            catalog.ConfigPageColumns.Add(new(){Id="40242",ConfigPageId="402",ConfigColumnId="42",IsShow=1,IsEdit=1});
+            catalog.ConfigPageColumns.Single(field=>field.Id=="20128").Extra["controlDetail"]=
+                JsonSerializer.SerializeToElement("""{"pageId":"401"}""");
+        }
         if(exactScope)AddMultiExactScope(catalog,targetPage);
         if(joinedLabel||storedFilter||joinedFilter)AddSingleTreeLabelCatalog(catalog,storedFilter||joinedFilter);
         if(storedFilter||joinedFilter)targetPage.WhereSql+=" AND label_record_title='有效字典'";
@@ -1469,6 +1491,7 @@ public sealed class CascadeTreeSourceParentTests
         var sourcePage=owner.Pages.Single();
         var relation=Assert.Single(RelationCompilation.ForPage(model,sourcePage,true),item=>item.SourceColumn.Source.Id=="28");
         Assert.NotNull(relation.SharedSelfTreeParent);
+        Assert.Equal("401",relation.TargetPage.Source.Id);
         Assert.True(ControlRenderer.RelationContext(sourcePage,relation,false).SameParent);
         if(exactScope&&targetStorage==1)
             Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompilePhysicalSingleTreeRelation(
@@ -1584,7 +1607,7 @@ public sealed class CascadeTreeSourceParentTests
             Assert.Contains("lock:SingleTreeParentTree",runtime.Reads);
             if(!exactScope&&!joinedLabel&&!joinedFilter)Assert.Contains("lock:SingleTreeParentTag",runtime.Reads);
             AssertSingleNamePlans(assembly,service.GetType(),sourceStorage,accountScoped?actor:null,treeScope,
-                joinedLabel,nestedLabel,storedFilter,joinedFilter,globalDictionary);
+                joinedLabel,nestedLabel,storedFilter,joinedFilter,globalDictionary,globalSource);
             if(sourceStorage==1)
             {
                 var sourceService=await File.ReadAllTextAsync(Path.Combine(directory,"generated","Services","SingleTreeParentSourceService.g.cs"));
@@ -1821,7 +1844,7 @@ public sealed class CascadeTreeSourceParentTests
     /// <summary>生成宿主从精简目录重建名称计划。读取、导出与持久副本使用树路径，逆向键使用真实节点业务列。</summary>
     private static void AssertSingleNamePlans(System.Reflection.Assembly assembly,Type service,int storage,
         RuntimeActor? scopedActor,string treeScope,bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false,bool joinedFilter=false,
-        bool projectDictionary=false)
+        bool projectDictionary=false,bool projectSource=false)
     {
         const System.Reflection.BindingFlags internalInstance=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
         const System.Reflection.BindingFlags internalStatic=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
@@ -1909,6 +1932,12 @@ public sealed class CascadeTreeSourceParentTests
             Assert.Contains("node_business_key",sql);
             Assert.Contains("tree_id` AS CHAR)=BINARY CAST(",sql);
             if(projectDictionary)Assert.Matches(@"\w+\.\x60yz_project_id\x60\s*=\s*@project_scope_number",sql);
+            if(projectSource)
+            {
+                var scope=Assert.IsType<string>(plan.GetType().GetProperty("Scope",internalInstance)!.GetValue(plan));
+                Assert.Contains("b.`yz_project_id`=@project_scope_number",scope);
+                Assert.Matches(@"\br\d+\.\x60yz_project_id\x60\s*=\s*@project_scope_number",sql);
+            }
             if(storedFilter)
             {
                 Assert.Contains(".`label_record_title`",sql);

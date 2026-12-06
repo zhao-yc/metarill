@@ -1489,7 +1489,8 @@ public static partial class MySqlNonRedundantReadCompiler
             else if(parent is not null&&publishedSource is ({LogicalPages.Count:>0} or {AdditionalColumns.Count:>0}))
             {
                 var sourceValue=SingleSourceParentValue(owner,ownerAlias,publishedSource);
-                predicate+=" AND "+SinglePhysicalParentCondition(owner,ownerAlias,prefix,parent,publishedSource.Column,sourceParent:sourceValue);
+                predicate+=" AND "+SinglePhysicalParentCondition(owner,ownerAlias,prefix,parent,publishedSource.Column,
+                    sourceParent:sourceValue,sourcePage:sourcePage);
             }
             else if(parent is not null)
             {
@@ -1500,7 +1501,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     (field.LinkConfigTableId.Length>0?field.LinkConfigTableId!=parent.Parent.Id:
                         field.ColumnName!=parent.Parent.TableName+"_id")))
                     throw new InvalidOperationException("项目内单值读取父键与目标发布页不一致。");
-                predicate+=" AND "+SinglePhysicalParentCondition(owner,ownerAlias,prefix,parent,field);
+                predicate+=" AND "+SinglePhysicalParentCondition(owner,ownerAlias,prefix,parent,field,sourcePage:sourcePage);
             }
             // 目标页子计划只包含本页的范围，来自控件的物理父字段也必须与同一实际父键相等。
             if(parent is {Logical:false,AdditionalTargets.Count:>0}&&!global&&control is {Terms.Count:>0}&&
@@ -2093,7 +2094,8 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>项目内和全局父均要求来源和目标实际父键相同；全局父再执行唯一发布页范围。</summary>
         private string SinglePhysicalParentCondition(TableMetadata source,string owner,string targetAlias,
-            MultiTargetParentScope parent,ColumnMetadata binding,CascadeCacheOwner? cacheOwner=null,string? sourceParent=null,string? sourceFrom=null)
+            MultiTargetParentScope parent,ColumnMetadata binding,CascadeCacheOwner? cacheOwner=null,string? sourceParent=null,
+            string? sourceFrom=null,PageMetadata? sourcePage=null)
         {
             // 同一联接可能分别参与显示和筛选，每条父范围须有独立的 SQL 参数名。
             var parentAlias=aliasPrefix+"single_parent_"+targetAlias+"_"+singlePhysicalParentScopeCount++;
@@ -2124,9 +2126,13 @@ public static partial class MySqlNonRedundantReadCompiler
                             throw new InvalidOperationException("单值名称的来源与字典必须共用同一全局自树父路径。");
                     }
                 }
+                // 全局来源仅从当前业务页发布的实际项目下读取，不把字典项目范围借给来源行。
+                var globalSource=source.Id==root.Id&&owner==rootAlias&&sourcePage is not null&&
+                    MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,sourcePage)?.HasTarget(binding.Id)==true;
                 // 从来源行证明祖先仍可见，同时登记祖先改动后的名称回填及反查路径。
-                var visible=SelfTreeLabelExpression(source,owner,binding,null,conditionOwner:cacheOwner);
+                var visible=SelfTreeLabelExpression(source,owner,binding,null,conditionOwner:cacheOwner,globalTreeJoin:globalSource);
                 var scopes=new List<string>{SameSingleParent(targetKey,sourceKey),visible+" IS NOT NULL"};
+                if(globalSource)scopes.Add(Scope(source,owner));
                 foreach(var additional in parent.AdditionalTargets)
                 {
                     Use(target,additional.Target);

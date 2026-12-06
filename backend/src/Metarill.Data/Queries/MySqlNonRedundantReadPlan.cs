@@ -1366,10 +1366,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 GlobalCachedRelationSource.RowProjectSelfTreeParentPages(catalog,root,relation).Count>0;
             if(globalSourceParent)publishedPage=GlobalSingleRelationTarget.RequireProjectParent(catalog,root,relation,target).Page;
             var projectParent=globalSourceParent||!global&&(targetKey is not null||scopedCacheLink)&&publishedPage is not null;
+            PageMetadata? actualPage=null;
             if(global&&!validatedCrossGlobal)
             {
                 var owner=tables[relation.ConfigTableId];
-                var actualPage=SingleSourcePage(ownerAlias,owner,relation);
+                actualPage=SingleSourcePage(ownerAlias,owner,relation);
                 var proof=owner.IsRongyu==1?GlobalSingleRelationTarget.RequireCached(catalog,owner,relation,target):
                     actualPage is not null?GlobalSingleRelationTarget.Require(catalog,owner,relation,target,actualPage):
                     GlobalSingleRelationTarget.Require(catalog,owner,relation,target);
@@ -1434,7 +1435,8 @@ public static partial class MySqlNonRedundantReadCompiler
             if(crossNameTargetPage is not null)
                 crossNameSourcePages[alias]=crossNameTargetPage;
             if(accountParent is {Logical:false})
-                scope+=(scope.Length==0?"":" AND ")+SinglePhysicalParentCondition(ownerTable,ownerAlias,alias,accountParent,parentBinding!.Column,sourceParent:sourceParent);
+                scope+=(scope.Length==0?"":" AND ")+SinglePhysicalParentCondition(ownerTable,ownerAlias,alias,accountParent,
+                    parentBinding!.Column,sourceParent:sourceParent,sourcePage:actualPage);
             if(projectSingle is not null)
             {
                 var condition=ProjectSingleReadCondition(ownerTable,ownerAlias,relation,target,alias,projectSingle);
