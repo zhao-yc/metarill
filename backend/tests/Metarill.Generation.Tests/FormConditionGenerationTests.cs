@@ -138,12 +138,25 @@ public sealed class FormConditionGenerationTests
 
     /// <summary>原详情的候选和已选回读使用各自当前表单，列表仍提交草稿中的固定槽。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Original_list_form_conditions_follow_each_detail_and_filter_instance(int storageMode)
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task Original_list_form_conditions_follow_each_detail_and_filter_instance(int storageMode, bool routeParent)
     {
         var catalog=Catalog();
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu=storageMode;
+        if (routeParent)
+        {
+            // 子页父键固定由路由提供，原详情不为该字段开启自动回传。
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "20126", ConfigPageId = "201", ConfigColumnId = "26", IsShow = 1, IsEdit = 0
+            });
+            catalog.ConfigColumns.Single(column => column.Id == "25").ControlDetail = """
+                {"tableId":"3","nameField":"name","whereSql":"parent_id=@formParameters.relationSource.parentId AND name LIKE @formParameters.relationSource.allowed AND id>=@formParameters.minimum"}
+                """;
+        }
         foreach(var column in catalog.ConfigColumns.Where(column=>column.Id is "27" or "28"))column.Extra["isAutoPostBack"]=JsonSerializer.SerializeToElement(1);
         catalog.ConfigColumns.Single(column=>column.Id=="25").Extra["isAutoPostBackQuery"]=JsonSerializer.SerializeToElement(1);
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigColumnId is "25" or "27" or "28"))
@@ -236,6 +249,31 @@ public sealed class FormConditionGenerationTests
         finally
         {
             await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
+    /// <summary>只有来源父条件时，原下拉直接沿用父参数，无需访问表单缓存。</summary>
+    [Fact]
+    public void Parent_only_list_candidates_do_not_publish_a_form_slot()
+    {
+        var catalog = Catalog();
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "20126", ConfigPageId = "201", ConfigColumnId = "26", IsShow = 1, IsEdit = 0
+        });
+        catalog.ConfigColumns.Single(column => column.Id == "25").ControlDetail = """
+            {"tableId":"3","nameField":"name","whereSql":"parent_id=@formParameters.relationSource.parentId"}
+            """;
+        var model = GenerationModel.Create(catalog, "Example.ParentOnlyDropdown");
+        var page = model.Tables.Single(table => table.Source.Id == "2").Pages.Single();
+        var column = page.DetailColumns.Single(field => field.Source.Id == "25");
+        foreach (var filter in new[] { false, true })
+        {
+            var descriptor = OriginalRemoteOptionsCompilation.Definition(model, page, column, "target_list", filter, out _);
+            Assert.NotNull(descriptor);
+            Assert.Contains("\"requireParent\":true", descriptor);
+            Assert.DoesNotContain("\"formFields\"", descriptor);
+            Assert.DoesNotContain("\"formFromEntity\"", descriptor);
         }
     }
 

@@ -40,9 +40,11 @@ internal static class OriginalRemoteOptionsCompilation
             definition["textParent"] = true;
         if (relation.UsesFunctionTextParent || context.SameParent && relation.SharedTextParent is not null)
             definition["textTargetParent"] = true;
-        if (RelationConditionsCompilation.HasForms(relation))
+        // 来源父字段已由候选端点从实际路由绑定，不参与当前表单的自动回传判断。
+        var forms = relation.Conditions?.Forms
+            .Where(binding => !RelationConditionsCompilation.UsesRouteParent(page, relation, binding)).ToArray();
+        if (forms is { Length: > 0 })
         {
-            var forms = relation.Conditions!.Forms;
             definition["formFields"] = forms.Select(binding => new {field=binding.Column.JsonName,table=GenerationModel.Camel(source.Source.TableName)}).Distinct().ToArray();
             // 控件回填值使用当前实体的快照，避免同页多开时读到其他表单缓存。
             var outputs = forms.Where(binding => binding.FromFormOutput).Select(binding => binding.Column.JsonName).Distinct().ToArray();

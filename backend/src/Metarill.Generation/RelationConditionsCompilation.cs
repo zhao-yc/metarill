@@ -221,7 +221,7 @@ internal static class RelationConditionsCompilation
     }
 
     /// <summary>仅认领实际来源页校验的同一个字段，独立表单父与目标父维持各自的槽。</summary>
-    private static bool UsesRouteParent(PageModel page, RelationModel relation, RelationFormBinding binding) =>
+    internal static bool UsesRouteParent(PageModel page, RelationModel relation, RelationFormBinding binding) =>
         !relation.FunctionForm && relation.SourceParents.Count > 0 &&
         page.Scopes.Any(scope => scope.Source == "parent" && scope.Column.Source.Id == binding.Column.Source.Id);
 
