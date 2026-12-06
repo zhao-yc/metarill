@@ -136,7 +136,7 @@ public sealed class TextSelfTreeReader(
             key=Blank(row.ParentKey);
         }
         path.Reverse();
-        return new(path,string.Join(joiner,path.Where(node=>!string.IsNullOrWhiteSpace(node.Name)).Select(node=>node.Name)));
+        return new(path,string.Join(joiner,path.Where(node=>!JavaWhitespace.IsBlank(node.Name)).Select(node=>node.Name)));
     }
 
     private static string? Blank(string? key)=>JavaWhitespace.IsBlank(key)?null:key;

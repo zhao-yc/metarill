@@ -20,6 +20,26 @@ public sealed class CrossTableBatchPathTests
         foreach(var request in requests)Assert.Equal(await Scalar(rows).PathAsync(request.Item1,request.Item2),paths[request],PathComparer.Instance);
         Assert.Equal(new[]{"root","middle","leaf"},paths[(2,1)].Path.Select(node=>node.LevelKey));
     }
+    /// <summary>逐条和批量回读都保留合法名称原文，仅省略 Java 空白名称。</summary>
+    [Fact]
+    public async Task Scalar_and_batch_keep_original_nonblank_cascade_names()
+    {
+        CascadeTreeNode[][] rows =
+        [
+            [new(1, "\u00a0", null)],
+            [new(2, " \u001c", "1")],
+            [new(3, " 叶\u202f", "2")]
+        ];
+        var reader = Create(rows, null,
+            (level, ids, _) => Task.FromResult<IReadOnlyList<CascadeTreeNode>>(rows[level].Where(row => ids.Contains(row.Id)).ToArray()));
+        var scalar = await reader.PathAsync(2, 3);
+        var batch = (await reader.PathsAsync([(2, 3)]))[(2, 3)];
+
+        Assert.Equal("\u00a0/ 叶\u202f", scalar.DisplayText);
+        Assert.Equal(scalar, batch, PathComparer.Instance);
+        Assert.Equal(" \u001c", batch.Path[1].Name);
+    }
+
     /// <summary>真实权限先于任意层读取，空集合也检查全部层；失效主键不触发传输。</summary>
     [Theory]
     [InlineData(false)][InlineData(true)]

@@ -103,7 +103,7 @@ public sealed partial class CrossTableReader
             path[index]=new(row.Key,row.Name??"",levels[index].Key);
             if(index>0)current=Parent(index-1,row.ParentKey)??throw new InvalidOperationException("跨表级联父链缺失。");
         }
-        return new(path,string.Join(joiner,path.Select(node=>node.Name).Where(name=>!string.IsNullOrWhiteSpace(name))));
+        return new(path,string.Join(joiner,path.Select(node=>node.Name).Where(name=>!JavaWhitespace.IsBlank(name))));
     }
     /// <summary>整数层沿用旧物理父键的前导零解析，文本层保留原字节。</summary>
     private string? Parent(int level,string? value)

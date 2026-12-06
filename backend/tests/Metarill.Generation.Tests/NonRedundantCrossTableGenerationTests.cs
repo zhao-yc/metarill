@@ -22,7 +22,17 @@ public sealed class NonRedundantCrossTableGenerationTests
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-nr-cross-generated");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);var service=File.ReadAllText(Path.Combine(directory,"generated/Services/NrCrossSourceService.g.cs"));Assert.Contains("CompileCross(",service);Assert.Contains("PackCross201_25(entity,submitted)",service);Assert.True(service.IndexOf("PackCross201_25(entity,submitted)",StringComparison.Ordinal)<service.IndexOf("await ValidateMutationAsync",StringComparison.Ordinal));var init=service.Split('\n').Single(line=>line.Contains("ReadPlan201="));Assert.Contains("status",init);Assert.DoesNotContain("CrossCondition",init);var hand=Path.Combine(directory,"generated/Services/NrCrossSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 生成后必须保留的手写扩展。\n");var handBytes=await File.ReadAllBytesAsync(hand);new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);Assert.Equal(handBytes,await File.ReadAllBytesAsync(hand));var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);Assert.NotNull(assembly.GetType(model.Namespace+".Generated.VOs.NrCrossSourcePage201Vo")!.GetProperty("PlaceIdDisplayText"));Assert.Equal(before,JsonSerializer.Serialize(catalog));
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);var service=File.ReadAllText(Path.Combine(directory,"generated/Services/NrCrossSourceService.g.cs"));Assert.Contains("CompileCross(",service);Assert.Contains("PackCross201_25(entity,submitted)",service);Assert.True(service.IndexOf("PackCross201_25(entity,submitted)",StringComparison.Ordinal)<service.IndexOf("await ValidateMutationAsync",StringComparison.Ordinal));var init=service.Split('\n').Single(line=>line.Contains("ReadPlan201="));Assert.Contains("status",init);Assert.DoesNotContain("CrossCondition",init);var hand=Path.Combine(directory,"generated/Services/NrCrossSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 生成后必须保留的手写扩展。\n");var handBytes=await File.ReadAllBytesAsync(hand);new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);Assert.Equal(handBytes,await File.ReadAllBytesAsync(hand));var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var vo = assembly.GetType(model.Namespace + ".Generated.VOs.NrCrossSourcePage201Vo", true)!;
+            var row = read.Outputs.ToDictionary(output => output.Storage, _ => (object?)null, StringComparer.Ordinal);
+            row["id"] = 9007199254740993L;
+            row["country_name"] = "\u00a0";
+            row["area_name"] = " \u001c";
+            row["place_name"] = " 城\u202f";
+            var result = vo.GetMethod("FromReadRow")!.Invoke(null, [row]);
+            Assert.Equal("\u00a0/ 城\u202f", vo.GetProperty("PlaceIdDisplayText")!.GetValue(result));
+            Assert.Equal(" \u001c", vo.GetProperty("AreaName")!.GetValue(result));
+            Assert.Equal(before,JsonSerializer.Serialize(catalog));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

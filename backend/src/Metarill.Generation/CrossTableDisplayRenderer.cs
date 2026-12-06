@@ -24,14 +24,14 @@ internal static class CrossTableDisplayRenderer
     internal static string Decorate(GenerationModel model,TableModel table,PageModel page,string expression,string entities)=>ForPage(model,table,page).Count==0?expression:$"DecorateCross{page.Source.Id}({expression}, {entities})";
     /// <summary>新增、更新、复制和详情均使用本次正常实体中的已存名称。</summary>
     internal static string One(GenerationModel model,TableModel table,PageModel page,string expression)=>ForPage(model,table,page).Count==0?expression:$"DecorateCross{page.Source.Id}(new[] {{ {expression} }}, new[] {{ entity }})[0]";
-    /// <summary>原Map/Bean实现仅跳过空白名称，保留非空名称原文和层级顺序，无目标N+1查询。</summary>
+    /// <summary>已存名称沿原 Java 空白规则拼接，保留有意义的空格和层级顺序。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)
     {
         var plans=ForPage(model,table,page);if(plans.Count==0)return "";var output=new StringBuilder();
         output.AppendLine("    /// <summary>原跨表显示只拼接来源行中已存名称；部分选择与历史名称保持原语义。</summary>")
             .AppendLine($"    private static IReadOnlyList<{page.Name}Vo> DecorateCross{page.Source.Id}(IReadOnlyList<{page.Name}Vo> values,IReadOnlyList<{table.EntityType}> entities)")
             .AppendLine("    {").AppendLine("        if(values.Count!=entities.Count)throw new InvalidOperationException(\"跨表展示记录数不符。\");");
-        foreach(var plan in plans)output.AppendLine($"        for(var index=0;index<values.Count;index++)values[index].{plan.Read.Source.Property}DisplayText=string.Join({Literal(plan.Read.Joiner)},new[]{{{string.Join(",",plan.Levels.Select(level=>"entities[index]."+level.Name.Property))}}}.Where(text=>!string.IsNullOrWhiteSpace(text)));" );
+        foreach(var plan in plans)output.AppendLine($"        for(var index=0;index<values.Count;index++)values[index].{plan.Read.Source.Property}DisplayText=string.Join({Literal(plan.Read.Joiner)},new[]{{{string.Join(",",plan.Levels.Select(level=>"entities[index]."+level.Name.Property))}}}.Where(text=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(text)));" );
         return output.AppendLine("        return values;").AppendLine("    }").ToString();
     }
     /// <summary>配置仅作为C#字符串字面量，不解释为代码。</summary>

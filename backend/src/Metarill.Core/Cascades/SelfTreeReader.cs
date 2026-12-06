@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Core.Cascades;
 
@@ -88,7 +89,7 @@ public sealed class SelfTreeReader(
         }
         path.Reverse();
         // 展示文案沿用原版跳过空白层，完整路径仍保留节点和真实名称供写入、Excel 校验。
-        return new(path,string.Join(displayJoiner,path.Where(row=>!string.IsNullOrWhiteSpace(row.Name)).Select(row=>row.Name)));
+        return new(path,string.Join(displayJoiner,path.Where(row=>!JavaWhitespace.IsBlank(row.Name)).Select(row=>row.Name)));
     }
 
     /// <summary>根节点兼容原空文本与NULL，非空父键必须是有效正整数。</summary>

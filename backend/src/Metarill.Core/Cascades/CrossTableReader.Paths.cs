@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Metadata;
 namespace Metarill.Core.Cascades;
 
 /// <summary>批量路径只在一次调用内去重；相同表和主键仍按固定层角色隔离。</summary>
@@ -57,7 +58,7 @@ public sealed partial class CrossTableReader
                 var row=rows[index][current];path[index]=new(row.Key,row.Name??"",levels[index].Key);
                 if(index>0)current=Parent(index-1,row.ParentKey)!;
             }
-            result.Add(item,new(Array.AsReadOnly(path),string.Join(joiner,path.Select(node=>node.Name).Where(name=>!string.IsNullOrWhiteSpace(name)))));
+            result.Add(item,new(Array.AsReadOnly(path),string.Join(joiner,path.Select(node=>node.Name).Where(name=>!JavaWhitespace.IsBlank(name)))));
         }
         return result;
     }

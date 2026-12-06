@@ -59,15 +59,16 @@ public sealed class CascadeTreeReadTests
     [Fact]
     public async Task Empty_names_are_skipped_only_in_display_text()
     {
-        var reader=Reader([new(1,"根",null),new(2,null,"1"),new(3," ","2"),new(4,"叶","3")]);
+        var reader=Reader([new(1,"根",null),new(2,null,"1"),new(3," ","2"),new(4,"\u2007","3"),new(5,"叶","4")]);
         var option=Assert.Single(await reader.OptionsAsync(1));
         Assert.Equal("2",option.Id);
         Assert.Equal("",option.Name);
         Assert.Equal("",option.Text);
         Assert.True(option.HasChildren);
-        var path=await reader.PathAsync(4);
-        Assert.Equal("根/叶",path.DisplayText);
-        Assert.Equal(4,path.Path.Count);
+        Assert.Equal("\u2007", Assert.Single(await reader.OptionsAsync(3)).Text);
+        var path=await reader.PathAsync(5);
+        Assert.Equal("根/\u2007/叶",path.DisplayText);
+        Assert.Equal(5,path.Path.Count);
         Assert.Null(path.Path[1].Name);
         Assert.Equal(" ",path.Path[2].Name);
         Assert.Throws<InvalidOperationException>(()=>CascadeTreeExcelPath.Format(path,"/"));

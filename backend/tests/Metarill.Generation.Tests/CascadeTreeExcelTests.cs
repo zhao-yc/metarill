@@ -562,7 +562,7 @@ public sealed class CascadeTreeExcelTests
     {
         var nodes=new TextCascadeTreeNode[]
         {
-            new("001",10,"根一"," \t"),new("1",20,"根二",null),new("Ab ",30,"子","001"),new("ab ",40,"子","1")
+            new("001",10,"根一"," \t"),new("1",20,"根二",null),new("Ab ",30,"\u00a0","001"),new("ab ",40,"子","1")
         };
         var reader=new TextSelfTreeReader(
             (parent,_)=>Task.FromResult<IReadOnlyList<TextCascadeTreeNode>>(nodes.Where(node=>
@@ -575,12 +575,16 @@ public sealed class CascadeTreeExcelTests
         Assert.Equal("Ab ",TextSelfTreeReader.FilterId(JsonSerializer.SerializeToElement(new{treeId="Ab "}),"treeId","treeName"));
         Assert.Equal("1e2",JsonSerializer.Deserialize<CascadeTreePathRequest>("""{"LeafId":1e2}""")!.ParseTextLeaf());
         Assert.Equal(new[]{"001","1"},(await reader.OptionsAsync(null)).Select(option=>option.Id));
-        Assert.Equal("Ab ",Assert.Single(await reader.OptionsAsync("001")).Id);
+        var child = Assert.Single(await reader.OptionsAsync("001"));
+        Assert.Equal("Ab ", child.Id);
+        Assert.Equal("\u00a0", child.Name);
         Assert.Equal(new[]{"001","Ab "},await reader.FilterIdsAsync("001",false));
         Assert.Equal(new[]{"1","ab "},await reader.FilterIdsAsync("1",false));
         var path=await reader.PathAsync("Ab ");
-        Assert.Equal("根一/子",CascadeTreeExcelPath.Format(path,"/"));
-        Assert.Equal("Ab ",await CascadeTreeExcelPath.ResolveTextAsync("根一/子","/",(name,parent,_)=>
+        Assert.Equal("根一/\u00a0",path.DisplayText);
+        Assert.Equal(path.DisplayText,(await reader.DisplayAsync(["Ab "]))["Ab "]);
+        Assert.Equal(path.DisplayText,CascadeTreeExcelPath.Format(path,"/"));
+        Assert.Equal("Ab ",await CascadeTreeExcelPath.ResolveTextAsync(path.DisplayText,"/",(name,parent,_)=>
             Task.FromResult<IReadOnlyList<TextCascadeTreeNode>>(nodes.Where(node=>node.Name==name&&
                 (string.IsNullOrWhiteSpace(node.ParentKey)?null:node.ParentKey)==parent).ToArray())));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>reader.PathAsync("Ab"));

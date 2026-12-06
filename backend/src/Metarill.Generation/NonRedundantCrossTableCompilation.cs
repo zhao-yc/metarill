@@ -49,8 +49,8 @@ internal static class NonRedundantCrossTableCompilation
     }
     /// <summary>类型和字段来自已验证的常量计划，所有元数据文本只作为字符串字面量。</summary>
     private static string Condition(PageModel page)=>page.Condition is not{} condition?"null":"Metarill.Data.Queries.FixedConditionSqlPlan.Compile(Metarill.Core.Metadata.FixedConditionPlan.Compile("+Literal(condition.Definition)+",new string[]{"+string.Join(",",condition.Syntax.Fields.Select(Literal))+"}),new Dictionary<string,string>{"+string.Join(",",condition.Types.Select(pair=>"["+Literal(pair.Key)+"]="+Literal(pair.Value)))+"})";
-    /// <summary>完整逻辑ID和实时名称直接来自同一SQL行，不新增目标逐行查询。</summary>
-    internal static string VoAssignments(GenerationModel model,TableModel table,PageModel page)=>string.Concat(CrossTableDisplayRenderer.ForPage(model,table,page).Select(plan=>"        "+plan.Read.Source.Property+"DisplayText=string.Join("+Literal(plan.Read.Joiner)+",new[]{"+string.Join(",",plan.Levels.Select(level=>"NonRedundantReads.Value<string?>(row,"+Literal(level.Name.Source.ColumnName)+")"))+"}.Where(text=>!string.IsNullOrWhiteSpace(text))),\n"));
+    /// <summary>实时名称来自同一 SQL 行，按原 Java 空白规则拼接，无需逐行查询目标。</summary>
+    internal static string VoAssignments(GenerationModel model,TableModel table,PageModel page)=>string.Concat(CrossTableDisplayRenderer.ForPage(model,table,page).Select(plan=>"        "+plan.Read.Source.Property+"DisplayText=string.Join("+Literal(plan.Read.Joiner)+",new[]{"+string.Join(",",plan.Levels.Select(level=>"NonRedundantReads.Value<string?>(row,"+Literal(level.Name.Source.ColumnName)+")"))+"}.Where(text=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(text))),\n"));
     /// <summary>原节点负载只选最深级；逻辑ID表达式负责分页前匹配所有祖先来源。</summary>
     internal static string Filter(CrossTableWriteModel plan,PageModel page)
     {

@@ -817,8 +817,27 @@ public sealed class CrossTableDisplayTests
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-display-compile");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));try
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),"Example.CrossDisplay");var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);var entityType=assembly.GetType("Example.CrossDisplay.Generated.Entities."+table.Name,true)!;var voType=assembly.GetType("Example.CrossDisplay.Generated.VOs."+page.Name+"Vo",true)!;var serviceType=assembly.GetType("Example.CrossDisplay.Generated.Services."+table.Name+"Service",true)!;var request=assembly.GetType("Example.CrossDisplay.Generated.DTOs."+page.Name+"CreateRequest",true)!;Assert.Null(request.GetProperty("PlaceIdDisplayText"));
-            var entities=Array.CreateInstance(entityType,2);var values=Array.CreateInstance(voType,2);for(var index=0;index<2;index++){entities.SetValue(Activator.CreateInstance(entityType),index);values.SetValue(Activator.CreateInstance(voType),index);}entityType.GetProperty("CountryName")!.SetValue(entities.GetValue(0),"旧国");entityType.GetProperty("AreaName")!.SetValue(entities.GetValue(0),"  ");entityType.GetProperty("PlaceName")!.SetValue(entities.GetValue(0),"旧城");entityType.GetProperty("CountryName")!.SetValue(entities.GetValue(1)," 旧根 ");
-            var method=serviceType.GetMethod("DecorateCross201",BindingFlags.Static|BindingFlags.NonPublic)!;Assert.Same(values,method.Invoke(null,[values,entities]));Assert.Equal("旧国/旧城",voType.GetProperty("PlaceIdDisplayText")!.GetValue(values.GetValue(0)));Assert.Equal(" 旧根 ",voType.GetProperty("PlaceIdDisplayText")!.GetValue(values.GetValue(1)));var error=Assert.Throws<TargetInvocationException>(()=>method.Invoke(null,[Array.CreateInstance(voType,0),entities]));Assert.IsType<InvalidOperationException>(error.InnerException);
+            var entities = Array.CreateInstance(entityType, 2);
+            var values = Array.CreateInstance(voType, 2);
+            for (var index = 0; index < 2; index++)
+            {
+                entities.SetValue(Activator.CreateInstance(entityType), index);
+                values.SetValue(Activator.CreateInstance(voType), index);
+            }
+            entityType.GetProperty("CountryName")!.SetValue(entities.GetValue(0), "旧国");
+            entityType.GetProperty("AreaName")!.SetValue(entities.GetValue(0), " \u001c");
+            entityType.GetProperty("PlaceName")!.SetValue(entities.GetValue(0), "旧城");
+            entityType.GetProperty("CountryName")!.SetValue(entities.GetValue(1), " 旧根 ");
+            entityType.GetProperty("AreaName")!.SetValue(entities.GetValue(1), "\u00a0");
+            entityType.GetProperty("PlaceName")!.SetValue(entities.GetValue(1), "\u202f");
+
+            var method = serviceType.GetMethod("DecorateCross201", BindingFlags.Static | BindingFlags.NonPublic)!;
+            Assert.Same(values, method.Invoke(null, [values, entities]));
+            var display = voType.GetProperty("PlaceIdDisplayText")!;
+            Assert.Equal("旧国/旧城", display.GetValue(values.GetValue(0)));
+            Assert.Equal(" 旧根 /\u00a0/\u202f", display.GetValue(values.GetValue(1)));
+            var error = Assert.Throws<TargetInvocationException>(() => method.Invoke(null, [Array.CreateInstance(voType, 0), entities]));
+            Assert.IsType<InvalidOperationException>(error.InnerException);
             var hand=Path.Combine(directory,"generated/Services/"+table.Name+"Service.cs");var bytes=File.ReadAllBytes(hand);new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),"Example.CrossDisplay");Assert.Equal(bytes,File.ReadAllBytes(hand));Assert.Equal(before,JsonSerializer.Serialize(catalog));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
