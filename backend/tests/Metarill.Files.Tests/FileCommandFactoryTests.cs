@@ -2638,11 +2638,16 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition(bool legacyPages)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition(bool legacyPages, bool globalSource = false)
     {
         const long id = 9007199254740993L, recordId = 71L, fileId = 81L, storeId = 9007199254740997L;
-        var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
+        var catalog = globalSource ? FileGlobalSharedMixedParentScopeTests.Catalog("int64", "int64", false, noProject: true)
+            : FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
         var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        if (globalSource)
+            source.Extra["scopeKind"] = System.Text.Json.JsonSerializer.SerializeToElement("global");
         var page = catalog.ConfigPages.Single(item => item.Id == "105");
         page.WhereSql += " AND billing_country_id=@parent_id";
         catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
@@ -2653,11 +2658,14 @@ public sealed class FileCommandFactoryTests
                 LogicalType = "int64", LinkConfigTableId = "2", ControlKind = "List",
                 ControlDetail = """{"tableId":"2","nameField":"name","whereSql":"store_id=@current_store_id"}""",
                 Extra = new() { ["linkConfigPageId"] = System.Text.Json.JsonSerializer.SerializeToElement("201") } }]);
+        if (legacyPages || globalSource)
+        {
+            catalog.YzAdminTypes.Add(new() { Id = "900", YzProjectId = catalog.YzProjectId });
+            foreach (var scopePage in catalog.ConfigPages) scopePage.YzAdminTypeId = "900";
+        }
         if (legacyPages)
         {
             // 只声明页面的旧下拉仍须指向实际登记的后台发布页。
-            catalog.YzAdminTypes.Add(new() { Id = "900", YzProjectId = catalog.YzProjectId });
-            foreach (var scopePage in catalog.ConfigPages) scopePage.YzAdminTypeId = "900";
             foreach (var foreign in catalog.ConfigColumns.Where(column => column.Id is "18" or "292"))
             {
                 var detail = System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
@@ -2691,7 +2699,8 @@ public sealed class FileCommandFactoryTests
             var sql = command.CommandText;
             if (sql.Contains("FROM `file_shared_source`", StringComparison.Ordinal))
                 return Row(("id", recordId), ("yz_project_id", 1L), ("attachments", "[\"81\"]"),
-                    ("country_id", id), ("area_id", null), ("place_id", null), ("owner_country_id", id), ("billing_country_id", secondId));
+                    ("country_id", id), ("area_id", null), ("place_id", null), ("warehouse_id", null),
+                    ("owner_country_id", id), ("billing_country_id", secondId));
             if (sql.Contains("FROM `file_shared_country`", StringComparison.Ordinal))
             {
                 Assert.Equal(id, command.Parameters["node"].Value);

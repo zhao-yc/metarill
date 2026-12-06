@@ -22,17 +22,73 @@ public sealed class GlobalSharedParentGenerationTests
             Assert.Empty(GenerationCapabilityAudit.Collect(m));Assert.Equal(before,JsonSerializer.Serialize(c));
         }}
     }
-    /// <summary>四种实际完整包保留原主子页、文件控件、partial及原parentId传输与共享清理。</summary>
+    [Fact]
+    public Task Full_global_source_with_mixed_parent_builds_with_original_vue() =>
+        BuildGlobalParentPackage("string", "int64", false, 1, true, false, globalSource: true);
+
+    /// <summary>实际完整包保留原主子页、文件控件、partial及原parentId传输与共享清理。</summary>
     [Theory][InlineData("string","string",false,1,false,false)][InlineData("string","int64",true,2,true,true)][InlineData("int64","string",false,8,true,false)][InlineData("int64","int64",false,15,true,true)]
-    public async Task Full_global_parent_packages_build_with_original_vue(string type,string parent,bool shorter,int mask,bool noProject,bool physicalDelete)
+    public Task Full_global_parent_packages_build_with_original_vue(string type,string parent,bool shorter,int mask,bool noProject,bool physicalDelete) =>
+        BuildGlobalParentPackage(type, parent, shorter, mask, noProject, physicalDelete);
+
+    private static async Task BuildGlobalParentPackage(string type,string parent,bool shorter,int mask,bool noProject,bool physicalDelete,
+        bool globalSource = false)
     {
-        var c=Catalog("shared_parent",type,parent,shorter,mask,noProject,true,physicalDelete);var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-shared-parent");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");try
+        var c=Catalog("shared_parent",type,parent,shorter,mask,noProject,true,physicalDelete);
+        if (globalSource)
+            c.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-shared-parent");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");try
         {
             new ApplicationPackager().Create(c,output,"Example.GlobalParentFull",root);var hand=Path.Combine(output,"backend/generated/Services/SharedParentSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 全局共享主子父范围手写业务。\n");var bytes=await File.ReadAllBytesAsync(hand);var candidate=Path.Combine(directory,"candidate");new ApplicationPackager().Create(c,candidate,"Example.GlobalParentFull",root);var updater=new LocalGenerationUpdater();var operations=new[]{"generate-project-config","sync-runtime","generate-all-page"};var plan=updater.Preview(output,candidate,operations);Assert.True(plan.CanApply);updater.Apply(plan,plan.PlanSha256);Assert.Equal(bytes,await File.ReadAllBytesAsync(hand));var repeated=updater.Preview(output,candidate,operations);Assert.Equal("unchanged",updater.Apply(repeated,repeated.PlanSha256).Status);
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);foreach(var name in new[]{"yzp-cascade-tree","yzp-file-library"})Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/"+name+"/"+name+".vue")),File.ReadAllBytes(Path.Combine(output,"frontend/components/"+name+"/"+name+".vue")));
             foreach(var script in new[]{"SharedCrossParentVueProbe.mjs","SharedCrossFilesVueProbe.mjs"}){var probe=NonRedundantApplicationFixture.Start("node",output);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),script));probe.ArgumentList.Add(Path.Combine(output,"frontend"));if(script=="SharedCrossParentVueProbe.mjs")probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);}
         }finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>同项目发布的全局来源页以同一个实际父层限定逻辑字段及原全局下拉。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Project_bound_global_source_shares_the_logical_parent_with_its_global_list(bool noProject)
+    {
+        var catalog = Catalog("shared_parent", "string", "int64", false, 1, noProject, files: true);
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        var model = GenerationModel.Create(catalog, "Example.GlobalSourceSharedParent");
+        var table = model.Tables.Single(item => item.Source.Id == source.Id);
+        var page = table.Pages.Single(item => item.Source.Id == "206");
+        var list = table.Columns.Single(column => column.Source.Id == "91");
+        var logical = table.Columns.Single(column => column.Source.ColumnName == "country_id");
+
+        var fromList = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, table, page, list));
+        var fromPath = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, table, page, logical));
+        Assert.True(fromList.Shared);
+        Assert.Equal(fromPath.Level.Page.Source.Id, fromList.Level.Page.Source.Id);
+        Assert.Equal(fromPath.Level.Name.Source.Id, fromList.Level.Name.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+    }
+
+    /// <summary>全局来源的混合下拉不能借用本页未绑定的项目或共同层。</summary>
+    [Theory]
+    [InlineData("yz_project_id=@current_yz_project_id AND ")]
+    [InlineData("country_id=@parent_id AND ")]
+    public void Global_source_mixed_parent_requires_the_current_project_and_shared_level(string condition)
+    {
+        var catalog = Catalog("shared_parent", "string", "int64", false, 1, true, files: true);
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "206");
+        Assert.Contains(condition, sourcePage.WhereSql);
+        sourcePage.WhereSql = sourcePage.WhereSql.Replace(" AND " + condition, " AND ", StringComparison.Ordinal);
+        if (sourcePage.WhereSql.StartsWith(condition, StringComparison.Ordinal)) sourcePage.WhereSql = sourcePage.WhereSql[condition.Length..];
+        var model = GenerationModel.Create(catalog, "Example.UnpublishedGlobalSource");
+        var table = model.Tables.Single(item => item.Source.Id == source.Id);
+        var page = table.Pages.Single(item => item.Source.Id == sourcePage.Id);
+        var list = table.Columns.Single(column => column.Source.Id == "91");
+
+        Assert.Throws<NotSupportedException>(() => SharedGlobalParentCompilation.ForColumn(model, table, page, list));
+    }
+
     /// <summary>全局共享父页的显示分隔符和附件范围使用同一份已证明层级。</summary>
     [Theory]
     [InlineData(false)]

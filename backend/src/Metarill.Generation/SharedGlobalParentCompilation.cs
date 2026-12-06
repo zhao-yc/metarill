@@ -25,8 +25,11 @@ internal static class SharedGlobalParentCompilation
         var declared=logical.Length==0?MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,column.Source):null;
         var target=logical.Length>0?logical[0].level.Target:model.Tables.SingleOrDefault(candidate=>candidate.Source.Id==declared?.Id);
         if(target is null||!target.IsGlobal)return [];
-        if(table.IsGlobal&&logical.Length==0||table.Source.YzProjectId!=model.Catalog.YzProjectId)
-            throw new NotSupportedException("全局父范围要求同一发布项目；只有已证明的逻辑层可用于全局来源。");
+        if (table.Source.YzProjectId != model.Catalog.YzProjectId)
+            throw new NotSupportedException("全局父范围要求同一发布项目。");
+        if (table.IsGlobal && logical.Length == 0 &&
+            !GlobalCrossTableTarget.HasExplicitPageProjectScope(model.Catalog, table.Source, page.Source))
+            throw new NotSupportedException("全局来源的物理下拉父级要求实际来源页使用当前项目限定业务行。");
         var proven=Cache.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>Prove(model,table,page,reads));
         var paths=proven.SelectMany(item=>item.Read.Levels.Select((level,index)=>new SharedGlobalParentPath(item.Read,index,item.Shared))).Where(path=>path.Level.Target.Source.Id==target.Source.Id);
         if(logical.Length>0)paths=paths.Where(path=>path.Level.Prefix+"_id"==column.Source.ColumnName);
@@ -37,9 +40,16 @@ internal static class SharedGlobalParentCompilation
             var single=RelationCompilation.GlobalTargetForPage(model,table,page,column,target);
             var control = CrossTableParentCondition.CompileListControl(model.Catalog, table.Source, page.Source,
                 column.Source, target.Source, single.Page);
-            paths=paths.Where(path=>path.Level.AlternateKey is null&&path.Level.Page.Source.Id==single.Page.Id&&
-                path.Level.Name.Source.Id==single.Name.Id&&(path.Shared||
-                    page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName==path.Level.Prefix+"_id")));
+            paths = paths.Where(path => path.Level.AlternateKey is null && path.Level.Page.Source.Id == single.Page.Id &&
+                path.Level.Name.Source.Id == single.Name.Id && SharesPageParent(path));
+
+            bool SharesPageParent(SharedGlobalParentPath path)
+            {
+                var declaredOnPage = page.Scopes.Any(scope => scope.Source == "parent" &&
+                    scope.Column.Source.ColumnName == path.Level.Prefix + "_id");
+                // 全局来源必须在本页实际绑定共同层，不能拿其它共享分支的候选资格代替来源父范围。
+                return table.IsGlobal ? path.Shared && declaredOnPage : path.Shared || declaredOnPage;
+            }
             if (control is { } filter)
             {
                 if (filter.UpperRecord is not null)
