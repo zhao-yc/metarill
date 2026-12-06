@@ -23,6 +23,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal ColumnModel? FunctionParentField { get; init; }
     internal ColumnModel? FunctionParentBusinessKey { get; init; }
     internal bool UsesFunctionTextParent => FunctionParentBusinessKey is { Type: "string?" };
+    internal bool UsesFunctionInt32Parent => FunctionParentBusinessKey is { Type: "int?" };
     internal ColumnModel? FormParentField { get; init; }
     internal bool SharedPublishedScope { get; init; }
     internal bool SharedDerivedPageScope { get; init; }
@@ -587,14 +588,7 @@ internal static class DatabaseCheckboxCompilation
                 var parent=targetBinding is null?Parent(targetParent):model.Tables.Single(item=>item.Source.Id==targetBinding.Parent.Id);
                 if(parent.Source.IsFunctionTable!=0||parent.Source.IsView!=0||Protected(parent))
                     return Gap("复选目标父必须是真实业务实体。");
-                var fields=page.Readable.Where(column=>column.Source.Id!=source.Source.Id&&!column.IsJsonArray&&
-                    column.Type is "long?" or "string?"&&
-                    (column.Source.LinkConfigTableId==parent.Source.Id||
-                     column.Source.LinkConfigTableId.Length==0&&column.Source.ColumnName==parent.Source.TableName+"_id")).Take(2).ToArray();
-                if(fields.Length!=1)return Gap("功能表页面须开启唯一的目标父表单字段。");
-                sourceParent=fields[0];
-                parents=[parent];
-                // 逻辑父层以发布的唯一业务键为准，物理父字段和未指定业务键的层位沿用主键。
+                // 先证明字典页的逻辑父键。仅真正发布了 INT 业务键的字典可绑定 INT 表单字段。
                 if (logicalPage is { } parentScope &&
                     NonRedundantCrossParentCompilation.Managed(model, target, parentScope, targetParent))
                 {
@@ -604,6 +598,13 @@ internal static class DatabaseCheckboxCompilation
                         return Gap("功能表复选未证明目标父层对应的业务键。");
                     functionParentBusinessKey = level.AlternateKey;
                 }
+                var fields=page.Readable.Where(column=>column.Source.Id!=source.Source.Id&&!column.IsJsonArray&&
+                    (column.Type is "long?" or "string?"||column.Type=="int?"&&functionParentBusinessKey?.Type=="int?")&&
+                    (column.Source.LinkConfigTableId==parent.Source.Id||
+                     column.Source.LinkConfigTableId.Length==0&&column.Source.ColumnName==parent.Source.TableName+"_id")).Take(2).ToArray();
+                if(fields.Length!=1)return Gap("功能表页面须开启唯一的目标父表单字段。");
+                sourceParent=fields[0];
+                parents=[parent];
                 if(parent.IsGlobal)
                 {
                     if(targetBinding is not {Global:true}||namePage is null)return Gap("全局目标父需要显式发布的复选目标页。");

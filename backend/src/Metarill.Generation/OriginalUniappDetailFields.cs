@@ -224,8 +224,11 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
 """);
             var textParent = checkboxModel?.UsesFunctionTextParent == true;
             c.UsesTextParentKeyCheck |= textParent;
+            // 只按目标发布键的位宽检查请求，表单值保留原类型供业务按钮使用。
             var invalidParent = textParent ? "!isTextParentKey(optionParent)" :
-                "!/^[1-9][0-9]{0,18}$/.test(optionParent)||optionParent.length===19&&optionParent>'9223372036854775807'";
+                checkboxModel?.UsesFunctionInt32Parent == true
+                    ? "!/^[1-9][0-9]{0,9}$/.test(optionParent)||optionParent.length===10&&optionParent>'2147483647'"
+                    : "!/^[1-9][0-9]{0,18}$/.test(optionParent)||optionParent.length===19&&optionParent>'9223372036854775807'";
             var guard = $"if(!that._alive||!that.permissionsReady||that.id&&!that.recordReady||{invalidParent})return;";
             load=load.Replace(";that.originalRequest({", ";"+guard+"that.originalRequest({",StringComparison.Ordinal);
         }

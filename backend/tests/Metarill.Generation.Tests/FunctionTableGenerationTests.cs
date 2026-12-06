@@ -154,17 +154,24 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData(true, true, true)]
     [InlineData(false, false, true)]
     [InlineData(true, false, true)]
-    public async Task Function_checkbox_uses_the_published_business_parent(bool exact, bool textParent, bool globalParent)
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, true, true)]
+    public async Task Function_checkbox_uses_the_published_business_parent(bool exact, bool textParent, bool globalParent,
+        bool int32Parent = false)
     {
         var catalog = WithScopedCheckbox(WithCascades(Catalog()), 0);
         ConfigureDerivedCheckboxScope(catalog, "multi");
         ConfigureBusinessSelectionParent(catalog, textParent);
+        if (int32Parent)
+            foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "94" or "506" or "business_4"))
+                column.LogicalType = "int32";
         if (globalParent) PublishGlobalBusinessSelectionParent(catalog);
         if (!exact)
             catalog.ConfigPages.Single(page => page.Id == "103").Extra.Remove("exactDataManageMatchField");
 
         new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
-        await VerifyVueAsync(output, "GeneratedFunctionFormProbe.mjs", textParent ? "text-parent" : "business-parent");
+        var parentType = int32Parent ? "int32-parent" : textParent ? "text-parent" : "business-parent";
+        await VerifyVueAsync(output, "GeneratedFunctionFormProbe.mjs", parentType);
         var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/SummaryFormService.g.cs"));
         var start = code.IndexOf(" CheckboxScope102_38Async(string? parentId", StringComparison.Ordinal);
         Assert.True(start >= 0);
@@ -193,14 +200,29 @@ public sealed class FunctionTableGenerationTests : IDisposable
         {
             Assert.Contains(globalParent?"""new FixedReadFilter("business_key",FixedReadComparison.Equal,parentKey)""":
                 "row.BusinessKey==parentKey", scope);
-            Assert.Contains("long.TryParse(parentId", scope);
-            Assert.Contains("""new("country_id",FixedReadComparison.Equal,long.Parse(parentId!,CultureInfo.InvariantCulture))""", code);
+            var parser = int32Parent ? "int" : "long";
+            Assert.Contains(parser + ".TryParse(parentId", scope);
+            Assert.Contains($"""new("country_id",FixedReadComparison.Equal,{parser}.Parse(parentId!,CultureInfo.InvariantCulture))""", code);
         }
         Assert.Equal(exact, code.Contains("""ResolveExactDataManage("103", "list", "real_name")""", StringComparison.Ordinal));
 
         await BuildFullAsync(output);
         CheckCheckboxPlan(output, scopedTargetStorage: 0, logical: true, exact: exact,
-            businessParentType: textParent ? "string" : "int64", globalBusinessParent: globalParent);
+            businessParentType: int32Parent ? "int32" : textParent ? "string" : "int64", globalBusinessParent: globalParent);
+    }
+
+    /// <summary>表单 INT 字段不能作为实际发布的 BIGINT 父业务键使用。</summary>
+    [Fact]
+    public void Function_checkbox_rejects_int32_field_for_bigint_business_parent()
+    {
+        var catalog = WithScopedCheckbox(WithCascades(Catalog()), 0);
+        ConfigureDerivedCheckboxScope(catalog, "multi");
+        ConfigureBusinessSelectionParent(catalog, textParent: false);
+        catalog.ConfigColumns.Single(column => column.Id == "94").LogicalType = "int32";
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot()));
+        Assert.Contains("功能表页面须开启唯一的目标父表单字段", error.Message);
+        Assert.False(Directory.Exists(output));
     }
 
     /// <summary>功能表的业务键沿用原控件和远端只读权限，整个包不生成来源持久化。</summary>
@@ -1470,7 +1492,8 @@ public sealed class FunctionTableGenerationTests : IDisposable
                     {
                         var parent = businessParentType == "string"
                             ? Metarill.Data.Queries.FixedReadFilter.ForTextParent("country_id", "0007-Ab", businessKey: true)
-                            : new Metarill.Data.Queries.FixedReadFilter("country_id", Metarill.Data.Queries.FixedReadComparison.Equal, 9007199254742000L);
+                            : new Metarill.Data.Queries.FixedReadFilter("country_id", Metarill.Data.Queries.FixedReadComparison.Equal,
+                                businessParentType == "int32" ? (object)int.MaxValue : 9007199254742000L);
                         var parentFilter = typeof(Metarill.Data.Queries.MySqlNonRedundantReader)
                             .GetMethod("Filter", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
                         var parentSql = Assert.IsType<string>(parentFilter.Invoke(null, [sql, parent, 0]));

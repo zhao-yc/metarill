@@ -29,8 +29,9 @@ const nameRule = process.argv[3] === 'name-rule'
 const notesPresent = node => node.props.name === 'derivedNotes' || node.children.some(notesPresent)
 if (nameRule) useOriginalVisibility(app, join(frontend, 'common/yzp_runtime'))
 const textParent = process.argv[3] === 'text-parent'
-const businessParent = textParent || process.argv[3] === 'business-parent'
-const parents = textParent ? ['\u00a0', '\u202f'] :
+const int32Parent = process.argv[3] === 'int32-parent'
+const businessParent = textParent || int32Parent || process.argv[3] === 'business-parent'
+const parents = int32Parent ? [2147483647, 2147483646] : textParent ? ['\u00a0', '\u202f'] :
  businessParent ? ['9007199254742000', '9007199254742001'] : ids
 
 let failure
@@ -73,20 +74,20 @@ try {
  // 独立父字段只使用旧 parentId。旧请求迟到时不能把新范围的候选覆盖回去。
  const scopedRequests = () => app.requests.filter(entry => entry.options.url.endsWith('/findNameIdScoped38'))
  assert.equal(scopedRequests().length, 0)
- app.state.entity.reviewCountryId = textParent ? '\u001c ' : '0007'
+ app.state.entity.reviewCountryId = int32Parent ? 2147483648 : textParent ? '\u001c ' : '0007'
  await app.flush()
  assert.equal(scopedRequests().length, 0)
  app.state.entity.reviewCountryId = parents[0]
  await app.flush()
  const oldScope = scopedRequests().at(-1)
  assert.ok(oldScope, '有效父键应加载原数据库复选候选')
- assert.equal(oldScope.options.data.parentId, parents[0])
+ assert.equal(oldScope.options.data.parentId, String(parents[0]))
  assert.equal(Object.hasOwn(oldScope.options.data, 'targetParentId'), false)
  app.state.entity.reviewCountryId = parents[1]
  await app.flush()
  const newScope = scopedRequests().at(-1)
  assert.equal(scopedRequests().length, 2)
- assert.equal(newScope.options.data.parentId, parents[1])
+ assert.equal(newScope.options.data.parentId, String(parents[1]))
  assert.deepEqual(plain(newScope.options.data.formParameters), { summaryForm: { title: '新条件' } })
  app.respond(newScope, [candidates[1]])
  app.respond(oldScope, [candidates[0]])

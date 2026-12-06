@@ -41,10 +41,11 @@ internal static class MultiGlobalParentCompilation
         NonRedundantReads.CompileExactGlobalListParent(model.Catalog,page.Source.ConfigTableId,page.Source.Id) is not null;
 
     /// <summary>发布层位已证明唯一业务列时，按同一父页和实际业务键读取。</summary>
-    internal static string CheckBusinessKey(string plan,ColumnModel key,string value,string currentRead)
+    internal static string CheckBusinessKey(string plan,ColumnModel key,string value,string currentRead,bool valueIsInt32=false)
     {
         var field=Literal(key.Source.ColumnName);
-        var int32=key.Type=="int?";
+        // 已在候选入口按 INT 解析的值直接绑定，避免重复生成窄化转换和范围判断。
+        var int32=key.Type=="int?"&&!valueIsInt32;
         var filter=key.Type=="string?"
             ?$"FixedReadFilter.ForTextParent({field},{value},businessKey:true)"
             :$"new FixedReadFilter({field},FixedReadComparison.Equal,{(int32?$"(int)({value})":value)})";
