@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -144,12 +145,13 @@ public sealed class GeneratedChildrenTests
     [InlineData(0,"string")][InlineData(1,"string")][InlineData(0,"int64")][InlineData(1,"int64")]
     [InlineData(0,"int32")][InlineData(1,"int32")]
     [InlineData(0,"int32",null,true)][InlineData(1,"int32",null,true)]
+    [InlineData(0,"int32",null,false,true)][InlineData(1,"int32",null,false,true)]
     [InlineData(0,"string", "\u00a0")][InlineData(1,"string", "\u2007")]
     public async Task Cross_table_children_use_the_business_key_from_the_confirmed_parent(
-        int redundant, string logicalType, string? specialTextKey = null, bool leaf = false)
+        int redundant, string logicalType, string? specialTextKey = null, bool leaf = false, bool int32Ancestor = false)
     {
         const string ns="Example.CrossChild";
-        var catalog=BusinessKeyCatalog(redundant,logicalType,true,leaf);
+        var catalog=BusinessKeyCatalog(redundant,logicalType,true,leaf,int32Ancestor);
         var child=Assert.Single(ChildrenCompilation.Compile(GenerationModel.Create(catalog,ns)));
         Assert.Equal(leaf ? "business_5" : "business_3",child.ParentBusinessKey?.Source.Id);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-business-key-children");
@@ -159,6 +161,15 @@ public sealed class GeneratedChildrenTests
             var generated=Path.Combine(output,"generated");
             new CSharpGenerator().Generate(catalog,generated,ns);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(output);
+            if (logicalType == "int32")
+            {
+                var service = assembly.GetType(ns + ".Generated.Services.CrosschildSourceService", true)!;
+                var method = redundant == 0 ? "LogicalParentId201" : "SharedR1ParentKey201";
+                var parse = service.GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic)!;
+                Assert.Equal((long)int.MaxValue, Assert.IsType<long>(parse.Invoke(null, ["2147483647"])));
+                var error = Assert.Throws<TargetInvocationException>(() => parse.Invoke(null, ["2147483648"]));
+                Assert.IsType<ArgumentException>(error.InnerException);
+            }
             var parentType = leaf ? "CrosschildPlace" : "CrosschildCountry";
             var parentPageId = leaf ? "501" : "301";
             var entityType=assembly.GetType(ns+".Generated.Entities."+parentType,true)!;
@@ -202,7 +213,7 @@ public sealed class GeneratedChildrenTests
     }
 
     /// <summary>用原主子配置引用跨表根层。根的实际主键和候选业务键互不相等。</summary>
-    private static MetadataCatalog BusinessKeyCatalog(int redundant,string logicalType,bool publishKey,bool leaf=false)
+    private static MetadataCatalog BusinessKeyCatalog(int redundant,string logicalType,bool publishKey,bool leaf=false,bool int32Ancestor=false)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("crosschild","string");
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
@@ -214,8 +225,8 @@ public sealed class GeneratedChildrenTests
             column.LogicalType=logicalType;
             if(logicalType=="string")column.ColumnLength="50";
         }
-        // 原末级选值列验证同位宽 INT，原根层仍覆盖已有的 BIGINT 存储方式。
-        var slotType = logicalType == "int32" ? "int64" : logicalType;
+        // 除已声明物理 INT 祖先的组合外，保留原 BIGINT 槽与 INT 业务键混用。
+        var slotType = logicalType == "int32" && !int32Ancestor ? "int64" : logicalType;
         if (!leaf)
             catalog.ConfigColumns.Add(new(){Id="282",ConfigTableId="2",ColumnName="country_id",LogicalType=slotType,
                 LinkConfigTableId="3",ColumnLength=slotType=="string"?"50":""});
@@ -263,16 +274,22 @@ public sealed class GeneratedChildrenTests
     [InlineData("shared-r1", false)]
     [InlineData("short-r0", true)]
     [InlineData("short-r1", true)]
-    public void Shared_cross_int32_child_uses_the_published_leaf_business_key(string profile, bool shorter)
+    [InlineData("shared-r0", false, true)]
+    [InlineData("shared-r1", false, true)]
+    public void Shared_cross_int32_child_uses_the_published_business_key(string profile, bool shorter, bool int32Ancestor = false)
     {
         var catalog = CrossTableExcelSharedGenerationTests.Catalog(profile);
-        var parentPageId = shorter ? "401" : "501";
-        var keyColumnId = shorter ? "business_4" : "business_5";
-        var parentTable = shorter ? "area" : "place";
+        var middle = shorter || int32Ancestor;
+        var parentPageId = middle ? "401" : "501";
+        var keyColumnId = middle ? "business_4" : "business_5";
+        var parentTable = middle ? "area" : "place";
         var control = catalog.ConfigColumns.Single(column => column.Id == "25");
-        control.LogicalType = "int32";
-        CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog, control, onlyLevel: shorter ? 1 : 2);
-        if (shorter)
+        if (int32Ancestor)
+            catalog.ConfigColumns.Add(new() { Id = "narrow_area", ConfigTableId = "2", ColumnName = "area_id", LogicalType = "int32" });
+        else
+            control.LogicalType = "int32";
+        CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog, control, onlyLevel: middle ? 1 : 2);
+        if (middle)
         {
             // 短分支的末级同时也是另一分支的上级，两条路径必须声明同一个业务键。
             var peer = catalog.ConfigColumns.Single(column => column.Id == "80");

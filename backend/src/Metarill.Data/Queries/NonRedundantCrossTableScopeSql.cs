@@ -18,9 +18,10 @@ public static class NonRedundantCrossTableScopeSql
         var selected=compiled.Crosses.Where(cross=>cross.Selection.Slots.Any(slot=>slot.ColumnName==field)).ToArray();
         if(selected.Length==0||selected.Length>1&&(selected.Any(cross=>cross.SharedGroupKey is null)||selected.Select(cross=>cross.SharedGroupKey).Distinct(StringComparer.Ordinal).Count()!=1)||!compiled.Types.TryGetValue(field,out var type))throw new InvalidOperationException("父范围必须是本固定计划的跨表ID表达式。");
         var textKey=UsesTextKey(compiled,field);
-        if(!(type=="int64"&&value is long number&&number>0||
+        var maximum = selected.Any(cross => cross.Int32NodeFields.Contains(field)) ? int.MaxValue : long.MaxValue;
+        if(!(type=="int64"&&value is long number&&number>0&&number<=maximum||
             type=="int32"&&value is int key&&key>0||
-            type=="string"&&value is string text&&(textKey?!JavaWhitespace.IsBlank(text):Positive(text,out _))))
+            type=="string"&&value is string text&&(textKey?!JavaWhitespace.IsBlank(text):Positive(text,out var parsed)&&parsed<=maximum)))
             throw new ArgumentException("逻辑父ID必须与固定字段的键类型一致。",nameof(value));
         var expression=compiled.Expression(field);
         var parameter=session.Provider.ParameterPlaceholder(parameterPrefix+"_value");
@@ -90,8 +91,9 @@ public static class NonRedundantCrossTableScopeSql
         var field=compiled.RequiredMultiParent??throw new InvalidOperationException("固定候选未声明父参数。");
         var type=compiled.Types[field];
         var textKey=type=="string"&&UsesTextKey(compiled,field);
+        var int32 = type == "int32" || compiled.Crosses.Any(cross => cross.Int32NodeFields.Contains(field));
         long id=0;
-        if(textKey?JavaWhitespace.IsBlank(parentId):!Positive(parentId,out id)||type=="int32"&&id>int.MaxValue)
+        if(textKey?JavaWhitespace.IsBlank(parentId):!Positive(parentId,out id)||int32&&id>int.MaxValue)
             throw new ArgumentException(textKey?"固定候选要求非空文本父键。":"固定候选父ID必须为规范正整数。",nameof(parentId));
         var name=parameterPrefix+"_parent";
         var expression=compiled.Expression(field);

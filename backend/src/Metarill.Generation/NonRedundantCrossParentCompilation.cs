@@ -128,8 +128,9 @@ internal static class NonRedundantCrossParentCompilation
         if(!Enabled(model,table,page))return "";
         var parents=page.Scopes.Where(scope=>scope.Source=="parent"&&Managed(model,table,page,scope.Column)).Select(scope=>scope.Column).ToArray();var suffix=page.Source.Id;
         var textParent=parents.Any(column=>IsText(model,table,page,column));
-        // 路由值必须能进入所有已发布的逻辑父槽，越界先于读取或锁定来源行失败。
-        var numericType=parents.Any(column=>column.Type=="int?")?"int":"long";
+        // 父参数也须能进入实际发布的节点键，即使旧来源槽使用 BIGINT 或字符串。
+        var numericType = parents.Any(column => column.Type == "int?" ||
+            Find(model, table, page, column) is { } path && path.Read.Levels[path.Index].Int32Key) ? "int" : "long";
         var fields=CrossTableWriteCompilation.ForService(model,table,page).SelectMany(plan=>plan.Levels.Select(level=>level.Id)).Concat(page.Scopes.Select(scope=>scope.Column)).DistinctBy(column=>column.Source.Id).ToArray();
         var result=new StringBuilder().AppendLine("    /// <summary>逻辑父范围只编译id及实际父层位，不锁无关显示路径。</summary>")
             .AppendLine($"    private static readonly NonRedundantReadPlan LogicalParentPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileCross({Literal(table.Source.Id)},new string[]{{\"id\"}},new string[]{{{string.Join(",",parents.Select(column=>Literal(column.Source.ColumnName)))}}}{NonRedundantCrossTableCompilation.BindingArgument(model,table,page)});")

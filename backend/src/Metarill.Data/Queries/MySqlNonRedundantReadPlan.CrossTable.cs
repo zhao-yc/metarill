@@ -7,7 +7,8 @@ using Metarill.Core.Security;
 namespace Metarill.Data.Queries;
 
 /// <summary>隐藏原始ID位只供存储核验，不能混入公开VO；有效性表达式供同范围COUNT／统计复用。</summary>
-internal sealed record MySqlCrossTableProjection(CrossTableSparseSelection Selection,IReadOnlyDictionary<string,string> RawSlots,string Validity,string Reachable,string? SharedGroupKey=null,bool RequireRowValidity=false);
+internal sealed record MySqlCrossTableProjection(CrossTableSparseSelection Selection,IReadOnlyDictionary<string,string> RawSlots,string Validity,string Reachable,
+    IReadOnlySet<string> Int32NodeFields,string? SharedGroupKey=null,bool RequireRowValidity=false);
 
 public static partial class MySqlNonRedundantReadCompiler
 {
@@ -248,7 +249,12 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                     result.Add(nameField,("CASE WHEN "+string.Join(" OR ",paths.Skip(index))+" THEN "+text+" END","string"));
                 }
-                (scopeOnly?scopedCrossProjections:crossProjections).Add(key,new(selection,new ReadOnlyDictionary<string,string>(raw),valid,"("+string.Join(" OR ",paths)+")"));values=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);crossValues.Add(key,values);
+                // 原槽可用 BIGINT 或文本，实际节点位宽独立保留给父范围校验。
+                var int32NodeFields = selection.Slots.Where((_, index) => levels[index].AlternateKey?.LogicalType == "int32")
+                    .Select(slot => slot.ColumnName).ToHashSet(StringComparer.Ordinal);
+                (scopeOnly?scopedCrossProjections:crossProjections).Add(key,new(selection,new ReadOnlyDictionary<string,string>(raw),
+                    valid,"("+string.Join(" OR ",paths)+")",int32NodeFields));
+                values=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);crossValues.Add(key,values);
             }
             var value=values[name];
             if(followPublishedKey)

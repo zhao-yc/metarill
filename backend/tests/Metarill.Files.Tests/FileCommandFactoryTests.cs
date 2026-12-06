@@ -4646,6 +4646,77 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(3,reads);
     }
 
+    /// <summary>共享级联的附件父范围按实际 INT 祖先键读取，稀疏记录从真正的后代还原该键。</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    public async Task File_parent_resolves_an_explicit_int32_cross_ancestor(int redundant, bool locking)
+    {
+        var catalog = FileRedundantSharedParentScopeTests.Catalog("string", "int64");
+        var table = catalog.ConfigTables.Single(item => item.Id == "1");
+        table.IsRongyu = redundant;
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "narrow_country", ConfigTableId = table.Id, ColumnName = "country_id",
+            LogicalType = "int32", YzProjectId = catalog.YzProjectId
+        });
+        foreach (var control in catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id && column.ControlKind == "CascadeTree"))
+        {
+            var definition = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+            definition["levels"]![0]!["idField"] = "business_key";
+            control.ControlDetail = definition.ToJsonString();
+        }
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "int_root_key", ConfigTableId = "2", ColumnName = "business_key",
+            LogicalType = "int32", IsDbNotNull = 1, YzProjectId = catalog.YzProjectId
+        });
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new
+            { id = "int_root_index", configTableId = "2", indexName = "uniq_root", isUnique = 1 }));
+        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new
+            { id = "int_root_index_column", configIndexId = "int_root_index", configColumnId = "int_root_key", sortNo = 1 }));
+
+        var scope = FileReferenceScope.CompilePage(catalog, table, catalog.ConfigPages.Single(page => page.Id == "101"));
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var actor = new RuntimeActor(12, "INT 附件父级", false, "1", "9");
+        var store = new SqlRowStore(session, catalog);
+        var reads = 0;
+        provider.Read = command =>
+        {
+            reads++;
+            Assert.Equal(locking, command.CommandText.EndsWith(" FOR UPDATE", StringComparison.Ordinal));
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            var sql = command.CommandText;
+            if (sql.Contains("FROM `file_shared_place`", StringComparison.Ordinal))
+                return Row(("id", 31L), ("area_id", 21L));
+            if (sql.Contains("FROM `file_shared_area`", StringComparison.Ordinal))
+                return Row(("id", 21L), ("country_id", (long)int.MaxValue));
+
+            Assert.Contains("FROM `file_shared_country`", sql);
+            Assert.Contains("`business_key`=@node", sql);
+            Assert.Equal(int.MaxValue, Assert.IsType<int>(command.Parameters["node"].Value));
+            return Row(("business_key", int.MaxValue));
+        };
+        var record = new Dictionary<string, object?>
+        {
+            ["country_id"] = (long)int.MaxValue, ["area_id"] = null,
+            ["place_id"] = null, ["warehouse_id"] = null
+        };
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            FileCrossParentScope.KeyValuesAsync(scope.Crosses, store, record, actor, false, default));
+        Assert.Equal(0, reads);
+
+        record["country_id"] = redundant == 1 ? int.MaxValue : null;
+        if (redundant == 0) record["place_id"] = "31";
+        Task<string[]> Read() => FileCrossParentScope.KeyValuesAsync(scope.Crosses, store, record, actor, locking, default);
+        var keys = locking ? await session.InTransactionAsync(Read) : await Read();
+        Assert.Equal("2147483647", Assert.Single(keys));
+        Assert.Equal(redundant == 1 ? 1 : 3, reads);
+    }
+
     /// <summary>附件沿独立树的真实业务节点逐层核验，主键和越界值均不能替代。</summary>
     [Theory]
     [InlineData(0,false,0)]

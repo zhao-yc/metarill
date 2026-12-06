@@ -83,6 +83,39 @@ public sealed class NonRedundantCrossTableScopeSqlTests
             NonRedundantCrossTableReadTests.Scopes(catalog),["place_id"]));
     }
 
+    /// <summary>来源槽允许较宽的存储类型，父 ID 仍受实际发布的 INT 节点键限制。</summary>
+    [Theory]
+    [InlineData("int64")]
+    [InlineData("string")]
+    public void Int32_ancestor_rejects_out_of_range_ids_before_applying_the_scope(string storage)
+    {
+        var catalog = NonRedundantCrossTableReadTests.Catalog("scope_narrow_root", storage, "int64");
+        var control = catalog.ConfigColumns.Single(column => column.Id == "15");
+        var definition = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+        definition["levels"]![0]!["idField"] = "business_key";
+        control.ControlDetail = definition.ToJsonString();
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "29", ConfigTableId = "2", ColumnName = "business_key", LogicalType = "int32", IsDbNotNull = 1
+        });
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new { id = "210", configTableId = "2", isUnique = 1 }));
+        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new { configIndexId = "210", configColumnId = "29" }));
+        var plan = NonRedundantReads.CompileWithCrossTables(catalog, "1", ["id"],
+            NonRedundantCrossTableReadTests.Scopes(catalog), ["country_id"]);
+        using var session = Session();
+        var query = session.Select<Row>();
+        var before = query.ToSql();
+        object invalid = storage == "string" ? "2147483648" : (long)int.MaxValue + 1;
+        object valid = storage == "string" ? "2147483647" : (long)int.MaxValue;
+        Assert.Throws<ArgumentException>(() =>
+            NonRedundantCrossTableScopeSql.Apply(query, session, plan, "country_id", "root", invalid, catalog.YzProjectId));
+        Assert.Equal(before, query.ToSql());
+        var sql = NonRedundantCrossTableScopeSql.Apply(query, session, plan, "country_id", "root", valid, catalog.YzProjectId).ToSql();
+        Assert.Contains("@root_value", sql);
+        Assert.Matches(@"cross[0-9]+\.`business_key`", sql);
+        Assert.DoesNotContain("2147483647", sql);
+    }
+
     /// <summary>文本父级由发布层决定，逻辑祖先按字节匹配且所有原值独立绑定。</summary>
     [Fact]
     public void Text_parent_matches_the_logical_ancestor_by_exact_bytes()

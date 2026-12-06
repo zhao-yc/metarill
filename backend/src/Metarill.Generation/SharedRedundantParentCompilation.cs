@@ -245,8 +245,9 @@ internal static class SharedRedundantParentCompilation
                 .AppendLine($"    private static string SharedR1ParentKey{page.Source.Id}(string? value)=>!global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(value)?value:throw new ArgumentException(\"当前页面要求非空文本parentId。\");");
         else
         {
-            // 同一个路由值要能写入本页每个真实父字段，存在 INT 槽时先按窄位宽解析。
-            var integerType=fields.Any(field=>field.Type=="int?")?"int":"long";
+            // 存储槽可以比节点键宽，父参数仍按实际范围的最窄整数类型校验。
+            var integerType = fields.Any(field => field.Type == "int?" ||
+                ForColumn(model, table, page, field).Any(path => path.Level.Int32Key)) ? "int" : "long";
             result.AppendLine(integerType=="int"
                 ?"    /// <summary>父ID必须符合已发布位宽且不接受前导零、符号或空白。</summary>"
                 :"    /// <summary>父ID不接受前导零、符号或空白。</summary>")
