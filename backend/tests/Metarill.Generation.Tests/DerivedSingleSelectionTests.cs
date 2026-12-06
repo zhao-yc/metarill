@@ -1,7 +1,10 @@
+using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
@@ -1382,8 +1385,133 @@ public sealed class DerivedSingleSelectionTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>三种已发布配置沿真实字典父范围匹配，改用物理简称时沿用原业务名称字段。</summary>
+    [Theory]
+    [InlineData("nameOverride")]
+    [InlineData("stringKey")]
+    [InlineData("scope")]
+    public async Task Published_derived_selection_configurations_preserve_original_import_and_scope(string kind)
+    {
+        const string prefix = "published_single";
+        const string ns = "Example.PublishedDerivedSingle";
+        const string parentId = "71";
+        const long selectedId = 9007199254740993L;
+        var catalog = Catalog(prefix, parent: true);
+        var overrideName = kind == "nameOverride";
+        var targetName = overrideName ? "name" : "company_name";
+        var label = kind == "scope" ? "固定公司" : overrideName ? "客户简称" : "联接公司";
+        if (overrideName)
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "15")
+                .Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"name"}""");
+        if (kind == "stringKey")
+            catalog.ConfigColumns.Single(column => column.Id == "27").LogicalType = "string";
+        if (kind == "scope")
+            catalog.ConfigPages.Single(page => page.Id == "201").WhereSql += " AND company_name='固定公司'";
+
+        var model = GenerationModel.Create(catalog, ns);
+        var source = model.Tables.Single(table => table.Source.Id == "1");
+        var page = source.Pages.Single(candidate => candidate.Source.Id == "101");
+        var field = source.Columns.Single(column => column.Source.Id == "15");
+        var selection = NonRedundantSelectionCompilation.Resolve(model, source, page, field);
+        Assert.Equal(targetName, selection.Name.Source.ColumnName);
+        Assert.Equal("201", selection.TargetPage.Source.Id);
+        var listing = SelectionNameFilterCompilation.ForPage(model, source, page);
+        Assert.Equal("customerCompanyName", Assert.Single(listing.Bindings).FilterKey);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-published-derived-select");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new FrontendPackager().Validate(catalog);
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor = new RuntimeActor(901, "派生单选测试", false, catalog.YzProjectId, "5");
+            using var runtime = new SharedExcelReadTransport(assembly, ns, "PublishedSingleOrder",
+                pageId: "101", actor: actor, authorization: new PublishedSelectionImportAuthorization(actor));
+            runtime.AdditionalFixedPredicate = (entity, sql, parameters) =>
+            {
+                if (entity.Name != "PublishedSingleParty") return null;
+                if (kind == "scope" && sql.StartsWith("EXISTS (SELECT 1 FROM \x60published_single_party\x60", StringComparison.Ordinal))
+                {
+                    Assert.Contains("JOIN \x60published_single_company\x60", sql);
+                    Assert.Contains("b.`id`=`a`.`id`", sql);
+                    var condition = Assert.Single(parameters, pair => Equals(pair.Value, label));
+                    Assert.Contains("=@" + condition.Key, sql.Replace(" ", "", StringComparison.Ordinal));
+                    // 这里编译相关范围。真正的名称查询由下面的固定读取传输验证。
+                    return _ => throw new InvalidOperationException("逻辑条件应由固定读取执行。");
+                }
+                var match = Regex.Match(sql, @"^\s*\(\s*\x60status\x60\s*=\s*@(?<status>\w+)\s*\)\s*AND\s*\(\s*\x60segment\x60\s*=\s*@(?<segment>\w+)\s*\)\s*$");
+                if (!match.Success) return null;
+                var status = Convert.ToInt32(parameters[match.Groups["status"].Value], CultureInfo.InvariantCulture);
+                var segment = Convert.ToInt32(parameters[match.Groups["segment"].Value], CultureInfo.InvariantCulture);
+                return row => Equals(entity.GetProperty("Status")!.GetValue(row), status) &&
+                    Equals(entity.GetProperty("Segment")!.GetValue(row), segment);
+            };
+            runtime.Add("PublishedSingleGroup", new Dictionary<string, object?> { ["Id"] = 71L, ["YzProjectId"] = 54L });
+            if (overrideName)
+            {
+                // 简称相同的其它父组记录不能参与导入反查。
+                runtime.Add("PublishedSingleParty", Party(selectedId, 71));
+                runtime.Add("PublishedSingleParty", Party(selectedId + 1, 72));
+            }
+
+            var fixedQueries = 0;
+            runtime.Transport.QueryRows = (sql, parameters) =>
+            {
+                fixedQueries++;
+                Assert.Contains("FROM \x60published_single_party\x60", sql);
+                Assert.Matches(@"\x60group_id\x60\s*=\s*@\w+", sql);
+                Assert.Matches(@"\x60yz_project_id\x60\s*=\s*@\w+", sql);
+                var bound = parameters.Cast<DbParameter>().ToArray();
+                Assert.Contains(bound, parameter => Equals(parameter.Value, 71L));
+                var match = bound.Last(parameter => parameter.ParameterName.StartsWith("filter_", StringComparison.Ordinal));
+                if (kind == "stringKey")
+                    Assert.Matches(@"BINARY CAST\(\w+\.\x60id\x60 AS CHAR\)=BINARY \w+\.\x60company_id\x60", sql);
+                if (kind == "scope")
+                {
+                    Assert.Contains("JOIN \x60published_single_company\x60", sql);
+                    Assert.Contains(bound, parameter => parameter != match && Equals(parameter.Value, label));
+                }
+                var count = sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal);
+                var matchesLabel = Equals(match.Value, label);
+                var rows = new DataTable();
+                rows.Columns.Add(count ? "total" : "id", typeof(long));
+                if (count) rows.Rows.Add(matchesLabel ? 1L : 0L);
+                else if (matchesLabel) rows.Rows.Add(selectedId);
+                return rows;
+            };
+
+            var import = await runtime.Parse(new Dictionary<string, object?> { ["客户"] = label }, parentId);
+            Assert.Equal(selectedId.ToString(CultureInfo.InvariantCulture), import["customerId"].ToString());
+            var invalid = await Assert.ThrowsAsync<PageImportException>(() =>
+                runtime.Parse(new Dictionary<string, object?> { ["客户"] = "其它名称" }, parentId));
+            Assert.Equal(PageImportError.Relation, invalid.Code);
+            if (!overrideName) Assert.True(fixedQueries >= 2);
+
+            Dictionary<string, object?> Party(long id, long groupId) => new()
+            {
+                ["Id"] = id, ["GroupId"] = groupId, ["YzProjectId"] = 54L,
+                ["Name"] = label, ["Status"] = 1, ["Segment"] = 1
+            };
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>仅提供原导入页面的权限，反查不能借用字典页列表权限。</summary>
+    private sealed class PublishedSelectionImportAuthorization(RuntimeActor actor) : IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor() => actor;
+
+        public void RequirePagePermission(string pageId, string operation)
+        {
+            Assert.Equal("101", pageId);
+            Assert.Equal("import", operation);
+        }
+    }
+
     /// <summary>未证明名称、目标、父／附加条件或终点在写stage之前拒绝，隐藏控制也不能绕过。</summary>
-    [Theory][InlineData("global")][InlineData("type2")][InlineData("hiddenName")][InlineData("broken")][InlineData("credential")][InlineData("array")][InlineData("stringKey")][InlineData("scope")][InlineData("form")][InlineData("hiddenBad")][InlineData("nameOverride")]
+    [Theory][InlineData("global")][InlineData("type2")][InlineData("hiddenName")][InlineData("broken")][InlineData("credential")][InlineData("array")][InlineData("form")][InlineData("hiddenBad")]
     public void Invalid_derived_single_selection_is_rejected_before_staging(string kind)
     {
         var c=Catalog("derived_single",true);var name=c.ConfigColumns.Single(column=>column.Id=="28");
@@ -1394,10 +1522,7 @@ public sealed class DerivedSingleSelectionTests
         if(kind=="hiddenBad")c.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="15");
         if(kind=="credential"){c.ConfigColumns.Single(column=>column.Id=="44").ColumnName="password";name.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.password");}
         if(kind=="array")c.ConfigColumns.Single(column=>column.Id=="44").ControlKind="FileLibrary";
-        if(kind=="stringKey")c.ConfigColumns.Single(column=>column.Id=="27").LogicalType="string";
-        if(kind=="scope")c.ConfigPages.Single(page=>page.Id=="201").WhereSql+=" AND company_name='X'";
         if(kind=="form")c.ConfigColumns.Single(column=>column.Id=="15").ControlDetail="{\"pageId\":\"201\",\"nameField\":\"company_name\",\"whereSql\":\"segment=@formParameters.segment\"}";
-        if(kind=="nameOverride")c.ConfigPageColumns.Single(field=>field.ConfigPageId=="101"&&field.ConfigColumnId=="15").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"nameField\":\"name\"}");
         var output=Path.Combine(Path.GetTempPath(),"metarill-derived-single-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidDerivedSingle",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }
     /// <summary>客户的company_name继续沿既有联接，单选附加条件只使用目标页已经执行的固定条件。</summary>
