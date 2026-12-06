@@ -719,14 +719,20 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
-    /// <summary>冗余来源的原多值控件使用同一发布 INT 父键读取非冗余字典，名称副本沿实际层位维护。</summary>
+    /// <summary>冗余来源的原多值控件使用同一发布 INT 父键读取字典，名称副本沿实际层位维护。</summary>
     [Theory]
     [InlineData("OnlyNew", "list")]
     [InlineData("OverWriteByFirstColumn", "edit", true)]
-    public async Task Stored_source_sparse_multi_targets_share_int32_parent(string import, string export, bool compound = false)
+    [InlineData("OnlyNew", "list", false, 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 1)]
+    public async Task Stored_source_multi_targets_share_int32_parent(string import, string export, bool compound = false, int targetStorage = 0)
     {
-        var catalog = Int32MultipleChoiceCatalog(import, export, sourceStorage: 1);
-        if (compound) AddSecondTextAncestor(catalog);
+        var catalog = Int32MultipleChoiceCatalog(import, export, targetStorage, sourceStorage: 1);
+        if (compound)
+        {
+            AddSecondTextAncestor(catalog);
+            if(targetStorage == 1) AddStoredDictionarySecondaryPaths(catalog, "83", "84");
+        }
         const string ns = "Example.StoredSparseInt32MultipleChoices";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == "2");
@@ -734,9 +740,11 @@ public sealed class TextCascadeParentRelationTests
         var multi = MultiSelectCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "704"));
         var checkbox = DatabaseCheckboxCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "706"));
         Assert.True(multi.Definition is {SameParent:true,LogicalSourceParent:false,SharedInt32CrossParent:true} &&
-            checkbox.Definition is {LogicalSourceParent:false,LogicalTargetPage:not null,LogicalParentBusinessKey.Property:"BusinessKey"},
+            checkbox.Definition is {LogicalSourceParent:false,SharedInt32CrossParent:true,LogicalParentBusinessKey.Property:"BusinessKey"},
             $"多选：{multi.Reason}；复选：{checkbox.Reason}");
         Assert.Equal(compound, checkbox.Definition!.CompoundPhysicalSource);
+        if (targetStorage == 1) Assert.NotNull(checkbox.Definition.PhysicalTargetPage);
+        else Assert.NotNull(checkbox.Definition.LogicalTargetPage);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
         var maintenance = MixedRelationPropagationCompilation.ForModel(model);
@@ -754,6 +762,12 @@ public sealed class TextCascadeParentRelationTests
             Assert.Contains("`country_id` AS CHAR", sql);
             Assert.Contains("`business_key`", sql);
             if (compound) Assert.Contains("`other_country_id` AS CHAR", sql);
+            if (targetStorage == 1)
+            {
+                Assert.Contains("BINARY CAST(multi_value.`country_id` AS CHAR)", sql);
+                Assert.DoesNotContain("multi_parent.", sql);
+                if (compound) Assert.Contains("BINARY CAST(multi_value.`other_country_id` AS CHAR)", sql);
+            }
             Assert.Contains(reverse.Cast<object>(), entry =>
             {
                 var type = entry.GetType();
@@ -774,12 +788,22 @@ public sealed class TextCascadeParentRelationTests
             Assert.Contains("sharedParentKey=SharedR1ParentKey201(parentId)", service);
             Assert.Contains("int.Parse(targetParentId!, CultureInfo.InvariantCulture)", service);
             Assert.Contains("int.Parse(parentId!,CultureInfo.InvariantCulture)", service);
-            if (compound) Assert.Contains("Convert.ToString(entity.OtherCountryId,CultureInfo.InvariantCulture),StringComparison.Ordinal", service);
+            if (compound)
+            {
+                Assert.Contains("Convert.ToString(entity.OtherCountryId,CultureInfo.InvariantCulture),StringComparison.Ordinal", service);
+                if (targetStorage == 1)
+                {
+                    Assert.Contains("ApplyTextParent(query,session,\"other_country_id\",targetParentId!)", service);
+                    Assert.Contains("ApplyTextParent(query,session,\"other_country_id\",parentId!)", service);
+                }
+            }
             Assert.Contains("ImportMulti201_704Async", service);
             Assert.Contains("ImportCheckbox201_706Async", service);
             Assert.Contains("Export201Async", service);
             Assert.Contains("entity.MultiitemNames,", service);
             Assert.Contains("entity.CheckitemNames,", service);
+            Assert.Contains("ApplyJsonArrayHasAnyId(session,query,entity=>entity.MultiitemIds", service);
+            Assert.Contains("ApplyJsonArrayHasAnyId(session,query,entity=>entity.CheckitemIds", service);
             foreach (var operation in new[] { "restore", "build" })
                 await NonRedundantApplicationFixture.BuildAsync(directory, operation);
         }
@@ -791,6 +815,7 @@ public sealed class TextCascadeParentRelationTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(0, 1)]
+    [InlineData(1, 1)]
     public void Int32_multiple_choices_reject_same_table_primary_parent(int targetStorage, int sourceStorage = 0)
     {
         var catalog = Int32MultipleChoiceCatalog("OnlyNew", "list", targetStorage, sourceStorage);
@@ -806,7 +831,7 @@ public sealed class TextCascadeParentRelationTests
         Assert.Null(multi.Definition);
         Assert.Null(checkbox.Definition);
         Assert.Contains("共同发布的跨表 INT 父键", multi.Reason);
-        if (targetStorage == 1)
+        if (targetStorage == 1 && sourceStorage == 0)
         {
             foreach (var (column, name, dictionary) in new[] { ("704", "multiitem_names", "830"), ("706", "checkitem_names", "840") })
             {

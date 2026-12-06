@@ -107,7 +107,8 @@ public static class DerivedCrossTableCaches
                 Metarill.Data.Queries.MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign) is {} controlPage&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxPage(catalog,target,controlPage);
             if(d.CheckboxSourceParentId is not null||projectCheckboxControl||projectForm||
-                multiPage is not null&&(target.IsRongyu==0||CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,multiPage)))
+                multiPage is not null&&(target.IsRongyu==0||CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,multiPage)||
+                    Metarill.Data.Queries.MySqlNonRedundantReadCompiler.ProjectStoredInt32Parent(catalog,target,multiPage) is not null))
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);
             // 固定路径条件的归属要在整条 SQL 中证明，候选单独通过不足以发布副本。
             if(self&&(SelfTreeCache.HasSelfTreeScopedPage(catalog,d.SelfTreePageId)||SelfTreeCache.HasStoredScope(catalog,d.SelfTreePageId)||
@@ -123,7 +124,7 @@ public static class DerivedCrossTableCaches
     public static IReadOnlySet<string> ScopedSingleReferencedTables(MetadataCatalog catalog,IReadOnlyList<RelationCacheDefinition> definitions)
     {
         var referenced=new HashSet<string>(StringComparer.Ordinal);
-        var byTable=definitions.Where(definition=>definition.ScopedSinglePageId is not null||HasStoredMultiTextParent(definition)||
+        var byTable=definitions.Where(definition=>definition.ScopedSinglePageId is not null||HasStoredMultiBusinessParent(definition)||
             HasJoinedCheckboxPath(definition)||HasJoinedCascadeName(definition))
             .GroupBy(definition=>definition.SourceTableId);
         foreach(var group in byTable)
@@ -137,12 +138,12 @@ public static class DerivedCrossTableCaches
         }
         return referenced;
 
-        bool HasStoredMultiTextParent(RelationCacheDefinition definition)
+        bool HasStoredMultiBusinessParent(RelationCacheDefinition definition)
         {
             if(!definition.Multiple)return false;
             var target=catalog.ConfigTables.Single(table=>table.Id==definition.TargetTableId);
             var relation=catalog.ConfigColumns.Single(column=>column.Id==definition.ForeignColumnId);
-            return Metarill.Data.Queries.MySqlNonRedundantReadCompiler.StoredTextMultiTargetPage(catalog,target,relation) is not null;
+            return Metarill.Data.Queries.MySqlNonRedundantReadCompiler.StoredBusinessMultiTargetPage(catalog,target,relation) is not null;
         }
 
         bool HasJoinedCascadeName(RelationCacheDefinition definition)

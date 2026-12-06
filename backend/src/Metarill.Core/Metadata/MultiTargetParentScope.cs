@@ -476,7 +476,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource)&&
             Logical&&targetTable is {IsRongyu:0}&&LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate
             ?alternate:null;
-        var storedCrossParent=source.IsRongyu==1&&projectSingleSource?StoredCrossInt32Key??sparseCrossKey:sparseCrossKey;
+        var storedCrossParent=source.IsRongyu==1&&(projectSingleSource||projectMultiSource)
+            ?StoredCrossInt32Key??sparseCrossKey:null;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
             (sourcePageId is null||page.Id==sourcePageId)).ToArray();
         var selected=sourcePages.Select(page=>

@@ -144,7 +144,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var syntax=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)
             .Concat(ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page)));
         var projectStoredScope=MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
-        var parent=MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page)??
+        var parent=MySqlNonRedundantReadCompiler.ProjectStoredInt32Parent(catalog,target,page,syntax)??
+            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page)??
             (projectStoredScope
                 ?MultiTargetParentScope.CompileCheckboxPage(catalog,target,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
                 :MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,page));

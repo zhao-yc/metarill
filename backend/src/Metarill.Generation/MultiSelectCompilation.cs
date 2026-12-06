@@ -86,7 +86,7 @@ internal static class MultiSelectCompilation
             return null;
         var definition = Resolve(model, table, page, source, forService: true).Definition;
         if(table.Source.IsRongyu!=0&&definition is not {SharedTextParent:not null,Target.Source.IsRongyu:0}&&
-            definition is not {SharedInt32CrossParent:true,Target.Source.IsRongyu:0}&&definition?.SharedSelfTreeParent is null)
+            definition?.SharedInt32CrossParent!=true&&definition?.SharedSelfTreeParent is null)
             return null;
         if (definition?.TargetParentField is {} field &&
             !page.Searchable.Any(column => column.JsonName == field && ControlRenderer.HasScalarSourceFilter(model, page, column)))
@@ -131,7 +131,7 @@ internal static class MultiSelectCompilation
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var storedInt32Parent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&!table.IsGlobal
+            var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,targetPage.Source):null;
             var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
@@ -230,7 +230,7 @@ internal static class MultiSelectCompilation
                 ?targetParents.Single().Columns.Single(column=>column.Source.Id==key.Id):null;
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
             var sharedInt32CrossParent=storedInt32Parent is not null||same&&!functionForm&&
-                (table.Source.IsRongyu==0||target.Source.IsRongyu==0)&&!table.IsGlobal&&!target.IsGlobal&&
+                !table.IsGlobal&&!target.IsGlobal&&
                 (NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
                     target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
             if(sharedInt32CrossParent&&(!same||targetAlternateKey?.LogicalType!="int32"||
@@ -353,7 +353,7 @@ internal static class MultiSelectCompilation
                 if(proof.Page.Id!=targetPage.Source.Id)return Gap("全局多选缓存必须使用同一固定字典页。");
             }
             // R1派生数组不能只证明候选：同一根定义还须取得数据层缓存证明，Full报告与实际发布保持一致。
-            if(table.Source.IsRongyu==1&&names is not null&&(scoped||derived||sharedSelfTreeParent is not null))Metarill.Data.Relations.DerivedCrossTableCaches.Validate(model.Catalog,[new(table.Source.Id,source.Source.Id,target.Source.Id,name.Source.Id,names.Source.Id,true)],[]);
+            if(table.Source.IsRongyu==1&&names is not null&&(scoped||derived||sharedSelfTreeParent is not null||storedInt32Parent is not null))Metarill.Data.Relations.DerivedCrossTableCaches.Validate(model.Catalog,[new(table.Source.Id,source.Source.Id,target.Source.Id,name.Source.Id,names.Source.Id,true)],[]);
             return new(new(source, target, targetPage, name, names, same, targetField, targetParents, effective.ButtonText)
                 {
                     LogicalSourceParent=logicalSourceParent,

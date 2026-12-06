@@ -328,7 +328,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 sourcePage is not null&&selectedScope is not null
                 ?MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,selectedScope)
                 :null;
-            var pageParent=fixedParent?.Target??formPageParent??(selectedScope is null?null:MultiParent(catalog,selectedScope,checkbox));
+            var storedInt32Parent=selectedScope is null?null:ProjectStoredInt32Parent(catalog,target,selectedScope,control:control);
+            var pageParent=storedInt32Parent??fixedParent?.Target??formPageParent??(selectedScope is null?null:MultiParent(catalog,selectedScope,checkbox));
             var selfTreeParent=pageParent is {Logical:false}&&selectedScope is not null&&
                 MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,pageParent.Target,pageParent.Parent,selectedScope) is not null;
             var controlParents=CheckboxControlParents(target,control);
@@ -342,7 +343,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 IsPublishedGlobalCheckboxPhysicalParent(catalog,target,selectedScope,pageParent,checkbox);
             var allowFormParent=projectCheckbox||globalCheckboxParent||formPageParent is not null&&
                 controlParents.All(range=>formPageParent.HasTarget(range.Target.Id));
-            var sourceBinding=fixedParent is {} paired?paired.Source:
+            var sourceBinding=storedInt32Parent is null&&fixedParent is {} paired?paired.Source:
                 sharedCheckbox||sourcePage is null&&(globalCheckboxParent||projectCheckbox)
                 ?parent?.CheckboxSource(catalog,table,relation,
                     allowProjectPhysicalColumns:projectCheckbox):
@@ -360,24 +361,25 @@ public static partial class MySqlNonRedundantReadCompiler
             var sharedStoredBusinessParent=target.IsRongyu==1&&!global&&selectedScope is not null&&
                 pageParent is {Logical:false}&&sourceBinding is {LogicalPages.Count:>0}&&
                 UsesSharedStoredBusinessParent(table,sourceBinding,target,selectedScope,pageParent,int32Key:storedInt32);
-            if((storedInt32||logicalInt32)&&(!storedInt32||!sharedStoredBusinessParent||
-                controlParents.Any(range=>!pageParent!.HasTarget(range.Target.Id))))
+            var storedBusinessPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null
+                ?StoredBusinessCacheParent(table,sourceBinding,target,selectedScope,pageParent,allowInt32:storedInt32):null;
+            var storedSourceInt32=table.IsRongyu==1&&!global&&!GlobalCrossTableTarget.Declared(table)&&
+                sourceBinding is not null&&sourceBinding.AdditionalColumns.Prepend(sourceBinding.Column)
+                    .Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,table,field));
+            if(target.IsRongyu==1&&(storedInt32||logicalInt32||storedSourceInt32)&&
+                (!storedInt32||!sharedStoredBusinessParent&&storedBusinessPath is null||
+                    controlParents.Any(range=>!pageParent!.HasTarget(range.Target.Id))))
                 throw new InvalidOperationException("多值名称要求来源与冗余字典共用同一已发布 INT 父范围。");
             var sparseInt32=table.IsRongyu==1&&target.IsRongyu==0&&!global&&!GlobalCrossTableTarget.Declared(table)&&
                 pageParent is {Logical:true,Global:false}&&pageParent.LogicalAlternateKey(catalog,target) is {LogicalType:"int32"};
-            var storedSourceInt32=table.IsRongyu==1&&target.IsRongyu==0&&!global&&!GlobalCrossTableTarget.Declared(table)&&
-                sourceBinding is not null&&sourceBinding.AdditionalColumns.Prepend(sourceBinding.Column)
-                    .Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,table,field));
             var sharedSparseBusinessParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
                 (!global||GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&
                 (!GlobalCrossTableTarget.Declared(table)||global&&
                     GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,table))&&
                 pageParent is {Logical:true,Global:false}&&sourceBinding is {LogicalPages.Count:0}&&
                 UsesSharedSparseBusinessParent(target,selectedScope,pageParent,table,sourceBinding,int32Key:sparseInt32);
-            if((sparseInt32||storedSourceInt32)&&(!sparseInt32||!sharedSparseBusinessParent))
+            if(target.IsRongyu==0&&(sparseInt32||storedSourceInt32)&&(!sparseInt32||!sharedSparseBusinessParent))
                 throw new InvalidOperationException("多值名称缓存缺少两端共同发布的 INT 业务父范围。");
-            var storedTextPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null
-                ?StoredBusinessCacheParent(table,sourceBinding,target,selectedScope,pageParent):null;
             if(pageParent is {Global:true,SelfTreeBusinessParent:false}&&sourceBinding is {AdditionalColumns.Count:>0}&&!sharedStoredBusinessParent)
                 RequireCompoundGlobalSourceParent(catalog,target.Id,selectedScope!.Id,sourceBinding);
             var sourceParentSql=sourceBinding is {LogicalPages.Count:>0} or {AdditionalColumns.Count:>0}
@@ -398,9 +400,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 exactSingleCandidate:storedGlobalExact)
             {
                 SelectedMultiPage=selectedPage,
-                MultiCandidateParent=selfTreeParent?pageParent:fixedParent?.Target,
+                MultiCandidateParent=storedInt32Parent??(selfTreeParent?pageParent:fixedParent?.Target),
                 SharedStoredMultiBusinessParent=sharedStoredBusinessParent,
-                StoredMultiTextPath=storedTextPath,
+                StoredMultiBusinessPath=storedBusinessPath,
                 AllowsExactMultiSelection=!checkbox,
                 AllowsStoredExactCheckbox=checkbox,
                 MultiParentOwner=sourceParent is null?null:(new(table,parentAlias),sourceParent,[]),
@@ -478,8 +480,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 var dependency=new Dictionary<string,IReadOnlySet<string>>(StringComparer.Ordinal){{output,rootFields}};
                 // 删除树目标时仍按源数组找到消费者，不依赖目标当前还存在。
                 customReverse.Add(new(target.TableName,from,ArrayMember(array,"@target_text"),"predicate",dependency));
-                // 文本祖先使用下方目标路径的真实业务键反查，不能按父节点整数主键匹配来源。
-                if(parent is not null&&sourceParent is not null&&!sharedSparseBusinessParent&&storedTextPath is null&&!selfTreeParent)
+                // 业务祖先使用下方目标路径的真实业务键反查，不能按父节点整数主键匹配来源。
+                if(parent is not null&&sourceParent is not null&&!sharedSparseBusinessParent&&storedBusinessPath is null&&!selfTreeParent)
                 {
                     var parentFields=nested.PhysicalReferences.Where(item=>item.Table==parent.Parent.TableName).Select(item=>item.Column.Name).ToHashSet(StringComparer.Ordinal);
                     var alternate=parent.Global?null:parent.LogicalAlternateKey(catalog,target);

@@ -427,7 +427,7 @@ internal static class RelationPropagationCompilation
                         .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
                 }
             }
-            if(MySqlNonRedundantReadCompiler.StoredTextMultiTargetPage(model.Catalog,target.Source,relation) is not {} page)
+            if(MySqlNonRedundantReadCompiler.StoredBusinessMultiTargetPage(model.Catalog,target.Source,relation) is not {} page)
                 continue;
             recursive.Add(page.Id);
             recursive.UnionWith(model.Catalog.ConfigPages.Where(source=>source.ConfigTableId==binding.SourceTableId).Select(source=>source.Id));

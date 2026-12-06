@@ -954,7 +954,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>混合存储的实时数组从实际来源还原已验证的业务祖先，目标仍使用物理父列。</summary>
         private bool SharedStoredMultiBusinessParent { get; init; }
-        private RedundantSharedParentPlan? StoredMultiTextPath { get; init; }
+        private RedundantSharedParentPlan? StoredMultiBusinessPath { get; init; }
 
         /// <summary>父表沿用实际项目范围。逻辑父按已发布的业务键核对存在性，文本路径沿用完整可见性证明。</summary>
         private string MultiParentPredicate(MultiTargetParentScope parent,string target)
@@ -980,7 +980,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(MultiParentOwner is {} role&&SelectedMultiPage is {} selected)
             {
                 var sourceParent=new MultiSourceParent(role.Column,[]){AdditionalColumns=role.Additional};
-                var path=StoredMultiTextPath??StoredBusinessCacheParent(role.Owner.Table,sourceParent,root,selected,parent);
+                var path=StoredMultiBusinessPath??StoredBusinessCacheParent(role.Owner.Table,sourceParent,root,selected,parent);
                 if(path is not null)
                 {
                     cascadeCacheOwnerFields.Add(role.Column.ColumnName);

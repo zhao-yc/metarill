@@ -290,7 +290,7 @@ internal static class DatabaseCheckboxCompilation
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var storedInt32Parent=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
+            var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
             var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
@@ -304,7 +304,7 @@ internal static class DatabaseCheckboxCompilation
                 explicitPage!=fixedPage||target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
                     exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))))
                 return Gap("共用文本父键的复选需要表级发布的标量名称和已证明的页面条件。");
-            var ordinaryCompoundParent=!sharedSelfTreeParent&&!functionForm&&!table.IsGlobal&&exactTarget is null&&namePage is {} actualTarget&&
+            var ordinaryCompoundParent=!sharedInt32CrossParent&&!sharedSelfTreeParent&&!functionForm&&!table.IsGlobal&&exactTarget is null&&namePage is {} actualTarget&&
                 (sourceScopeColumns.Length>1||actualTarget.Scopes.Count(scope=>scope.Source=="parent")>1)&&
                 !sourceScopeColumns.Any(column=>NonRedundantCrossParentCompilation.Managed(model,table,page,column))
                 ?projectStoredGlobalParent??MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(model.Catalog,target.Source,actualTarget.Source)
@@ -467,7 +467,7 @@ internal static class DatabaseCheckboxCompilation
                 (namePage.Condition is {Syntax.Variables.Count:0}||namePage.Condition is null&&namePage.Scopes.Any(scope=>scope.Source=="parent"))&&
                 !FixedPageConditionCompilation.HasLogicalFields(namePage)&&namePage.Scopes.Count(scope=>scope.Source=="parent")<=1;
             // 普通全局派生名称没有行项目列时，固定发布条件由复选查询显式合并。
-            if((sharedSelfTreeParent||sharedTextParent is not null||realtimeRead||functionForm||globalPage is not null||exactTarget is not null||sharedFixedPage||projectStoredScope||ordinaryCompoundParent is not null||projectForm is not null)&&!scopeAlreadyBound&&namePage is not null&&
+            if((sharedSelfTreeParent||sharedInt32CrossParent||sharedTextParent is not null||realtimeRead||functionForm||globalPage is not null||exactTarget is not null||sharedFixedPage||projectStoredScope||ordinaryCompoundParent is not null||projectForm is not null)&&!scopeAlreadyBound&&namePage is not null&&
                 (functionForm||projectForm is not null||namePage.Condition is not null||namePage.Scopes.Any(scope=>scope.Source=="parent")))
             {
                 physicalPage=namePage;

@@ -415,12 +415,18 @@ public static partial class MySqlNonRedundantReadCompiler
             cachedCheckbox:relation.ControlKind=="MultiCheckBoxDatabase"&&
                 catalog.ConfigTables.Any(source=>source.Id==relation.ConfigTableId&&source.IsRongyu==1));
 
-    /// <summary>精简维护目录须保留该多值目标页及两端完整级联，宿主重建时仍能验证父路径。</summary>
-    public static PageMetadata? StoredTextMultiTargetPage(MetadataCatalog catalog,TableMetadata table,ColumnMetadata relation)
-        =>table.IsRongyu==1&&!GlobalCrossTableTarget.Declared(table)&&
-            relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase")&&
-            MultiTargetLogicalPage(catalog,table,relation) is {} page&&
-            CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page)?page:null;
+    /// <summary>识别原来按文本业务父键限定的字典页。</summary>
+    public static PageMetadata? StoredTextMultiTargetPage(MetadataCatalog catalog,TableMetadata table,ColumnMetadata relation)=>
+        StoredBusinessMultiTargetPage(catalog,table,relation,allowInt32:false);
+
+    /// <summary>精简维护目录保留实际多值字典页和两端完整级联，运行时据此重建业务父路径。</summary>
+    public static PageMetadata? StoredBusinessMultiTargetPage(MetadataCatalog catalog,TableMetadata table,ColumnMetadata relation,
+        bool allowInt32=true)=>
+        table.IsRongyu==1&&!GlobalCrossTableTarget.Declared(table)&&
+        relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase")&&
+        MultiTargetLogicalPage(catalog,table,relation) is {} page&&
+        (CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page)||
+            allowInt32&&ProjectStoredInt32Parent(catalog,table,page) is not null)?page:null;
 
     /// <summary>比较当前绑定页的逻辑、账号及实际全局父范围，表级和页面覆盖共用同一证明。</summary>
     private static PageMetadata? ScopedMultiTargetPage(MetadataCatalog catalog,TableMetadata table,PageMetadata? page,
