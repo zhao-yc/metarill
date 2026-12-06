@@ -7,7 +7,6 @@
   "components/yzp-cascade-tree/yzp-cascade-tree.vue",
   "components/yzp-file-library/yzp-file-library.vue",
   "components/yzp-menu/yzp-menu.vue",
-  "components/yzp-month-picker/yzp-month-picker.vue",
   "components/yzp-multi-select-summary/yzp-multi-select-summary.vue",
   "components/yzp-button-input-dialog/yzp-button-input-dialog.vue",
   "components/yzp-popup/yzp-popup.vue",
