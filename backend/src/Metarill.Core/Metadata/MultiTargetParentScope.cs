@@ -194,7 +194,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         ProjectCheckboxPhysicalConditions(catalog,table,page,
             allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1" or "2",
-            allowExactPhysical:true) is {} syntax
+            allowExactPhysical:true,allowJoinedTree:true) is {} syntax
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
 
     /// <summary>原下拉和选档共用发布的自树父键。物理精确范围另由实际目标页绑定角色值。</summary>
@@ -228,7 +228,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
 
     /// <summary>固定字典页证明物理范围。仅明确支持账号条件的控件可启用已发布的账号等值。</summary>
     internal static FixedConditionPlan? ProjectCheckboxPhysicalConditions(MetadataCatalog catalog,TableMetadata table,
-        PageMetadata page,bool allowAccount=false,bool allowExactPhysical=false)
+        PageMetadata page,bool allowAccount=false,bool allowExactPhysical=false,bool allowJoinedTree=false)
     {
         var configuredExact=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
         if (table.IsRongyu is not (0 or 1) || table.IsView!=0 || table.IsFunctionTable!=0 ||
@@ -258,13 +258,23 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
                 parents.Contains(column.ColumnName)&&IsStoredSelfTreeSelection(storage,column))
             .Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
+        // 确认可独立使用真实树父键。字典联接随后由发布页的条件计划证明并执行，不能绑定变量。
+        var joinedFilters=allowJoinedTree&&table.IsRongyu==0
+            ?columns.Where(column=>storage.Kind(column)==MetadataFieldStorage.Join&&column.IsVirtualColumn==0&&
+                !ExactDataManageValues.IsSensitiveField(column.ColumnName)&&
+                GlobalPhysicalRelationValue.SupportsScalarControl(column.ControlKind)&&
+                column.LogicalType is not ("json" or "binary")&&
+                !CascadeTreeStorageColumns.IsLogicalNameField(table,columns,column.ColumnName))
+                .Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal)
+            :null;
         // 已发布的名称副本只能参加固定筛选，不能作为表单变量、项目或父记录的权威字段。
         if (condition.Terms.Any(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
                 !IsParameter(value.Text)&&!value.Text.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase))&&
                 !IsPhysicalAccountCondition(term)) ||
             condition.Terms.Any(term=>CrossTableStorageColumns.IsLogicalPathField(table,columns,term.Field) ||
-                !physical.Contains(term.Field) && (!storedFilters.Contains(term.Field) ||
-                    term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))))
+                !physical.Contains(term.Field) &&
+                    ((!storedFilters.Contains(term.Field)&&joinedFilters?.Contains(term.Field)!=true) ||
+                        term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))))
             return null;
 
         return condition;

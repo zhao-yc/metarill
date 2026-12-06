@@ -282,6 +282,8 @@ internal static class DatabaseCheckboxCompilation
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage):null;
             var sharedSelfTreeParent=sourceTree is not null;
+            // 原候选与当前读需要同一联接条件，即使显示名本身是物理字段。
+            var selfTreeJoinedScope=sharedSelfTreeParent&&FixedPageConditionCompilation.HasJoinedFields(namePage!);
             var targetTreeFields=namePage?.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray()??[];
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
@@ -747,7 +749,7 @@ internal static class DatabaseCheckboxCompilation
                     ?NonRedundantCrossParentCompilation.Dependencies(model,table,page,sourceScopeColumns):[],
                 GlobalParentPage=globalParentPage,
                 // 全局业务的精确字典由固定查询合并实际字典条件与当前角色，物理显示名同样经过该计划。
-                DerivedName=derived||logicalPage is not null||globalRealtimeNameOverride||sharedDerivedPageScope||scopedGlobalExactPage
+                DerivedName=derived||logicalPage is not null||selfTreeJoinedScope||globalRealtimeNameOverride||sharedDerivedPageScope||scopedGlobalExactPage
             };
             if(independentCache&&!CanSharePhysicalNames(result))
                 return Gap("多个物理名称副本要求同一固定目标范围。");

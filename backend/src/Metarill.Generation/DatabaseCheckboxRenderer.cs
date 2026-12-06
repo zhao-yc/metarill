@@ -36,8 +36,12 @@ internal static class DatabaseCheckboxRenderer
             var writeDefinition=derivedWrite&&!def.DerivedName?def with{DerivedName=true}:def;
             var usesPageParent = def.Conditions?.Forms.Any(def.UsesPageParentForCandidate) == true;
             result.Append(Declaration(def,suffix)).Append(Reader(def, suffix, usesPageParent));
-            if((def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,writeDefinition)) is {} physicalPage)
-                result.Append(FixedPageConditionCompilation.Declaration(physicalPage,"CheckboxTargetCondition"+suffix));
+            // 同父字典的联接条件在固定候选读中执行，来源和父校验只读取实体范围。
+            var fixedPhysicalPage=def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,writeDefinition);
+            var usesJoinedTreeScope=derivedWrite&&def.SharedSelfTreeParent is not null&&
+                fixedPhysicalPage is not null&&FixedPageConditionCompilation.HasJoinedFields(fixedPhysicalPage);
+            if(fixedPhysicalPage is not null&&!usesJoinedTreeScope)
+                result.Append(FixedPageConditionCompilation.Declaration(fixedPhysicalPage,"CheckboxTargetCondition"+suffix));
             if(def.SharedTextParent is not null&&def.PhysicalTargetPage is {} textParentPage)
                 result.Append(SharedRedundantParentCompilation.AccountDeclaration(model,def.Target,textParentPage,"CheckboxTextParentScope"+suffix));
             if(def.GlobalPage is not null&&!def.DerivedName)
@@ -129,7 +133,7 @@ internal static class DatabaseCheckboxRenderer
                 var variables=RelationConditionsCompilation.Variables(condition,"parentId");
                 result.AppendLine($"        query=CheckboxCondition{suffix}.Apply(query,session,new Dictionary<string,object?> {{ {variables} }},\"checkbox_{suffix}\");");
             }
-            if(def.PhysicalTargetPage is {} targetPage)
+            if(def.PhysicalTargetPage is {} targetPage&&!usesJoinedTreeScope)
                 result.Append(FixedPageConditionCompilation.Apply(targetPage,"CheckboxTargetCondition"+suffix,"checkbox_target_"+suffix));
             if(def.SharedTextParent is not null&&def.PhysicalTargetPage is {} textScopePage)
                 result.Append(SharedRedundantParentCompilation.ApplyAccountScope(model,def.Target,textScopePage,"CheckboxTextParentScope"+suffix,"checkbox_text_"+suffix,"locking"));

@@ -114,8 +114,9 @@ public static class ProjectScopedSingleRelationTarget
         if(fields.Count==0)return fields;
         var localPage=allowProjectPage&&columns.Any(column=>column.ColumnName=="yz_project_id"&&
             column.LogicalType is ("int64" or "string")&&GlobalPhysicalRelationValue.IsScalar(storage,target,column));
-        // 无父页按实际项目范围执行；声明父参数时仍须证明同项目的真实物理父键。
+        // 树业务键由实际发布的祖先范围证明，不能回退到普通外键主键的父范围。
         if(localPage&&(!syntax.Variables.Any(MultiTargetParentScope.IsParameter)||
+            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is not null||
             MultiTargetParentScope.CompileListPage(catalog,target,syntax.Terms) is
                 {Logical:false,Global:false} parent&&parent.Parent.YzProjectId==catalog.YzProjectId))
             return fields;

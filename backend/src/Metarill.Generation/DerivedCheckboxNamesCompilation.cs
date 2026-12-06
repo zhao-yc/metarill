@@ -11,7 +11,8 @@ internal static class DerivedCheckboxNamesCompilation
         IReadOnlyList<ColumnModel>? cachedLabels=null)
     {
         // 主键显示也要用固定查询核对已发布的联接或精确范围，保存时只写原 ID 数组。
-        var scopedId=def.Name.IsId&&(def.HasProjectJoinedScope||def.HasJoinedLabelScope||def.ExactTarget is not null&&
+        var scopedId=def.Name.IsId&&(def.HasProjectJoinedScope||def.HasJoinedLabelScope||
+            def.SharedSelfTreeParent is not null&&FixedPageConditionCompilation.HasJoinedFields(def.NameTargetPage!)||def.ExactTarget is not null&&
             (def.HasStoredGlobalParentScope||UsesGlobalExactPage(def)));
         if(def.Names is null&&!scopedId&&cachedLabels?.Count is not >0)
             throw new InvalidOperationException("按主键显示的复选缺少已证明的固定候选计划。");
