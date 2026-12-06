@@ -4652,12 +4652,19 @@ public sealed class FileCommandFactoryTests
     [InlineData(1,true,0)]
     [InlineData(0,false,1)]
     [InlineData(1,true,1)]
-    public async Task File_parent_reads_an_independent_int32_self_tree(int storage,bool locking,int targetStorage)
+    [InlineData(0,false,0,"shared")]
+    [InlineData(1,true,1,"shared")]
+    [InlineData(0,true,1,"project")]
+    [InlineData(1,false,0,"project")]
+    public async Task File_parent_reads_an_independent_int32_self_tree(int storage,bool locking,int targetStorage,string targetScope="ordinary")
     {
         var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
         var source=catalog.ConfigTables.Single(table=>table.Id=="1");
         source.IsRongyu=storage;
-        catalog.ConfigTables.Single(table=>table.Id=="4").IsRongyu=targetStorage;
+        var target=catalog.ConfigTables.Single(table=>table.Id=="4");
+        target.IsRongyu=targetStorage;
+        if(targetScope!="ordinary")
+            target.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
         control.LogicalType="int32";
         control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_shared_place","idField":"node_key","parentField":"tree_parent_id"}}""";
@@ -4668,6 +4675,8 @@ public sealed class FileCommandFactoryTests
             new(){Id="tree_parent_key",ConfigTableId="4",ColumnName="tree_parent_id",LogicalType="int32",YzProjectId=catalog.YzProjectId}
         ]);
         var dictionary=catalog.ConfigPages.Single(page=>page.ConfigTableId=="4");
+        if(targetScope=="shared")dictionary.WhereSql="enabled=1";
+        if(targetScope=="project")dictionary.WhereSql="enabled=1 AND yz_project_id=@current_yz_project_id";
         catalog.ConfigPageColumns.Add(new(){Id="tree_parent_field",ConfigPageId=dictionary.Id,ConfigColumnId="tree_parent_key",IsShow=1});
         catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{
             id="file_int_tree_index",configTableId="4",indexName="uq_node_key",isUnique=1}));
@@ -4690,6 +4699,10 @@ public sealed class FileCommandFactoryTests
             Assert.Contains("`file_shared_place`",command.CommandText);
             Assert.Contains("`enabled`",command.CommandText);
             Assert.Contains("`delete_no` IS NULL",command.CommandText);
+            Assert.Equal(targetScope!="shared",command.CommandText.Contains("`yz_project_id`",StringComparison.Ordinal));
+            if(targetScope!="shared")
+                Assert.Equal(long.Parse(actor.ProjectId,System.Globalization.CultureInfo.InvariantCulture),
+                    Assert.IsType<long>(command.Parameters["project_scope_number"].Value));
             Assert.Equal(locking,command.CommandText.EndsWith(" FOR SHARE",StringComparison.Ordinal));
             var predicate=System.Text.RegularExpressions.Regex.Match(command.CommandText,@"`node_key`\s*=\s*@([A-Za-z_0-9]+)");
             Assert.True(predicate.Success,command.CommandText);

@@ -61,13 +61,16 @@ public static partial class MySqlNonRedundantReadCompiler
             !CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay))
             throw new NotSupportedException("独立 INT 自树父范围缺少正式的物理选值列或固定拓扑。");
         var tree=SelfTreeLabel(catalog,control);
-        if(tree.Key.LogicalType!="int32"||tree.Target.Id==source.Id||GlobalCrossTableTarget.Declared(tree.Target))
-            throw new NotSupportedException("独立 INT 自树父范围须引用项目内实际同位宽节点。");
-        // 物理字典继续使用实际行项目与软删条件。逻辑字典沿已发布页面编译递归范围。
+        if(tree.Key.LogicalType!="int32"||tree.Target.Id==source.Id)
+            throw new NotSupportedException("独立 INT 自树父范围须引用实际发布的同位宽节点。");
+        // 项目内字典继续使用真实行项目。全局字典由实际发布页决定是否限制项目。
         string[] outputs=["id",tree.Key.ColumnName,tree.Parent.ColumnName];
         if(tree.Scoped)
             return new(tree.Target,tree.Key,tree.Parent,
                 NonRedundantReads.CompileSelfTreePageCandidate(catalog,tree.Target.Id,tree.Page.Id,outputs,[]),null);
+        if(GlobalCrossTableTarget.Declared(tree.Target))
+            return new(tree.Target,tree.Key,tree.Parent,
+                NonRedundantReads.CompileGlobalCandidate(catalog,tree.Target.Id,tree.Page.Id,outputs),null);
         var dependencies=tree.Condition?.Fields.ToArray()??[];
         var read=tree.Target.IsRongyu==1
             ?NonRedundantReads.CompilePhysicalRelation(catalog,tree.Target.Id,outputs,dependencies)

@@ -47,13 +47,22 @@ public sealed class CascadeTreeSourceParentTests
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public async Task Independent_int32_tree_choice_drives_the_original_source_parent(int storage)
+    [InlineData(0,"shared")]
+    [InlineData(1,"shared")]
+    [InlineData(0,"project")]
+    [InlineData(1,"project")]
+    public async Task Independent_int32_tree_choice_drives_the_original_source_parent(int storage,string targetScope="ordinary")
     {
         const string ns="Example.FixedTreeParent";
         var catalog=RedundantMultiNameCacheTests.Published(NonRedundantSelfTreeTests.Catalog("fixed_tree_parent","int32","int64"));
         var table=catalog.ConfigTables.Single(item=>item.Id=="2");
         table.IsRongyu=storage;
         NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","int32");
+        var targetPage=catalog.ConfigPages.Single(item=>item.Id=="301");
+        if(targetScope!="ordinary")
+            catalog.ConfigTables.Single(item=>item.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(targetScope=="shared")
+            targetPage.WhereSql="status=1";
         var page=catalog.ConfigPages.Single(item=>item.Id=="201");
         page.WhereSql+=" AND tree_id=@parent_id";
         page.Extra.Remove("type");
@@ -72,6 +81,8 @@ public sealed class CascadeTreeSourceParentTests
             Add(51,11,null);
             Add(52,int.MaxValue,11);
             Add(53,int.MaxValue-1,12);
+            Add(54,13,null,"8");
+            Add(55,14,13);
             var method=runtime.GeneratedService.GetType().GetMethod("ValidateParents201Async",
                 System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
             await Read("2147483647",false);
@@ -89,14 +100,16 @@ public sealed class CascadeTreeSourceParentTests
                 return true;
             });
             Assert.Equal(2,runtime.Reads.Count(read=>read=="lock:FixedTreeParentTree"));
+            if(targetScope=="shared")await Read("14",false);
+            else await Assert.ThrowsAsync<RecordParentScopeException>(()=>Read("14",false));
 
             async Task Read(string parent,bool locking)=>
                 await (Task)method.Invoke(runtime.GeneratedService,[parent,actor,CancellationToken.None,locking])!;
-            void Add(long row,int key,long? parent)
+            void Add(long row,int key,long? parent,string? project=null)
             {
                 runtime.Add("FixedTreeParentTree",new Dictionary<string,object?>{
                     ["Id"]=row,["NodeBusinessKey"]=key,["Name"]="树节点"+key,["Status"]=1,
-                    ["YzProjectId"]=long.Parse(catalog.YzProjectId,CultureInfo.InvariantCulture),
+                    ["YzProjectId"]=long.Parse(project??catalog.YzProjectId,CultureInfo.InvariantCulture),
                     ["ParentFixedTreeParentTreeId"]=parent});
             }
         }

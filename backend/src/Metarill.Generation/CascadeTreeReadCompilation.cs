@@ -64,8 +64,8 @@ internal static class CascadeTreeReadCompilation
             table.Source.IsFunctionTable!=0||!KeepsStoredTree(model,page,column))
             return null;
         var tree=Resolve(model,table,page,column).Definition;
-        return tree is {Int32Key:true}&&!tree.Target.IsGlobal&&tree.Target.Source.Id!=table.Source.Id
-            ?tree:null;
+        // Resolve 已按全局字典的真实发布页校验共享或项目范围，父校验继续复用该读取计划。
+        return tree is {Int32Key:true}&&tree.Target.Source.Id!=table.Source.Id?tree:null;
     }
 
     /// <summary>目标页必须唯一且明确可读；模糊范围不能退化为表级宽查询。</summary>
