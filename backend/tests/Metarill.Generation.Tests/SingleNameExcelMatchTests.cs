@@ -73,6 +73,16 @@ public sealed class SingleNameExcelMatchTests
             await AssertId(" SOUTH ", "12");
             await AssertId(10, "10");
             await AssertId("10", "14");
+            Seed(16, "\u00a0");
+            Seed(17, "\u2007");
+            Seed(18, "\u202f");
+            Seed(19, "");
+            await AssertId("\u00a0", "16");
+            await AssertId("\u2007", "17");
+            await AssertId("\u202f", "18");
+            Assert.Equal(JsonValueKind.Null, (await runtime.Parse(Row(" \t")))[foreign].ValueKind);
+            Assert.Equal(JsonValueKind.Null, (await runtime.Parse(Row("\u001c")))[foreign].ValueKind);
+            await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Row("\u00a0\u202f")));
             await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Row("NORTH")));
             Seed(15, "North");
             await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Row("North")));

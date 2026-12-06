@@ -61,7 +61,7 @@ internal static class SingleSelectionExcelRenderer
         var nameMatch = fixedRead
             ? $"            filters.Add(FixedReadFilter.ForTextLabel({Literal(name.Source.ColumnName)},cell.ToString()));"
             : PreferExactPhysicalName(name, suffix, nameScope, locking: true, conditionId: condition is null ? null : conditionId) +
-                "\n            var label=cell.ToString().Trim();\n            " + Match(name.Source.ColumnName, "label");
+                "\n            " + Match(name.Source.ColumnName, "trimmedName");
         var match=textName?$$"""
         if(cell.ValueKind==JsonValueKind.Number)
         {
@@ -96,7 +96,7 @@ internal static class SingleSelectionExcelRenderer
         if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor||session.CurrentTransaction is null)
             throw new UnauthorizedAccessException("单选导入要求来源真实身份和实际事务。");
         relationAuthorization.RequirePagePermission({{Literal(page.Source.Id)}},"import");
-        if(cell.ValueKind==JsonValueKind.Null||string.IsNullOrWhiteSpace(cell.ToString()))return JsonSerializer.SerializeToElement<object?>(null);
+        if(cell.ValueKind==JsonValueKind.Null||{{BlankImportCell(textName)}})return JsonSerializer.SerializeToElement<object?>(null);
 {{parent}}
         {{(fixedRead?"_":"var query")}}={{nameScope}};
 {{(condition is null?"":RelationConditionsCompilation.BindImport(condition,conditionName,"targetParentId"))}}{{(fixedRead?"        var filters=new List<FixedReadFilter>();\n"+filters:"")}}
@@ -108,7 +108,11 @@ internal static class SingleSelectionExcelRenderer
 """;
     }
 
-    /// <summary>实体名称原文有唯一匹配即返回。仅无匹配时重建同一范围，兼容旧 Excel 的宽松名称。</summary>
+    /// <summary>文本显示名称沿用原 Java 空白约定，保留不换行空格等可区分名称的字符。</summary>
+    internal static string BlankImportCell(bool textName) =>
+        textName ? "global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(cell.ToString())" : "string.IsNullOrWhiteSpace(cell.ToString())";
+
+    /// <summary>实体名称原文有唯一匹配即返回。仅无匹配时重建同一范围，兼容旧 Excel 的非空宽松名称。</summary>
     internal static string PreferExactPhysicalName(ColumnModel name, string suffix, string nameScope, bool locking, string? conditionId = null)
     {
         var condition = conditionId is null ? "" : $"            exactQuery=importCondition.ApplyConstants(exactQuery,session,{conditionId});\n";
@@ -117,6 +121,8 @@ internal static class SingleSelectionExcelRenderer
 {{condition}}            var exactRows=await exactQuery{{(locking?".ForUpdate()":"")}}.Limit(2).ToListAsync(row=>new{row.Id},cancellationToken);
             if(exactRows.Count==1)return JsonSerializer.SerializeToElement(exactRows[0].Id.ToString(CultureInfo.InvariantCulture));
             if(exactRows.Count>1)throw PageImportException.Input(PageImportError.Relation);
+            var trimmedName=cell.ToString().Trim();
+            if(trimmedName.Length==0)throw PageImportException.Input(PageImportError.Relation);
             query={{nameScope}};
 """;
     }
@@ -125,8 +131,10 @@ internal static class SingleSelectionExcelRenderer
     internal static string RetryWithLegacyName(ColumnModel name, string filters, string readRows) => $$"""
         if(cell.ValueKind!=JsonValueKind.Number&&rows.Records.Count==0)
         {
+            var trimmedName=cell.ToString().Trim();
+            if(trimmedName.Length==0)throw PageImportException.Input(PageImportError.Relation);
             {{filters}}.RemoveAt({{filters}}.Count-1);
-            {{filters}}.Add(new({{Literal(name.Source.ColumnName)}},FixedReadComparison.Equal,cell.ToString().Trim()));
+            {{filters}}.Add(new({{Literal(name.Source.ColumnName)}},FixedReadComparison.Equal,trimmedName));
             rows={{readRows}};
         }
 """;

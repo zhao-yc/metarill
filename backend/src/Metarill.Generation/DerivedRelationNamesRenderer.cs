@@ -316,7 +316,7 @@ internal static class DerivedRelationNamesRenderer
     /// <summary>名称只由已发布计划解析，调用方的原导入事务负责整批回滚。</summary>
     private async Task<JsonElement> ImportRelation{{suffix}}Async(JsonElement cell,string? parentId,RuntimeActor actor{{(dependency.Contextual?",IReadOnlyDictionary<string,JsonElement> relationContext":"")}},CancellationToken cancellationToken)
     {
-{{importAuthorization}}        if(cell.ValueKind==JsonValueKind.Null||string.IsNullOrWhiteSpace(cell.ToString()))return JsonSerializer.SerializeToElement<object?>(null);
+{{importAuthorization}}        if(cell.ValueKind==JsonValueKind.Null||{{SingleSelectionExcelRenderer.BlankImportCell(textName)}})return JsonSerializer.SerializeToElement<object?>(null);
 {{(mapped is null?"":"        if(!relationContext.TryGetValue("+Literal(mapped.JsonName)+",out var targetParent)||targetParent.ValueKind==JsonValueKind.Null||string.IsNullOrWhiteSpace(targetParent.ToString()))throw PageImportException.Input(PageImportError.Relation);")}}
         var scope=await DerivedOptionsScope{{suffix}}Async(parentId,{{targetParent}},actor,cancellationToken{{RelationConditionsCompilation.ImportArgument(relation)}}{{lockParents}});
 {{importBinding}}{{addMatchFilter}}
