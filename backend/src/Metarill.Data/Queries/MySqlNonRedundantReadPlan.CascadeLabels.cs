@@ -252,7 +252,7 @@ public static partial class MySqlNonRedundantReadCompiler
             item.Table.Id==table.Id&&item.NamePage?.Id==pageId);
 
     /// <summary>由实际多值控件绑定找到名称所处的页面，纯物理根条件也保留中间页上下文。</summary>
-    private static PageMetadata? MultiTargetNamePage(MetadataCatalog catalog,TableMetadata table,ColumnMetadata relation)
+    internal static PageMetadata? MultiTargetNamePage(MetadataCatalog catalog,TableMetadata table,ColumnMetadata relation)
     {
         var global=GlobalCrossTableTarget.Declared(table);
         var checkbox=relation.ControlKind=="MultiCheckBoxDatabase";
@@ -264,13 +264,16 @@ public static partial class MySqlNonRedundantReadCompiler
             (item.Id==pageId||global&&pageId.Length==0)).Take(2).ToArray();
         if(candidates.Length!=1)return null;
         var page=candidates[0];
-        if (checkbox && table.IsRongyu == 1 && !global)
+        var multiSelect = relation.ControlKind == "MultiSelectPage" && page.Extra.GetValueOrDefault("type").ToString() == "2";
+        if ((checkbox || multiSelect) && table.IsRongyu == 1 && !global)
         {
             // 带物理联接名称的项目内字典即使只限定项目，仍须在回显时重证实际发布页。
             var columns = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id).ToArray();
-            var selection = DatabaseCheckboxDefinition.Parse(relation.ControlDetail).BindName(columns.Select(column => column.ColumnName));
-            var label = columns.SingleOrDefault(column => column.ColumnName == selection.NameField);
-            if (label is not null && MultiValueLabel.IsTyped(label.LogicalType) &&
+            var nameField = checkbox
+                ? DatabaseCheckboxDefinition.Parse(relation.ControlDetail).BindName(columns.Select(column => column.ColumnName)).NameField
+                : SelectionControlDetail.Resolve(relation.ControlDetail, null, Text(relation, "linkConfigPageId")).NameField;
+            var label = columns.SingleOrDefault(column => column.ColumnName.Equals(nameField, SelectionControlDetail.DisplayComparison(relation.ControlKind)));
+            if (label is not null && (multiSelect || MultiValueLabel.IsTyped(label.LogicalType)) &&
                 ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog, table, page, label)) return page;
         }
         return table.IsRongyu==0||
@@ -862,8 +865,12 @@ public static partial class MySqlNonRedundantReadCompiler
                     var display=labels.SingleOrDefault(column=>column.ColumnName==effective.NameField);
                     var storage=MetadataStoragePolicy.ForTable(catalog,target);
                     var owner=catalog.ConfigTables.Single(table=>table.Id==relation.ConfigTableId);
-                    if(original is null||display is null||!IsProjectMultiLabel(owner,relation,target,storage,original)||
-                        !IsProjectMultiLabel(owner,relation,target,storage,display)||
+                    var defaultDictionary=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==baseline.PageId);
+                    if(original is null||display is null||
+                        !IsProjectMultiLabel(owner,relation,target,storage,original)&&
+                        !(defaultDictionary is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,defaultDictionary,original))||
+                        !IsProjectMultiLabel(owner,relation,target,storage,display)&&
+                        !ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,published,display)||
                         !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,published.Id,display.Id))return null;
                 }
                 return (published,effective.NameField);

@@ -254,6 +254,8 @@ internal static partial class BackendRenderer
         // 仅按当前项目筛选的复选字典也需要发布实际名称列，独立宿主启动时重新核对物理副本。
         cascadeNamePages.UnionWith(scopedCheckboxes.Where(checkbox=>checkbox.HasProjectStoredScalarLabel)
             .Select(checkbox=>checkbox.NameTargetPage!.Source.Id));
+        cascadeNamePages.UnionWith(multiSelections.Where(selection=>selection.HasProjectStoredLabel)
+            .Select(selection=>selection.TargetPage.Source.Id));
         cascadeNamePages.UnionWith(multiSelections.Where(selection=>selection.SharedSelfTreeParent is not null)
             .SelectMany(selection=>new[]{selection.TargetPage.Source.Id,selection.SharedSelfTreeParent!.TargetPage.Source.Id}));
         // 级联使用已存的名称或筛选副本时，精简目录仍须保留该层真实字典页。

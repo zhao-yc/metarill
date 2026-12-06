@@ -18,6 +18,7 @@ internal sealed record MultiSelectModel(ColumnModel Source, TableModel Target, P
     internal bool UsesPageRead { get; init; }
     internal bool UsesTargetPageScope { get; init; }
     internal bool UsesNameOverride { get; init; }
+    internal bool HasProjectStoredLabel { get; init; }
     internal bool GlobalParent { get; init; }
     internal RelationConditionModel? ImportCondition { get; init; }
     internal ExactDataManageModel? ExactTarget { get; init; }
@@ -120,13 +121,20 @@ internal static class MultiSelectCompilation
             if (!target.IsGlobal && !target.Columns.Any(column => column.Source.ColumnName == "yz_project_id")) return Gap("目标未声明项目归属或明确全局范围。");
             var comparison = SelectionControlDetail.DisplayComparison(source.Source.ControlKind);
             var name = target.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(effective.NameField, comparison));
-            // R1全局名称副本必须通过完整发布证明，普通物理Join与任意缓存继续拒绝。
+            // 已存联接名称由实际字典页证明，不能由表名或同名字段推断可读。
             var globalCachedName=name is not null&&target.IsGlobal&&NonRedundantReadCompilation.Physical(model,target,name)&&
                 GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source);
+            var storedProjectName = name is not null &&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, targetPage.Source, name.Source);
             var scalarLabel=name is not null&&(SupportsTypedLabel(model,table,source,target,name)||
+                storedProjectName&&Metarill.Core.Contracts.MultiValueLabel.IsTyped(name.Source.LogicalType)||
                 target.IsGlobal&&GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(
                     model.Catalog,target.Source,name.Source,targetPage.Source));
-            if (name is null || GenerationModel.Enabled(name.Source.Extra,"isJoinColumn")&&!DerivedMultiNamesCompilation.Declared(model,target,name)&&!globalCachedName || name.IsJsonArray || name.Type != "string?" && !name.IsId&&!scalarLabel || !targetPage.Readable.Any(column => column.Source.Id == name.Source.Id)) return Gap("名称字段不在目标页可读投影或类型未支持。");
+            if (name is null || GenerationModel.Enabled(name.Source.Extra,"isJoinColumn")&&
+                !DerivedMultiNamesCompilation.Declared(model,target,name)&&!globalCachedName&&!storedProjectName ||
+                name.IsJsonArray || name.Type != "string?" && !name.IsId&&!scalarLabel ||
+                !targetPage.Readable.Any(column => column.Source.Id == name.Source.Id))
+                return Gap("名称字段不在目标页可读投影或类型未支持。");
             if (ManagerCredentialCompilation.IsCredential(target,name)) return Gap("账号凭据不能作为多选名称读取列。");
             var sharedTextParent=SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
@@ -161,6 +169,8 @@ internal static class MultiSelectCompilation
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
             var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
+            if (storedProjectName && !functionForm && table.Source.IsRongyu == 1 && pageOverride)
+                return Gap("已存联接名称的冗余多选须沿用表级发布字典页。");
             if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
             if(!functionForm&&storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
@@ -337,12 +347,16 @@ internal static class MultiSelectCompilation
                     var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(root.NameField,comparison));
                     var targetStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
                     // 联接名称继续由已编译的实际字典页证明终点，表级名称数组仍由当前关系所有。
-                    bool PageLabel(ColumnModel label)=>PhysicalTextLabel(model,target,label)||
+                    bool PageLabel(ColumnModel label, PageModel? dictionary)=>PhysicalTextLabel(model,target,label)||
+                        dictionary is not null && ProjectScopedSingleRelationTarget.PublishesStoredLabel(
+                            model.Catalog, target.Source, dictionary.Source, label.Source)||
                         MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,label.Source,targetStorage)||
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,targetStorage,label.Source)||
                         MultiNameStorageColumns.IsDerivedScalarLabel(target.Source,label.Source,targetStorage);
+                    var baselinePage = target.Pages.SingleOrDefault(candidate => candidate.Source.Id == root.PageId);
                     if(names is null||baseline is null||
-                        !MultiNameStorageColumns.IsPrimaryKeyLabel(targetStorage,baseline.Source)&&!PageLabel(baseline)||!PageLabel(name))
+                        !MultiNameStorageColumns.IsPrimaryKeyLabel(targetStorage,baseline.Source)&&!PageLabel(baseline,baselinePage)||
+                        !PageLabel(name,targetPage))
                         return Gap("页级名称必须为同一项目内目标的物理标量或固定单值联接，沿用表级名称数组。");
                 }
                 if(!NonRedundantReadCompilation.Physical(model,table,source))return Gap("非冗余多选要求物理ID和标量名称。");
@@ -385,6 +399,7 @@ internal static class MultiSelectCompilation
                     PublishedPhysicalSource=publishedPhysicalSource,
                     GlobalParent=globalRecordParent,
                     UsesPageRead=usesPageRead,
+                    HasProjectStoredLabel=storedProjectName,
                     UsesTargetPageScope=usesTargetPageScope,
                     UsesNameOverride=usesNameOverride,
                     ImportCondition=importCondition,

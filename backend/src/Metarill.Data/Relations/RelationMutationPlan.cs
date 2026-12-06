@@ -123,6 +123,9 @@ public sealed class RelationMutationPlan
                 definition.CheckboxTargetPageId is {} storedPage&&catalog.ConfigPages.SingleOrDefault(page=>page.Id==storedPage) is {} storedDictionary&&
                 ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,storedDictionary,value);
             var scalarLabel=definition.Multiple&&(typedCache||projectStoredLabel||MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,targetStorage)||
+                foreign.ControlKind=="MultiSelectPage"&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                MySqlNonRedundantReadCompiler.MultiTargetNamePage(catalog,target,foreign) is {} storedMultiPage&&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,storedMultiPage,value)||
                 foreign.ControlKind=="MultiSelectPage"&&GlobalCrossTableTarget.Declared(target)&&MultiValueLabel.IsTyped(value.LogicalType)&&
                 GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,
                     GlobalMultipleRelationTarget.RequireCachedName(catalog,source,foreign,target,value).Page));

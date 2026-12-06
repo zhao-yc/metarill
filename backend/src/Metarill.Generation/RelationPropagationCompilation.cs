@@ -417,7 +417,13 @@ internal static class RelationPropagationCompilation
             {
                 var detail=SelectionControlDetail.Resolve(relation.ControlDetail,null,
                     relation.Extra.GetValueOrDefault("linkConfigPageId").ToString());
-                if(target.Pages.SingleOrDefault(page=>page.Source.Id==detail.PageId) is {} selection&&
+                var selection=target.Pages.SingleOrDefault(page=>page.Source.Id==detail.PageId);
+                var label=target.Columns.SingleOrDefault(column=>column.Source.Id==binding.ValueColumnId);
+                // 物理副本也需要实际候选页的显示列及范围，重启后按同一声明验证回填。
+                if(selection is not null&&label is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(
+                    model.Catalog,target.Source,selection.Source,label.Source))
+                    checkboxNamePages.Add(selection.Source.Id);
+                if(selection is not null&&
                     MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,selection.Source) is not null)
                 {
                     checkboxNamePages.Add(selection.Source.Id);

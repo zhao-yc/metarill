@@ -217,7 +217,7 @@ public static class ProjectScopedSingleRelationTarget
         (label.LogicalType=="string"||MultiValueLabel.IsTyped(label.LogicalType))&&
         IsStoredConditionCache(catalog,target,label)&&MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(label);
 
-    /// <summary>复选的物理名称副本须由实际字典页发布，生成、实时读取和回填使用同一证明。</summary>
+    /// <summary>多值关系的物理名称副本须由实际字典页发布，生成、实时读取和回填使用同一证明。</summary>
     public static bool PublishesStoredLabel(MetadataCatalog catalog, TableMetadata target, PageMetadata page, ColumnMetadata label) =>
         page.ConfigTableId == target.Id && (page.YzProjectId.Length == 0 || page.YzProjectId == catalog.YzProjectId) &&
         IsStoredProjectLabel(catalog, target, label) &&

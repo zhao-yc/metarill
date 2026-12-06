@@ -1,8 +1,10 @@
 using System.Text;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -33,6 +35,107 @@ public sealed class GeneratedMultiSelectContractTests
             var subset = Assert.Single(capabilities.RootElement.GetProperty("supportedControlSubsets").EnumerateArray()); Assert.Equal("redundant", subset.GetProperty("storageMode").GetString()); Assert.False(subset.GetProperty("nonRedundantSupported").GetBoolean()); Assert.True(subset.GetProperty("renamePropagationSupported").GetBoolean());
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
+    /// <summary>原多选弹窗、回显、Excel 和名称维护使用项目内字典实际发布的联接副本。</summary>
+    [Theory]
+    [InlineData(0, "string", false)]
+    [InlineData(1, "string", false)]
+    [InlineData(0, "int32", false)]
+    [InlineData(1, "decimal", true)]
+    [InlineData(0, "datetime", true)]
+    [InlineData(1, "bool", false)]
+    public async Task Project_multiselect_reads_published_stored_join_labels(int mode, string labelType, bool fixedCondition)
+    {
+        const string ns = "Example.ProjectStoredMultiSelect";
+        var catalog = Catalog();
+        foreach (var item in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigPages)
+            .Concat(catalog.ConfigColumns).Concat(catalog.ConfigPageColumns))
+            item.YzProjectId = catalog.YzProjectId;
+        catalog.YzAdminTypes.Add(new() { Id = "5", YzProjectId = catalog.YzProjectId });
+        foreach (var page in catalog.ConfigPages) page.YzAdminTypeId = "5";
+
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        source.IsRongyu = mode;
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "201");
+        var targetPage = catalog.ConfigPages.Single(page => page.Id == "301");
+        sourcePage.WhereSql = targetPage.WhereSql = "yz_project_id=@current_yz_project_id";
+        sourcePage.IsImport = sourcePage.IsExport = 1;
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == sourcePage.Id && field.ConfigColumnId == "25")
+            .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        if (fixedCondition)
+        {
+            targetPage.WhereSql += " AND available_flag=1";
+            catalog.ConfigColumns.Add(new() { Id = "398", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                ColumnName = "available_flag", LogicalType = "int32" });
+        }
+
+        var innerForeign = catalog.ConfigColumns.Single(column => column.Id == "36");
+        innerForeign.ControlKind = "List";
+        innerForeign.ControlDetail = """{"tableId":"1","pageId":"101","nameField":"name"}""";
+        catalog.ConfigColumns.Add(new() { Id = "125", ConfigTableId = "1", YzProjectId = catalog.YzProjectId,
+            ColumnName = "label_value", LogicalType = labelType });
+        var label = catalog.ConfigColumns.Single(column => column.Id == "32");
+        label.LogicalType = labelType;
+        label.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        label.Extra["columnFullName"] = JsonSerializer.SerializeToElement("parent.label_value");
+
+        var cache = catalog.ConfigColumns.Single(column => column.Id == "27");
+        cache.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        cache.Extra["columnFullName"] = JsonSerializer.SerializeToElement("target.name");
+        var target = catalog.ConfigTables.Single(table => table.Id == "3");
+        target.IsRongyu = 1;
+        Assert.True(ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog, target, targetPage, label));
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(item => item.Source.Id == source.Id);
+        var result = MultiSelectCompilation.Resolve(model, table, Assert.Single(table.Pages),
+            table.Columns.Single(column => column.Source.Id == "25"));
+        Assert.True(result.Definition is not null, result.Reason);
+        Assert.Equal(targetPage.Id, result.Definition.TargetPage.Source.Id);
+        Assert.Equal(label.Id, result.Definition.Name.Source.Id);
+        Assert.Contains(SelectionNameFilterCompilation.ForPage(model, table, Assert.Single(table.Pages)).Bindings,
+            binding => binding.FilterKey == "targetNames");
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-multiselect-stored-project-label");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, generated, ns);
+            var detail = File.ReadAllText(Path.Combine(generated, "frontend/pages/yzp/relation_source-detail-201.vue"));
+            Assert.Contains("selected-name-field=\"name\"", detail);
+            Assert.Contains("readonlyDisplayText(entity.targetNames)", detail);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var service = assembly.GetType(ns + ".Generated.Services.RelationSourceService", true)!;
+            RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("Import201Async"));
+            Assert.NotNull(service.GetMethod("Export201Async"));
+            if (mode == 1)
+                DatabaseCheckboxGenerationTests.AssertTargetNameMaintenance(assembly);
+            else
+            {
+                var read = Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201",
+                    BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+                var mysql = typeof(NonRedundantReadPlan).GetProperty("MySql",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(read)!;
+                var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(mysql.GetType()
+                    .GetProperty("ArrayNamePredicates", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(mysql));
+                var nameFilter = predicates["target_names"];
+                Assert.Contains("`name`", nameFilter);
+                Assert.Contains("`relation_target`", nameFilter);
+                if (fixedCondition) Assert.Contains("`available_flag`", nameFilter);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
+
+        // 实际字典页撤掉投影后，不能继续依据表级字段打开原选择控件。
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == targetPage.Id && field.ConfigColumnId == label.Id);
+        var restricted = GenerationModel.Create(catalog, ns);
+        var restrictedTable = restricted.Tables.Single(item => item.Source.Id == source.Id);
+        var hidden = MultiSelectCompilation.Resolve(restricted, restrictedTable, Assert.Single(restrictedTable.Pages),
+            restrictedTable.Columns.Single(column => column.Source.Id == "25"));
+        Assert.Null(hidden.Definition);
     }
 
     [Fact]

@@ -52,10 +52,12 @@ internal static class SelectionNameFilterCompilation
                 var changedName=!definition.NameField.Equals(baseline.NameField,comparison);
                 var multiple=source.Source.ControlKind=="MultiSelectPage";
                 var filterOnly=!page.Readable.Any(column=>column.Source.Id==source.Source.Id);
+                MultiSelectModel? multi=null;
                 if(multiple)
                 {
                     var resolved=MultiSelectCompilation.Resolve(model,table,page,source,forService:filterOnly);
-                    if(resolved.Definition is not {} multi)
+                    multi=resolved.Definition;
+                    if(multi is null)
                     {Gap(resolved.Reason??"多选名称未绑定同一关系。");continue;}
                     // 冗余多页可以有各自已证明的缓存列；名称筛选复用原列表的实际显示属性。
                     storage=multi.Names??source;
@@ -66,8 +68,12 @@ internal static class SelectionNameFilterCompilation
                 if(target is null||targetPage is null||!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId)&&source.Source.LinkConfigTableId!=target.Source.Id){Gap("目标页不存在或不属于声明目标表。");continue;}
                 if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id")){Gap("目标没有明确项目归属或全局声明。");continue;}
                 var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(definition.NameField,comparison));
+                // 多选筛选沿用实际弹窗字典已证明的存储列，标量显示格式由同一名称计划处理。
+                var storedMultiName=multi is {HasProjectStoredLabel:true}&&
+                    multi.TargetPage.Source.Id==targetPage.Source.Id&&multi.Name.Source.Id==name?.Source.Id;
                 if(name is null||name.Type!="string?"&&
                     !(source.Source.ControlKind=="SelectPage"&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name))&&
+                    !storedMultiName&&
                     !MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,name)||
                     !targetPage.Readable.Any(column=>column.Source.Id==name.Source.Id)){Gap("目标名称字段不是已开放读取的受支持标量。");continue;}
                 var overrideSelection=changedName&&source.Source.ControlKind=="SelectPage"

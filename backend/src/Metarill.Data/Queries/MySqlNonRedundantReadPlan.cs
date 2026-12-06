@@ -1216,7 +1216,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     sharedCheckbox:checkboxPageId is not null);
             var scalarLabel=typedCache||publishedMultiScalar||
                 MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id])||
-                checkbox&&!global&&namePage is not null&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase")&&!global&&
+                namePage is not null&&MultiValueLabel.IsTyped(value.LogicalType)&&
                 ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,namePage,value);
             if(value.LogicalType!="string"&&!scalarLabel)throw new NotSupportedException("多值物理名称类型未支持。");
             Use(table,relation);

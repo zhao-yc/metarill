@@ -253,9 +253,12 @@ public static partial class MySqlNonRedundantReadCompiler
             var display=Column(target,label);
             var originalId=MultiNameStorageColumns.IsPrimaryKeyLabel(targetStorage,original);
             // 新增标量和联接字段必须在本次字典页明示开放，联接的终点由同一名称读取计划复核。
+            var defaultDictionary=MultiTargetNamePage(catalog,target,relation);
             if(GlobalCrossTableTarget.Declared(target)||
-                !originalId&&!IsProjectMultiLabel(table,relation,target,targetStorage,original)||
-                !IsProjectMultiLabel(table,relation,target,targetStorage,display)||
+                !originalId&&!IsProjectMultiLabel(table,relation,target,targetStorage,original)&&
+                !(defaultDictionary is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,defaultDictionary,original))||
+                !IsProjectMultiLabel(table,relation,target,targetStorage,display)&&
+                !(selected is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,selected,display))||
                 (originalId||!PhysicalTextMultiLabel(target,display))&&(selected is null||
                     !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,display.Id)))
                 throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量或固定单值联接。");
@@ -316,7 +319,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var scalarLabel=storage[target.Id].IsPhysical(value)
                 ?MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id],
                     publishedGlobalCheckbox:dictionaryPage is not null)||
-                    checkbox&&!global&&dictionaryPage is not null&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                    !global&&dictionaryPage is not null&&MultiValueLabel.IsTyped(value.LogicalType)&&
                     ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,dictionaryPage,value)||
                     global&&!checkbox&&dictionaryPage is not null&&
                     GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,dictionaryPage)||
