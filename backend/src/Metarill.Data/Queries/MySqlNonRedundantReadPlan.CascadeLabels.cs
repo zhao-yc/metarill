@@ -7,7 +7,8 @@ namespace Metarill.Data.Queries;
 
 public static partial class MySqlNonRedundantReadCompiler
 {
-    private sealed record CascadeCacheOwner(TableMetadata Table,string Alias,bool GlobalTreeSource=false,bool GlobalSingleSource=false);
+    private sealed record CascadeCacheOwner(TableMetadata Table,string Alias,bool GlobalTreeSource=false,bool GlobalSingleSource=false,
+        bool SingleTreeParent=false);
 
     /// <summary>只保存名称投影实际依赖的级联候选页面，运行时可重新证明字段和条件。</summary>
     public static IReadOnlySet<string> PublishedCascadeLabelPages(MetadataCatalog catalog)

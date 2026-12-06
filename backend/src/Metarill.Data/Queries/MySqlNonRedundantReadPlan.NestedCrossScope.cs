@@ -1618,7 +1618,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var cacheOwner=new CascadeCacheOwner(table,owner,GlobalSingleSource:GlobalCrossTableTarget.Declared(table));
             var source=Resolve(table,owner,foreign.ColumnName);
             var joined=JoinRegisteredSingleCache(table,owner,foreign,target,source,definition,cacheOwner);
-            var label=Resolve(target,joined.Alias,value.ColumnName,cacheOwner);
+            var label=Resolve(target,joined.Alias,value.ColumnName,joined.CacheOwner);
             return ("CASE WHEN "+joined.Visibility+" THEN "+label.Sql+" END",label.Type);
         }
 
@@ -1767,8 +1767,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     binding.ForeignColumnId==foreign.Id&&binding.TargetTableId==target.Id&&binding.SourceTableId==table.Id) is {} registered)
             {
                 var row=new CascadeCacheOwner(table,owner,GlobalSingleSource:GlobalCrossTableTarget.Declared(table));
-                var scoped=JoinRegisteredSingleCache(table,owner,foreign,target,source,registered,row);
-                return(scoped.Alias,scoped.Visibility,row);
+                return JoinRegisteredSingleCache(table,owner,foreign,target,source,registered,row);
             }
             if(cacheOwner is not null&&owner==rootAlias&&(MultiNamePathPage??CrossNameSourcePage) is {} namePage)
                 singleCachePages.TryAdd(owner,namePage);
@@ -1785,8 +1784,9 @@ public static partial class MySqlNonRedundantReadCompiler
                         target.IsRongyu==1&&IsSingleDictionaryPage(sourcePage)&&
                         (singleControlJoinAliases.Contains(owner)||
                             ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,sourcePage).Count>0||
-                            // 同父字典的派生名称也须继承下游物理字典条件，失效后仍能反查原副本。
-                            trackReverse&&MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,table,sourcePage) is not null)) is {} projectNested)
+                            // 同父名称沿整条已发布链保留物理字典条件，失效后仍能反查原副本。
+                            trackReverse&&(cacheOwner.SingleTreeParent||
+                                MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,table,sourcePage) is not null))) is {} projectNested)
             {
                 if(projectNested.Scoped&&target.IsRongyu==1)
                 {
@@ -1904,17 +1904,26 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>名称副本和同外键的其他联接字段共用实际发布页，逐项保留各自的反向依赖。</summary>
-        private (string Alias,string Visibility) JoinRegisteredSingleCache(TableMetadata table,string owner,ColumnMetadata foreign,
-            TableMetadata target,(string Sql,string Type) source,RelationCacheDefinition definition,CascadeCacheOwner cacheOwner)
+        private (string Alias,string Visibility,CascadeCacheOwner CacheOwner) JoinRegisteredSingleCache(
+            TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,(string Sql,string Type) source,
+            RelationCacheDefinition definition,CascadeCacheOwner cacheOwner)
         {
             var proof=DerivedCrossTableCaches.ScopedSingleTarget(catalog,table,foreign,target);
             if(proof.Page.Id!=definition.ScopedSinglePageId||proof.Name.Id!=definition.ValueColumnId)
                 throw new InvalidOperationException("单值名称缓存的目标范围与发布证明不一致。");
+            // 中间页即使没有自树父条件，也仍属于此处验证过的同父名称路径。
+            var treeParent=IsSingleDictionaryPage(proof.Page)
+                ?MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,proof.Page):null;
+            if(treeParent is not null)cacheOwner=cacheOwner with{SingleTreeParent=true};
             if(proof.Control is {} control&&(!GlobalCrossTableTarget.Declared(target)||control.Terms.Count>0))
-                return JoinSingleCacheWithControl(table,owner,foreign,target,source,proof.Page,cacheOwner,control);
-            var parent=ProjectScopedSingleRelationTarget.PageParent(catalog,target,proof.Page)??MultiParent(catalog,proof.Page);
+            {
+                var controlled=JoinSingleCacheWithControl(table,owner,foreign,target,source,proof.Page,cacheOwner,control);
+                return(controlled.Alias,controlled.Visibility,cacheOwner);
+            }
+            var parent=treeParent??ProjectScopedSingleRelationTarget.PageParent(catalog,target,proof.Page)??MultiParent(catalog,proof.Page);
             var binding=parent?.SingleSource(catalog,table,foreign);
-            return JoinScopedSingleCache(table,owner,foreign,target,source,proof.Page,cacheOwner,parent,binding);
+            var scoped=JoinScopedSingleCache(table,owner,foreign,target,source,proof.Page,cacheOwner,parent,binding);
+            return(scoped.Alias,scoped.Visibility,cacheOwner);
         }
 
         /// <summary>先保留真实外键反查，再按最终缓存来源行核对内层账号、父键和级联范围。</summary>
