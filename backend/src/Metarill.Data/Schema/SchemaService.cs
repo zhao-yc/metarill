@@ -272,8 +272,22 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         }
         return new DatabaseSchema(session.Options.ExpectedDatabase, tables)
         {
-            NoBackslashEscapes = MySqlTableDefinition.NoBackslashEscapes(sqlMode)
+            NoBackslashEscapes = MySqlTableDefinition.NoBackslashEscapes(sqlMode),
+            NewTableIndexLayout = tables.Count < managedTables.Count
+                ? await ReadNewTableIndexLayoutAsync(connection, transaction, token) : null
         };
+    }
+
+    /// <summary>显式建表沿用实例默认行格式，空库无法从表定义获取该值。</summary>
+    private async Task<MySqlIndexLayout> ReadNewTableIndexLayoutAsync(DbConnection connection, DbTransaction? transaction,
+        CancellationToken token)
+    {
+        await using var command = session.Provider.CreateCommand(connection);
+        command.Transaction = transaction;
+        command.CommandText = "SELECT @@GLOBAL.innodb_page_size,@@GLOBAL.innodb_default_row_format";
+        await using var reader = await command.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token)) throw new InvalidOperationException("无法核对目标实例的新表索引键长限制。");
+        return new(null, Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture), reader.GetString(1));
     }
 
     /// <summary>在同一反查连接读取表归属、默认字符集宽度以及决定键长的 InnoDB 参数。</summary>
@@ -299,6 +313,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
 
     /// <summary>公开结构指纹之外，执行者还须使用预览时确认的私有索引字节信息。</summary>
     private static bool SameIndexSizing(DatabaseSchema before, DatabaseSchema after) =>
+        before.NewTableIndexLayout == after.NewTableIndexLayout &&
         before.Tables.Select(table => table.MySqlIndexLayout).SequenceEqual(after.Tables.Select(table => table.MySqlIndexLayout)) &&
         before.Tables.SelectMany(table => table.Columns.Select(column => column.MySqlCharacterWidth))
             .SequenceEqual(after.Tables.SelectMany(table => table.Columns.Select(column => column.MySqlCharacterWidth)));

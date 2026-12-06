@@ -168,6 +168,14 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
         /// <summary>记录自举预览实际读取的表，空库没有 InnoDB 布局记录。</summary>
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
         {
+            if (CommandText == "SELECT @@GLOBAL.innodb_page_size,@@GLOBAL.innodb_default_row_format")
+            {
+                var limits = new DataTable();
+                limits.Columns.Add("page_size", typeof(int));
+                limits.Columns.Add("row_format", typeof(string));
+                limits.Rows.Add(16384, "DYNAMIC");
+                return limits.CreateDataReader();
+            }
             Assert.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE,t.ROW_FORMAT", CommandText);
             tables.Add(Assert.IsType<string>(parameters.Parameters["@table"].Value));
             return new DataTable().CreateDataReader();

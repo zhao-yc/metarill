@@ -42,6 +42,8 @@ internal sealed record MySqlIndexLayout(int? DefaultCharacterWidth, int PageSize
 public sealed record DatabaseSchema(string Database, IReadOnlyList<TableSchema> Tables)
 {
     internal bool NoBackslashEscapes { get; init; }
+    // 尚未创建的表没有物理行格式，建表预检以目标实例的默认值为准。
+    internal MySqlIndexLayout? NewTableIndexLayout { get; init; }
 }
 /// <summary>适配器只读反查结果及其结构指纹，不包含可执行变更计划。</summary>
 public sealed record SchemaInspectionSnapshot(string Provider, DatabaseSchema Schema, string Fingerprint);

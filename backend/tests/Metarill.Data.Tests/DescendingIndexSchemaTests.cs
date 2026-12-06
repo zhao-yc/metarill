@@ -67,6 +67,55 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, provider.Ddl);
     }
 
+    /// <summary>两种建表入口使用目标实例限制，允许准确达到总长度上限的普通索引。</summary>
+    [Theory]
+    [InlineData(false, 8192, "DYNAMIC", "382", null)]
+    [InlineData(false, 8192, "DYNAMIC", "383", "1536")]
+    [InlineData(true, 4096, "DYNAMIC", "191", "768")]
+    [InlineData(true, 16384, "COMPACT", "192", "767")]
+    [InlineData(true, 16384, "REDUNDANT", "191", null)]
+    public async Task New_table_preview_uses_target_innodb_limits(bool scoped, int pageSize, string defaultRowFormat,
+        string length, string? expectedLimit)
+    {
+        var provider = new RecordingProvider { PageSize = pageSize, DefaultRowFormat = defaultRowFormat };
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog("ASC");
+        catalog.ConfigColumns.Single(column => column.Id == "value").ColumnLength = length;
+        var scope = new SchemaOperationScope(catalog.YzProjectId, 1, 1, SchemaOperationKind.CreateTable, "table");
+        Task<SchemaChangePlan> Preview() => scoped ? ScopedPreview() : service.PreviewAsync(catalog);
+        async Task<SchemaChangePlan> ScopedPreview() => (await service.PreviewOperationAsync(scope, catalog)).Plan;
+
+        if (expectedLimit is null)
+            Assert.Equal("createTable", Assert.Single((await Preview()).Changes).Kind);
+        else
+        {
+            var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(Preview);
+            Assert.Contains("record.yzp_idx_value", error.Message);
+            Assert.Contains(expectedLimit, error.Message);
+        }
+        Assert.Equal(0, provider.Ddl);
+    }
+
+    /// <summary>新表默认行格式改变时，空库的公开快照相同，待确认计划也不能执行。</summary>
+    [Fact]
+    public async Task Changed_default_row_format_rejects_new_table_apply_before_ddl()
+    {
+        var provider = new RecordingProvider();
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog("ASC");
+        catalog.ConfigColumns.Single(column => column.Id == "value").ColumnLength = "192";
+        var plan = await service.PreviewAsync(catalog);
+        Assert.Equal("createTable", Assert.Single(plan.Changes).Kind);
+        provider.DefaultRowFormat = "COMPACT";
+
+        var error = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyAsync(plan));
+        Assert.Contains("索引键长相关的物理结构", error.InnerException!.Message);
+        Assert.Equal(0, error.Result.AppliedStatements);
+        Assert.Equal(0, provider.Ddl);
+    }
+
     /// <summary>字段扩宽后与 BIGINT 同用一个旧复合索引时，真实预览须先核算完整键长。</summary>
     [Theory]
     [InlineData(false)]
@@ -405,6 +454,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal bool IncludeValueIndex = true;
         internal int ValueCharacterWidth = 4, DefaultCharacterWidth = 4, PageSize = 16384;
         internal string RowFormat = "Dynamic";
+        internal string DefaultRowFormat = "DYNAMIC";
         internal bool ExtraColumnExists;
         internal (string Name, string Type, string DefaultSql, string Extra)? AdditionalColumn;
         internal string ValueStoreType = "varchar(64)";
@@ -491,6 +541,11 @@ public sealed partial class DescendingIndexSchemaTests
                 if (provider.ViewExists) table.Rows.Add("VIEW", DBNull.Value, DBNull.Value, DBNull.Value, provider.PageSize);
                 else if (provider.TableExists)
                     table.Rows.Add("BASE TABLE", "InnoDB", provider.RowFormat, provider.DefaultCharacterWidth, provider.PageSize);
+            }
+            else if (CommandText == "SELECT @@GLOBAL.innodb_page_size,@@GLOBAL.innodb_default_row_format")
+            {
+                Columns("page_size", "row_format");
+                table.Rows.Add(provider.PageSize, provider.DefaultRowFormat);
             }
             else if(CommandText.StartsWith("SELECT objects.TABLE_TYPE", StringComparison.Ordinal))
             {

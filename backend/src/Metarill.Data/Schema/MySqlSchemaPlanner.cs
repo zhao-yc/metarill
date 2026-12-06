@@ -122,7 +122,7 @@ public static class MySqlSchemaPlanner
                 var freshIndexes = new List<IndexSchema>();
                 foreach (var index in expectedTable.Indexes ?? [])
                 {
-                    RequireIndexKeyLengths(expectedTable.Name, index, freshColumns, null);
+                    RequireIndexKeyLengths(expectedTable.Name, index, freshColumns, current.NewTableIndexLayout);
                     RequireDistinctIndex(expectedTable.Name, index, freshIndexes);
                     freshIndexes.Add(index);
                 }
