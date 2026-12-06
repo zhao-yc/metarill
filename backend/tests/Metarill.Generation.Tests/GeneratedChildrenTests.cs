@@ -100,7 +100,7 @@ public sealed class GeneratedChildrenTests
     [InlineData("parentPage")] [InlineData("childPage")] [InlineData("noScope")] [InlineData("wrongTable")]
     [InlineData("project")] [InlineData("admin")] [InlineData("cycle")] [InlineData("duplicate")]
     [InlineData("placement")] [InlineData("readonlyExpression")] [InlineData("listEdit")] [InlineData("unknownType")]
-    [InlineData("stringCache")] [InlineData("stringVirtual")] [InlineData("badParentType")]
+    [InlineData("stringCache")] [InlineData("stringVirtual")] [InlineData("badParentType")] [InlineData("unboundIntParent")]
     public async Task Invalid_child_definition_does_not_write_any_output(string scenario)
     {
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-generated-children"); var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -112,6 +112,7 @@ public sealed class GeneratedChildrenTests
                 case "stringCache": catalog.ConfigColumns.Single(column=>column.Id=="203").LogicalType="string";catalog.ConfigColumns.Single(column=>column.Id=="203").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);break;
                 case "stringVirtual": catalog.ConfigColumns.Single(column=>column.Id=="203").LogicalType="string";catalog.ConfigColumns.Single(column=>column.Id=="203").IsVirtualColumn=1;break;
                 case "badParentType": catalog.ConfigColumns.Single(column=>column.Id=="203").LogicalType="bool";break;
+                case "unboundIntParent": catalog.ConfigColumns.Single(column=>column.Id=="203").LogicalType="int32";break;
                 case "openType": child["childPageOpenType"] = 3; break;
                 case "openFloat": child["childPageOpenType"] = 1.5; break;
                 case "sort": child["sortNo"] = "bad"; break;
@@ -142,13 +143,15 @@ public sealed class GeneratedChildrenTests
     [Theory]
     [InlineData(0,"string")][InlineData(1,"string")][InlineData(0,"int64")][InlineData(1,"int64")]
     [InlineData(0,"int32")][InlineData(1,"int32")]
+    [InlineData(0,"int32",null,true)][InlineData(1,"int32",null,true)]
     [InlineData(0,"string", "\u00a0")][InlineData(1,"string", "\u2007")]
-    public async Task Cross_table_children_use_the_business_key_from_the_confirmed_parent(int redundant,string logicalType,string? specialTextKey = null)
+    public async Task Cross_table_children_use_the_business_key_from_the_confirmed_parent(
+        int redundant, string logicalType, string? specialTextKey = null, bool leaf = false)
     {
         const string ns="Example.CrossChild";
-        var catalog=BusinessKeyCatalog(redundant,logicalType,true);
+        var catalog=BusinessKeyCatalog(redundant,logicalType,true,leaf);
         var child=Assert.Single(ChildrenCompilation.Compile(GenerationModel.Create(catalog,ns)));
-        Assert.Equal("business_3",child.ParentBusinessKey?.Source.Id);
+        Assert.Equal(leaf ? "business_5" : "business_3",child.ParentBusinessKey?.Source.Id);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-business-key-children");
         var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
@@ -156,7 +159,9 @@ public sealed class GeneratedChildrenTests
             var generated=Path.Combine(output,"generated");
             new CSharpGenerator().Generate(catalog,generated,ns);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(output);
-            var entityType=assembly.GetType(ns+".Generated.Entities.CrosschildCountry",true)!;
+            var parentType = leaf ? "CrosschildPlace" : "CrosschildCountry";
+            var parentPageId = leaf ? "501" : "301";
+            var entityType=assembly.GetType(ns+".Generated.Entities."+parentType,true)!;
             var entity=Activator.CreateInstance(entityType)!;
             object value = logicalType switch
             {
@@ -166,7 +171,7 @@ public sealed class GeneratedChildrenTests
             };
             entityType.GetProperty("Id")!.SetValue(entity,101L);
             entityType.GetProperty("BusinessKey")!.SetValue(entity,value);
-            var voType=assembly.GetType(ns+".Generated.VOs.CrosschildCountryPage301Vo",true)!;
+            var voType=assembly.GetType(ns+".Generated.VOs."+parentType+"Page"+parentPageId+"Vo",true)!;
             var vo=voType.GetMethod("FromEntity")!.Invoke(null,[entity]);
             var payload=JsonSerializer.SerializeToElement(vo,Metarill.Runtime.JsonDefaults.Options);
             var wireKey = payload.GetProperty("businessKey");
@@ -178,6 +183,7 @@ public sealed class GeneratedChildrenTests
             probe.ArgumentList.Add(payload.GetRawText());
             probe.ArgumentList.Add(logicalType);
             if (specialTextKey is not null) probe.ArgumentList.Add("specialTextKey");
+            if (leaf) probe.ArgumentList.Add("intLeaf");
             await NonRedundantApplicationFixture.RunAsync(probe);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output,boundary); }
@@ -185,42 +191,45 @@ public sealed class GeneratedChildrenTests
 
     /// <summary>缺少父详情读取权限的字段不能被子页定义自动放进父 VO。</summary>
     [Theory]
-    [InlineData(0)][InlineData(1)]
-    public void Cross_table_child_cannot_expand_the_parent_read_projection(int redundant)
+    [InlineData(0, "string", false)][InlineData(1, "string", false)]
+    [InlineData(0, "int32", true)][InlineData(1, "int32", true)]
+    public void Cross_table_child_cannot_expand_the_parent_read_projection(int redundant, string logicalType, bool leaf)
     {
-        var catalog=BusinessKeyCatalog(redundant,"string",false);
+        var catalog=BusinessKeyCatalog(redundant,logicalType,false,leaf);
         var model=GenerationModel.Create(catalog,"Example.CrossChild");
         var error=Assert.Throws<InvalidOperationException>(()=>ChildrenCompilation.Compile(model));
         Assert.Contains("业务父键必须由父详情页明确开放读取",error.Message);
     }
 
     /// <summary>用原主子配置引用跨表根层。根的实际主键和候选业务键互不相等。</summary>
-    private static MetadataCatalog BusinessKeyCatalog(int redundant,string logicalType,bool publishKey)
+    private static MetadataCatalog BusinessKeyCatalog(int redundant,string logicalType,bool publishKey,bool leaf=false)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("crosschild","string");
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        if (leaf) control.LogicalType = "int32";
         CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,control,primaryLevel:1);
         foreach(var column in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key"||column.Id=="45"))
         {
             column.LogicalType=logicalType;
             if(logicalType=="string")column.ColumnLength="50";
         }
-        // 来源槽沿现有级联存储合同用 BIGINT，目标字典仍按实际 INT 业务键读取。
+        // 原末级选值列验证同位宽 INT，原根层仍覆盖已有的 BIGINT 存储方式。
         var slotType = logicalType == "int32" ? "int64" : logicalType;
-        catalog.ConfigColumns.Add(new(){Id="282",ConfigTableId="2",ColumnName="country_id",LogicalType=slotType,
-            LinkConfigTableId="3",ColumnLength=slotType=="string"?"50":""});
+        if (!leaf)
+            catalog.ConfigColumns.Add(new(){Id="282",ConfigTableId="2",ColumnName="country_id",LogicalType=slotType,
+                LinkConfigTableId="3",ColumnLength=slotType=="string"?"50":""});
         var child=catalog.ConfigPages.Single(page=>page.Id=="201");
-        child.WhereSql+=" AND country_id=@parent_id";
+        child.WhereSql+=leaf ? " AND place_id=@parent_id" : " AND country_id=@parent_id";
         child.Extra.Remove("type");
         child.IsNew=child.IsSave=1;
-        var parent=catalog.ConfigPages.Single(page=>page.Id=="301");
+        var parent=catalog.ConfigPages.Single(page=>page.Id==(leaf ? "501" : "301"));
         parent.IsSave=1;
         parent.Extra["childPlace"]=JsonSerializer.SerializeToElement("Tab");
-        if(publishKey)catalog.ConfigPageColumns.Add(new(){Id="30190",ConfigPageId="301",ConfigColumnId="business_3",IsShow=1,IsEdit=1});
+        if(publishKey)catalog.ConfigPageColumns.Add(new(){Id=parent.Id+"90",ConfigPageId=parent.Id,ConfigColumnId=leaf ? "business_5" : "business_3",IsShow=1,IsEdit=1});
         RedundantMultiNameCacheTests.Published(catalog);
         catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new{
-            id="9012",parentConfigPageId="301",childConfigPageId="201",childPageOpenType=2,yzProjectId=catalog.YzProjectId}));
+            id="9012",parentConfigPageId=parent.Id,childConfigPageId="201",childPageOpenType=2,yzProjectId=catalog.YzProjectId}));
         return catalog;
     }
 
@@ -246,6 +255,49 @@ public sealed class GeneratedChildrenTests
         var output=Assert.Single(UniappRenderer.Render(model),file=>file.Path=="frontend/pages/yzp/shared_excel_area-detail-401.vue");
         Assert.Contains(":parent_id='id'",output.Content);
         Assert.Contains(":parent_page_sn='page_sn'",output.Content);
+    }
+
+    /// <summary>共享级联也以真实 INT 叶键挂接父详情，保留原组件和父参数。</summary>
+    [Theory]
+    [InlineData("shared-r0", false)]
+    [InlineData("shared-r1", false)]
+    [InlineData("short-r0", true)]
+    [InlineData("short-r1", true)]
+    public void Shared_cross_int32_child_uses_the_published_leaf_business_key(string profile, bool shorter)
+    {
+        var catalog = CrossTableExcelSharedGenerationTests.Catalog(profile);
+        var parentPageId = shorter ? "401" : "501";
+        var keyColumnId = shorter ? "business_4" : "business_5";
+        var parentTable = shorter ? "area" : "place";
+        var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        control.LogicalType = "int32";
+        CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog, control, onlyLevel: shorter ? 1 : 2);
+        if (shorter)
+        {
+            // 短分支的末级同时也是另一分支的上级，两条路径必须声明同一个业务键。
+            var peer = catalog.ConfigColumns.Single(column => column.Id == "80");
+            CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog, peer, onlyLevel: 1);
+        }
+        catalog.ConfigColumns.Single(column => column.Id == keyColumnId).LogicalType = "int32";
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "leafKey", ConfigPageId = parentPageId, ConfigColumnId = keyColumnId, IsShow = 1
+        });
+        catalog.ConfigPages.Single(page => page.Id == "201").WhereSql += $" AND {parentTable}_id=@parent_id";
+        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "intLeafChild", parentConfigPageId = parentPageId, childConfigPageId = "201",
+            childPageOpenType = 2, yzProjectId = catalog.YzProjectId
+        }));
+
+        var model = GenerationModel.Create(catalog, "Example.SharedIntChild");
+        var child = Assert.Single(ChildrenCompilation.Compile(model));
+        Assert.Equal(keyColumnId, child.ParentBusinessKey?.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var view = Assert.Single(UniappRenderer.Render(model), file =>
+            file.Path == $"frontend/pages/yzp/shared_excel_{parentTable}-detail-{parentPageId}.vue");
+        Assert.Contains("originalChildParentKeys['businessKey']", view.Content);
+        Assert.Contains(":parent_page_sn='page_sn'", view.Content);
     }
 
     /// <summary>覆盖原八条平台子定义，真实平台元数据必须能够完整渲染。</summary>

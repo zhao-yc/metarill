@@ -10,7 +10,9 @@ const savedValue = scenario === 'specialTextKey' ? '\u202f'
   : type === 'int32' ? 2147483647 : type === 'string' ? ' A-02+南&区 ' : '9007199254740999'
 const saved = String(savedValue)
 const read = name => readFile(join(root, 'frontend/pages/yzp', name), 'utf8')
-const parent = mountGenerated(await read('crosschild_country-detail-301.vue'), {}, { id: data.id })
+const parentPage = scenario === 'intLeaf' ? '501' : '301'
+const parentFile = scenario === 'intLeaf' ? 'crosschild_place-detail-501.vue' : 'crosschild_country-detail-301.vue'
+const parent = mountGenerated(await read(parentFile), {}, { id: data.id })
 let list
 let detail
 try {
@@ -40,7 +42,7 @@ try {
 
   // 使用真实生成子列表及详情，验证查询体、移动新页和详情接口的父键。
   list = mountGenerated(await read('crosschild_source-list-201.vue'), {
-    parent_id: linked.parent_id, parent_page_sn: '301', is_son_page: true, child_page_open_type: 2
+    parent_id: linked.parent_id, parent_page_sn: parentPage, is_son_page: true, child_page_open_type: 2
   })
   await list.flush()
   assert.equal(list.pages().at(-1).options.data.parentId, saved)

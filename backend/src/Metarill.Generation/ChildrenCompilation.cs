@@ -44,8 +44,9 @@ internal static class ChildrenCompilation
                     ? RelationCompilation.PhysicalParent(model, column) == parent.Table
                     : level.Target == parent.Table && (string.IsNullOrWhiteSpace(linkedTableId) || linkedTableId == parent.Table.Source.Id);
                 parentKeys.Add(tree?.Key ?? level?.AlternateKey);
-                // 保留原字符串外键的物理归属检查及整数范围合同。
+                // INT 只接受已经发布的同位宽级联业务键。普通父外键仍按原主键合同校验。
                 var supported = tree is not null || column.Type is "long" or "long?"
+                    || (column.Type == "int?" && level is { Int32Key: true })
                     || column.Type == "string?" && NonRedundantReadCompilation.Physical(model, child.Table, column)
                         && !GenerationModel.Enabled(column.Source.Extra, "isJoinColumn");
                 if (!matchesParent || !supported) throw new InvalidOperationException("子页面父范围与父表不匹配：" + id);
