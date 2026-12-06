@@ -365,6 +365,18 @@ public sealed class CascadeTreeSourceParentTests
             ? VerifyCheckbox(storage,keyType,true,1,"shared",accountScoped:accountScoped,globalDictionary:true)
             : VerifyMultiSelect(storage,1,keyType,"shared",accountScoped:accountScoped,globalDictionary:true);
 
+    /// <summary>来源及冗余字典各按实际发布项目和同一树父级约束原多值入口。</summary>
+    [Theory]
+    [InlineData(true, 0, "int32", false)]
+    [InlineData(true, 1, "string", true)]
+    [InlineData(false, 0, "string", true)]
+    [InlineData(false, 1, "int32", false)]
+    public Task Global_business_source_uses_project_bound_stored_multi_dictionary_with_same_parent(
+        bool checkbox,int storage,string keyType,bool accountScoped)=>
+        checkbox
+            ? VerifyCheckbox(storage,keyType,true,1,"shared",accountScoped:accountScoped,globalDictionary:true,globalSource:true)
+            : VerifyMultiSelect(storage,1,keyType,"shared",accountScoped:accountScoped,globalDictionary:true,globalSource:true);
+
     private static async Task VerifyCheckbox(int storage,string keyType,bool scopedDictionary,int dictionaryStorage,string treeScope,
         bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false)
     {
