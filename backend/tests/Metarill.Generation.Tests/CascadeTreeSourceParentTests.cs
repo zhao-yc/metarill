@@ -487,7 +487,8 @@ public sealed class CascadeTreeSourceParentTests
 
     /// <summary>兼容读与冻结维护目录均比较实际父列，祖先变化进入名称副本的反查。</summary>
     private static void AssertSharedNamePlan(System.Reflection.Assembly assembly,Type service,int storage,bool checkExport=false,
-        string treeScope="ordinary",RuntimeActor? actor=null,bool exactDictionary=false,bool joinedDictionary=false)
+        string treeScope="ordinary",RuntimeActor? actor=null,bool exactDictionary=false,bool joinedDictionary=false,
+        bool alternateDictionary=false)
     {
         const System.Reflection.BindingFlags instancePlan=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
         const System.Reflection.BindingFlags staticPlan=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
@@ -562,6 +563,15 @@ public sealed class CascadeTreeSourceParentTests
             if(actor is not null)Assert.Contains("multi_value.`store_id`",sql);
             if(exactDictionary)Assert.DoesNotContain("multi_value.`store_id`",sql);
             if(joinedDictionary)Assert.Contains("LEFT JOIN `checkbox_tree_parent_label`",sql);
+            if(alternateDictionary)
+            {
+                Assert.Contains(".`short_title`",sql);
+                Assert.DoesNotContain(".`title`",sql);
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                    plan.GetType().GetProperty("Constants",instancePlan)!.GetValue(plan));
+                Assert.Contains(constants.Values,value=>Equals(value,93)||Equals(value,93L));
+                Assert.DoesNotContain(constants.Values,value=>Equals(value,47)||Equals(value,47L));
+            }
         }
     }
 
@@ -843,8 +853,12 @@ public sealed class CascadeTreeSourceParentTests
     [InlineData(true,1,"int64","shared",true)]
     [InlineData(true,0,"string","project",true)]
     [InlineData(true,1,"int32","project",false)]
+    [InlineData(false,0,"string","shared",false,true)]
+    [InlineData(false,0,"int32","project",true,true)]
+    [InlineData(true,0,"int64","ordinary",false,true)]
+    [InlineData(true,0,"string","project",true,true)]
     public async Task Derived_dictionary_names_use_the_shared_self_tree_parent(bool checkbox,int storage,string keyType,
-        string treeScope,bool exactScope)
+        string treeScope,bool exactScope,bool pageOverride=false)
     {
         const string ns="Example.DerivedSelfTreeParent";
         const string label="联接标签";
@@ -893,6 +907,8 @@ public sealed class CascadeTreeSourceParentTests
             new(){Id="50152",ConfigPageId="501",ConfigColumnId="52",IsShow=1},
             new(){Id="20128",ConfigPageId="201",ConfigColumnId="28",IsShow=1,IsEdit=1}
         ]);
+        if(pageOverride)
+            dictionary=AddAlternateTreeDictionary(catalog,dictionary);
         if(exactScope)AddMultiExactScope(catalog,dictionary);
         RedundantMultiNameCacheTests.Published(catalog);
         if(exactScope)catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
@@ -923,7 +939,20 @@ public sealed class CascadeTreeSourceParentTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var actor=new RuntimeActor(901,"派生名称同父",false,catalog.YzProjectId,"5");
             using var runtime=new SharedExcelReadTransport(assembly,ns,"CheckboxTreeParentSource",actor:actor,
-                authorization:new CheckboxSourceAuthorization(actor,allowTargetList:true,exactScope:exactScope));
+                authorization:new CheckboxSourceAuthorization(actor,allowTargetList:true,exactScope:exactScope,
+                    targetPageId:dictionary.Id));
+            if(pageOverride)
+            {
+                // 生成的复选先建立同一候选作用域，替身也核对实际绑定的字典槽位。
+                runtime.AdditionalFixedPredicate=(type,sql,values)=>
+                {
+                    var match=System.Text.RegularExpressions.Regex.Match(sql,@"^\(`dictionary_slot`=@(?<key>\w+)\)$");
+                    if(!match.Success)return null;
+                    Assert.Equal("CheckboxTreeParentTag",type.Name);
+                    Assert.Equal(93,Convert.ToInt32(values[match.Groups["key"].Value],CultureInfo.InvariantCulture));
+                    return row=>Equals(93,type.GetProperty("DictionarySlot")!.GetValue(row));
+                };
+            }
             SeedMultiTreeNode(runtime,51,root,null,treeScope=="shared"?"8":catalog.YzProjectId);
             SeedMultiTreeNode(runtime,52,leaf,root,catalog.YzProjectId);
             var readNames=0;
@@ -943,6 +972,14 @@ public sealed class CascadeTreeSourceParentTests
                 var values=parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value).ToArray();
                 Assert.Contains(values,value=>Convert.ToString(value,CultureInfo.InvariantCulture)==parentId);
                 if(exactScope)Assert.Contains(TreeStore,values);
+                if(pageOverride)
+                {
+                    if(!sql.StartsWith("SELECT COUNT(*)",StringComparison.Ordinal))
+                        Assert.Contains(alias+".`short_title`",sql);
+                    Assert.DoesNotContain(alias+".`title`",sql);
+                    Assert.Contains(values,value=>Equals(value,93)||Equals(value,93L));
+                    Assert.DoesNotContain(values,value=>Equals(value,47)||Equals(value,47L));
+                }
                 readNames++;
                 if(sql.Contains("FOR UPDATE",StringComparison.Ordinal)||sql.Contains("FOR SHARE",StringComparison.Ordinal))
                 {
@@ -959,7 +996,9 @@ public sealed class CascadeTreeSourceParentTests
                 else
                 {
                     rows.Columns.Add("id",typeof(long));
-                    rows.Columns.Add("name",typeof(string));
+                    var displayColumn=pageOverride&&checkbox?"short_name":"name";
+                    if(pageOverride&&checkbox)Assert.Contains(" AS `short_name`",sql);
+                    rows.Columns.Add(displayColumn,typeof(string));
                     if(!denied)rows.Rows.Add(71L,label);
                 }
                 return rows;
@@ -970,7 +1009,9 @@ public sealed class CascadeTreeSourceParentTests
                 var options=service.GetType().GetMethod("CheckboxOptions201_28Async")!;
                 var read=(Task<IReadOnlyList<DatabaseCheckboxOption>>)options.Invoke(service,
                     [new DatabaseCheckboxOptionsRequest(parentId,null,[71]),actor,CancellationToken.None])!;
-                Assert.Equal("71",Assert.Single(await read).Id);
+                var selected=Assert.Single(await read);
+                Assert.Equal("71",selected.Id);
+                Assert.Equal(label,selected.Name);
             }
             var imported=await runtime.Parse(new(){["标签"]=new[]{checkbox&&storage==1?"71":label}},parentId);
             Assert.Equal("71",Assert.Single(imported["tagIds"].EnumerateArray()).GetString());
@@ -994,10 +1035,25 @@ public sealed class CascadeTreeSourceParentTests
                 var cell=Assert.IsType<string>(Assert.Single(exported.Rows)[columnIndex]);
                 Assert.Equal("71",Assert.Single(JsonSerializer.Deserialize<JsonElement>(cell).EnumerateArray()).GetString());
             }
+            if(pageOverride&&checkbox)
+            {
+                // 实际复选名称导出还会按原名反查，证明工作簿再次导入能还原同一个 ID。
+                var export=service.GetType().GetMethod("ExportCheckbox201_28Async",hidden)!;
+                entityType.GetProperty("Id")!.SetValue(entity,101L);
+                entityType.GetProperty("TagIds")!.SetValue(entity,"[\"71\"]");
+                var entities=Array.CreateInstance(entityType,1);
+                entities.SetValue(entity,0);
+                var exported=await runtime.Session.InTransactionAsync(async()=>
+                    await (Task<IReadOnlyDictionary<long,string?>>)export.Invoke(service,
+                        export.GetParameters().Length==4
+                            ?[entities,actor,parentId,CancellationToken.None]
+                            :[entities,actor,CancellationToken.None])!);
+                Assert.Equal(label,Assert.Single(JsonSerializer.Deserialize<string[]>(exported[101L]!)!));
+            }
             Assert.True(readNames>=3);
             Assert.True(lockedNames>=2);
             AssertSharedNamePlan(assembly,service.GetType(),storage,checkExport:!checkbox,treeScope:treeScope,
-                exactDictionary:exactScope,joinedDictionary:true);
+                exactDictionary:exactScope,joinedDictionary:true,alternateDictionary:pageOverride);
 
             Task Validate(string ids)=>runtime.Session.InTransactionAsync(async()=>
             {
@@ -1009,6 +1065,31 @@ public sealed class CascadeTreeSourceParentTests
             });
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>备用字典复用自树父列，单独发布自己的联接简称和固定过滤。</summary>
+    private static PageMetadata AddAlternateTreeDictionary(MetadataCatalog catalog,PageMetadata dictionary)
+    {
+        catalog.ConfigColumns.AddRange([
+            new(){Id="48",ConfigTableId="4",ColumnName="dictionary_slot",LogicalType="int32"},
+            new(){Id="49",ConfigTableId="4",ColumnName="short_name",LogicalType="string",Extra=new(){
+                ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
+                ["columnFullName"]=JsonSerializer.SerializeToElement("label_record.short_title")}},
+            new(){Id="55",ConfigTableId="5",ColumnName="short_title",LogicalType="string"}
+        ]);
+        var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(dictionary))!;
+        alternate.Id="402";
+        alternate.WhereSql+=" AND dictionary_slot=93";
+        dictionary.WhereSql+=" AND dictionary_slot=47";
+        catalog.ConfigPages.Add(alternate);
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="40249",ConfigPageId="402",ConfigColumnId="49",IsShow=1},
+            new(){Id="40247",ConfigPageId="402",ConfigColumnId="47",IsShow=1},
+            new(){Id="50155",ConfigPageId="501",ConfigColumnId="55",IsShow=1}
+        ]);
+        catalog.ConfigPageColumns.Single(item=>item.Id=="20128").Extra["controlDetail"]=
+            JsonSerializer.SerializeToElement("""{"pageId":"402","nameField":"short_name"}""");
+        return alternate;
     }
 
     private const long TreeStore=9007199254740997;
@@ -1426,19 +1507,19 @@ public sealed class CascadeTreeSourceParentTests
     }
 
     private sealed class CheckboxSourceAuthorization(RuntimeActor actor,bool allowTargetList=false,bool allowTreeList=false,
-        bool exactScope=false):IRuntimeAuthorization
+        bool exactScope=false,string targetPageId="401"):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
         internal bool AllowExactMatches{get;set;}=true;
         public ExactDataManageValues ResolveExactDataManage(string pageId,string operation,string managerField)
         {
-            if(exactScope&&pageId=="401"&&operation=="list"&&managerField=="real_name")
+            if(exactScope&&pageId==targetPageId&&operation=="list"&&managerField=="real_name")
                 return new(true,AllowExactMatches?JsonSerializer.SerializeToElement(TreeStore.ToString(CultureInfo.InvariantCulture)):null);
             throw new UnauthorizedAccessException();
         }
         public void RequirePagePermission(string pageId,string operation)
         {
-            if(operation=="list"&&(allowTargetList&&pageId=="401"||allowTreeList&&pageId=="301"))return;
+            if(operation=="list"&&(allowTargetList&&pageId==targetPageId||allowTreeList&&pageId=="301"))return;
             if(pageId!="201"||operation is not("list" or "import" or "export"))
                 throw new UnauthorizedAccessException();
         }

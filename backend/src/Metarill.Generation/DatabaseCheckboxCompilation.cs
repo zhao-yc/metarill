@@ -276,8 +276,9 @@ internal static class DatabaseCheckboxCompilation
             var sourceBindings=sourceScopeColumns.Select(column=>(Column:column,
                 Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
                 Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
-            // 两端的固定父列都必须使用同一个已发布自树节点键，而不仅是引用同一张父表。
-            var sourceTree=!functionForm&&explicitPage==fixedPage&&namePage is not null&&
+            // 非冗余备用页也须和来源绑定同一发布树的节点键及祖先路径。
+            var sourceTree=!functionForm&&namePage is not null&&
+                (explicitPage==fixedPage||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage):null;
             var sharedSelfTreeParent=sourceTree is not null;
@@ -328,10 +329,10 @@ internal static class DatabaseCheckboxCompilation
                 var globalExactName=target.IsGlobal&&(target.Source.IsRongyu==0||storedExactPage)&&exactTarget is not null;
                 // 项目内实时名称跟随本页实际发布的固定字典，备用页可使用自己开放的联接标量。
                 var projectFixedRealtimeName=table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
-                    projectStoredScope&&exactTarget is null;
+                    projectStoredScope&&(exactTarget is null||sharedSelfTreeParent);
                 var realtimeFixedName=table.Source.IsRongyu==0&&
                     (target.Source.IsRongyu==0||publishedGlobalScalarNames||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
-                    (exactTarget is null||globalExactName||scopedGlobalParentPage&&target.Source.IsRongyu==1)&&
+                    (exactTarget is null||globalExactName||projectFixedRealtimeName||scopedGlobalParentPage&&target.Source.IsRongyu==1)&&
                     namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride||projectFixedRealtimeName);
                 // 全称和简称共用实际字典页，已证明的联接标签也可以写入物理副本。
                 var publishedCacheName=table.Source.IsRongyu==1&&target.IsGlobal&&target.Source.IsRongyu==0&&
