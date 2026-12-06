@@ -9,7 +9,7 @@ internal sealed record GenerationCapabilityGap(
     [property:JsonPropertyName("usage")]string Usage,
     [property:JsonPropertyName("reason")]string Reason)
 {
-    internal bool MissingCheckboxSourceFilters { get; init; }
+    internal GenerationCheckboxFilterIssue? CheckboxFilterIssue { get; init; }
 }
 
 /// <summary>原UI分支恢复后，控件存在不等于后端完成；生成提示和完整包门禁共用同一缺口事实。</summary>
@@ -80,7 +80,9 @@ internal static class GenerationCapabilityAudit
                 {
                     gaps.Add(new(page.Source.Id, source.Source.ColumnName, "runtime", checkbox.Reason!)
                     {
-                        MissingCheckboxSourceFilters = checkbox.MissingSourceFilters
+                        CheckboxFilterIssue = checkbox.MissingSourceFilterIds is { } missing
+                            ? new(page.Source.Id, source.Source.Id, missing)
+                            : null
                     });
                     continue;
                 }

@@ -59,10 +59,14 @@ public sealed partial class FrontendPackager
         if (!localRequest) RequireCustomControls(controls, customRoot);
         // 原控件布局不得被替换成只读占位；后端尚未接线时拒绝完整应用，不能导出可点击但失效的页面。
         var backendGaps = GenerationCapabilityAudit.Collect(model);
-        var missingCheckboxFilters = backendGaps.Where(gap => gap.MissingCheckboxSourceFilters).ToArray();
+        var missingCheckboxFilters = backendGaps.Where(gap => gap.CheckboxFilterIssue is not null).ToArray();
         if (missingCheckboxFilters.Length > 0)
-            throw new GenerationConfigurationException(string.Join("；", missingCheckboxFilters.Select(gap =>
-                $"页面 {gap.PageId} 的字段 {gap.Column}：{gap.Reason}")));
+        {
+            var message = string.Join("；", missingCheckboxFilters.Select(gap =>
+                $"页面 {gap.PageId} 的字段 {gap.Column}：{gap.Reason}"));
+            var issue = missingCheckboxFilters.Select(gap => gap.CheckboxFilterIssue!).FirstOrDefault(issue => issue.HasValidIds());
+            throw new GenerationConfigurationException(message, issue);
+        }
         if (backendGaps.Count != 0) throw new InvalidOperationException("原页面仍有未完成的后端能力：" + string.Join("；", backendGaps.Select(gap => $"页面{gap.PageId}/{gap.Column}/{gap.Usage}：{gap.Reason}")) + "。请完成适配后打包，或明确选择BackendOnly。");
         var unsupportedMenus = catalog.ConfigMenus.Where(menu => menu.IsHidden != 1 && menu.Kind is not ("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE")).ToArray();
         if (unsupportedMenus.Length != 0) throw new InvalidOperationException("独立前端未提供自定义或外部菜单源：" + string.Join("；", unsupportedMenus.Select(menu => menu.Name + "(" + menu.Id + ")")) + "。请移除入口或显式使用仅后端打包。");

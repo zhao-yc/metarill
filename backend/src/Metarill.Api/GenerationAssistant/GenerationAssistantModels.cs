@@ -18,14 +18,17 @@ public sealed record AssistantEnqueueRequest(string BindingId, string Action);
 public sealed record AssistantClaimRequest(string BindingId, bool SupportsSinglePage = false, bool SupportsUniappPaths = false);
 /// <summary>预览回执只上传摘要和计数，没有绝对路径、命令输出或写入成功状态。</summary>
 public sealed record AssistantPreviewReceipt(string BindingId, string RequestId, string LeaseId, string RequestSha256, string Status,
-    string? PlanSha256, string[] RequiredActions, int CreatedFiles, int ReplacedFiles, int DeletedFiles, int PreservedFiles, string? ErrorCode = null);
+    string? PlanSha256, string[] RequiredActions, int CreatedFiles, int ReplacedFiles, int DeletedFiles, int PreservedFiles, string? ErrorCode = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GenerationCheckboxFilterIssue? ConfigurationIssue = null);
 public sealed record AssistantBindingView(string BindingId, string ProjectId, string RootNamespace, string LocalBindingSha256, string Mode, string[] AllowedActions);
 public sealed record AssistantTaskView(string RequestId, string BindingId, string ProjectId, string Action, string Status, string RequestSha256,
     DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, AssistantPreviewReceipt? Preview, bool Applied = false, string Outcome = "not_applied", AssistantApplicationReceipt? Application = null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths = null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigurationMessage = null);
 public sealed record AssistantWork(string RequestId, string BindingId, string ProjectId, string RootNamespace, string LocalBindingSha256,
-    string LeaseId, DateTimeOffset LeaseExpiresAt, GenerationUpdateRequest Snapshot, bool Applied = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] AssistantRuntimeOrigin? RuntimeOrigin=null);
+    string LeaseId, DateTimeOffset LeaseExpiresAt, GenerationUpdateRequest Snapshot, bool Applied = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] AssistantRuntimeOrigin? RuntimeOrigin=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool SupportsConfigurationIssue = false);
 internal sealed record AssistantBinding(int SchemaVersion, long AccountId, string ProjectId, long GrantId, string BindingId,
     string RootNamespace, string LocalBindingSha256, string Mode, string[] AllowedActions, string IntegritySha256);
 internal sealed record AssistantTask(int SchemaVersion, long AccountId, string ProjectId, long GrantId, string RequestId, string BindingId,

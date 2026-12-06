@@ -150,7 +150,7 @@ public sealed class GenerationAssistantQueueTests : IDisposable
     {
         using var fixture = new PrincipalRealmFixture();
         var project = fixture.DemoProject;
-        var catalog = LinkedCheckboxCatalog(project, fixture.DemoAdmin);
+        var catalog = Metarill.Testing.LinkedCheckboxCatalogFixture.Create(project, fixture.DemoAdmin);
         await new MetadataRepository(fixture.Store, fixture.Registry).SeedAsync(catalog);
         var identity = await fixture.Identity(project);
         const long grantId = 77;
@@ -241,60 +241,6 @@ public sealed class GenerationAssistantQueueTests : IDisposable
             Assert.Contains("segment", message);
             Assert.Contains("标量筛选", message);
             return result;
-        }
-    }
-
-    /// <summary>两个发布表只保留复选所需字段，来源缺少分组筛选但保留详情表单字段。</summary>
-    private static MetadataCatalog LinkedCheckboxCatalog(string project, string admin)
-    {
-        var catalog = new MetadataCatalog { YzProjectId = project, YzProjectName = "联动复选" };
-        catalog.YzAdminTypes.Add(new() { Id = admin, YzProjectId = project });
-        catalog.ConfigTables.Add(new() { Id = "2", TableName = "source_entry", YzProjectId = project, IsRongyu = 0 });
-        catalog.ConfigTables.Add(new()
-        {
-            Id = "3", TableName = "shared_entry", YzProjectId = project,
-            Extra = new() { ["scopeKind"] = JsonSerializer.SerializeToElement("global") }
-        });
-        catalog.ConfigPages.Add(new() { Id = "201", ConfigTableId = "2", YzProjectId = project, YzAdminTypeId = admin, WhereSql = "yz_project_id=@current_yz_project_id" });
-        catalog.ConfigPages.Add(new() { Id = "301", ConfigTableId = "3", YzProjectId = project, YzAdminTypeId = admin, WhereSql = "status=1" });
-        catalog.ConfigMenus.Add(new() { Id = "701", ConfigPageId = "201", Kind = "GENERATED_PAGE", Name = "来源", YzProjectId = project, YzAdminTypeId = admin });
-        catalog.ConfigMenus.Add(new() { Id = "702", ConfigPageId = "301", Kind = "GENERATED_PAGE", Name = "字典", YzProjectId = project, YzAdminTypeId = admin });
-
-        Add("2", "201", "2101", "id", "int64", hidden: true);
-        Add("2", "201", "2102", "yz_project_id", "int64", hidden: true);
-        Add("2", "201", "2103", "segment", "int32");
-        var checkbox = Add("2", "201", "2104", "checked_ids", "string", filter: true);
-        checkbox.ControlKind = "MultiCheckBoxDatabase";
-        checkbox.LinkConfigTableId = "3";
-        checkbox.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("301");
-        checkbox.ControlDetail = """{"tableId":"3","table":"shared_entry","pageId":"301","nameField":"name","whereSql":"status=1 AND segment=@formParameters.segment"}""";
-        var names = Add("2", "201", "2105", "checked_names", "string", readOnly: true);
-        names.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
-        names.Extra["columnFullName"] = JsonSerializer.SerializeToElement("checked.name");
-
-        Add("3", "301", "3101", "id", "int64", hidden: true);
-        Add("3", "301", "3102", "yz_project_id", "int64", hidden: true);
-        Add("3", "301", "3103", "name", "string");
-        Add("3", "301", "3104", "status", "int32");
-        Add("3", "301", "3105", "segment", "int32");
-        return catalog;
-
-        ColumnMetadata Add(string table, string page, string id, string name, string type,
-            bool hidden = false, bool readOnly = false, bool filter = false)
-        {
-            var column = new ColumnMetadata
-            {
-                Id = id, ConfigTableId = table, YzProjectId = project, ColumnName = name, Name = name, LogicalType = type,
-                IsDbNotNull = name == "id" ? 1 : 0, ColumnLength = type == "string" ? "max" : ""
-            };
-            catalog.ConfigColumns.Add(column);
-            if (!hidden)
-                catalog.ConfigPageColumns.Add(new()
-                {
-                    Id = page + id, ConfigPageId = page, ConfigColumnId = id, YzProjectId = project, IsEdit = readOnly ? 0 : 1,
-                    Extra = new() { ["isInFilter"] = JsonSerializer.SerializeToElement(filter ? 1 : 0) }
-                });
-            return column;
         }
     }
 
@@ -513,6 +459,77 @@ public sealed class GenerationAssistantQueueTests : IDisposable
             var ticket = queue.Authorize(helper, request, pending.Snapshot.MetadataSha256);
             queue.ReportApplication(helper, new(binding, ticket.GroupId, ticket.TicketSha256, ticket.PlanSha256, "applied", 1, 0, 0));
         }
+    }
+
+    /// <summary>失败回执从冻结页面解析字段，先前页面保留结果，后续页面不会领取。</summary>
+    [Theory]
+    [InlineData("apply")]
+    [InlineData("preview")]
+    public void Selected_page_configuration_failure_survives_restart_and_stops_table(string mode)
+    {
+        const string action = "generate-single-page";
+        const string errorCode = GenerationCheckboxFilterIssue.ErrorCode;
+        var queue = Queue();
+        queue.Bind(agent, new(binding, "Example.Assistant", new string('a', 64), mode, mode == "apply" ? [action] : []));
+        var catalog = Metarill.Testing.LinkedCheckboxCatalogFixture.Create(web.ProjectId, "5");
+        var issue = new GenerationCheckboxFilterIssue("201", "2104", ["2103"]);
+
+        var requestId = Guid.NewGuid().ToString("D");
+        var snapshot = LocalGenerationUpdater.CreateRequest(catalog, action, configPageId: issue.ConfigPageId);
+        queue.Enqueue(web, requestId, binding, snapshot);
+        var single = queue.Claim(agent, binding, supportsSinglePage: true)!;
+        Assert.True(single.SupportsConfigurationIssue);
+        var receipt = Failure(single);
+        Assert.Throws<InvalidOperationException>(() => queue.Report(agent,
+            receipt with { ConfigurationIssue = issue with { MissingColumnIds = ["本机私有目录"] } }));
+        Assert.Throws<InvalidOperationException>(() => queue.Report(agent, receipt with { ErrorCode = "prepare_failed" }));
+        var reported = queue.Report(agent, receipt);
+        Assert.Contains("checked_ids", reported.ConfigurationMessage);
+        Assert.Contains("segment", reported.ConfigurationMessage);
+        Assert.False(reported.Applied);
+        Assert.Equal(reported.ConfigurationMessage, Queue().Report(agent, receipt).ConfigurationMessage);
+        Assert.Equal(reported.ConfigurationMessage, Queue().Get(web, requestId).ConfigurationMessage);
+
+        // 跨表 ID 只能得到固定提示，不会回显其他表里的名称。
+        var foreignId = Guid.NewGuid().ToString("D");
+        queue.Enqueue(web, foreignId, binding, snapshot);
+        var foreign = queue.Claim(agent, binding, supportsSinglePage: true)!;
+        var fallback = queue.Report(agent, Failure(foreign) with
+        { ConfigurationIssue = issue with { MissingColumnIds = ["3103"] } });
+        Assert.DoesNotContain("checked_ids", fallback.ConfigurationMessage);
+        Assert.DoesNotContain("3103", fallback.ConfigurationMessage);
+        Assert.Contains("本机", fallback.ConfigurationMessage);
+
+        foreach (var pageId in new[] { "200", "202" })
+            catalog.ConfigPages.Add(new() { Id = pageId, ConfigTableId = "2", YzProjectId = web.ProjectId, YzAdminTypeId = "5" });
+        var batchId = Guid.NewGuid().ToString("D");
+        queue.EnqueueTable(web, batchId, binding, "2", catalog);
+        var first = queue.Claim(agent, binding, supportsSinglePage: true)!;
+        Assert.Equal("200", first.Snapshot.ConfigPageId);
+        var plan = new string('b', 64);
+        queue.Report(agent, new(binding, first.RequestId, first.LeaseId, first.Snapshot.RequestSha256,
+            "preview-ready", plan, [], 1, 1, 0, 0));
+        if (mode == "apply")
+        {
+            var authorize = new AssistantAuthorizeRequest(binding, Guid.NewGuid().ToString("D"), first.Snapshot.MetadataSha256,
+                [first.RequestId], [action], plan, first.Snapshot.ConfigPageId);
+            var ticket = queue.Authorize(agent, authorize, first.Snapshot.MetadataSha256);
+            queue.ReportApplication(agent, new(binding, ticket.GroupId, ticket.TicketSha256, ticket.PlanSha256, "applied", 1, 0, 0));
+        }
+        var second = Queue().Claim(agent, binding, supportsSinglePage: true)!;
+        Assert.Equal(issue.ConfigPageId, second.Snapshot.ConfigPageId);
+        queue.Report(agent, Failure(second));
+
+        var status = Queue().FindTable(web, batchId)!;
+        Assert.Equal("failed", status.Status);
+        Assert.Equal(new[] { mode == "apply" ? "applied" : "preview_ready", "failed", "not_started" },
+            status.Pages.Select(page => page.Status));
+        Assert.Equal(reported.ConfigurationMessage, status.Pages[1].ConfigurationMessage);
+        Assert.False(status.Applied);
+        Assert.Null(Queue().Claim(agent, binding, supportsSinglePage: true));
+
+        AssistantPreviewReceipt Failure(AssistantWork work) => new(binding, work.RequestId, work.LeaseId, work.Snapshot.RequestSha256,
+            "failed", null, [], 0, 0, 0, 0, errorCode, issue);
     }
 
     /// <summary>模拟已取得按钮互斥，完整执行仓储、授权、快照及持久队列。</summary>

@@ -52,6 +52,17 @@ internal static class Program
             }
             return 0;
         }
+        catch (GenerationConfigurationException exception) when (args is ["update", "prepare", ..])
+        {
+            // 供本机助手识别的机器回执只含固定代码和配置 ID，人工诊断保留在本机。
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                errorCode = GenerationCheckboxFilterIssue.ErrorCode,
+                configurationIssue = exception.CheckboxFilterIssue
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            Console.Error.WriteLine($"生成失败：{exception.Message}");
+            return 4;
+        }
         catch (Exception exception)
         {
             Console.Error.WriteLine($"生成失败：{exception.Message}"); return 1;

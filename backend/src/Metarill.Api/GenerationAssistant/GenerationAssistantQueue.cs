@@ -183,10 +183,36 @@ public sealed partial class GenerationAssistantQueue
         var group = Groups().SingleOrDefault(group => group.Ticket.Approvals.Any(approval => approval.RequestId == task.RequestId));
         var result = group?.Receipt;
         return new(task.RequestId, task.BindingId, task.ProjectId, task.Snapshot.Action, result?.Status.Replace('-', '_') ?? (group is null ? task.Status : "awaiting_application"), task.Snapshot.RequestSha256, task.CreatedAt, task.ExpiresAt, task.Preview,
-            result?.Status == "applied", result?.Status == "applied" ? "applied" : result?.Status == "rolled-back" ? "rolled_back" : group is null ? "not_applied" : "unknown", result, task.Snapshot.ConfigPageId, task.Snapshot.UniappPaths);
+            result?.Status == "applied", result?.Status == "applied" ? "applied" : result?.Status == "rolled-back" ? "rolled_back" : group is null ? "not_applied" : "unknown", result, task.Snapshot.ConfigPageId, task.Snapshot.UniappPaths, DescribeConfigurationIssue(task));
     }
-    /// <summary>领取只发送固定快照与短lease，不发送可执行命令。</summary>
-    private static AssistantWork Work(AssistantTask task) => new(task.RequestId, task.BindingId, task.ProjectId, task.RootNamespace, task.LocalBindingSha256, task.LeaseId!, task.LeaseExpiresAt!.Value, task.Snapshot,false,task.RuntimeOrigin);
+
+    /// <summary>助手回执中的 ID 只用于在原快照内定位字段，界面提示由服务器生成。</summary>
+    private static string? DescribeConfigurationIssue(AssistantTask task)
+    {
+        if (task.Preview is not { Status: "failed", ErrorCode: GenerationCheckboxFilterIssue.ErrorCode } receipt)
+            return null;
+        const string fallback = "本机预览发现复选筛选缺少表单依赖，请核对页面已开放的标量筛选字段。";
+        if (receipt.ConfigurationIssue is not { } issue) return fallback;
+
+        var catalog = task.Snapshot.Metadata;
+        var page = catalog.ConfigPages.SingleOrDefault(page => page.Id == issue.ConfigPageId);
+        if (page is null) return fallback;
+        var columns = catalog.ConfigColumns.Where(column => column.ConfigTableId == page.ConfigTableId)
+            .ToDictionary(column => column.Id, StringComparer.Ordinal);
+        if (!columns.TryGetValue(issue.ConfigColumnId, out var source) || source.ControlKind != "MultiCheckBoxDatabase" ||
+            !catalog.ConfigPageColumns.Any(field => field.ConfigPageId == page.Id &&
+                field.ConfigColumnId == source.Id && field.IsListFilterEnabled()) ||
+            issue.MissingColumnIds.Any(id => !columns.ContainsKey(id)))
+            return fallback;
+
+        var names = issue.MissingColumnIds.Select(id => columns[id].ColumnName);
+        return $"页面 {page.Id} 的字段 {source.ColumnName} 须开放 {string.Join("、", names)} 的标量筛选。";
+    }
+
+    /// <summary>旧服务端不声明此能力，客户端继续回报原失败代码。</summary>
+    private static AssistantWork Work(AssistantTask task) =>
+        new(task.RequestId, task.BindingId, task.ProjectId, task.RootNamespace, task.LocalBindingSha256, task.LeaseId!,
+            task.LeaseExpiresAt!.Value, task.Snapshot, false, task.RuntimeOrigin, SupportsConfigurationIssue: true);
     /// <summary>到期只持久终结，禁止静默产生新lease或重新排队。</summary>
     private AssistantTask Expire(AssistantTask task)
     {
@@ -198,7 +224,17 @@ public sealed partial class GenerationAssistantQueue
     {
         Uuid(value.BindingId); Uuid(value.RequestId); Uuid(value.LeaseId); RequireHash(value.RequestSha256);
         if (value.RequiredActions is null || value.RequiredActions.Length > 3 || value.RequiredActions.Distinct(StringComparer.Ordinal).Count() != value.RequiredActions.Length || value.RequiredActions.Any(action => !Actions.Contains(action, StringComparer.Ordinal)) || new[] { value.CreatedFiles, value.ReplacedFiles, value.DeletedFiles, value.PreservedFiles }.Any(count => count is < 0 or > 20000)) throw new InvalidOperationException("预览范围或计数无效。");
-        if (value.Status == "failed") { if (value.PlanSha256 is not null || value.RequiredActions.Length != 0 || value.CreatedFiles + value.ReplacedFiles + value.DeletedFiles + value.PreservedFiles != 0 || value.ErrorCode is not ("prepare_failed" or "local_prepare_interrupted" or "local_binding_changed")) throw new InvalidOperationException("失败回执只能包含稳定错误代码。"); }
+        if (value.ConfigurationIssue is { } issue &&
+            (value.Status != "failed" || value.ErrorCode != GenerationCheckboxFilterIssue.ErrorCode || !issue.HasValidIds()))
+            throw new InvalidOperationException("配置回执只接受有界的页面及字段标识。");
+        if (value.Status == "failed")
+        {
+            if (value.PlanSha256 is not null || value.RequiredActions.Length != 0 ||
+                value.CreatedFiles + value.ReplacedFiles + value.DeletedFiles + value.PreservedFiles != 0 ||
+                value.ErrorCode is not ("prepare_failed" or "local_prepare_interrupted" or "local_binding_changed" or
+                    GenerationCheckboxFilterIssue.ErrorCode))
+                throw new InvalidOperationException("失败回执只能包含稳定错误代码。");
+        }
         else { RequireHash(value.PlanSha256); if (value.ErrorCode is not null || value.Status == "preview-ready" && value.RequiredActions.Length != 0 || value.Status == "dependencies-required" && value.RequiredActions.Length == 0 || value.Status is not ("preview-ready" or "dependencies-required")) throw new InvalidOperationException("只接受明确未应用的预览回执。"); }
     }
 }

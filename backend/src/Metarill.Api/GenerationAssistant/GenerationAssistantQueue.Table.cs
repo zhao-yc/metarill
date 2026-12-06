@@ -1,12 +1,14 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Metarill.Core.Metadata;
 using Metarill.Generation;
 
 namespace Metarill.Api.GenerationAssistant;
 
-public sealed record AssistantTablePageView(string ConfigPageId, string? RequestId, string Status, bool Applied);
+public sealed record AssistantTablePageView(string ConfigPageId, string? RequestId, string Status, bool Applied,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigurationMessage = null);
 public sealed record AssistantTableGenerationView(string RequestId, string BindingId, string ProjectId, string ConfigTableId,
     string Status, bool Applied, AssistantTablePageView[] Pages);
 
@@ -104,7 +106,7 @@ public sealed partial class GenerationAssistantQueue
                 status = "expired";
             if (status == "preview_ready" && batch.Apply && now >= batch.ExpiresAt) status = "expired";
             if (status == "awaiting_application" && now >= batch.ExpiresAt) status = "manual_recovery";
-            return new AssistantTablePageView(pageId, id, status, view.Applied);
+            return new AssistantTablePageView(pageId, id, status, view.Applied, view.ConfigurationMessage);
         }).ToArray();
         bool Complete(AssistantTablePageView page) => batch.Apply ? page.Applied : page.Status is "preview_ready" or "dependencies_required";
         var pending = pages.FirstOrDefault(page => !Complete(page));

@@ -23,12 +23,14 @@ async function dotnetPath() {
 }
 before(async () => {
  dotnet = await dotnetPath(); shared = await mkdtemp(join(tmpdir(), 'metarill-helper-build-')); const binaries = join(shared, 'cli');
- await processRun(dotnet, ['build', join(source, 'backend/src/Metarill.Cli/Metarill.Cli.csproj'), '--nologo', '--disable-build-servers', '--verbosity', 'quiet', '--output', binaries]); cli = binaries;
+ await processRun(dotnet, ['build', join(source, 'backend/src/Metarill.Cli/Metarill.Cli.csproj'), '--nologo', '--disable-build-servers', '-m:1', '--verbosity', 'quiet', '--output', binaries]); cli = binaries;
  const folder = join(shared, 'probe'); await mkdir(folder); const escape = text => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
- await writeFile(join(folder, 'Probe.csproj'), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><ProjectReference Include="${escape(join(source, 'backend/src/Metarill.Generation/Metarill.Generation.csproj'))}"/></ItemGroup></Project>`);
- await writeFile(join(folder, 'Program.cs'), `using System.Text.Json; using Metarill.Core.Metadata; using Metarill.Generation;
+ await writeFile(join(folder, 'Probe.csproj'), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><ProjectReference Include="${escape(join(source, 'backend/src/Metarill.Generation/Metarill.Generation.csproj'))}"/><Compile Include="${escape(join(source, 'backend/tests/Metarill.Api.Tests/LinkedCheckboxCatalogFixture.cs'))}"/></ItemGroup></Project>`);
+ await writeFile(join(folder, 'Program.cs'), `using System.Text.Json; using Metarill.Core.Metadata; using Metarill.Generation; using Metarill.Testing;
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
-var managed=args[0]=="managed";if(managed)args=args.Skip(1).ToArray();
+var managed=args[0]=="managed";
+var checkbox=args[0]=="checkbox";
+if(managed||checkbox)args=args.Skip(1).ToArray();
 // 独占测试包用原Updater在实际替换后注入异常，生产CLI没有故障参数。
 if(args.Length>2) {
  var plan=LocalGenerationUpdater.ReadPlan(args[2]); var updater=new LocalGenerationUpdater(); string changed=null;
@@ -49,11 +51,16 @@ if(args.Length>2) {
  }
  return;
 }
-var catalog = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(args[1], "backend/metadata/demo.json")), json)!;
+var demo = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(args[1], "backend/metadata/demo.json")), json)!;
+var catalog = checkbox ? LinkedCheckboxCatalogFixture.Create(demo.YzProjectId,demo.YzAdminTypes[0].Id) : demo;
+// 先生成已启用筛选的可用安装包，再用关闭依赖筛选的真实选页快照更新它。
+var filter = checkbox ? catalog.ConfigPageColumns.Single(field => field.ConfigPageId=="201" && field.ConfigColumnId=="2103") : null;
+if(filter is not null)filter.Extra["isInFilter"]=JsonSerializer.SerializeToElement(1);
 if(managed)new ApplicationPackager().CreateManagement(catalog,Path.Combine(args[0],"target"),"Example.Assistant",args[1],catalog.YzAdminTypes[0].Id);
 else new ApplicationPackager().Create(catalog, Path.Combine(args[0], "target"), "Example.Assistant", args[1]);
 File.WriteAllText(Path.Combine(args[0],"runtime-snapshots.json"),JsonSerializer.Serialize(new[]{new GenerationRuntimeParts(true,false),new GenerationRuntimeParts(false,true),new GenerationRuntimeParts(true,true)}.Select(parts=>LocalGenerationUpdater.CreateRequest(catalog,"sync-runtime",parts)),json));
-var page=catalog.ConfigPages.Single();page.Name="指定页面助手验收";page.PageSize=73;
+var page=checkbox ? catalog.ConfigPages.Single(item=>item.Id=="201") : catalog.ConfigPages.Single();
+page.Name="指定页面助手验收";page.PageSize=73;
 File.WriteAllText(Path.Combine(args[0],"single-page-snapshot.json"),JsonSerializer.Serialize(
  LocalGenerationUpdater.CreateRequest(catalog,"generate-single-page",configPageId:page.Id),json));
 page.Name="示例客户";page.PageSize=20;
@@ -61,14 +68,22 @@ catalog.YzProjectName = "在线助手预览"; catalog.ConfigColumns.First(c => c
 File.WriteAllText(Path.Combine(args[0],"targeted-runtime-snapshot.json"),JsonSerializer.Serialize(
  LocalGenerationUpdater.CreateRequest(catalog,"sync-runtime",uniappPaths:["common/utils.js"]),json));
 File.WriteAllText(Path.Combine(args[0],"snapshots.json"),JsonSerializer.Serialize(new[]{"generate-project-config","sync-runtime","generate-all-page"}.Select(action => LocalGenerationUpdater.CreateRequest(catalog,action)),json));
-File.WriteAllText(Path.Combine(args[0], "snapshot.json"), JsonSerializer.Serialize(LocalGenerationUpdater.CreateRequest(catalog, "generate-project-config"), json));`);
- await processRun(dotnet, ['build', join(folder, 'Probe.csproj'), '--nologo', '--disable-build-servers', '--verbosity', 'quiet', '--output', join(shared, 'fixture')]); probe = join(shared, 'fixture/Probe.dll');
+File.WriteAllText(Path.Combine(args[0], "snapshot.json"), JsonSerializer.Serialize(LocalGenerationUpdater.CreateRequest(catalog, "generate-project-config"), json));
+if(filter is not null) {
+ filter.Extra["isInFilter"]=JsonSerializer.SerializeToElement(0);
+ File.WriteAllText(Path.Combine(args[0],"checkbox-failure-snapshot.json"),JsonSerializer.Serialize(
+  LocalGenerationUpdater.CreateRequest(catalog,"generate-single-page",configPageId:page.Id),json));
+}`);
+ await processRun(dotnet, ['build', join(folder, 'Probe.csproj'), '--nologo', '--disable-build-servers', '-m:1', '--verbosity', 'quiet', '--output', join(shared, 'fixture')]); probe = join(shared, 'fixture/Probe.dll');
 });
 after(async () => { if (shared) { assert.ok(shared.startsWith(tmpdir())); await rm(shared, { recursive: true }); } });
 
 /** 本地真实HTTP通道配合真实C#离线程序；网络认证是合约替身，实际grant另由后端MySQL用例验证。 */
-async function fixture(t, managed=false) {
- const root = await mkdtemp(join(tmpdir(), 'metarill-helper-node-')); await processRun(dotnet, [probe,...(managed?['managed']:[]),root,source]); await cp(cli, join(root, 'cli'), { recursive: true });
+async function fixture(t, managed=false, checkbox=false) {
+ const root = await mkdtemp(join(tmpdir(), 'metarill-helper-node-'));
+ t.after(async () => { assert.ok(root.startsWith(tmpdir())); await rm(root, { recursive: true }); });
+ const scenario = managed ? ['managed'] : checkbox ? ['checkbox'] : [];
+ await processRun(dotnet, [probe,...scenario,root,source]); await cp(cli, join(root, 'cli'), { recursive: true });
  const store = new ConfigStore(join(root, 'config/config.json')); const snapshot = JSON.parse(await readFile(join(root, 'snapshot.json'), 'utf8'));
  const snapshots=JSON.parse(await readFile(join(root,'snapshots.json'),'utf8'));
  const runtimeSnapshots=JSON.parse(await readFile(join(root,'runtime-snapshots.json'),'utf8'));
@@ -92,7 +107,7 @@ async function fixture(t, managed=false) {
    state.deviceAssociation={deviceId:'11',projectId:state.projectId,bindingId:body.bindingId,associationSha256:'d'.repeat(64),matchesCurrentConfiguration:true,deviceSha256:state.deviceConfiguration.deviceSha256,configurationSha256:state.deviceConfiguration.configurationSha256};
    if(state.failDeviceAfter)return send(null,500,503);return send(state.deviceAssociation);
   }
-  if (request.url === '/api/admin/sys/generation-assistant/helper/claim') return send(state.done ? null : { requestId: state.requestId, bindingId: state.binding.bindingId, projectId: state.foreign ? '999' : state.projectId, rootNamespace: state.binding.rootNamespace, localBindingSha256: state.binding.localBindingSha256, leaseId: state.leaseId, leaseExpiresAt: new Date(Date.now() + 300000).toISOString(), snapshot: state.snapshot, applied: false,...(state.runtimeOrigin?{runtimeOrigin:state.runtimeOrigin}:{}) });
+  if (request.url === '/api/admin/sys/generation-assistant/helper/claim') return send(state.done ? null : { requestId: state.requestId, bindingId: state.binding.bindingId, projectId: state.foreign ? '999' : state.projectId, rootNamespace: state.binding.rootNamespace, localBindingSha256: state.binding.localBindingSha256, leaseId: state.leaseId, leaseExpiresAt: new Date(Date.now() + 300000).toISOString(), snapshot: state.snapshot, applied: false,...(state.runtimeOrigin?{runtimeOrigin:state.runtimeOrigin}:{}),...(state.supportsConfigurationIssue?{supportsConfigurationIssue:true}:{}) });
   if (request.url === '/api/admin/sys/generation-assistant/helper/report') { state.reports.push(body); state.done = true; if (state.failReport) { state.failReport = false; return send(null, 500, 503); } return send({ requestId: state.requestId, status: body.status.replaceAll('-', '_'), applied: false, outcome: 'not_applied' }); }
   if (request.url === '/api/admin/sys/generation-assistant/helper/approvals') return send(state.approvals);
   if (request.url === '/api/admin/sys/generation-assistant/helper/authorize') { state.ticket={groupId:body.groupId,bindingId:body.bindingId,metadataSha256:body.metadataSha256,approvals:state.approvals.filter(item=>body.requestIds.includes(item.requestId)).sort((a,b)=>a.action.localeCompare(b.action)),actions:body.actions,planSha256:body.planSha256,issuedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+90000).toISOString(),ticketSha256:'c'.repeat(64),...(state.runtimeOrigin?{runtimeOrigin:state.runtimeOrigin}:{})}; return send(state.ticket); }
@@ -104,7 +119,7 @@ async function fixture(t, managed=false) {
  await store.write({ version: 1, activeProfile: 'helper', profiles: { helper: { url, projectId: state.projectId, credentials: { boundUrl: url, projectId: state.projectId, accessToken: 'helper-test-access', refreshToken: 'helper-test-refresh', expiresAt: Date.now() + 3600000 } } } });
  const run = async args => { let stdout = '', stderr = ''; const code = await main(args, { store, stdout: { write: text => stdout += text }, stderr: { write: text => stderr += text } }); return { code, stdout, stderr, data: stdout ? JSON.parse(stdout) : null }; };
  const bind = (policy=[]) => run(['helper', 'bind', '--target', join(root, 'target'), '--source-root', source, '--work-root', join(root, 'work'), '--cli', join(root, 'cli/Metarill.Cli.dll'), '--dotnet', dotnet,...policy]);
- t.after(async () => { await new Promise(done => server.close(done)); assert.ok(root.startsWith(tmpdir())); await rm(root, { recursive: true }); });
+ t.after(async () => { await new Promise(done => server.close(done)); });
  return { root, state, store, run, bind };
 }
 test('真实CLI v3确认和续传固定在原页面计划', { timeout: 300000 }, async t => {
@@ -164,6 +179,43 @@ test('真实CLI拒绝篡改快照时保留本机失败诊断，只上报稳定�
  const f = await fixture(t); assert.equal((await f.bind()).code, 0); const before = await fingerprint(join(f.root, 'target')); f.state.snapshot.metadata.yzProjectName = '哈希后被篡改';
  const result = await f.run(['helper','poll','--once']); assert.equal(result.code, 0, result.stderr); assert.equal(result.data.status, 'failed'); assert.equal(result.data.applied, false); assert.equal(f.state.reports[0].errorCode, 'prepare_failed'); assert.equal(await fingerprint(join(f.root, 'target')), before);
  const task = join(f.root, 'work', f.state.requestId); const diagnostic = JSON.parse(await readFile(join(task, 'diagnostic.json'), 'utf8')); assert.equal(diagnostic.exitCode, 1); assert.ok(diagnostic.stderrTail.length > 0); assert.ok(!JSON.stringify(f.state.reports).includes('stderrTail')); await assert.rejects(stat(join(task, 'candidate')), { code: 'ENOENT' });
+});
+
+test('真实CLI 选页配置失败回执按服务端能力传输，原工程和回执续传保持稳定', { timeout: 180000 }, async t => {
+ const f = await fixture(t, false, true);
+ const target = join(f.root, 'target');
+ const binding = await f.bind();
+ assert.equal(binding.code, 0, binding.stderr);
+ const before = await fingerprint(target);
+ f.state.snapshot = JSON.parse(await readFile(join(f.root, 'checkbox-failure-snapshot.json'), 'utf8'));
+
+ for (const supportsConfigurationIssue of [false, true]) {
+  Object.assign(f.state, { supportsConfigurationIssue, requestId: randomUUID(), leaseId: randomUUID(), done: false,
+   failReport: supportsConfigurationIssue });
+  const task = join(f.root, 'work', f.state.requestId);
+  const result = await f.run(['helper', 'poll', '--once']);
+  assert.equal(result.code, supportsConfigurationIssue ? 1 : 0, result.stderr);
+  const report = f.state.reports.at(-1);
+  assert.equal(report.status, 'failed');
+  assert.equal(report.errorCode, supportsConfigurationIssue ? 'checkbox_filter_configuration' : 'prepare_failed');
+  if (supportsConfigurationIssue) {
+   assert.deepEqual(report.configurationIssue, {configPageId: '201', configColumnId: '2104', missingColumnIds: ['2103']});
+   const retry = await f.run(['helper', 'poll', '--once']);
+   assert.equal(retry.code, 0, retry.stderr);
+   assert.equal(retry.data.status, 'failed');
+   assert.equal(retry.data.applied, false);
+   assert.deepEqual(f.state.reports.at(-1), report);
+  } else {
+   assert.equal(Object.hasOwn(report, 'configurationIssue'), false);
+   assert.equal(result.data.applied, false);
+  }
+  const diagnostic = JSON.parse(await readFile(join(task, 'diagnostic.json'), 'utf8'));
+  assert.equal(diagnostic.exitCode, 4);
+  assert.match(diagnostic.stderrTail, /segment/);
+  assert.doesNotMatch(JSON.stringify(report), /Tail|segment|targetDirectory/);
+  await assert.rejects(stat(join(task, 'plan.json')), {code: 'ENOENT'});
+  assert.equal(await fingerprint(target), before);
+ }
 });
 
 /** 此处网络用实际HTTP合约替身；源码应用与后续回执恢复均调用真实C#CLI。 */

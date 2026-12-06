@@ -60,8 +60,29 @@ function publicBinding(binding) { return { bindingId: binding.bindingId, rootNam
 function sameIdentity(binding, current) {
  const me = current.me; if (binding.apiBaseUrl !== current.selected.profile.url || binding.accountId !== String(me.accountId) || binding.projectId !== String(me.projectId) || binding.grantId !== String(me.grantId)) throw new CliError('助手绑定与当前账号、项目或grant不一致。', 'helper_identity_changed');
 }
-/** 失败只回传固定错误码，不上传stderr或本机路径。 */
-function failure(work, code) { return { bindingId: work.bindingId, requestId: work.requestId, leaseId: work.leaseId, requestSha256: work.snapshot.requestSha256, status: 'failed', planSha256: null, requiredActions: [], createdFiles: 0, replacedFiles: 0, deletedFiles: 0, preservedFiles: 0, errorCode: code }; }
+/** 失败回执只封装固定代码及已核对的配置 ID，命令输出仍保存在本机。 */
+function failure(work, code, configurationIssue) {
+ return { bindingId: work.bindingId, requestId: work.requestId, leaseId: work.leaseId, requestSha256: work.snapshot.requestSha256,
+  status: 'failed', planSha256: null, requiredActions: [], createdFiles: 0, replacedFiles: 0, deletedFiles: 0, preservedFiles: 0,
+  errorCode: code, ...(configurationIssue ? { configurationIssue } : {}) };
+}
+
+/** 仅在服务端声明支持时发送新版已知错误，未知子进程输出继续使用原失败代码。 */
+function preparationFailure(work, diagnostic) {
+ const code = 'checkbox_filter_configuration';
+ if (work.supportsConfigurationIssue !== true || diagnostic?.exitCode !== 4) return failure(work, 'prepare_failed');
+ let parsed;
+ try { parsed = JSON.parse(diagnostic.stdoutTail); } catch { return failure(work, 'prepare_failed'); }
+ if (parsed?.errorCode !== code) return failure(work, 'prepare_failed');
+ const issue = parsed.configurationIssue;
+ if (!issue) return failure(work, code);
+ const { configPageId, configColumnId, missingColumnIds } = issue;
+ if (!validConfigPageId(configPageId) || !validConfigPageId(configColumnId) ||
+  !Array.isArray(missingColumnIds) || missingColumnIds.length < 1 || missingColumnIds.length > 16 ||
+  !missingColumnIds.every(validConfigPageId) || missingColumnIds.includes(configColumnId) ||
+  new Set(missingColumnIds).size !== missingColumnIds.length) return failure(work, code);
+ return failure(work, code, { configPageId, configColumnId, missingColumnIds });
+}
 
 /** PID锁只回收已证明退出进程的原锁；未知内容或仍活跃PID均保留，不能强抢。 */
 async function lockBinding(binding) {
@@ -211,7 +232,10 @@ export async function pollGenerationHelperOnce(context) {
     validateRuntimePlan(preview,work.runtimeOrigin,work.snapshot.configPageId,work.snapshot.uniappPaths);
     const count = action => preview.files.filter(file => file.action === action).length;
     receipt = { bindingId: binding.bindingId, requestId: work.requestId, leaseId: work.leaseId, requestSha256: work.snapshot.requestSha256, status: output.status, planSha256: preview.planSha256, requiredActions: preview.requiredActions, createdFiles: count('create'), replacedFiles: count('replace'), deletedFiles: count('delete'), preservedFiles: count('preserve'), errorCode: null };
-   } catch (error) { if (error?.localDiagnostic) await atomicJson(join(task, 'diagnostic.json'), { status: 'prepare_failed', ...error.localDiagnostic }); receipt = failure(work, 'prepare_failed'); }
+   } catch (error) {
+    if (error?.localDiagnostic) await atomicJson(join(task, 'diagnostic.json'), { status: 'prepare_failed', ...error.localDiagnostic });
+    receipt = preparationFailure(work, error?.localDiagnostic);
+   }
   }
   await atomicJson(statePath, { ...state, status: 'prepared', receipt });
   return await finishPreview(context,binding,io,task,statePath,{...state,status:'prepared',receipt});

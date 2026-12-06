@@ -221,6 +221,30 @@ test('按表提交结果未知仍只回读，拒绝错表并显示部分失败',
  }
 })
 
+test('单页和按表生成都显示本机预览缺少的筛选字段', async () => {
+ const message = '页面 102 的字段 checked_ids 须开放 segment 的标量筛选。'
+ for (const scenario of ['single', 'applied', 'preview_ready']) {
+  const table = scenario !== 'single'
+  const f = fixture(scenario === 'preview_ready' ? 'preview' : 'apply')
+  const action = table ? 'generate-table-pages' : 'generate-single-page'
+  const url = table ? '/admin/custom/config_table/generate_all?id=201' : '/admin/custom/config_page/generate_all?id=102'
+  f.helper.start(action, { method: 'POST', url })
+  f.bindings()
+  await turn()
+  const failed = table ? tableView('201', 'failed', [scenario, 'failed', 'not_started']) :
+   view(action, 'failed', { configPageId: '102', configurationMessage: message })
+  if (table) failed.pages[1].configurationMessage = message
+  f.requests.at(-1).success({ code: 200, data: failed })
+  await turn()
+  assert.ok(f.dialogs.at(-1).content.includes(message))
+  if (table) {
+   assert.ok(f.dialogs.at(-1).content.includes(`已应用 ${scenario === 'applied' ? 1 : 0}/3 页`))
+   assert.match(f.dialogs.at(-1).content, /页 ID：102/)
+  }
+  assert.equal(f.toasts.some(item => item.icon === 'success'), false)
+ }
+})
+
 test('原生成按钮离开记录后不显示助手选择或旧回执，已提交任务可回读',async()=>{
  const url='/admin/custom/config_table/generate_all?id=9007199254740993'
  const action='generate-table-pages', key='metarill-generation-pending-v1'

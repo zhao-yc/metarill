@@ -115,13 +115,23 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
      if (view.status !== 'manual_recovery') remove(uni,task)
      release()
      const count = view.pages.filter(page => page.applied).length
-     const remaining = view.pages.find(page => !page.applied && page.status !== 'not_started')
+     const remaining = view.pages.find(page => page.status === view.status) ??
+      view.pages.find(page => !page.applied && page.status !== 'not_started')
      const reason = {failed:'页面准备失败',expired:'任务已过期',rolled_back:'当前页的修改已恢复',manual_recovery:'当前页结果待核查',dependencies_required:'请先处理预览要求的依赖'}[view.status]
      modal('已应用 ' + count + '/' + view.pages.length + ' 页。' + reason +
-      (remaining ? '，页 ID：' + remaining.configPageId : '') + '。任务：' + task.requestId)
+      (remaining ? '，页 ID：' + remaining.configPageId : '') + '。' +
+      (view.status === 'failed' && typeof remaining?.configurationMessage === 'string' ? remaining.configurationMessage : '') +
+      '任务：' + task.requestId)
      return
     }
-    if (['failed','expired','rolled_back'].includes(view.status)) { remove(uni,task); release(); modal((view.status === 'rolled_back' ? '应用失败，本次修改已恢复' : view.status === 'expired' ? '任务已过期，未收到应用完成回执' : '本机准备失败，未应用') + '。任务：' + task.requestId); return }
+    if (['failed','expired','rolled_back'].includes(view.status)) {
+     remove(uni,task); release();
+     const reason = view.status === 'rolled_back' ? '应用失败，本次修改已恢复' :
+      view.status === 'expired' ? '任务已过期，未收到应用完成回执' : '本机准备失败，未应用';
+     const configuration = view.status === 'failed' && typeof view.configurationMessage === 'string' ? view.configurationMessage : '';
+     modal(reason + '。' + configuration + '任务：' + task.requestId);
+     return;
+    }
     if (view.status === 'manual_recovery') { release(); modal('应用结果未知或需人工核对，现场已保留，不会自动重跑。任务：' + task.requestId); return }
     if (['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') { remove(uni,task); release(); modal('预览已返回；当前绑定为只预览，无法写入工程。请在本机一次性明确授权后使用允许写入的绑定。任务：' + task.requestId); return }
     if (view.status === 'dependencies_required' && !notified) { notified = true; const required = view.preview?.requiredActions; modal('当前预览还需要分别确认：' + (Array.isArray(required) ? required.map(action => titles[action] || action).join('、') : '相关原按钮动作') + '。请按原按钮补做；助手仅合并同一快照下已确认且本机允许的动作，本任务继续查询回执。') }
