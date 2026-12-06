@@ -1117,6 +1117,85 @@ public sealed class DatabaseCheckboxGenerationTests
         Assert.Contains("target_names",maintenance.MixedSourceColumns["relation_source"]);
     }
 
+    /// <summary>子页复选候选直接使用同一来源父值，当前表单只需要提供其余真实依赖。</summary>
+    [Fact]
+    public async Task Checkbox_options_use_the_source_page_parent_without_a_duplicate_form_value()
+    {
+        const string generatedNamespace = "Example.CheckboxSourceFormParent";
+        var catalog = Published(Catalog(true));
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "20126", ConfigPageId = "201", ConfigColumnId = "26", YzProjectId = catalog.YzProjectId,
+            IsShow = 1, IsEdit = 0
+        });
+        foreach (var tableId in new[] { "2", "3" })
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = tableId + "996", ConfigTableId = tableId, YzProjectId = catalog.YzProjectId,
+                ColumnName = "segment", LogicalType = "int32",
+                Extra = new() { ["isAutoPostBack"] = JsonSerializer.SerializeToElement(1) }
+            });
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "2012996", ConfigPageId = "201", ConfigColumnId = "2996", YzProjectId = catalog.YzProjectId,
+            IsShow = 1, IsEdit = 1, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) }
+        });
+        var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        control.Extra["isAutoPostBackQuery"] = JsonSerializer.SerializeToElement(1);
+        control.ControlDetail = """
+            {"tableId":"3","pageId":"301","nameField":"name","whereSql":"parent_id=@parentId AND id>=@formParameters.relationSource.parentId AND segment=@formParameters.segment"}
+            """;
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-source-form-parent");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, output, generatedNamespace);
+            var code = await File.ReadAllTextAsync(Path.Combine(output, "Services/RelationSourceService.g.cs"));
+            Assert.Contains("ReadCheckboxForm201_25(request.FormParameters,request.ParentId)", code);
+            Assert.Contains("CheckboxScope201_25Async(request.ParentId,actor,form,false,cancellationToken)", code);
+            Assert.Contains("[\"formParameters.relationSource.parentId\"]=entity.ParentId", code);
+
+            var detail = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/relation_source-detail-201.vue"));
+            Assert.Contains("parentId:that.parent_id,formParameters:JSON.parse(optionForm)", detail);
+            Assert.Contains("const fields={[\"segment\"]:this.entity[\"segment\"]};", detail);
+            Assert.DoesNotContain("this.entity[\"parentId\"]", detail, StringComparison.Ordinal);
+
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(generatedNamespace + ".Generated.Services.RelationSourceService", true)!;
+            var reader = service.GetMethod("ReadCheckboxForm201_25", BindingFlags.NonPublic | BindingFlags.Static)!;
+            const long parent = 9007199254740993L;
+            const string parentText = "9007199254740993";
+            const string variable = "formParameters.relationSource.parentId";
+            var read = new Func<string?, JsonElement, IReadOnlyDictionary<string, object?>>((id, form) =>
+                Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(reader.Invoke(null, [form, id])));
+            foreach (var form in new[]
+            {
+                JsonSerializer.SerializeToElement(new { segment = 17 }),
+                JsonSerializer.SerializeToElement(new
+                {
+                    segment = 17, parentId = "9007199254740994",
+                    relationSource = new { parentId = "9007199254740995" }
+                })
+            })
+            {
+                var values = read(parentText, form);
+                Assert.Equal(parent, values[variable]);
+                Assert.Equal(17, values["formParameters.segment"]);
+                Assert.Null(read(null, form)[variable]);
+            }
+
+            var missing = JsonSerializer.SerializeToElement(new { parentId = parentText });
+            var error = Assert.Throws<TargetInvocationException>(() => read(parentText, missing));
+            Assert.IsType<ArgumentException>(error.InnerException);
+        }
+        finally
+        {
+            await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>原非冗余复选的候选和名称型 Excel 使用同一个 TIME 依赖，保存取最终实体值。</summary>
     [Fact]
     public void Time_checkbox_form_dependency_reaches_candidate_write_and_excel_name_lookup()

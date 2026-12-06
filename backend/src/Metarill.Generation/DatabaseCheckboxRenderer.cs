@@ -34,7 +34,8 @@ internal static class DatabaseCheckboxRenderer
             var labels=projectCacheLabels?caches.Select(cache=>cache.Value).DistinctBy(label=>label.Source.Id).ToArray():[];
             var derivedWrite=def.DerivedName||labels.Any(label=>!NonRedundantReadCompilation.Physical(model,def.Target,label));
             var writeDefinition=derivedWrite&&!def.DerivedName?def with{DerivedName=true}:def;
-            result.Append(Declaration(def,suffix)).Append(Reader(def,suffix));
+            var usesPageParent = def.Conditions?.Forms.Any(def.UsesPageParentForCandidate) == true;
+            result.Append(Declaration(def,suffix)).Append(Reader(def, suffix, usesPageParent));
             if((def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,writeDefinition)) is {} physicalPage)
                 result.Append(FixedPageConditionCompilation.Declaration(physicalPage,"CheckboxTargetCondition"+suffix));
             if(def.SharedTextParent is not null&&def.PhysicalTargetPage is {} textParentPage)
@@ -148,7 +149,7 @@ internal static class DatabaseCheckboxRenderer
                     .AppendLine($"        if(relationAuthorization is null||RelationOptionAuthorization.Require(relationAuthorization,{Literal(page.Source.Id)},{Bool(table.Source.IsFunctionTable==0&&page.Source.IsNew==1)},{Bool(Metarill.Core.Metadata.PageUpdatePolicy.CanUpdate(page.Source))})!=actor)throw new UnauthorizedAccessException(\"复选读取身份已变化。\");")
                     .Append(def.ExactTarget is null?"":$"        relationAuthorization.RequirePagePermission({Literal(def.NameTargetPage!.Source.Id)},\"list\");\n")
                     .AppendLine("        if(request.Selected is {} ids&&(ids.Length>DatabaseCheckboxValue.MaximumItems||ids.Any(id=>id<=0)||ids.Distinct().Count()!=ids.Length))throw new ArgumentException(\"复选指定ID无效。\");")
-                    .AppendLine($"        var form=ReadCheckboxForm{suffix}(request.FormParameters);")
+                    .AppendLine($"        var form=ReadCheckboxForm{suffix}(request.FormParameters{(usesPageParent ? ",request.ParentId" : "")});")
                     .AppendLine($"        return {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<IReadOnlyList<DatabaseCheckboxOption>>(async()=>")
                     .AppendLine("        {")
                     .Append(def.DerivedName?"":$"            var query=await CheckboxScope{suffix}Async(request.ParentId,actor,form,false,cancellationToken);\n")
@@ -218,8 +219,21 @@ internal static class DatabaseCheckboxRenderer
         var fields=string.Join(",",condition.Syntax.Fields.Select(Literal));var types=string.Join(",",condition.Types.Select(pair=>"["+Literal(pair.Key)+"]="+Literal(pair.Value)));
         return $"    private static readonly Metarill.Data.Queries.FixedConditionSqlPlan CheckboxCondition{suffix}=Metarill.Data.Queries.FixedConditionSqlPlan.Compile(Metarill.Core.Metadata.FixedConditionPlan.Compile({Literal(condition.Definition)},new string[]{{{fields}}}),new Dictionary<string,string>{{{types}}});\n";
     }
-    /// <summary>只提取原表单槽中发布时声明的物理叶字段。</summary>
-    private static string Reader(DatabaseCheckboxModel def,string suffix)=>$"    private static IReadOnlyDictionary<string,object?> ReadCheckboxForm{suffix}(JsonElement? formParameters)=>new Dictionary<string,object?>{{"+string.Join(",",(def.Conditions?.Forms??[]).Select(binding=>"["+Literal(binding.Variable)+"]="+RelationConditionsCompilation.BindFormValue(binding.Column,"Metarill.Core.Contracts.FixedConditionFormValue.Read(formParameters,new string[]{"+string.Join(",",binding.Path.Select(Literal))+"},new string[]{"+string.Join(",",binding.FallbackPath.Select(Literal))+"})",",")))+"};\n";
+    /// <summary>候选读取使用实际发布的来源父值，其余物理依赖提取原表单槽。</summary>
+    private static string Reader(DatabaseCheckboxModel def, string suffix, bool usesPageParent)
+    {
+        var entries = (def.Conditions?.Forms ?? []).Select(binding =>
+        {
+            var value = def.UsesPageParentForCandidate(binding) ? "parentId" :
+                "Metarill.Core.Contracts.FixedConditionFormValue.Read(formParameters,new string[]{" +
+                string.Join(",", binding.Path.Select(Literal)) + "},new string[]{" +
+                string.Join(",", binding.FallbackPath.Select(Literal)) + "})";
+            return "[" + Literal(binding.Variable) + "]=" + RelationConditionsCompilation.BindFormValue(binding.Column, value, ",");
+        });
+        var parentParameter = usesPageParent ? ",string? parentId" : "";
+        return $"    private static IReadOnlyDictionary<string,object?> ReadCheckboxForm{suffix}(JsonElement? formParameters{parentParameter})=>new Dictionary<string,object?>{{" +
+            string.Join(",", entries) + "};\n";
+    }
     internal static string EntityForm(DatabaseCheckboxModel def,string entity)=>"new Dictionary<string,object?>{"+string.Join(",",(def.Conditions?.Forms??[]).Select(binding=>"["+Literal(binding.Variable)+"]="+entity+"."+binding.Column.Property))+"}";
     internal static string ParentValue(DatabaseCheckboxModel def,string entity)=>ParentValue(def.SourceParent,entity);
 

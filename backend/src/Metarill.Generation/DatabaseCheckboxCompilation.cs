@@ -61,6 +61,10 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool UsesPageParentForExport=>LogicalSourceParent&&
         (IndependentSourceParent||SharedTextParent is not null||LogicalParentBusinessKey is not null);
     internal IReadOnlyList<ColumnModel> SourceScopeColumns { get; init; } = [];
+    /// <summary>仅绑定实际来源页固定的父字段，独立表单父与功能表仍从各自的输入槽取值。</summary>
+    internal bool UsesPageParentForCandidate(RelationFormBinding binding) =>
+        SourceParent is not null && FormParentField is null && FunctionParentField is null &&
+        SourceScopeColumns.Any(column => column.Source.Id == binding.Column.Source.Id);
     internal IReadOnlyList<ColumnModel> CompoundSourceDependencies { get; init; } = [];
     internal PageModel? GlobalParentPage { get; init; }
     internal bool GlobalParent => GlobalParentPage is not null;
@@ -111,12 +115,14 @@ internal static class DatabaseCheckboxCompilation
     /// <summary>原详情联动从当前实体读取已开启自动回传的字段。其他配置沿用原表单参数来源。</summary>
     internal static IReadOnlyList<RelationFormBinding>? LiveDetailForm(ColumnModel source, DatabaseCheckboxModel? checkbox)
     {
-        var forms = checkbox?.Conditions?.Forms;
+        if (checkbox?.Conditions?.Forms is not { Count: > 0 } forms) return null;
+        // 来源父键由子页路由传递，无需在实体回读或旧表单缓存中补一份。
+        var currentFields = forms.Where(binding => !checkbox.UsesPageParentForCandidate(binding)).ToArray();
         // 控件回填的隐式值只在当前实例拥有，沿用同一次表单快照。
-        if (forms?.Any(binding => binding.FromFormOutput) == true) return forms;
+        if (currentFields.Any(binding => binding.FromFormOutput)) return currentFields;
         if (!GenerationModel.Enabled(source.Source.Extra, "isAutoPostBackQuery")) return null;
-        return forms is { Count: > 0 } && forms.All(binding => GenerationModel.Enabled(binding.Column.Source.Extra, "isAutoPostBack"))
-            ? forms
+        return currentFields.All(binding => GenerationModel.Enabled(binding.Column.Source.Extra, "isAutoPostBack"))
+            ? currentFields
             : null;
     }
 
