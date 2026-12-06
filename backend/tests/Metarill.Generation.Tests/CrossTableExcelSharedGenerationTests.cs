@@ -31,8 +31,10 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData("shared-r1",null,"edit",false,true)][InlineData("shared-r0",null,"edit",false,true)]
     [InlineData("shared-r1",null,null,false,false,true)][InlineData("shared-r0",null,null,false,false,true)]
     [InlineData("short-r1",null,null,false,false,true)][InlineData("short-r0",null,null,false,false,true)]
+    [InlineData("shared-r1",null,null,false,false,false,true)][InlineData("shared-r0",null,null,false,false,false,true)]
     public async Task Shared_paths_compile_and_physical_R1_roundtrips_original_cells(string profile, string? displayJoiner = null,
-        string? exportMode = null,bool explicitAliases = false,bool pagePresentation = false,bool int32Leaf=false)
+        string? exportMode = null,bool explicitAliases = false,bool pagePresentation = false,bool int32Leaf=false,
+        bool int32Ancestors=false)
     {
         var definition=Definition(profile);var catalog=Catalog(profile);
         if(int32Leaf)
@@ -47,6 +49,22 @@ public sealed class CrossTableExcelSharedGenerationTests
                 CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,peer,onlyLevel:leafLevel);
             }
             catalog.ConfigColumns.Single(column=>column.ColumnName=="business_key").LogicalType="int32";
+        }
+        if(int32Ancestors)
+        {
+            foreach(var control in catalog.ConfigColumns.Where(column=>column.Id is "25" or "80").ToArray())
+                for(var level=0;level<2;level++)
+                    CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,control,onlyLevel:level);
+            foreach(var column in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key"))
+                column.LogicalType="int32";
+            foreach(var field in new[]{"country_id","area_id"})
+            {
+                var existing=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId=="2"&&column.ColumnName==field);
+                if(existing is null)
+                    catalog.ConfigColumns.Add(new(){Id="narrow_"+field,ConfigTableId="2",ColumnName=field,LogicalType="int32"});
+                else
+                    existing.LogicalType="int32";
+            }
         }
         if(exportMode is not null)
             catalog.ConfigPages.Single(page=>page.Id=="201").Extra["exportMethod"]=JsonSerializer.SerializeToElement(exportMode);
@@ -77,7 +95,27 @@ public sealed class CrossTableExcelSharedGenerationTests
         }
         var before=JsonSerializer.Serialize(catalog);
         var model=GenerationModel.Create(catalog,Namespace);var source=model.Tables.Single(table=>table.Source.Id=="2");var page=Assert.Single(source.Pages);
-        var group=Assert.Single(SharedCrossTableCompilation.ForPage(model,source,page).Groups);Assert.Equal(2,group.Plans.Count);
+        var compilation=SharedCrossTableCompilation.ForPage(model,source,page);
+        Assert.True(compilation.Gaps.Count==0,string.Join("\n",compilation.Gaps.Values));
+        var group=Assert.Single(compilation.Groups);Assert.Equal(2,group.Plans.Count);
+        if(int32Ancestors)
+        {
+            Assert.All(group.Plans.SelectMany(plan=>plan.Levels.Take(2)),level=>
+            {
+                Assert.True(level.Read.Int32Key);
+                Assert.Equal("int?",level.Id.Type);
+            });
+            if(definition.Redundant==0)
+            {
+                var sparse=SharedCrossTableSparseSelection.Compile(source.Source,"25",
+                    catalog.ConfigColumns.Where(column=>column.ConfigTableId=="2"));
+                var selected=sparse.PackValidatedPaths(new Dictionary<string,IReadOnlyList<long>>
+                    {["25"]=[int.MaxValue,21],["80"]=[int.MaxValue]});
+                Assert.Null(selected["country_id"]);
+                Assert.Equal(21,Assert.IsType<int>(selected["area_id"]));
+                Assert.Equal(new SharedCrossTableStoredNode("area_id",21),Assert.Single(sparse.ReadStored(selected)));
+            }
+        }
         if(pagePresentation)
         {
             var plan=Assert.Single(group.Plans,item=>item.Read.Source.Source.Id=="25").Read;
@@ -129,7 +167,7 @@ public sealed class CrossTableExcelSharedGenerationTests
                 Assert.Contains("共享级联", catalog.ConfigMenus.First(menu => menu.ConfigPageId == "201").Name);
             }
             if(definition.Redundant==1&&!definition.Derived)
-                await Exercise(assembly,catalog,definition.Shorter,definition.Global,definition.NoProject,displayJoiner ?? "/",int32Leaf);
+                await Exercise(assembly,catalog,definition.Shorter,definition.Global,definition.NoProject,displayJoiner ?? "/",int32Leaf,int32Ancestors);
             if(int32Leaf)
             {
                 var entity=assembly.GetType(Namespace+".Generated.Entities.SharedExcelSource",true)!;
@@ -1941,7 +1979,7 @@ public sealed class CrossTableExcelSharedGenerationTests
     };
     /// <summary>真实解析器处理两条共享路径，空单元格保留另一控件共享祖先，互斥选择整行拒绝。</summary>
     private static async Task Exercise(Assembly assembly,MetadataCatalog catalog,bool shorter,bool global,bool noProject,string joiner,
-        bool int32Leaf=false)
+        bool int32Leaf=false,bool int32Ancestors=false)
     {
         using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource");
         var primary = shorter ? string.Join(joiner, "国甲", "区甲") : string.Join(joiner, "国甲", "区甲", "城甲");
@@ -2001,7 +2039,7 @@ public sealed class CrossTableExcelSharedGenerationTests
         {
             var fields=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",status}};
             if(!noProject)fields["YzProjectId"]=project;if(deleted)fields["DeleteNo"]=DateTime.UtcNow;if(parent is not null)fields[parent]=parentId;
-            if(int32Leaf&&suffix==(shorter?"Area":"Place"))
+            if(int32Leaf&&suffix==(shorter?"Area":"Place")||int32Ancestors&&suffix is ("Country" or "Area"))
             {
                 // 让真实主键与选值键不同，防止错误路径恰好用主键通过。
                 fields["Id"]=id+1000;

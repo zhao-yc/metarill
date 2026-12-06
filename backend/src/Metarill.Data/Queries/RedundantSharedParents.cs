@@ -328,7 +328,7 @@ public static class RedundantSharedParents
             var plain=allowDictionaryList?CrossTableStorageColumns.IsPlainAuxiliary(id):id.ControlKind.Length==0;
             var controlSlot=id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id);
             // INT 层只有在使用真实的同位宽业务键时才能参加现有名称和父范围证明。
-            var compatibleKey=id.LogicalType is "string" or "int64"||id.LogicalType=="int32"&&controlSlot&&alternate?.LogicalType=="int32";
+            var compatibleKey=id.LogicalType is "string" or "int64"||id.LogicalType=="int32"&&alternate?.LogicalType=="int32";
             if(!compatibleKey||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||
                 !plain&&!controlSlot&&!sharedList||
                 id.LinkConfigTableId.Length>0&&id.LinkConfigTableId!=target.Id||name.LogicalType!="string"||name.IsDbNotNull!=0||!sourceStorage.IsPhysical(name))throw Unsupported();

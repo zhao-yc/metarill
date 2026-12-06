@@ -677,6 +677,57 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(kind, f.Get("config_column", 21)["control_kind"]);
     }
 
+    /// <summary>原字段和页面维护入口保留已索引的 INT 祖先位，缺失节点证明时整笔回滚。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Cross_table_int32_ancestor_is_saved_only_with_the_actual_indexed_key(int redundant)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_table", 10)["is_rongyu"] = redundant;
+        var root = f.Get("config_column", 21);
+        root["name"] = "国家业务键";
+        root["logical_type"] = "int32";
+        root["column_type"] = "int";
+        root["control_kind"] = "Text";
+        root["control_detail"] = "";
+        f.Add("config_column", Row(("id", 67L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "business_key"), ("logical_type", "int32"), ("column_type", "int"), ("is_db_not_null", 1)));
+        const string detail = """
+            {"levels":[{"table":"country","idField":"business_key"},{"table":"department","parentField":"country_id"}]}
+            """;
+        var patch = new Dictionary<string, object?> { ["control_kind"] = "CascadeTree", ["control_detail"] = detail };
+        var before = f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_column", 20, patch));
+        Assert.Equal(before, f.Snapshot());
+
+        f.Add("config_index", Row(("id", 91L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("index_name", "yzp_uk_business_key"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 92L), ("yz_project_id", 1L), ("config_index_id", 91L),
+            ("config_column_id", 67L), ("sort_no", 10)));
+        await Save("config_column", 20, patch);
+        await Save("config_page_column", 40, new() { ["control_detail"] = detail });
+        var mcp = new McpColumnMutationBusiness(f.Store, f.Authorization, [], [f.Observer]);
+        await mcp.UpdateAsync("21", JsonSerializer.SerializeToElement(new { columnType = "int", controlKind = "TextArea" }),
+            null, CancellationToken.None);
+        Assert.Equal("int32", f.Get("config_column", 21)["logical_type"]);
+        Assert.Equal("int", f.Get("config_column", 21)["column_type"]);
+
+        var valid = f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_page_column", 40, new()
+            { ["control_detail"] = RootCascadeDetail }));
+        Assert.Equal(valid, f.Snapshot());
+
+        Task<bool> Save(string table, long id, Dictionary<string, object?> values) =>
+            f.Session.InTransactionAsync(async () =>
+            {
+                Assert.Equal(1, await f.Store.UpdateAsync(table, id, values));
+                await f.Observer.BeforeCommitAsync(f.Context(table, id, values));
+                return true;
+            });
+    }
+
     /// <summary>先有普通下拉时再保存级联，也要验证同一根字典并在该事务中同步原关联标识。</summary>
     [Fact]
     public async Task Cascade_definition_can_reuse_an_existing_list_with_a_verified_target()

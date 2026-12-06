@@ -300,8 +300,9 @@ public sealed class CrossTableExcelLosslessGenerationTests
     [InlineData(false, "int32", false)]
     [InlineData(false, "int32", true)]
     [InlineData(false, "int32", true, true)]
+    [InlineData(false, "int32", true, false, true)]
     public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase, string keyType, bool int32Parent,
-        bool int32Leaf=false)
+        bool int32Leaf=false,bool int32Ancestors=false)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
         var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
@@ -316,7 +317,10 @@ public sealed class CrossTableExcelLosslessGenerationTests
         scope.Extra.Remove("type");
         scope.WhereSql+=" AND country_id=@parent_id";
         catalog.ConfigPages.Add(scope);
-        catalog.ConfigColumns.Add(new(){Id="28",ConfigTableId="2",ColumnName="country_id",Name="祖先ID",LogicalType="string",LinkConfigTableId="3"});
+        if(int32Ancestors)
+            catalog.ConfigColumns.Add(new(){Id="narrow_area",ConfigTableId="2",ColumnName="area_id",LogicalType="int32"});
+        catalog.ConfigColumns.Add(new(){Id="28",ConfigTableId="2",ColumnName="country_id",Name="祖先ID",
+            LogicalType=int32Ancestors?"int32":"string",LinkConfigTableId="3"});
         foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="201").ToArray())
         {
             var copy = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
@@ -363,13 +367,15 @@ public sealed class CrossTableExcelLosslessGenerationTests
     [InlineData(false, "int32", false)]
     [InlineData(false, "int32", true)]
     [InlineData(false, "int32", true, true)]
+    [InlineData(false, "int32", true, false, true)]
     public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase, string keyType, bool int32Parent,
-        bool int32Leaf=false)
+        bool int32Leaf=false,bool int32Root=false)
     {
         var catalog=CrossTableExcelPublicationTests.ParentScopedCatalog("country_id","OverWriteByFirstColumn","edit");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
         if(int32Leaf)control.LogicalType="int32";
         AddBusinessKeys(catalog,control,primaryLevel:1);
+        if(int32Root)catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id").LogicalType="int32";
         foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         if (legacyCase) UseMixedCaseTargetColumns(control);
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;

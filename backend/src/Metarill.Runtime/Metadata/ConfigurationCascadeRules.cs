@@ -13,7 +13,8 @@ internal static partial class ConfigurationCascadeRules
 {
     internal sealed record DictionaryLevel(string Table, string NameField, string ParentField,
         (string Table, string Column)? PreviousBusinessKey);
-    internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null);
+    internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null,
+        (string Table, string Column)? BusinessKey = null);
     /// <summary>页面可清空覆盖以继承表级定义。显式设置须满足原自树或跨表的字段约束。</summary>
     internal static async Task ValidatePageOverrideAsync(string detail, ColumnMetadata column, TableMetadata owner,
         SqlRowStore store, CancellationToken token)
@@ -32,7 +33,20 @@ internal static partial class ConfigurationCascadeRules
             else if (!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail, detail, allowPageRoleAliases: true))
                 throw Error("INT 跨表级联的页面设置必须沿用表级层位和节点键。");
         }
-        ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);
+        var levels = ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);
+        if (owner is not { IsFunctionTable: 0, IsView: 0 } || levels.Count < 2) return;
+
+        // 覆盖中的已有窄整型祖先依旧保存真实业务键，不能改用普通 BIGINT 主键。
+        var slots = ManagedColumns(detail, column.ColumnName, column.LogicalType, allowInt32: true);
+        var fields = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture),
+            ["config_table_id"] = long.Parse(owner.Id, CultureInfo.InvariantCulture),
+            ["logical_type"] = "int32"
+        }, token);
+        foreach (var field in fields.Select(MetadataRepository.DecodeRow<ColumnMetadata>).Where(field =>
+            field.Id != column.Id && slots.TryGetValue(field.ColumnName, out var slot) && slot.IsId))
+            await ValidateManagedColumnAsync(field, slots, store, owner, persistLink: false, token);
     }
 
     /// <summary>功能表级联的回写字段沿原定义和有效页面覆盖，不依赖物理辅助列。</summary>
@@ -269,7 +283,7 @@ internal static partial class ConfigurationCascadeRules
         !IndexWorkbenchRules.SystemColumn(field.ColumnName.ToLowerInvariant()) &&
         field.IsVirtualColumn == 0 && !IsJoinColumn(field);
 
-    /// <summary>只有持久化父列或自树叶列的实际引用都匹配已索引的 INT 节点键，才能保留声明类型。</summary>
+    /// <summary>持久化父列及级联各层存储位均须匹配所有已索引的 INT 节点键，才保留声明类型。</summary>
     private static bool SupportsInt32Parent(MetadataCatalog catalog, ColumnMetadata field)
     {
         var owner = catalog.ConfigTables.SingleOrDefault(table => table.Id == field.ConfigTableId);
@@ -287,36 +301,35 @@ internal static partial class ConfigurationCascadeRules
         foreach (var source in catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
         {
             if (!activeTables.Contains(source.ConfigTableId)) continue;
-            if (!ValidParents(source, source.ControlDetail)) return false;
+            if (!ValidReferences(source, source.ControlDetail)) return false;
             foreach (var overlay in overrides[source.Id])
             {
                 if (pages.GetValueOrDefault(overlay.ConfigPageId)?.ConfigTableId != source.ConfigTableId) continue;
-                if (!ValidParents(source, overlay.Extra.GetValueOrDefault("controlDetail").ToString())) return false;
+                if (!ValidReferences(source, overlay.Extra.GetValueOrDefault("controlDetail").ToString())) return false;
             }
         }
         return referenced;
 
-        bool ValidParents(ColumnMetadata source, string detail)
+        bool ValidReferences(ColumnMetadata source, string detail)
         {
             if (ReadTargetNodes(detail, source) is not { } parsed) return true;
-            for (var index = parsed.CrossTable ? 1 : 0; index < parsed.Nodes.Length; index++)
+            for (var index = 0; index < parsed.Nodes.Length; index++)
             {
-                var parent = parsed.Nodes[index];
-                if (StringValue(parent, "table") != owner.TableName ||
-                    !string.Equals(StringValue(parent, "parentField"), field.ColumnName, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var node = parsed.CrossTable ? parsed.Nodes[index - 1] : parent;
-                var table = tables[StringValue(node, "table") ?? ""].Take(2).ToArray();
-                if (table.Length != 1 || table[0].IsFunctionTable != 0 || table[0].IsView != 0 ||
-                    field.LinkConfigTableId.Length > 0 && field.LinkConfigTableId != table[0].Id ||
-                    StringValue(node, "idField") is not { Length: > 0 } key || key == "id")
-                    return false;
-                try
+                var node = parsed.Nodes[index];
+                var target = StringValue(node, "table") ?? "";
+                // 来源的存储位对应本层节点，候选实体的物理父键对应上一级节点。
+                if (parsed.CrossTable && source.ConfigTableId == owner.Id &&
+                    string.Equals(SelectionStorageName(source, true, node, target), field.ColumnName, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (CascadeTreeStorageColumns.ResolveNodeKey(catalog, table[0], key).Key.LogicalType != "int32")
-                        return false;
+                    if (!HasInt32NodeKey(catalog, target, StringValue(node, "idField"), field.LinkConfigTableId)) return false;
+                    referenced = true;
                 }
-                catch (NotSupportedException) { return false; }
+                if (parsed.CrossTable && index == 0 || target != owner.TableName ||
+                    !string.Equals(StringValue(node, "parentField"), field.ColumnName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var parent = parsed.CrossTable ? parsed.Nodes[index - 1] : node;
+                if (!HasInt32NodeKey(catalog, StringValue(parent, "table") ?? "", StringValue(parent, "idField"), field.LinkConfigTableId))
+                    return false;
                 referenced = true;
             }
             return true;
@@ -472,14 +485,22 @@ internal static partial class ConfigurationCascadeRules
 
     private static (string Table, string Parent, string Key)? Int32CascadeNode(MetadataCatalog catalog, string detail, string columnName)
     {
-        if (CascadeLeafNode(detail, columnName) is not { } node ||
-            catalog.ConfigTables.SingleOrDefault(table => table.TableName == node.Table) is not { IsView: 0, IsFunctionTable: 0 } target)
-            return null;
+        return CascadeLeafNode(detail, columnName) is { } node && HasInt32NodeKey(catalog, node.Table, node.Key)
+            ? node : null;
+    }
+
+    /// <summary>所有窄整型引用复用节点的非空列、位宽及唯一索引证明。</summary>
+    private static bool HasInt32NodeKey(MetadataCatalog catalog, string table, string? key, string linkedTableId = "")
+    {
+        if (key is null or "" or "id") return false;
+        var targets = catalog.ConfigTables.Where(candidate => candidate.TableName == table).Take(2).ToArray();
+        if (targets is not [{ IsView: 0, IsFunctionTable: 0 } target] ||
+            linkedTableId.Length > 0 && linkedTableId != target.Id) return false;
         try
         {
-            return CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, node.Key).Key.LogicalType == "int32" ? node : null;
+            return CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key).Key.LogicalType == "int32";
         }
-        catch (NotSupportedException) { return null; }
+        catch (NotSupportedException) { return false; }
     }
 
     /// <summary>仅这些字段名可能占用自树或跨表级联的持久化字段。</summary>
@@ -498,8 +519,15 @@ internal static partial class ConfigurationCascadeRules
                 foreach (var slot in ManagedColumns(source.ControlDetail, source.ColumnName, source.LogicalType,
                     allowInt32: CascadeLeafNode(source.ControlDetail, source.ColumnName) is not null))
                 {
-                    if (!managed.TryAdd(slot.Key, slot.Value) && managed[slot.Key].Dictionary != slot.Value.Dictionary)
-                        managed[slot.Key] = managed[slot.Key] with { Dictionary = null };
+                    if (!managed.TryAdd(slot.Key, slot.Value))
+                    {
+                        var existing = managed[slot.Key];
+                        managed[slot.Key] = existing with
+                        {
+                            Dictionary = existing.Dictionary == slot.Value.Dictionary ? existing.Dictionary : null,
+                            BusinessKey = SameBusinessKey(existing.BusinessKey, slot.Value.BusinessKey) ? existing.BusinessKey : null
+                        };
+                    }
                 }
             }
             catch (BusinessRuleException)
@@ -510,6 +538,10 @@ internal static partial class ConfigurationCascadeRules
         return managed;
     }
 
+    private static bool SameBusinessKey((string Table, string Column)? left, (string Table, string Column)? right) =>
+        left is { } a && right is { } b && a.Table == b.Table &&
+        string.Equals(a.Column, b.Column, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>显式字段可继续承担共享层或名称缓存，但类型、数组及存储属性必须与各级联一致。</summary>
     internal static async Task ValidateManagedColumnAsync(ColumnMetadata column, IReadOnlyDictionary<string, ManagedSlot> slots,
         SqlRowStore store, TableMetadata owner, bool persistLink, CancellationToken token)
@@ -517,10 +549,19 @@ internal static partial class ConfigurationCascadeRules
         if (!slots.TryGetValue(column.ColumnName, out var slot)) return;
         var dictionaryList = slot.IsId && column.ControlKind == "List" && slot.Dictionary is not null &&
             (owner.IsRongyu != 0 || column.IsDbNotNull == 0 && string.IsNullOrWhiteSpace(column.DefaultValue));
-        var int32CascadeLeaf = slot.Dictionary is null && column.LogicalType == "int32" && column.ControlKind == "CascadeTree" &&
-            CascadeLeafNode(column.ControlDetail, column.ColumnName) is not null;
+        var int32Slot = false;
+        if (slot.IsId && slot.Dictionary is null && column.LogicalType == "int32")
+        {
+            if (slot.BusinessKey is { } key && (CrossTableStorageColumns.IsPlainAuxiliary(column) || column.ControlKind == "CascadeTree"))
+            {
+                var catalog = await ReadConditionCatalogAsync(store, long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture), token);
+                int32Slot = HasInt32NodeKey(catalog, key.Table, key.Column, column.LinkConfigTableId);
+            }
+            else if (column.ControlKind == "CascadeTree")
+                int32Slot = CascadeLeafNode(column.ControlDetail, column.ColumnName) is not null;
+        }
         var incompatibleType = slot.IsId
-            ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") && !int32CascadeLeaf ||
+            ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") && !int32Slot ||
                 !CrossTableStorageColumns.IsPlainAuxiliary(column) && column.ControlKind != "CascadeTree" && !dictionaryList
             : column.LogicalType != "string";
         if (column.ColumnName != slot.Name || column.IsVirtualColumn != 0 || incompatibleType ||
@@ -635,11 +676,11 @@ internal static partial class ConfigurationCascadeRules
         if (string.IsNullOrWhiteSpace(detail)) throw Error("控件明细不能为空。");
         var levels = ValidateDefinition(detail, columnName, logicalType, allowInt32);
         var slots = new Dictionary<string, ManagedSlot>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (prefix, dictionary) in levels)
+        foreach (var (prefix, dictionary, businessKey) in levels)
         {
             var id = prefix + "_id";
             var name = prefix + "_name";
-            slots.Add(id, new(id, true, dictionary));
+            slots.Add(id, new(id, true, dictionary, businessKey));
             slots.Add(name, new(name, false));
         }
 
@@ -658,7 +699,7 @@ internal static partial class ConfigurationCascadeRules
         column.Extra.TryGetValue("isJoinColumn", out var join) && (join.ValueKind == JsonValueKind.True || join.ToString() == "1");
 
     /// <summary>保存与批量预检共用定义解析，返回用于核对实体辅助列的前缀。</summary>
-    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary)> ValidateDefinition(
+    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary, (string Table, string Column)? BusinessKey)> ValidateDefinition(
         string detail, string columnName, string logicalType, bool allowInt32 = false)
     {
         if ((logicalType is not ("string" or "int64") && !(allowInt32 && logicalType == "int32")) ||
@@ -677,7 +718,7 @@ internal static partial class ConfigurationCascadeRules
                 if (!definition.TryGetProperty("selfTree", out var tree))
                     throw Error("缺少 selfTree 定义。");
                 ValidateTree(tree);
-                return [(columnName[..^3], null)];
+                return [(columnName[..^3], null, null)];
             }
             if (!definition.TryGetProperty("levels", out var levels) || levels.ValueKind != JsonValueKind.Array || levels.GetArrayLength() < 2)
                 throw Error("跨表级联至少需要两级配置。");
@@ -701,10 +742,10 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>同一目标表可重复出现，层标识和来源字段前缀仍须独立，且末级匹配原叶子字段。</summary>
-    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary)> ValidateLevels(JsonElement levels, string columnName)
+    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary, (string Table, string Column)? BusinessKey)> ValidateLevels(JsonElement levels, string columnName)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        var slots = new List<(string Prefix, DictionaryLevel? Dictionary)>();
+        var slots = new List<(string Prefix, DictionaryLevel? Dictionary, (string Table, string Column)? BusinessKey)>();
         var seenPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lastPrefix = "";
         (string Table, string Column)? previousBusinessKey = null;
@@ -723,8 +764,8 @@ internal static partial class ConfigurationCascadeRules
                 ? new DictionaryLevel(table, CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "nameField", "name")), parent,
                     previousBusinessKey)
                 : null;
-            slots.Add((lastPrefix, dictionary));
             previousBusinessKey = key == "id" ? null : (table, key);
+            slots.Add((lastPrefix, dictionary, previousBusinessKey));
         }
 
         if (lastPrefix + "_id" != columnName)
