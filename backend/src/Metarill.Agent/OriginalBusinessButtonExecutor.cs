@@ -142,7 +142,8 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
         {
             if (button.Page.IsFunctionTable || request.Entity is { ValueKind: not JsonValueKind.Null })
                 throw new BusinessRuleException("输入弹窗只接受已保存记录的标识及已配置字段");
-            if (button.Page.RequiresParent ? string.IsNullOrWhiteSpace(request.ParentId) : !string.IsNullOrEmpty(request.ParentId))
+            // 父键沿用原 Java 判空规则，保留原文交给生成服务验证类型和父范围。
+            if (button.Page.RequiresParent ? JavaWhitespace.IsBlank(request.ParentId) : !string.IsNullOrEmpty(request.ParentId))
                 throw new BusinessRuleException("按钮的父记录标识与当前页面范围不一致");
             authorization.RequirePagePermission(button.Page.Id, "detail");
             request = request with { Entity = null, VisibleScheme = null, VisibleRuleJson = null };

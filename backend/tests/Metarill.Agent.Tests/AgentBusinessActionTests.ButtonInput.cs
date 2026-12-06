@@ -13,6 +13,63 @@ namespace Metarill.Agent.Tests;
 
 public sealed partial class AgentBusinessActionTests
 {
+    /// <summary>原弹窗正文中的有效文本父键按原值交给父范围读取与业务处理器。</summary>
+    [Theory]
+    [InlineData("\u00A0")]
+    [InlineData("\u2007")]
+    [InlineData("\u202F")]
+    [InlineData(" 001-A & ")]
+    public async Task Input_dialog_preserves_original_text_parent_key(string parentId)
+    {
+        using var fixture = new Fixture("dialog-parent");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, [handler]);
+        var context = fixture.Context("Preview");
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993", ParentId: parentId);
+
+        var prepared = Assert.IsType<OkObjectResult>(await executor.PrepareInputAsync(request, context));
+        Assert.Equal(200, Assert.IsType<R<object>>(prepared.Value).Code);
+        Assert.Equal(parentId, fixture.Reader.Parent);
+        Assert.Equal(1, handler.PreviewCalls);
+
+        var executed = Assert.IsType<OkObjectResult>(await executor.ExecuteAsync(request with
+        {
+            Values = JsonSerializer.SerializeToElement(new { memo = "甲" }), PreviewToken = "v1"
+        }, context));
+        Assert.Equal(200, Assert.IsType<R<object>>(executed.Value).Code);
+        Assert.Equal(parentId, fixture.Reader.Parent);
+        Assert.Equal(parentId, handler.Request!.ParentId);
+        Assert.Equal(2, fixture.Reader.Calls);
+        Assert.Equal(1, fixture.Guard.Released);
+    }
+
+    /// <summary>原 Java 判空的父键在准备与提交时均不能进入记录读取和业务处理。</summary>
+    [Theory]
+    [InlineData("\u001C")]
+    [InlineData(" \t")]
+    public async Task Input_dialog_rejects_blank_original_text_parent_key(string parentId)
+    {
+        using var fixture = new Fixture("dialog-parent");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, [handler]);
+        var context = fixture.Context("Preview");
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993", ParentId: parentId);
+
+        var prepared = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.PrepareInputAsync(request, context));
+        var executed = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request with
+        {
+            Values = JsonSerializer.SerializeToElement(new { memo = "甲" }), PreviewToken = "v1"
+        }, context));
+        Assert.Equal("按钮的父记录标识与当前页面范围不一致", prepared.Message);
+        Assert.Equal(prepared.Message, executed.Message);
+        Assert.Equal(0, fixture.Reader.Calls);
+        Assert.Equal(0, handler.PreviewCalls);
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+    }
+
     /// <summary>按原父范围准备和提交，旧预览版本交给真实手写业务验证。</summary>
     [Fact]
     public async Task Input_dialog_uses_real_page_button_and_record_authorization_before_dispatch()
