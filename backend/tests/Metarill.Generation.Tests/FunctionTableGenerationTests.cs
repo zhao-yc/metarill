@@ -1024,14 +1024,16 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("single", false, true)]
     [InlineData("multi", true, true)]
     [InlineData("multi", false, true)]
-    [InlineData("single", true, true, true)]
-    [InlineData("multi", false, false, true)]
+    [InlineData("single", true, true, "function_country")]
+    [InlineData("multi", false, false, "function_country")]
+    [InlineData("single", true, true, "function_country_renamed")]
     public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact, bool globalAncestor = false,
-        bool originalAssociation = false)
+        string? originalAssociation = null)
     {
         var catalog = WithSingleSelection(Catalog(), "logical");
         ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
-        if (originalAssociation) SetOriginalParentAssociation(catalog);
+        if (originalAssociation is { } originalParentTable)
+            SetOriginalParentAssociation(catalog, originalParentTable);
         catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
         if (globalAncestor)
         {
@@ -1086,6 +1088,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
                 var ancestor = Assert.Single(Assert.Single(paths).Levels);
                 Assert.Equal("business_key", ancestor.KeyColumn);
                 Assert.Equal("301", ancestor.PageId);
+                Assert.Equal(originalAssociation ?? "function_country", ancestor.TableName);
                 Assert.Null(ancestor.ProjectType);
                 Assert.Contains("dealer_id=@current_dealer_id", ancestor.ConditionDefinition);
                 Assert.Throws<UnauthorizedAccessException>(() =>
@@ -1095,13 +1098,23 @@ public sealed class FunctionTableGenerationTests : IDisposable
         finally { context.Unload(); }
     }
 
-    /// <summary>沿用原字段页保存的关联表名，字段名可保留表单内的角色前缀。</summary>
-    private static void SetOriginalParentAssociation(MetadataCatalog catalog)
+    /// <summary>模拟原字段页及级联定义快照，改名时保留原表单字段和级联角色。</summary>
+    private static void SetOriginalParentAssociation(MetadataCatalog catalog, string tableName = "function_country")
     {
         var field = catalog.ConfigColumns.Single(column => column.Id == "94");
         field.LinkConfigTableId = "";
         field.ColumnType = "int";
-        field.Extra["joinTable"] = JsonSerializer.SerializeToElement("function_country");
+        field.Extra["joinTable"] = JsonSerializer.SerializeToElement(tableName);
+        const string previousName = "function_country";
+        if (tableName == previousName) return;
+
+        catalog.ConfigTables.Single(table => table.Id == "4").TableName = tableName;
+        foreach (var cascade in catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
+        {
+            // 改名事务只替换表名，业务键和落盘前缀继续沿用原定义。
+            cascade.ControlDetail = cascade.ControlDetail.Replace(JsonSerializer.Serialize(previousName),
+                JsonSerializer.Serialize(tableName), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>原关联表名未填才按字段名推导，明确的错误绑定与同角色歧义均须拒绝。</summary>

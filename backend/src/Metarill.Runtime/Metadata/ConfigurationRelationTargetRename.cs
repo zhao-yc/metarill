@@ -17,14 +17,17 @@ internal static class ConfigurationRelationTargetRename
         if (!MetadataValidation.IsIdentifier(oldName)) return;
         var target = targetId.ToString(CultureInfo.InvariantCulture);
         var projectScope = new Dictionary<string, object?> { ["yz_project_id"] = project };
-        var controls = (await store.ReadForUpdateAsync("config_column", projectScope, token))
-            .Where(row => SqlRowStore.Text(row, "control_kind") is ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree"))
+        var columnRows = await store.ReadForUpdateAsync("config_column", projectScope, token);
+        var controls = columnRows.Where(row => SqlRowStore.Text(row, "control_kind") is
+                ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree"))
             .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
-        if (controls.Count == 0) return;
-        // 级联以实际表名从项目目录解析目标，需唯一命中本次锁定的旧表。
-        var cascadeTarget = controls.Values.Any(source => source.ControlKind == "CascadeTree") &&
-            await IsUniqueCascadeTargetAsync();
-        var changes = new List<(string Table, long Id, Dictionary<string, object?> Patch)>();
+        var parentFields = await ReadFunctionParentFieldsAsync();
+        if (controls.Count == 0 && parentFields.Count == 0) return;
+
+        // 级联和功能表的父参数以实际旧表名解析，只接受当前项目内唯一的目标。
+        var namedTarget = (parentFields.Count > 0 || controls.Values.Any(source => source.ControlKind == "CascadeTree")) &&
+            await IsUniqueNamedTargetAsync();
+        var changes = new Dictionary<(string Table, long Id), Dictionary<string, object?>>();
         foreach (var (id, source) in controls)
         {
             var detail = RewriteSourceDetail(source, source.ControlDetail);
@@ -34,31 +37,53 @@ internal static class ConfigurationRelationTargetRename
             var patch = new Dictionary<string, object?>();
             if (updateJoin) patch["join_table"] = newName;
             if (detail != source.ControlDetail) patch["control_detail"] = detail;
-            changes.Add(("config_column", id, patch));
+            changes.Add(("config_column", id), patch);
         }
 
+        var implicitParents = namedTarget ? parentFields.Where(item => string.IsNullOrWhiteSpace(JoinedTable(item.Value)))
+            .ToDictionary() : [];
+        var publishedParents = new HashSet<long>();
         var pages = (await store.ReadForUpdateAsync("config_page", projectScope, token))
             .ToDictionary(row => SqlRowStore.Id(row), row => SqlRowStore.Text(row, "config_table_id"));
-        foreach (var batch in controls.Keys.Order().Chunk(1000))
+        foreach (var batch in controls.Keys.Union(implicitParents.Keys).Order().Chunk(1000))
         {
             var mappings = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", batch, projectScope, token);
             foreach (var row in mappings)
             {
-                var source = controls[SqlRowStore.Id(row, "config_column_id")];
-                if (pages.GetValueOrDefault(SqlRowStore.Id(row, "config_page_id")) != source.ConfigTableId) continue;
+                var fieldId = SqlRowStore.Id(row, "config_column_id");
+                var owner = pages.GetValueOrDefault(SqlRowStore.Id(row, "config_page_id"));
+                if (implicitParents.TryGetValue(fieldId, out var parent) && owner == parent.ConfigTableId &&
+                    ConfigurationFieldVisibilityRules.Edits(row))
+                    publishedParents.Add(fieldId);
+                if (!controls.TryGetValue(fieldId, out var source) || owner != source.ConfigTableId) continue;
                 var original = SqlRowStore.Text(row, "control_detail");
                 var detail = RewriteSourceDetail(source, original);
                 if (detail != original && await ResolvesTargetAsync(source, original))
-                    changes.Add(("config_page_column", SqlRowStore.Id(row), new() { ["control_detail"] = detail }));
+                    changes.Add(("config_page_column", SqlRowStore.Id(row)), new() { ["control_detail"] = detail });
+            }
+        }
+
+        if (namedTarget)
+        {
+            foreach (var (id, field) in parentFields)
+            {
+                // 约定父列的属性名还是旧业务角色，新增明确表名即可保持原表单协议。
+                if (string.IsNullOrWhiteSpace(JoinedTable(field)) &&
+                    (!publishedParents.Contains(id) ||
+                        controls.ContainsKey(id) && !await ResolvesTargetAsync(field, null)))
+                    continue;
+                var key = ("config_column", id);
+                if (!changes.TryGetValue(key, out var patch)) changes.Add(key, patch = new());
+                patch["join_table"] = newName;
             }
         }
 
         // 所有表级及页面目标都按旧目录解析完，再写入本事务的新名字。
-        foreach (var (table, id, patch) in changes)
+        foreach (var ((table, id), patch) in changes)
             if (await store.UpdateAsync(table, id, patch, token) != 1)
                 throw new InvalidOperationException("同步候选目标表名失败。");
 
-        async Task<bool> IsUniqueCascadeTargetAsync()
+        async Task<bool> IsUniqueNamedTargetAsync()
         {
             var matches = await store.ReadForUpdateAsync("config_table",
                 new Dictionary<string, object?>(projectScope) { ["table_name"] = oldName }, token);
@@ -68,13 +93,37 @@ internal static class ConfigurationRelationTargetRename
 
         string RewriteSourceDetail(ColumnMetadata source, string detail) =>
             source.ControlKind == "CascadeTree"
-                ? cascadeTarget ? ConfigurationCascadeRules.RenameTarget(detail, source, oldName, newName) : detail
+                ? namedTarget ? ConfigurationCascadeRules.RenameTarget(detail, source, oldName, newName) : detail
                 : RewriteDetail(detail, source.ControlKind, oldName, newName);
+
+        // 原功能表允许普通整数或文本字段提供父值，控件类别无法完整识别这些字段。
+        async Task<Dictionary<long, ColumnMetadata>> ReadFunctionParentFieldsAsync()
+        {
+            var candidates = columnRows.Where(row =>
+                SqlRowStore.Text(row, "join_table") == oldName ||
+                SqlRowStore.Text(row, "column_name") == oldName + "_id")
+                .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
+            if (candidates.Count == 0) return [];
+
+            var scope = new Dictionary<string, object?>(projectScope) { ["is_function_table"] = 1 };
+            var owners = (await store.ReadForUpdateAsync("config_table", scope, token))
+                .Select(row => SqlRowStore.Text(row, "id")).ToHashSet(StringComparer.Ordinal);
+            return candidates.Where(item =>
+            {
+                var field = item.Value;
+                return owners.Contains(field.ConfigTableId) && !MetadataNames.IsSystemColumn(field.ColumnName) &&
+                    !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.ControlKind) &&
+                    (RelationConditionForm.TypesMatch(field.LogicalType, "int64") ||
+                        RelationConditionForm.TypesMatch(field.LogicalType, "string")) &&
+                    (field.LinkConfigTableId.Length == 0 && MetadataNames.LegacySingleTargetName(field) == oldName ||
+                        field.LinkConfigTableId == target && JoinedTable(field) == oldName);
+            }).ToDictionary();
+        }
 
         async Task<bool> ResolvesTargetAsync(ColumnMetadata source, string? overlay)
         {
             // 级联的层级目标已由原定义和项目内的唯一旧表确认。
-            if (source.ControlKind == "CascadeTree") return cascadeTarget;
+            if (source.ControlKind == "CascadeTree") return namedTarget;
             try
             {
                 var resolved = source.ControlKind switch
@@ -92,6 +141,9 @@ internal static class ConfigurationRelationTargetRename
             }
         }
     }
+
+    /// <summary>读取原字段页保存在关联表中的名字。</summary>
+    private static string JoinedTable(ColumnMetadata field) => field.Extra.GetValueOrDefault("joinTable").ToString();
 
     /// <summary>仅为确实依赖原外键命名的控件登记新旧名的对应关系。</summary>
     private static bool UsesImplicitName(ColumnMetadata source, string oldName)

@@ -3552,6 +3552,78 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>原表改名事务同步功能表已绑定的标量父参数和当前详情使用的约定父参数。</summary>
+    [Fact]
+    public async Task Function_parent_parameters_follow_the_dictionary_rename()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f, includeCrossProjectPage: false);
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
+        f.Add("config_table", Row(("id", 13L), ("yz_project_id", 2L), ("table_name", "other_form"), ("is_function_table", 1)));
+
+        const string oldName = "department";
+        const string newName = "division";
+        var field = f.Get("config_column", 20);
+        field["column_name"] = "review_department_id";
+        field["logical_type"] = "int32";
+        field["column_type"] = "int";
+        field["join_table"] = oldName;
+        AddField(70L, 10L, 1L, "department_id", "");
+        AddField(71L, 10L, 1L, "explicit_department_id", oldName, 11L);
+        AddField(72L, 10L, 1L, "conflicting_department_id", oldName, 12L);
+        AddField(73L, 12L, 1L, "business_department_id", oldName);
+        AddField(74L, 13L, 2L, "other_project_department_id", oldName);
+        AddField(75L, 10L, 1L, "deleted_department_id", oldName);
+        f.Get("config_column", 75L)["delete_no"] = DateTime.UtcNow;
+        f.Add("config_page_column", Row(("id", 76L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 70L), ("is_in_edit", 1)));
+        f.Add("config_table", Row(("id", 14L), ("yz_project_id", 1L), ("table_name", "draft_form"), ("is_function_table", 1)));
+        AddField(77L, 14L, 1L, "department_id", "");
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6191080026669056").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Rename(bool failAtEnd) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = Row(("table_name", oldName), ("is_rongyu", 1));
+            var current = Row(("table_name", newName), ("is_rongyu", 1));
+            var patch = Row(("table_name", newName));
+            await guard.BeforeWriteAsync(new(configPage, "config_table", RecordMutationOperation.Update, 11L, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_table", 11L, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_table", 11L, patch));
+            if (failAtEnd) throw new InvalidOperationException("模拟改名末段失败");
+            return true;
+        });
+
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Rename(failAtEnd: true));
+        Assert.Equal("模拟改名末段失败", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Rename(failAtEnd: false));
+        Assert.Equal(newName, f.Get("config_page", 32L)["config_table_table_name"]);
+        foreach (var id in new[] { 20L, 70L, 71L })
+        {
+            var saved = MetadataRepository.DecodeRow<ColumnMetadata>(f.Get("config_column", id));
+            Assert.Equal(newName, MetadataNames.LegacySingleTargetName(saved));
+            Assert.Equal("int32", saved.LogicalType);
+        }
+        Assert.Equal("department_id", f.Get("config_column", 70L)["column_name"]);
+        Assert.Equal(11L, f.Get("config_column", 71L)["link_config_table_id"]);
+        Assert.Equal("", f.Get("config_column", 77L)["join_table"]);
+        foreach (var id in new[] { 72L, 73L, 74L, 75L })
+            Assert.Equal(oldName, f.Get("config_column", id)["join_table"]);
+
+        void AddField(long id, long owner, long project, string name, string join, long? link = null) =>
+            f.Add("config_column", Row(("id", id), ("yz_project_id", project), ("config_table_id", owner),
+                ("column_name", name), ("logical_type", "int32"), ("column_type", "int"),
+                ("join_table", join), ("link_config_table_id", link)));
+    }
+
     /// <summary>级联保持原层标识和来源列，字典改名只同步实际目标表。</summary>
     [Theory]
     [InlineData("self")]
