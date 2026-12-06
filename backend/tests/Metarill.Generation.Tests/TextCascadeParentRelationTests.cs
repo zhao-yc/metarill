@@ -135,6 +135,99 @@ public sealed class TextCascadeParentRelationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
+    /// <summary>INT 级联父只限制来源页，无父条件的原多值字典沿自己的发布范围读取。</summary>
+    [Theory]
+    [InlineData(0, "OnlyNew", "list", false)]
+    [InlineData(1, "OverWriteByFirstColumn", "edit", true)]
+    public async Task Int32_parent_with_independent_multiple_dictionaries_compiles_original_pages(
+        int storage, string import, string export, bool compound)
+    {
+        var catalog = Catalog(storage, import, export);
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "business_3" or "45" or "282"))
+        {
+            column.LogicalType = "int32";
+            column.ColumnLength = "";
+        }
+        if (compound) AddSecondTextAncestor(catalog);
+        var setting = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == "201" && item.ConfigColumnId == "706");
+        setting.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        if (compound)
+            catalog.ConfigColumns.Single(column => column.Id == "706").Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
+        const string ns = "Example.Int32IndependentMultiple";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = Assert.Single(table.Pages);
+        var multi = MultiSelectCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "704"));
+        var checkbox = DatabaseCheckboxCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "706"));
+        Assert.True(multi.Definition is {SameParent:false,TargetParents.Count:0}, multi.Reason);
+        Assert.True(checkbox.Definition is {IndependentSourceParent:true}, checkbox.Reason);
+        Assert.DoesNotContain(checkbox.Definition!.Scopes, scope => scope.Source == "parent");
+        Assert.Equal(compound ? 2 : 1, checkbox.Definition.SourceScopeColumns.Count);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        if (compound)
+        {
+            // 同一来源页只能提交一个父键，不能把实体主键与 INT 业务键同时绑定。
+            var branch = catalog.ConfigColumns.Single(column => column.Id == "291");
+            var original = branch.ControlDetail;
+            try
+            {
+                var definition = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+                definition["levels"]![0]!["idField"] = "id";
+                branch.ControlDetail = definition.ToJsonString();
+                var invalid = GenerationModel.Create(catalog, ns);
+                var owner = invalid.Tables.Single(item => item.Source.Id == "2");
+                var invalidPage = Assert.Single(owner.Pages);
+                var rejected = DatabaseCheckboxCompilation.Resolve(invalid, owner, invalidPage,
+                    owner.Columns.Single(column => column.Source.Id == "706"));
+                Assert.Null(rejected.Definition);
+                Assert.Contains("来源父", rejected.Reason);
+            }
+            finally { branch.ControlDetail = original; }
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-int32-independent-multiple");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/TextrelSourceService.g.cs"));
+            var start = service.IndexOf("CheckboxScope201_706Async(string? parentId", StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            var end = service.IndexOf("return locking?query.ForUpdate():query;", start, StringComparison.Ordinal);
+            Assert.True(end > start);
+            var scope = service[start..end];
+            var parser = storage == 0 ? "LogicalParentId201(parentId)" : "SharedR1ParentKey201(parentId)";
+            Assert.Contains(parser, scope);
+            var parentArgument = storage == 0 ? "parentId" : "value";
+            Assert.Contains($"!int.TryParse({parentArgument},NumberStyles.None,CultureInfo.InvariantCulture", service);
+            Assert.Contains("CrossReader201_25(actor,locking,false)", scope);
+            Assert.DoesNotContain("row.CountryId", scope);
+            Assert.DoesNotContain("row.OtherCountryId", scope);
+            if (compound)
+            {
+                Assert.Contains("CrossReader201_291(actor,locking,false)", scope);
+                Assert.Contains("复选的来源父字段必须属于同一父记录", service);
+                Assert.Contains("ApplyJsonArrayHasAnyId(session,query,entity=>entity.CheckitemIds", service);
+            }
+            Assert.Contains("ImportMulti201_704Async", service);
+            Assert.Contains("ImportCheckbox201_706Async", service);
+            Assert.Contains("Export201Async", service);
+            if (storage == 0) Assert.Contains("ExportCheckbox201_706Async(entities,actor,request.ParentId", service);
+            var probe = NonRedundantApplicationFixture.Start("node", directory);
+            probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(), "TextParentListOptionsProbe.mjs"));
+            probe.ArgumentList.Add(Path.Combine(directory, "frontend"));
+            probe.ArgumentList.Add(checkbox.Definition.Endpoint);
+            probe.ArgumentList.Add("checkitemIds");
+            probe.ArgumentList.Add(compound ? "array" : "single");
+            probe.ArgumentList.Add("int32");
+            await NonRedundantApplicationFixture.RunAsync(probe);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>整数和文本级联父校验来源页，独立复选字典按自身项目及发布范围读取。</summary>
     [Theory]
     [InlineData(false,"OnlyNew","list")]

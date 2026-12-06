@@ -49,11 +49,14 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool SupportsRedundantArrayFilter =>
         FormParentField is not null || SharedLogicalParentScope || HasStoredIdentityScope || HasStoredStaticScope ||
         HasProjectStoredScope || HasStoredGlobalParentScope || HasNonRedundantGlobalPhysicalParentScope || ProjectFormScope ||
-        SharedTextParent is not null || SharedInt32CrossParent || SelfTreeSource;
+        SharedTextParent is not null || SharedInt32CrossParent || UsesIndependentInt32SourceParent || SelfTreeSource;
     internal ExactDataManageModel? ExactTarget { get; init; }
     internal IReadOnlyList<(CrossTableReadModel Read,int Index)> LogicalSourcePaths { get; init; } = [];
     internal bool LogicalSourceParent => LogicalSourcePaths.Count>0;
     internal bool IndependentSourceParent { get; init; }
+    /// <summary>来源由实际 INT 级联键授权，字典没有父条件。</summary>
+    internal bool UsesIndependentInt32SourceParent=>IndependentSourceParent&&
+        (LogicalSourcePaths.Any(path=>path.Read.Levels[path.Index].Int32Key)||IndependentStoredSourcePaths.Any(path=>path.Level.Int32Key));
     internal bool SelfTreeSource { get; init; }
     internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     internal IReadOnlyList<SharedRedundantParentPath> IndependentStoredSourcePaths { get; init; } = [];
@@ -481,17 +484,6 @@ internal static class DatabaseCheckboxCompilation
                 NonRedundantCrossParentCompilation.Managed(model,target,logicalPage,column);
             if(scopes.Any(scope=>scope.Column.Type is not("long?" or "int?" or "string?")||!NonRedundantReadCompilation.Physical(model,target,scope.Column)&&!PublishedLogicalParent(scope.Column)||scope.Column.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,scope.Column)))return Gap("身份／父范围必须绑定真实物理ID标量或已发布的逻辑父级。");
             TableModel Parent(ColumnModel column)=>model.Tables.SingleOrDefault(parent=>column.Source.LinkConfigTableId.Length>0?parent.Source.Id==column.Source.LinkConfigTableId:parent.Source.TableName+"_id"==column.Source.ColumnName)??throw new InvalidOperationException("复选父范围缺少明确真实父表。");
-            var textSource=CrossTableReadCompilation.TextSourceParent(model,table,page);
-            if(sourceBindings.Any(binding=>
-            {
-                var publishedInt32=sharedInt32CrossParent&&(table.Source.IsRongyu==1||
-                    binding.Path is {} path&&path.Read.Levels[path.Index].Int32Key);
-                return (binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
-                    !publishedInt32&&!(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
-                    binding.Column.IsJsonArray||binding.Column.Type is not("long?" or "string?")&&
-                    !(binding.Column.Type=="int?"&&(binding.Tree is not null||publishedInt32));
-            }))
-                return Gap("来源父必须为固定标量ID。");
             var physicalParents=scopes.Where(scope=>scope.Source=="parent").ToArray();
             var pageHasParent=logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true;
             if(sharedInt32CrossParent&&(storedInt32Parent is null
@@ -507,6 +499,20 @@ internal static class DatabaseCheckboxCompilation
                 foreach(var column in sourceScopeColumns)
                     if(SharedRedundantParentCompilation.ForColumn(model,table,page,column).SingleOrDefault() is {} path)
                         storedPaths.Add(column.Source.Id,path);
+            CrossTableLevelModel? CrossLevel(ColumnModel column,(CrossTableReadModel Read,int Index)? path)=>
+                path is {} current?current.Read.Levels[current.Index]:storedPaths.GetValueOrDefault(column.Source.Id)?.Level;
+            // INT 只用于已经发布的来源级联槽。独立字典不把这个键当作自身父范围。
+            var textSource=CrossTableReadCompilation.TextSourceParent(model,table,page);
+            if(sourceBindings.Any(binding=>
+            {
+                var publishedInt32=(sharedInt32CrossParent||independentDictionary)&&
+                    CrossLevel(binding.Column,binding.Path)?.Int32Key==true;
+                return (binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
+                    !publishedInt32&&!(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
+                    binding.Column.IsJsonArray||binding.Column.Type is not("long?" or "string?")&&
+                    !(binding.Column.Type=="int?"&&(binding.Tree is not null||publishedInt32));
+            }))
+                return Gap("来源父必须为固定标量ID。");
             var independentSelfTreeSource=independentDictionary&&sourceBindings.Any(binding=>binding.Tree is not null);
             if(sharedSelfTreeParent&&physicalParents.Any(scope=>!targetTreeFields.Contains(scope.Column)))
                 return Gap("复选控件的自树父字段必须与字典发布范围一致。");
@@ -514,8 +520,6 @@ internal static class DatabaseCheckboxCompilation
             if(!independentDictionary&&!sharedSelfTreeParent&&sourceBindings.Any(binding=>binding.Tree is not null))
                 return Gap("复选目标父尚未证明使用与来源自树相同的业务键。");
             // 一个父参数只能对应同一个已发布键；独立字典不会用该参数过滤自身。
-            CrossTableLevelModel? CrossLevel(ColumnModel column,(CrossTableReadModel Read,int Index)? path)=>
-                path is {} current?current.Read.Levels[current.Index]:storedPaths.GetValueOrDefault(column.Source.Id)?.Level;
             if(independentDictionary&&sourceBindings.Select(binding=>binding.Tree is {} tree
                     ?tree.Key.IsId?null:tree.Key.Source.Id
                     :CrossLevel(binding.Column,binding.Path)?.AlternateKey?.Source.Id)

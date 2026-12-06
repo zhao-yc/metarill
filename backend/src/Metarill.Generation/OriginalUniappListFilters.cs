@@ -117,7 +117,7 @@ internal static partial class OriginalUniappListRenderer
                         (checkbox.Conditions is { Forms.Count: > 0 }||checkbox.FormParentField is not null||
                             checkbox.HasStoredIdentityScope||checkbox.HasStoredStaticScope||
                             checkbox.HasProjectStoredScope||checkbox.HasStoredGlobalParentScope||checkbox.HasNonRedundantGlobalPhysicalParentScope||
-                            checkbox.ProjectFormScope||checkbox.SharedTextParent is not null||
+                            checkbox.ProjectFormScope||checkbox.SharedTextParent is not null||checkbox.UsesIndependentInt32SourceParent||
                             checkbox.IndependentSourceParent&&textPageParent))
                     {
                         optionFields.Add(name+"_list");
