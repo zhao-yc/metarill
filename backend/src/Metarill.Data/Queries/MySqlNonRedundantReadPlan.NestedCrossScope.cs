@@ -955,22 +955,25 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>父表沿用实际项目范围。逻辑父按已发布的业务键核对存在性，文本路径沿用完整可见性证明。</summary>
         private string MultiParentPredicate(MultiTargetParentScope parent,string target)
         {
-            if(MultiParentOwner is {} role&&SelectedMultiPage is {} page)
+            var globalTree=parent is {Global:true,SelfTreeBusinessParent:true};
+            if(SelectedMultiPage is {} page&&!parent.Logical&&
+                (parent.SelfTreeBusinessParent||MultiParentOwner is not null&&(AllowsStoredExactCheckbox||AllowsExactMultiSelection))&&
+                MultiTargetParentScope.PhysicalSelfTreeKey(catalog,root,parent.Target,parent.Parent,page) is {} treeKey)
             {
-                // 独立名称计划也沿实际缓存来源复核文本祖先，与整条刷新 SQL 共用证明。
-                if((AllowsStoredExactCheckbox||AllowsExactMultiSelection)&&!parent.Logical&&
-                    MultiTargetParentScope.PhysicalSelfTreeKey(catalog,root,parent.Target,parent.Parent,page) is {} treeKey)
-                {
-                    if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,role.Owner.Table,role.Column,parent.Parent)?.Id!=treeKey.Id)
-                        throw new InvalidOperationException("复选名称的来源父字段与字典不使用同一个自树业务键。");
-                    // 名称读取及重算使用完整已发布自树路径，也登记叶和祖先变化的反向依赖。
-                    var visible=SelfTreeLabelExpression(root,rootAlias,parent.Target,null,conditionOwner:role.Owner);
-                    var fromSource=role.Owner.Alias+"."+Q(role.Column.ColumnName);
-                    cascadeCacheOwnerFields.Add(role.Column.ColumnName);
-                    return "("+visible+") IS NOT NULL AND "+SameSingleParent(target,fromSource);
-                }
+                // 候选、名称读取及重算沿完整发布路径，刷新计划同时登记叶和祖先依赖。
+                var visible=SelfTreeLabelExpression(root,rootAlias,parent.Target,null,conditionOwner:MultiParentOwner?.Owner);
+                var scope="("+visible+") IS NOT NULL";
+                if(MultiParentOwner is not {} treeOwner)return scope;
+                if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,treeOwner.Owner.Table,treeOwner.Column,parent.Parent)?.Id!=treeKey.Id)
+                    throw new InvalidOperationException("多值名称的来源父字段与字典不使用同一个自树业务键。");
+                if(globalTree)RequireSharedGlobalSelfTreeParent(parent,treeOwner.Column);
+                cascadeCacheOwnerFields.Add(treeOwner.Column.ColumnName);
+                return scope+" AND "+SameSingleParent(target,treeOwner.Owner.Alias+"."+Q(treeOwner.Column.ColumnName));
+            }
+            if(MultiParentOwner is {} role&&SelectedMultiPage is {} selected)
+            {
                 var sourceParent=new MultiSourceParent(role.Column,[]){AdditionalColumns=role.Additional};
-                var path=StoredMultiTextPath??StoredTextCacheParent(role.Owner.Table,sourceParent,root,page,parent);
+                var path=StoredMultiTextPath??StoredTextCacheParent(role.Owner.Table,sourceParent,root,selected,parent);
                 if(path is not null)
                 {
                     cascadeCacheOwnerFields.Add(role.Column.ColumnName);
@@ -1002,6 +1005,18 @@ public static partial class MySqlNonRedundantReadCompiler
             // 批量名称读取使用真实行的全部父字段，高位整数仍按文本精确比较。
             return predicate+" AND "+SameSingleParent(target,fromOwner)+
                 string.Concat(additional.Select(column=>" AND "+SameSingleParent(owner.Alias+"."+Q(column.ColumnName),fromOwner)));
+        }
+
+        /// <summary>节点键相同时仍须校验发布页和拓扑列，避免回填借用同表的另一棵树。</summary>
+        private void RequireSharedGlobalSelfTreeParent(MultiTargetParentScope parent,ColumnMetadata source)
+        {
+            var sourceTree=SelfTreeLabel(catalog,source);
+            foreach(var scope in parent.AdditionalTargets.Prepend(parent))
+            {
+                var targetTree=SelfTreeLabel(catalog,scope.Target);
+                if(targetTree.Page.Id!=sourceTree.Page.Id||targetTree.Parent.Id!=sourceTree.Parent.Id)
+                    throw new InvalidOperationException("多值名称的来源与字典必须共用同一全局自树父路径。");
+            }
         }
 
         /// <summary>使用完整固定父页关联现有物理键；内层变化即使使父页失去可见性，也进入反向传播。</summary>

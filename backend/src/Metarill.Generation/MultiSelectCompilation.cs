@@ -209,7 +209,9 @@ internal static class MultiSelectCompilation
                     ?SharedRedundantParentCompilation.ForColumn(model,target,targetPage,scope.Column).Single().Level.Target:Parent(scope.Column))
                     .DistinctBy(parent => parent.Source.Id).ToArray();
             if (scopedParent?.Global!=true&&sharedTextParent is null&&targetParents.Any(parent => !parent.Columns.Any(column => column.Source.ColumnName == "yz_project_id"))) return Gap("目标父表未声明项目归属。");
-            if(scopedParent?.Global==true)_=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id);
+            // 共用自树已证明全局树的发布范围，普通全局父仍按自己的记录键计划校验。
+            var globalRecordParent=scopedParent is {Global:true,SelfTreeBusinessParent:false};
+            if(globalRecordParent)_=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id);
             // 来源父参数进入固定字典时，存在性校验必须使用同一实际整数业务键。
             var targetAlternateKey=scopedParent is {Logical:true}?scopedParent.LogicalAlternateKey(model.Catalog,target.Source):null;
             var logicalParentBusinessKey=targetAlternateKey is {LogicalType:"int32" or "int64"} key
@@ -248,14 +250,14 @@ internal static class MultiSelectCompilation
                 if(actual?.Source.Id!=owner.Column.Id||logicalSourceParent&&(!same||!NonRedundantCrossParentCompilation.Managed(model,table,page,actual)))
                     return Gap("目标页父字段须与来源记录的固定父键一致。");
                 // 同一张全局父表的记录 ID 与业务键可能重合，须用实际级联层位证明值域。
-                if(scopedParent.Global&&targetAlternateKey?.LogicalType is null or "int32" or "int64"&&
+                if(globalRecordParent&&targetAlternateKey?.LogicalType is null or "int32" or "int64"&&
                     !MultiGlobalParentCompilation.MatchesIntegerParentKey(model,table,page,target,owner,scopedParent,targetAlternateKey))
                     return Gap("全局多选的来源与目标父范围必须使用同一个已发布业务键。");
-                publishedPhysicalSource=same&&!scopedParent.Global&&!logicalSourceParent&&!table.IsGlobal&&!target.IsGlobal&&
+                publishedPhysicalSource=same&&!globalRecordParent&&!logicalSourceParent&&!table.IsGlobal&&!target.IsGlobal&&
                     (usesPageRead||owner.AdditionalColumns.Count>0);
                 if(owner.AdditionalColumns.Count>0)
                 {
-                    if(scopedParent.Global)
+                    if(globalRecordParent)
                         Metarill.Data.Queries.NonRedundantReads.RequireCompoundGlobalSourceParent(model.Catalog,target.Source.Id,targetPage.Source.Id,owner);
                     compoundSourceDependencies=NonRedundantCrossParentCompilation.Dependencies(model,table,page,sourceScopes);
                 }
@@ -341,7 +343,7 @@ internal static class MultiSelectCompilation
                     LogicalParentBusinessKey=logicalParentBusinessKey,
                     CompoundSourceDependencies=compoundSourceDependencies,
                     PublishedPhysicalSource=publishedPhysicalSource,
-                    GlobalParent=scopedParent?.Global==true,
+                    GlobalParent=globalRecordParent,
                     UsesPageRead=usesPageRead,
                     UsesTargetPageScope=usesTargetPageScope,
                     UsesNameOverride=usesNameOverride,

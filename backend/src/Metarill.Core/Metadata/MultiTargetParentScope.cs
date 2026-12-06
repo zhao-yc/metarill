@@ -190,9 +190,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ? parent : null;
     }
 
-    /// <summary>项目内页面的全部固定父字段均为同一个已发布自树业务键。</summary>
+    /// <summary>项目内多值字典的全部固定父字段可以来自同一棵已发布的项目或全局自树。</summary>
     public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
-        ProjectCheckboxPhysicalConditions(catalog,table,page) is {} syntax?CompileProjectSelfTreeParent(catalog,table,syntax,page):null;
+        ProjectCheckboxPhysicalConditions(catalog,table,page) is {} syntax
+            ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
 
     /// <summary>原下拉和选档可叠加固定的账号等值，物理父字段仍使用同一个已发布自树业务键。</summary>
     public static MultiTargetParentScope? CompileProjectSelfTreeSinglePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>

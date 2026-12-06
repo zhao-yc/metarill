@@ -142,9 +142,10 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var syntax=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)
             .Concat(ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page)));
         var projectStoredScope=MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
-        var parent=projectStoredScope
-            ?MultiTargetParentScope.CompileCheckboxPage(catalog,target,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
-            :MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,page);
+        var parent=MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page)??
+            (projectStoredScope
+                ?MultiTargetParentScope.CompileCheckboxPage(catalog,target,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
+                :MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,page));
         var projectGlobalParent=projectStoredScope&&parent is {Global:true,Logical:false};
         if(parent is null||parent.Global&&!projectGlobalParent||parent.Logical||syntax.Variables.Any(variable=>
             !MultiTargetParentScope.IsParameter(variable)&&!variable.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase))&&
@@ -154,7 +155,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var sourceKey=parent.CheckboxSource(catalog,source,relation,allowProjectPhysicalColumns:true);
         if(sourceKey.Column.Id!=sourceParentId||sourceKey.LogicalPages.Count>0)
             throw new InvalidOperationException("复选多名称要求所有来源页使用同一物理父键。");
-        if(projectGlobalParent)
+        if(projectGlobalParent&&parent is {SelfTreeBusinessParent:false})
         {
             // 运行维护宿主重证目标与所有参与的来源范围仍指向同一个实际父页。
             _=MySqlNonRedundantReadCompiler.PublishedMultiGlobalParent(catalog,target.Id,page.Id);

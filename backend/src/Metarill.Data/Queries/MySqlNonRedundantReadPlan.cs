@@ -650,7 +650,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 .Distinct(StringComparer.OrdinalIgnoreCase).Any(field => !CandidateField(field)))
                 throw new NotSupportedException("物理候选只读取已声明的非凭据标量和明确发布的标量名称副本。");
 
-            // 条件副本须在实际单值字典发布时登记，仍只读取真实物理列。
+            // 条件副本及自树父键须由实际发布页证明，内部父键不能借此成为通用显示字段。
             bool CandidateField(string field)
             {
                 var column = Column(root,field);
@@ -658,7 +658,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) ||
                     scopedPhysicalCandidate && rootStorage.IsPhysical(column) &&
                     (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
-                        candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||
+                        (candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||
+                         MultiCandidateParent is {SelfTreeBusinessParent:true} treeParent&&treeParent.HasTarget(column.Id))||
                      StoredConditionCaches.Contains(field)&&ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,root,column)) ||
                     physicalCandidate && StoredCascadeFilters is not null &&
                     (StoredCascadeFilters.Contains(field)||outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&

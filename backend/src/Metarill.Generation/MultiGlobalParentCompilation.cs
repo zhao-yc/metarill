@@ -72,9 +72,8 @@ internal static class MultiGlobalParentCompilation
     {
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
         var parentCount=parents.Length;
-        if(parentCount==0)return null;
         // 自树父值匹配业务节点及实际祖先，不能按同名实体主键编译成单值父。
-        if(parentCount==1&&CascadeTreeReadCompilation.SourceParent(model,table,page,parents[0].Column) is not null)
+        if(parentCount==0||parents.All(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null))
             return null;
         // 精确条件约束当前业务行。自树原来的独立父页校验仍使用已发布的物理 List 父角色。
         if(GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)&&
@@ -108,6 +107,9 @@ internal static class MultiGlobalParentCompilation
     internal static MultiTargetParentScope? PhysicalPageParent(GenerationModel model,TableModel table,PageModel page)
     {
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
+        // 全部父字段都由原自树校验时，页面无需再生成全局实体主键计划。
+        if(parents.Length==0||parents.All(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null))
+            return null;
         var independentGlobal=parents.Length==1&&parents[0].Column.Source.ControlKind is ("List" or "SelectPage")&&
             GlobalSingleRelationTarget.HasIndependentGlobalParentPage(model.Catalog,table.Source,page.Source);
         if(table.Source.IsView!=0||table.Source.IsFunctionTable!=0||
@@ -134,7 +136,6 @@ internal static class MultiGlobalParentCompilation
         var key=parents[0].Column;
         if(MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,key.Source) is not {} parentTable||
             !GlobalCrossTableTarget.Declared(parentTable)||
-            CascadeTreeReadCompilation.SourceParent(model,table,page,key) is not null||
             CrossTableStorageColumns.IsLogicalPathField(table.Source,model.Catalog.ConfigColumns,key.Source.ColumnName))
             return null;
         // 多选页的普通物理父仍按独立范围校验。实际级联控件托管的末级父键也须沿固定祖先路径。
@@ -229,7 +230,7 @@ internal static class MultiGlobalParentCompilation
         if(LogicalCompoundTarget(model,table,page) is {} compound&&compound.AdditionalTargets.Any(scope=>!scope.Logical))return page;
         if(!FixedPageConditionCompilation.HasMultiTargetScope(model,table,page))return null;
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
-        if(parents.Length!=1)return null;
+        if(parents.Length!=1||CascadeTreeReadCompilation.SourceParent(model,table,page,parents[0].Column) is not null)return null;
         var column=parents[0].Column.Source;
         if(column.LinkConfigTableId.Length==0||
             !model.Tables.Any(candidate=>candidate.Source.Id==column.LinkConfigTableId&&candidate.IsGlobal)||
@@ -263,7 +264,7 @@ internal static class MultiGlobalParentCompilation
     internal static PageModel? CompoundSourceTarget(GenerationModel model,TableModel table,PageModel page)
     {
         var scopes=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray();
-        if(scopes.Length<2)return null;
+        if(scopes.Length<2||scopes.All(column=>CascadeTreeReadCompilation.SourceParent(model,table,page,column) is not null))return null;
         var physical=scopes.Where(column=>!CrossTableStorageColumns.IsLogicalPathField(
             table.Source,model.Catalog.ConfigColumns,column.Source.ColumnName)).ToArray();
         if(physical.Length==0)return null;

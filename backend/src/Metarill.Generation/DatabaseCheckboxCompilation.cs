@@ -524,7 +524,7 @@ internal static class DatabaseCheckboxCompilation
             if(logicalSource&&!independentSourceParent&&physicalParents.Length==0&&!pageHasParent)
                 return Gap("来源逻辑父键须对应明确的控件或目标页父范围。");
             PageModel? globalParentPage=null;
-            if(projectStoredGlobalParent is not null)
+            if(projectStoredGlobalParent is not null&&!sharedSelfTreeParent)
             {
                 // 共用文本业务键已沿实际级联证明，普通全局物理父才需要按记录主键编译。
                 if(sharedTextParent is null)
@@ -671,7 +671,8 @@ internal static class DatabaseCheckboxCompilation
                 !NonRedundantCrossParentCompilation.Managed(model,target,logicalPage,scope.Column))&&
                 logicalBindings.Any(binding=>binding.Path is {} path&&path.Read.Levels[path.Index].AlternateKey?.Source.LogicalType is "int32" or "int64"))
                 return Gap("全局复选的来源与目标父范围必须使用同一个已发布业务键。");
-            if(parents.Any(parent=>Protected(parent)||!(parent.IsGlobal&&(globalParentPage is not null||explicitGlobalPath||independentSourceParent))&&!HasIdentity(model,parent)))
+            if(parents.Any(parent=>Protected(parent)||!(parent.IsGlobal&&
+                (globalParentPage is not null||explicitGlobalPath||independentSourceParent||sharedSelfTreeParent))&&!HasIdentity(model,parent)))
                 return Gap("来源父须具有普通业务项目归属或实际全局层位证明。");
             // 原非冗余候选优先采用控件排序，省略时继承实际目标页排序。
             var orderBy=definition.OrderBy;
@@ -812,7 +813,7 @@ internal static class DatabaseCheckboxCompilation
         if(page is null||definition.LogicalSourceParent||definition.GlobalParent&&!projectGlobalParent||
             definition.SourceScopeColumns.Count==0&&definition.FormParentField is null||
             definition.SourceScopeColumns.Count>1&&!definition.CompoundPhysicalSource||
-            definition.SourceParents.Count!=1||definition.SourceParents[0].IsGlobal&&!projectGlobalParent)
+            definition.SourceParents.Count!=1||definition.SourceParents[0].IsGlobal&&!projectGlobalParent&&definition.SharedSelfTreeParent is null)
             return null;
         var target=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column.Source.Id).ToArray();
         var effective=definition.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column.Source.Id).ToArray();

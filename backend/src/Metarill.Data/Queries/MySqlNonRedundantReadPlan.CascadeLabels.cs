@@ -621,14 +621,16 @@ public static partial class MySqlNonRedundantReadCompiler
         if(GlobalCrossTableTarget.Declared(table))
             return GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,checkbox,allowExact:true)??
                 MultiTargetParentScope.CompileGlobalPage(catalog,table,syntax,checkbox);
+        var selection=page.Extra.GetValueOrDefault("type").ToString()=="2";
+        if((checkbox||selection)&&MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page) is {} treeParent)
+            return treeParent;
         if(checkbox)return IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:true,allowStoredTextParent:true)||
             IsProjectExactCheckboxGlobalParent(catalog,table,page)
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
             :MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,table,page)??
                 MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true);
-        return page.Extra.GetValueOrDefault("type").ToString()=="2"
-            ?MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page)??
-                MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,
+        return selection
+            ?MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,
                 allowStoredPhysicalParents:table.IsRongyu==1&&(IsProjectFixedMultiPage(catalog,table,page)||
                     IsProjectStoredExactMultiGlobalParent(catalog,table,page)))
             :MultiTargetParentScope.Compile(catalog,table,syntax);
