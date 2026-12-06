@@ -956,7 +956,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private string MultiParentPredicate(MultiTargetParentScope parent,string target)
         {
             var globalTree=parent is {Global:true,SelfTreeBusinessParent:true};
-            if(SelectedMultiPage is {} page&&!parent.Logical&&
+            if((SelectedMultiPage??MultiCandidatePage) is {} page&&!parent.Logical&&
                 (parent.SelfTreeBusinessParent||MultiParentOwner is not null&&(AllowsStoredExactCheckbox||AllowsExactMultiSelection))&&
                 MultiTargetParentScope.PhysicalSelfTreeKey(catalog,root,parent.Target,parent.Parent,page) is {} treeKey)
             {

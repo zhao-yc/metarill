@@ -329,6 +329,8 @@ internal static partial class BackendRenderer
             DerivedRelationNamesCompilation.UsesPhysicalPlan(model, relation) &&
             DerivedRelationNamesCompilation.UsesFixedRead(model, relation)))
             helpers+="    /// <summary>普通 R1 候选使用项目范围和实际物理列。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompilePhysicalRelation(string tableId,string[] outputs,string[] dependencies)=>Metarill.Data.Queries.NonRedundantReads.CompilePhysicalRelation(Snapshot,tableId,outputs,dependencies);\n";
+        if(relations.Any(relation=>DerivedRelationNamesCompilation.UsesPhysicalSingleTreePlan(model,relation)))
+            helpers+="    /// <summary>物理单值字典从实际发布页核对自树父键。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompilePhysicalSingleTreeRelation(string tableId,string pageId,string[] outputs,string[] dependencies)=>Metarill.Data.Queries.NonRedundantReads.CompilePhysicalSingleTreeRelation(Snapshot,tableId,pageId,outputs,dependencies);\n";
         if(relations.Any(relation=>DerivedRelationNamesCompilation.UsesSharedGlobalStoredFilters(model,relation)))
             helpers+="    /// <summary>共用全局字典只执行实际发布页的固定名称条件。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalStoredCascadeDictionary(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalStoredCascadeDictionary(Snapshot,tableId,pageId,outputs,dependencies,singleTargets);\n";
         if(relations.Any(relation=>DerivedRelationNamesCompilation.UsesPhysicalPlan(model,relation)&&

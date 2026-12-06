@@ -52,6 +52,8 @@ internal static class DerivedRelationNamesRenderer
                     DerivedRelationNamesCompilation.CrossDisplayName(relation))
                 : DerivedRelationNamesCompilation.UsesGlobalPlan(model, relation)
                 ? $"CompileGlobalCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
+                : DerivedRelationNamesCompilation.UsesPhysicalSingleTreePlan(model,relation)
+                ? $"CompilePhysicalSingleTreeRelation({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
                 : DerivedRelationNamesCompilation.UsesPhysicalPlan(model, relation)
                     ? conditionCaches.Length>0
                         ? $"CompileStoredSingleRelation({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"

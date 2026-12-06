@@ -197,11 +197,14 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             allowExactPhysical:true) is {} syntax
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
 
-    /// <summary>原下拉和选档可叠加固定的账号等值，物理父字段仍使用同一个已发布自树业务键。</summary>
-    public static MultiTargetParentScope? CompileProjectSelfTreeSinglePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
-        ProjectCheckboxPhysicalConditions(catalog,table,page,
-            allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1") is {} syntax
+    /// <summary>原下拉和选档共用发布的自树父键。物理精确范围另由实际目标页绑定角色值。</summary>
+    public static MultiTargetParentScope? CompileProjectSelfTreeSinglePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    {
+        var singlePage=page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1";
+        return ProjectCheckboxPhysicalConditions(catalog,table,page,
+            allowAccount:singlePage,allowExactPhysical:singlePage) is {} syntax
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
+    }
 
     /// <summary>每个父条件均须使用同一自树业务键，不能和普通外键主键混用。</summary>
     private static MultiTargetParentScope? CompileProjectSelfTreeParent(MetadataCatalog catalog,TableMetadata table,

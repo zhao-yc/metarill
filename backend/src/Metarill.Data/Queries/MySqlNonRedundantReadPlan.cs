@@ -267,6 +267,18 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<string>? dependencies,IReadOnlyList<RedundantSharedParentPlan> parents) =>
         CompileRelationScope(catalog,tableId,outputs,[],dependencies,false,scopedPhysicalCandidate:true,candidateParents:parents);
 
+    /// <summary>只把实际发布页的自树父列加入候选内部依赖，名称输出仍限制为物理标量。</summary>
+    internal static MySqlNonRedundantReadPlan CompilePhysicalSingleTreeRelation(MetadataCatalog catalog,string tableId,
+        string pageId,IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)
+    {
+        var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
+        var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
+        var parent=MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,table,page)??
+            throw new InvalidOperationException("物理单值字典缺少实际发布的自树业务父键。");
+        return CompileRelationScope(catalog,tableId,outputs,[],dependencies,false,scopedPhysicalCandidate:true,
+            physicalTreeScope:(parent,page));
+    }
+
     /// <summary>实际冗余单值字典允许读取发布的联接名称和条件副本。</summary>
     internal static MySqlNonRedundantReadPlan CompileStoredSingleRelation(MetadataCatalog catalog,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<string> conditionCaches,
@@ -306,7 +318,8 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<RedundantSharedParentPlan>? candidateParents=null,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,
         IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null,IReadOnlyList<string>? storedConditionCaches=null,
         IReadOnlySet<string>? conditionJoins=null,PageMetadata? conditionSourcePage=null,bool globalPageCondition=false,
-        bool projectPageCondition=false,bool projectBusinessRows=false,bool projectSelectionRows=false)
+        bool projectPageCondition=false,bool projectBusinessRows=false,bool projectSelectionRows=false,
+        (MultiTargetParentScope Parent,PageMetadata Page)? physicalTreeScope=null)
     {
         ArgumentNullException.ThrowIfNull(crossTables);
         ArgumentNullException.ThrowIfNull(catalog); ArgumentNullException.ThrowIfNull(outputNames);
@@ -324,6 +337,8 @@ public static partial class MySqlNonRedundantReadCompiler
             GlobalCrossCandidate=globalPageCondition,MultiCandidateProjectScoped=projectPageCondition,
             ExactProjectBusinessRows=projectBusinessRows,
             ExactProjectSelectionRows=projectSelectionRows,
+            MultiCandidateParent=physicalTreeScope?.Parent,
+            MultiCandidatePage=physicalTreeScope?.Page,
             LockPublishedJoinScopes=conditionJoins is {Count:>0}||singleTargets is {Count:>0}
         };
         return builder.Compile(outputNames,dependencies??[]);

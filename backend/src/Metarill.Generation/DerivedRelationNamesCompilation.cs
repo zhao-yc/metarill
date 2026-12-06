@@ -161,6 +161,10 @@ internal static class DerivedRelationNamesCompilation
             relation.NameColumn.IsId || IsPhysicalTypedName(model, relation.Target, relation.NameColumn) ||
             UsesStoredCascadeLabel(model,relation) || UsesSharedGlobalStoredFilters(model,relation));
 
+    /// <summary>实际物理字典页必须证明内部自树父条件可用于固定名称查询。</summary>
+    internal static bool UsesPhysicalSingleTreePlan(GenerationModel model,RelationModel relation)=>
+        relation.SharedSelfTreeParent is not null&&UsesPhysicalPlan(model,relation)&&StoredCacheFields(model,relation).Length==0;
+
     /// <summary>共用全局字典需要固定计划执行发布页上的已存名称条件。</summary>
     internal static bool UsesSharedGlobalStoredFilters(GenerationModel model,RelationModel relation)
     {
@@ -365,6 +369,9 @@ internal static class DerivedRelationNamesCompilation
                 NonRedundantCrossTableCompilation.Bindings(exact.CrossPlans ?? []), projectTargets, [])
             : UsesGlobalPlan(model, relation)
             ? NonRedundantReads.CompileGlobalCandidate(model.Catalog, target.Source.Id, relation.TargetPage.Source.Id, selected, dependencies, projectTargets)
+            : UsesPhysicalSingleTreePlan(model,relation)
+            ? NonRedundantReads.CompilePhysicalSingleTreeRelation(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
+                selected,dependencies)
             : UsesPhysicalPlan(model, relation)
                 ? conditionCaches.Length>0
                     ? NonRedundantReads.CompileStoredSingleRelation(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,

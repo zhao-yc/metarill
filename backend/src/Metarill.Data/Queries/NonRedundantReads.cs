@@ -283,6 +283,11 @@ public static class NonRedundantReads
         };
     }
 
+    /// <summary>冗余字典的固定候选可以使用已发布的物理自树键过滤。</summary>
+    public static NonRedundantReadPlan CompilePhysicalSingleTreeRelation(MetadataCatalog metadata,string tableId,string pageId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)=>
+        new(MySqlNonRedundantReadCompiler.CompilePhysicalSingleTreeRelation(metadata,tableId,pageId,outputs,dependencies));
+
     /// <summary>判断物理外键槽是否属于已声明共享逻辑字段；名称和祖先ID使用同一组存储证明。</summary>
     public static SharedCrossTableSparseSelection? SharedExactGroup(MetadataCatalog metadata,TableMetadata table,string field)=>
         SharedCrossTableSparseSelection.CompileAll(table,metadata.ConfigColumns.Where(column=>column.ConfigTableId==table.Id))
