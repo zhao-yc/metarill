@@ -9,11 +9,16 @@ public sealed class DerivedSelfTreeCacheTests
 {
     /// <summary>四键及旧受管标记共用固定定义，完整计划必须包含树与名称终点依赖。</summary>
     [Theory][InlineData("string","string")][InlineData("string","int64")][InlineData("int64","string")][InlineData("int64","int64")]
-    public void Logical_leaf_builds_one_frozen_complete_maintenance_closure(string type,string parent)
+    [InlineData("string","int64",true)]
+    public void Logical_leaf_builds_one_frozen_complete_maintenance_closure(string type,string parent,bool legacyPath=false)
     {
         foreach(var marker in new[]{false,true})
         {
-            var c=Catalog(type,parent);if(marker)c.ConfigColumns.Single(x=>x.Id=="cache").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);var before=JsonSerializer.Serialize(c);var d=SelfTreeCache.Compile(c,"source","foreign");DerivedCrossTableCaches.Validate(c,[d],[]);Assert.ThrowsAny<Exception>(()=>RelationMutationPlan.Compile(c,[d]));var plan=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(c,[],[d]);Assert.Contains("tree_name",plan.MixedSourceColumns["ds_source"]);Assert.Contains("ds_tree",plan.MixedTargets);Assert.Contains("ds_company",plan.MixedTargets);Assert.NotEmpty(plan.Fingerprint);Assert.Equal(before,JsonSerializer.Serialize(c));
+            var c=Catalog(type,parent);
+            var cache=c.ConfigColumns.Single(column=>column.Id=="cache");
+            if(marker)cache.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+            if(marker&&legacyPath)cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement(" \t TrEe_ID.NaMe \r\n");
+            var before=JsonSerializer.Serialize(c);var d=SelfTreeCache.Compile(c,"source","foreign");DerivedCrossTableCaches.Validate(c,[d],[]);Assert.ThrowsAny<Exception>(()=>RelationMutationPlan.Compile(c,[d]));var plan=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(c,[],[d]);Assert.Contains("tree_name",plan.MixedSourceColumns["ds_source"]);Assert.Contains("ds_tree",plan.MixedTargets);Assert.Contains("ds_company",plan.MixedTargets);Assert.NotEmpty(plan.Fingerprint);Assert.Equal(before,JsonSerializer.Serialize(c));
         }
     }
     /// <summary>改名与目标可见性进入同一反查计划；根只刷新当前项目，且回填沿用树目标的常量。</summary>

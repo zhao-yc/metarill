@@ -95,11 +95,12 @@ public static class CascadeTreeStorageColumns
     public static bool IsSelfTreeNameField(TableMetadata table, IEnumerable<ColumnMetadata> declared, string field)
     {
         if (table.IsRongyu is not (0 or 1) || table.IsFunctionTable != 0 || table.IsView != 0 ||
-            !field.EndsWith("_name", StringComparison.Ordinal))
+            !field.EndsWith("_name", StringComparison.OrdinalIgnoreCase))
             return false;
         var columns = declared.Where(column => column.ConfigTableId == table.Id).ToArray();
-        return columns.Any(column => column.ColumnName == field && column.LogicalType == "string" && column.IsVirtualColumn == 0) &&
-            columns.Any(column => column.ColumnName == field[..^5] + "_id" &&
+        return columns.Any(column => column.ColumnName.Equals(field, StringComparison.OrdinalIgnoreCase) &&
+                column.LogicalType == "string" && column.IsVirtualColumn == 0) &&
+            columns.Any(column => column.ColumnName.Equals(field[..^5] + "_id", StringComparison.OrdinalIgnoreCase) &&
                 IsPhysicalSelfTreeKey(column, allowAlternate:true));
     }
 

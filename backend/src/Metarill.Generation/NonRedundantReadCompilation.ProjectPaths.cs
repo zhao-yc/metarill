@@ -68,8 +68,7 @@ internal static partial class NonRedundantReadCompilation
                 return ProjectTarget(model,table,page,relation);
             // 树联接的中间页可由原页面覆盖，普通投影也要保留这次实际选择。
             if(!multiValuePath&&!relation.Target.IsGlobal&&relation.Target.Source.IsRongyu is (0 or 1)&&
-                tail.Length is 1 or 2&&Metarill.Core.Metadata.CascadeTreeStorageColumns.IsSelfTreeNameField(
-                    relation.Target.Source,relation.Target.Columns.Select(item=>item.Source),tail.Length==1?tail[0]:tail[0]+"_name"))
+                IsProjectTreePath(relation.Target,tail))
                 return ProjectTarget(model,table,page,relation) with
                     {SourcePageId=page.Source.Id,ApplyPageCondition=relation.Target.Source.IsRongyu==1||UsesProjectSingleRead(relation)};
             if(relation.Target.Source.IsRongyu!=0)
@@ -105,6 +104,21 @@ internal static partial class NonRedundantReadCompilation
             return downstream is null?null:new(foreign.Source.Id,relation.TargetPage.Source.Id)
                 {ApplyPageCondition=false,NestedTargets=nested,SourcePageId=relation.Target.IsGlobal?page.Source.Id:null};
         }
+    }
+
+    /// <summary>中间层按真实自树外键保留原字典页，包括配置保存的完整 ID 字段名。</summary>
+    private static bool IsProjectTreePath(TableModel table,string[] path)
+    {
+        if(path.Length is not(1 or 2))return false;
+        var name=path[0];
+        if(path.Length==2)
+        {
+            var key=table.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(path[0]+"_id",StringComparison.OrdinalIgnoreCase))??
+                table.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(path[0],StringComparison.OrdinalIgnoreCase));
+            if(key is null||!key.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal))return false;
+            name=key.Source.ColumnName[..^3]+"_name";
+        }
+        return CascadeTreeStorageColumns.IsSelfTreeNameField(table.Source,table.Columns.Select(column=>column.Source),name);
     }
 
     /// <summary>同一路径的不同列复用页绑定，同表不同关系角色依然各自编译。</summary>

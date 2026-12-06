@@ -700,7 +700,8 @@ public sealed class CascadeMultiLabelReadTests
     [InlineData(true,"int64")]
     [InlineData(false,"string",true)]
     [InlineData(true,"string",true)]
-    public void Self_tree_label_requires_reaching_visible_root(bool account,string type,bool selectedScope=false)
+    [InlineData(true,"string",true,true)]
+    public void Self_tree_label_requires_reaching_visible_root(bool account,string type,bool selectedScope=false,bool legacyPath=false)
     {
         var catalog=DerivedMultipleCacheTests.Catalog("string","int64");
         catalog.ConfigColumns.RemoveAll(column=>column.Id=="cache");
@@ -722,6 +723,8 @@ public sealed class CascadeMultiLabelReadTests
                 {["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("picked.leaf_name")}}
         ]);
         catalog.ConfigColumns.RemoveAll(column=>column.Id is "choices" or "choice_names");
+        if(legacyPath)catalog.ConfigColumns.Single(column=>column.Id=="leaf_label").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement(" \t LeAf_ID.NaMe \r\n");
         catalog.ConfigTables.Single(table=>table.Id=="source").IsRongyu=0;
         catalog.ConfigPages.Add(new(){Id="101",ConfigTableId="source",Extra=new(){["type"]=JsonSerializer.SerializeToElement(2)}});
         catalog.ConfigPageColumns.Add(new(){Id="101leaf",ConfigPageId="101",ConfigColumnId="leaf_label"});
@@ -746,7 +749,8 @@ public sealed class CascadeMultiLabelReadTests
         Assert.Contains("WITH RECURSIVE",sql);
         Assert.Contains("depth<64",sql);
         Assert.Contains("NOT JSON_CONTAINS",sql);
-        Assert.Contains("parent_key IS NULL",sql);
+        Assert.Contains(".parent_key AS CHAR) IS NULL OR NOT (CAST(",sql);
+        Assert.Contains(".parent_key AS CHAR) REGEXP CONVERT(0x",sql);
         Assert.Contains("delete_no",sql);
         Assert.Equal(type!="string",sql.Contains(".`"+treeLabel.ColumnName+"` AS CHAR)",StringComparison.Ordinal));
         var binding=new RelationCacheDefinition("consumer","label_consumer_fk","source","leaf_label","label_consumer_cache",true);

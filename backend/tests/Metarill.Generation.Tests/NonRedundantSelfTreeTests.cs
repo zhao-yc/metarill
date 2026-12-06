@@ -26,7 +26,10 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1, "global-project", true)]
     [InlineData(0, "project", true)]
     [InlineData(1, "project", true)]
-    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage, string scope, bool globalSource = false)
+    [InlineData(0, "project", true, true)]
+    [InlineData(1, "global-project", true, true)]
+    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage, string scope,
+        bool globalSource = false, bool legacyPath = false)
     {
         const string projectNamespace = "Example.OwnTree";
         var catalog = Catalog("own_tree", automatic: true);
@@ -34,7 +37,7 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigColumns.AddRange([
             new() { Id = "27", ConfigTableId = "2", ColumnName = "leaf_status", Name = "节点状态", LogicalType = "int32",
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement("tree.status") } },
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(legacyPath ? " \t TrEe_ID.StAtUs \r\n" : "tree.status") } },
             new() { Id = "28", ConfigTableId = "2", ColumnName = "store_id", LogicalType = "int64" },
             new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" }
         ]);
@@ -121,8 +124,11 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1,"project",false)]
     [InlineData(0,"project",true)]
     [InlineData(1,"project",true)]
-    public Task Global_consumer_reloads_a_join_through_an_actual_self_tree_page(int storage,string scope,bool scalarOnly) =>
-        VerifyJoinedSelfTree(storage,scope,globalIntermediate:true,scalarOnly,globalSource:true);
+    [InlineData(0,"global-project",false,true)]
+    [InlineData(1,"project",true,true)]
+    public Task Global_consumer_reloads_a_join_through_an_actual_self_tree_page(int storage,string scope,bool scalarOnly,
+        bool legacyPath=false) =>
+        VerifyJoinedSelfTree(storage,scope,globalIntermediate:true,scalarOnly,globalSource:true,legacyPath:legacyPath);
 
     /// <summary>冗余中间记录的叶名和普通字段仍使用实际的树范围与维护目录。</summary>
     [Theory]
@@ -155,9 +161,12 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1,"global",false,"List")]
     [InlineData(0,"global-project",false,"SelectPage")]
     [InlineData(1,"global-project",true,"List")]
-    public Task Tree_join_reloads_a_project_stored_intermediate(int storage,string scope,bool scalarOnly,string intermediateControl) =>
+    [InlineData(0,"project",true,"List",true)]
+    [InlineData(1,"global-project",true,"List",true)]
+    public Task Tree_join_reloads_a_project_stored_intermediate(int storage,string scope,bool scalarOnly,string intermediateControl,
+        bool legacyPath=false) =>
         VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:false,
-            storedIntermediate:true,intermediateControl:intermediateControl);
+            storedIntermediate:true,intermediateControl:intermediateControl,legacyPath:legacyPath);
 
     /// <summary>项目内非冗余中间页有原账号或常量过滤时，生成包读取和维护都保留实际选中的页面。</summary>
     [Theory]
@@ -187,18 +196,26 @@ public sealed class NonRedundantSelfTreeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task Global_tree_join_id_companion_is_published_with_generated_web_and_maintenance(bool explicitCompanion) =>
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public Task Global_tree_join_id_companion_is_published_with_generated_web_and_maintenance(bool explicitCompanion,
+        bool legacyPath=false) =>
         VerifyJoinedSelfTree(1,"global-project",globalIntermediate:true,scalarOnly:true,globalSource:true,
-            joinedId:true,explicitCompanion:explicitCompanion);
+            joinedId:true,explicitCompanion:explicitCompanion,legacyPath:legacyPath);
 
     private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
         bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false,bool projectRealtimeIntermediate=false,
-        bool joinedId=false,bool explicitCompanion=false)
+        bool joinedId=false,bool explicitCompanion=false,bool legacyPath=false)
     {
         const string projectNamespace = "Example.JoinedTree";
         var output = joinedId ? "source_branch_id" : scalarOnly ? "source_status" : "source_label";
         var outputType = joinedId ? "int64" : scalarOnly ? "int32" : "string";
+        var path = legacyPath
+            ? " \t SoUrCe_ID." + (joinedId ? "TrEe_ID.BrAnCh_ID" : scalarOnly ? "TrEe_ID.StAtUs" : "TrEe_NaMe") + " \r\n"
+            : joinedId ? "source.tree.branch_id" : scalarOnly ? "source.tree.status" : "source.tree_name";
         var catalog = Catalog("joined_tree", "int64");
+        if (legacyPath) catalog.ConfigColumns.Single(column => column.Id == "26").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement(" \t TrEe_ID.NaMe \r\n");
         if(joinedId)catalog.ConfigColumns.AddRange([
             new() { Id = "380", ConfigTableId = "3", ColumnName = "branch_id", LogicalType = "int64" },
             new() { Id = "381", ConfigTableId = "3", ColumnName = "branch_name", LogicalType = "string", ColumnLength = "80" }
@@ -210,8 +227,7 @@ public sealed class NonRedundantSelfTreeTests
             new() { Id = "43", ConfigTableId = "4", ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "2" },
             new() { Id = "44", ConfigTableId = "4", ColumnName = output, Name = scalarOnly ? "节点状态" : "树叶名称", LogicalType = outputType,
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement(joinedId ? "source.tree.branch_id" :
-                        scalarOnly ? "source.tree.status" : "source.tree_name") } },
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(path) } },
             new() { Id = "45", ConfigTableId = "4", ColumnName = "store_id", LogicalType = "int64" },
             new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" }
         ]);
@@ -340,9 +356,14 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData("int64","string",false)][InlineData("int64","int64",false)]
     [InlineData("string","string",true)][InlineData("string","int64",true)]
     [InlineData("int64","string",true)][InlineData("int64","int64",true)]
-    public async Task Generates_scoped_reads_filters_and_only_physical_selected_id(string sourceType,string parentType,bool automatic)
+    [InlineData("string","int64",false,true)]
+    public async Task Generates_scoped_reads_filters_and_only_physical_selected_id(string sourceType,string parentType,bool automatic,
+        bool legacyPath=false)
     {
-        var catalog=Catalog("nr_tree",sourceType,parentType,automatic);var before=JsonSerializer.Serialize(catalog);var model=GenerationModel.Create(catalog,"Example.NonRedTree");var table=model.Tables.Single(table=>table.Source.Id=="2");var page=Assert.Single(table.Pages);
+        var catalog=Catalog("nr_tree",sourceType,parentType,automatic);
+        if (legacyPath) catalog.ConfigColumns.Single(column => column.Id == "26").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement(" \t TrEe_ID.NaMe \r\n");
+        var before=JsonSerializer.Serialize(catalog);var model=GenerationModel.Create(catalog,"Example.NonRedTree");var table=model.Tables.Single(table=>table.Source.Id=="2");var page=Assert.Single(table.Pages);
         Assert.DoesNotContain(MetadataStoragePolicy.ForTable(catalog,table.Source).PhysicalColumns,column=>column.ColumnName=="tree_name");Assert.DoesNotContain(page.Writable,column=>column.Source.ColumnName=="tree_name");
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-nonred-self");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try

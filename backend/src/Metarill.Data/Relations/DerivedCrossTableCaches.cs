@@ -115,8 +115,8 @@ public static class DerivedCrossTableCaches
                 SelfTreeCache.HasPublishedTreeNodeScope(catalog,d.SelfTreePageId,d.ValueColumnId)||
                 d.SelfTreePageId is not null&&SelfTreeCache.UsesStoredNameScope(catalog,target,value,d.SelfTreePageId)))
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);
-            // 跨表标量副本已经按实际层角色、末端物理列和类型校验完整路径。
-            if(!scalarProjection&&Enabled(cache)){var stem=foreign.ColumnName[..(foreign.ColumnName.Length-(d.Multiple?4:3))];var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();if(!(self&&path.Length==0)&&path!=stem+"."+value.ColumnName&&path!=foreign.ColumnName+"."+value.ColumnName)throw new InvalidOperationException("派生级联缓存路径与固定定义不一致。");}
+            // 跨表标量及自树已按实际层位和末端列校验完整路径，沿各自固定证明。
+            if(!scalarProjection&&!self&&Enabled(cache)){var stem=foreign.ColumnName[..(foreign.ColumnName.Length-(d.Multiple?4:3))];var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();if(path!=stem+"."+value.ColumnName&&path!=foreign.ColumnName+"."+value.ColumnName)throw new InvalidOperationException("派生级联缓存路径与固定定义不一致。");}
         }
         if(all.GroupBy(d=>(d.SourceTableId,d.CacheColumnId)).Any(g=>g.Distinct().Count()!=1))throw new InvalidOperationException("同一缓存存在相互冲突的物理／派生绑定。");
     }

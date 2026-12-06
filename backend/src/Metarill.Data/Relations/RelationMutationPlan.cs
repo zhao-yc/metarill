@@ -141,12 +141,13 @@ public sealed class RelationMutationPlan
             if(cache.LogicalType!=(definition.Multiple||selfTree||cross?"string":value.LogicalType))
                 throw new InvalidOperationException("传播缓存与目标值类型不一致。");
             if((!cross&&!selfTree&&!cache.ColumnName.Equals(expected,comparison))||cache.ControlKind is not("" or "TextArea")||cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0)throw new InvalidOperationException("传播字段不是同一关系的名称辅助列。");
-            if(Enabled(cache))
+            // 自树的路径及真实末端已经在 SelfTreeCache.Require 校验，继续沿同一证明。
+            if(Enabled(cache)&&!selfTree)
             {
                 var path = cache.Extra.GetValueOrDefault("columnFullName").ToString();
-                var matches = !definition.Multiple && !selfTree && !cross
+                var matches = !definition.Multiple && !cross
                     ? RelationStorageColumns.MatchesSingleJoinPath(cache, foreign.ColumnName, value.ColumnName)
-                    : selfTree && path.Length == 0 || path.Equals(stem+"."+value.ColumnName, comparison) ||
+                    : path.Equals(stem+"."+value.ColumnName, comparison) ||
                         path.Equals(foreign.ColumnName+"."+value.ColumnName, comparison);
                 if(!matches)
                     throw new InvalidOperationException("传播缓存的联接路径不一致。");

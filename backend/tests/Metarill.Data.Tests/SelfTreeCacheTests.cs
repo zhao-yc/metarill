@@ -68,9 +68,16 @@ public sealed class SelfTreeCacheTests
         var c=Catalog("int64","string");var d=SelfTreeCache.Compile(c,"source","foreign");c.ConfigColumns.Add(new(){Id="alias",ConfigTableId="target",ColumnName="alias",LogicalType="string"});c.ConfigColumns.Add(new(){Id="other_cache",ConfigTableId="source",ColumnName="tree_alias",LogicalType="string"});Assert.Throws<NotSupportedException>(()=>RelationMutationPlan.Compile(c,[d with{ValueColumnId="alias",CacheColumnId="other_cache"}]));
     }
     /// <summary>旧受管名称只有join标记时由固定selfTree补足；显式错路径仍拒绝。</summary>
-    [Fact]public void Legacy_managed_marker_needs_no_invented_join_path()
+    [Theory]
+    [InlineData("")]
+    [InlineData(" \t TrEe_ID.CaPtIoN \r\n")]
+    public void Legacy_managed_marker_needs_no_invented_join_path(string path)
     {
-        var c=Catalog("string","int64");var cache=c.ConfigColumns.Single(x=>x.Id=="cache");cache.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);var d=SelfTreeCache.Compile(c,"source","foreign");Assert.NotEmpty(RelationMutationPlan.Compile(c,[d]).Fingerprint);cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement("tree.unrelated");Assert.Throws<NotSupportedException>(()=>SelfTreeCache.Compile(c,"source","foreign"));
+        var c=Catalog("string","int64");var cache=c.ConfigColumns.Single(x=>x.Id=="cache");cache.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+        if (path.Length > 0) cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement(path);
+        var d=SelfTreeCache.Compile(c,"source","foreign");Assert.NotEmpty(RelationMutationPlan.Compile(c,[d]).Fingerprint);
+        cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement(" \t TrEe_ID.UnReLaTeD \r\n");
+        Assert.Throws<NotSupportedException>(()=>SelfTreeCache.Compile(c,"source","foreign"));
     }
     /// <summary>执行计划只保留冻结字段与类型，配置重排或随后编辑不能在线改写计划。</summary>
     [Fact]public void Published_plan_remains_frozen()

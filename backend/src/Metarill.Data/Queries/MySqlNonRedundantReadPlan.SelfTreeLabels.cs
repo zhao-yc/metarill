@@ -148,12 +148,17 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>只将原控件的叶子名称标为逻辑来源，完整路径显示文本仍由原前端合同输出。</summary>
     private static bool IsSelfTreeLabel(ColumnMetadata control,string field)=>
         control.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
-        field==control.ColumnName[..^3]+"_name"&&
+        field.Equals(control.ColumnName[..^3]+"_name",StringComparison.OrdinalIgnoreCase)&&
         IsSelfTreeControl(control);
 
     /// <summary>识别实际自树控件，普通联接随后复核已发布的节点页。</summary>
     private static bool IsSelfTreeControl(ColumnMetadata control)=>
         control.ControlKind=="CascadeTree"&&CascadeSourceMode.Read(Definition(control))=="selfTree";
+
+    /// <summary>发布预检与实际 SQL 使用相同外键优先级，先匹配层前缀，再匹配完整字段名。</summary>
+    private static ColumnMetadata? TreeJoinForeign(IReadOnlyList<ColumnMetadata> fields,string segment)=>
+        fields.SingleOrDefault(column=>column.ColumnName.Equals(segment+"_id",StringComparison.OrdinalIgnoreCase))??
+        fields.SingleOrDefault(column=>column.ColumnName.Equals(segment,StringComparison.OrdinalIgnoreCase));
 
     /// <summary>全局业务表只沿明确声明的树控件和已发布中间页联接，按真实行归属证明项目范围。</summary>
     internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value,
@@ -162,13 +167,13 @@ public static partial class MySqlNonRedundantReadCompiler
         if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
             ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
         var joined=CrossFlag(value,"isJoinColumn");
+        if(companionPath is not null)companionPath=JavaWhitespace.TrimToEmpty(companionPath);
         // 回填可使用实际 ID 联接的名称列。独立联接继续证明自己声明的路径。
         if(!joined&&(companionPath is null||!IsGlobalTreeDisplayCompanion(catalog,source,value,companionPath)))return false;
-        var path=(joined?Text(value,"columnFullName"):companionPath!).Split('.');
+        var path=(joined?RelationStorageColumns.ReadJoinPath(value):companionPath!).Split('.');
         if(path.Length is not(2 or 3)||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
         var sourceColumns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
-        var foreign=sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]+"_id")??
-            sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]);
+        var foreign=TreeJoinForeign(sourceColumns,path[0]);
         if(foreign is null)return false;
         if(foreign.ControlKind is "List" or "SelectPage")return IsPublishedGlobalTreeIntermediateJoin(catalog,source,foreign,path,value,includeDisplay);
         if(path.Length!=2||!IsSelfTreeControl(foreign))return false;
@@ -181,7 +186,8 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
         if(!targetGlobal&&!HasPhysicalTreeProject(targetStorage,proof.Target))
             throw new NotSupportedException("项目内自树需要节点表保留真实项目归属。");
-        var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
+        var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&
+            column.ColumnName.Equals(path[1],StringComparison.OrdinalIgnoreCase));
         return terminal is not null&&IsOrdinaryJoinedScalar(targetStorage,proof.Target,terminal,value);
     }
 
@@ -202,9 +208,10 @@ public static partial class MySqlNonRedundantReadCompiler
 
         bool IsSameJoinRole(ColumnMetadata candidate)
         {
-            var declared=Text(candidate,"columnFullName");
+            var declared=RelationStorageColumns.ReadJoinPath(candidate);
             var split=declared.LastIndexOf('.');
-            return split==last&&declared[..split]==parent&&MetadataStoragePolicy.Auxiliary(candidate)==value.ColumnName;
+            return split==last&&declared[..split].Equals(parent,StringComparison.OrdinalIgnoreCase)&&
+                MetadataStoragePolicy.Auxiliary(candidate)==value.ColumnName;
         }
     }
 
@@ -217,7 +224,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(intermediate.IsRongyu is not(0 or 1))return false;
         var fields=catalog.ConfigColumns.Where(column=>column.ConfigTableId==intermediate.Id).ToArray();
         var control=path.Length==2?fields.SingleOrDefault(column=>IsSelfTreeLabel(column,path[1])):
-            fields.SingleOrDefault(column=>column.ColumnName==path[1]+"_id")??fields.SingleOrDefault(column=>column.ColumnName==path[1]);
+            TreeJoinForeign(fields,path[1]);
         if(control is null||!IsSelfTreeControl(control))
             return includeDisplay&&path.Length==2&&IsProjectTreeIntermediateDisplay(catalog,source,foreign,intermediate,path[1],output);
         var intermediateStorage=MetadataStoragePolicy.ForTable(catalog,intermediate);
@@ -229,13 +236,14 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("限定项目的树要求全局业务行和中间行保留真实项目归属。");
         if(path.Length==2)
         {
-            var label=fields.SingleOrDefault(column=>column.ColumnName==path[1]);
+            var label=fields.SingleOrDefault(column=>column.ColumnName.Equals(path[1],StringComparison.OrdinalIgnoreCase));
             if(output.LogicalType!="string"||label is not {LogicalType:"string",IsVirtualColumn:0}||
                 intermediateStorage.IsPhysical(label)!=(intermediate.IsRongyu==1))return false;
             if(intermediate.IsRongyu==1)RequireStoredTreeLabel(catalog,intermediate,control,label,tree.Page.Id);
             return true;
         }
-        var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==tree.Target.Id&&column.ColumnName==path[2]);
+        var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==tree.Target.Id&&
+            column.ColumnName.Equals(path[2],StringComparison.OrdinalIgnoreCase));
         return terminal is not null&&IsOrdinaryJoinedScalar(MetadataStoragePolicy.ForTable(catalog,tree.Target),tree.Target,terminal,output);
     }
 
@@ -248,15 +256,19 @@ public static partial class MySqlNonRedundantReadCompiler
         var stem=foreign.ColumnName[..^3];
         var declaredDisplay=Value(Definition(foreign),"nameField") is {Length:>0} name?name:"name";
         display??=declaredDisplay;
-        if(display!=declaredDisplay||output is not null&&
-            (output.ColumnName!=stem+"_"+display||output.LogicalType!="string"))return false;
+        if(!display.Equals(declaredDisplay,StringComparison.OrdinalIgnoreCase)||output is not null&&
+            (!output.ColumnName.Equals(stem+"_"+declaredDisplay,StringComparison.OrdinalIgnoreCase)||output.LogicalType!="string"))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,intermediate);
-        if(!storage.PhysicalColumns.Any(column=>column.ColumnName==display&&column.LogicalType=="string"&&
+        if(!storage.PhysicalColumns.Any(column=>column.ColumnName.Equals(declaredDisplay,StringComparison.OrdinalIgnoreCase)&&column.LogicalType=="string"&&
             GlobalPhysicalRelationValue.IsScalar(storage,intermediate,column)))return false;
-        return catalog.ConfigColumns.Any(column=>column.ConfigTableId==source.Id&&
-            (Text(column,"columnFullName").StartsWith(stem+".",StringComparison.Ordinal)||
-                Text(column,"columnFullName").StartsWith(foreign.ColumnName+".",StringComparison.Ordinal))&&
-            IsPublishedGlobalTreeJoin(catalog,source,column,includeDisplay:false));
+        var sourceFields=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
+        return sourceFields.Any(column=>
+        {
+            var path=RelationStorageColumns.ReadJoinPath(column);
+            var separator=path.IndexOf('.');
+            return separator>0&&TreeJoinForeign(sourceFields,path[..separator])?.Id==foreign.Id&&
+                IsPublishedGlobalTreeJoin(catalog,source,column,includeDisplay:false);
+        });
     }
 
     /// <summary>冗余叶名必须指向已发布树定义实际维护的物理副本。</summary>
@@ -475,8 +487,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new InvalidOperationException("自树缓存与实际固定目标页不一致。");
             ValidateTarget(proof.Target);
             cascadeLabelPages.Add(proof.Page.Id);
-            if(column is not null&&Text(column,"columnFullName") is {Length:>0} path&&
-                path!=control.ColumnName[..^3]+"."+proof.Name.ColumnName&&path!=control.ColumnName+"."+proof.Name.ColumnName)
+            if(column is not null&&RelationStorageColumns.ReadJoinPath(column).Length>0&&
+                !RelationStorageColumns.MatchesSingleJoinPath(column,control.ColumnName,proof.Name.ColumnName))
                 throw new NotSupportedException("自树名称的已声明来源路径与原控件不符。");
             var global=GlobalCrossTableTarget.Declared(proof.Target);
             var projectScoped=!global||proof.GlobalProjectScope;
