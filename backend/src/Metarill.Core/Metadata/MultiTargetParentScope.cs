@@ -15,6 +15,8 @@ public sealed record MultiSourceParent(ColumnMetadata Column,IReadOnlyList<PageM
 public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata Target,bool Logical)
 {
     public bool Global=>GlobalCrossTableTarget.Declared(Parent);
+    /// <summary>实际父键为独立自树业务键。即使树全局发布，也按节点及祖先范围校验。</summary>
+    public bool SelfTreeBusinessParent { get; init; }
     public IReadOnlyList<MultiTargetParentScope> AdditionalTargets { get; init; } = [];
 
     /// <summary>按稳定字段 ID 检查目标范围，稀疏逻辑位须使用其真实路径。</summary>
@@ -196,11 +198,11 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public static MultiTargetParentScope? CompileProjectSelfTreeSinglePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         ProjectCheckboxPhysicalConditions(catalog,table,page,
             allowAccount:page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1") is {} syntax
-            ?CompileProjectSelfTreeParent(catalog,table,syntax,page):null;
+            ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
 
     /// <summary>每个父条件均须使用同一自树业务键，不能和普通外键主键混用。</summary>
     private static MultiTargetParentScope? CompileProjectSelfTreeParent(MetadataCatalog catalog,TableMetadata table,
-        FixedConditionPlan condition,PageMetadata? page=null)
+        FixedConditionPlan condition,PageMetadata? page=null,bool allowGlobalTree=false)
     {
         if(GlobalCrossTableTarget.Declared(table))return null;
         var parents=condition.Terms.Where(ParentTerm).ToArray();
@@ -209,10 +211,13 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         if(parents.Length==0||parents.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&
             IsStoredSelfTreeSelection(storage,column)&&CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail)?.Table!=table.TableName)))
             return null;
-        var parent=CompileCheckboxPage(catalog,table,condition,allowStoredPhysicalParents:true);
-        return parent is {Global:false,Logical:false}&&PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is {} key&&
-            parent.AdditionalTargets.All(scope=>!scope.Logical&&PhysicalSelfTreeKey(catalog,table,scope.Target,parent.Parent,page)?.Id==key.Id)
-            ?parent:null;
+        var parent=CompileCheckboxPage(catalog,table,condition,allowGlobalParent:allowGlobalTree,allowStoredPhysicalParents:true);
+        if(parent is not {Logical:false}||parent.Global&&!allowGlobalTree||
+            PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is not {} key||
+            parent.AdditionalTargets.Any(scope=>scope.Logical||PhysicalSelfTreeKey(catalog,table,scope.Target,parent.Parent,page)?.Id!=key.Id))
+            return null;
+        return parent with{SelfTreeBusinessParent=true,
+            AdditionalTargets=parent.AdditionalTargets.Select(scope=>scope with{SelfTreeBusinessParent=true}).ToArray()};
     }
 
     /// <summary>固定字典页证明物理范围。仅明确支持账号条件的控件可启用已发布的账号等值。</summary>

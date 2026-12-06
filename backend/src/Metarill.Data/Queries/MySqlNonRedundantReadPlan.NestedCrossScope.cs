@@ -216,7 +216,8 @@ public static partial class MySqlNonRedundantReadCompiler
             SelfTreeCandidateFields=projectionTrees,
             ActiveSelfTreeScopes=activeSelfTreeScopes??new(),
             ActiveSinglePages=activePages,
-            MultiCandidateParent=projectSingle&&parent?.AdditionalTargets.Count is not >0?null:parent,
+            MultiCandidateParent=projectSingle&&(parent?.AdditionalTargets.Count is not >0||
+                parent is {Global:true,SelfTreeBusinessParent:true})?null:parent,
             MultiCandidatePage=page,
             PublishedSelfTreeProjectScope=projectCascadeScope&&treeNames.Count>0,
             MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectMultiScope||
@@ -1269,10 +1270,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(local is null&&conditionJoin)throw new NotSupportedException("附件联接条件缺少实际冗余字典页。");
                 if(local is not {Scoped:true} storedPage)return null;
                 var localControl=ProjectScopedSingleRelationTarget.ControlScope(catalog,owner,relation,target,sourcePage);
-                var localParent=relation.ControlKind=="SelectPage"
-                    ?ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,storedPage.Page)
-                    :MultiTargetParentScope.CompileListPage(catalog,target,
-                        FixedConditionPlan.Compile(storedPage.Page.WhereSql,columns[target.Id].Keys).Terms.Concat(localControl.Terms));
+                var localCondition=FixedConditionPlan.Compile(storedPage.Page.WhereSql,columns[target.Id].Keys);
+                var localParent=ProjectStoredListParent(owner,relation,target,storedPage.Page,localCondition,localControl,
+                    allowStoredGlobalParent:false);
                 var localSource=localParent?.SingleSource(catalog,owner,relation,sourcePage,allowLogicalListForm:true);
                 return new(relation.Id,storedPage.Page.Id,localSource?.Column.Id){SourcePageId=sourcePage.Id};
             }
@@ -1435,7 +1435,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 :null;
             if(publishedSource is not null&&publishedSource.Column.Id!=binding.SourceParentId)
                 throw new InvalidOperationException("项目内单值读取父键与实际来源页不一致。");
-            if(parent is {Global:true}&&publishedSource is {AdditionalColumns.Count:>0})
+            if(parent is {Global:true,SelfTreeBusinessParent:false}&&publishedSource is {AdditionalColumns.Count:>0})
                 RequireCompoundGlobalSourceParent(catalog,target.Id,page.Id,publishedSource);
 
             var prefix=ConditionParameterPrefix("mt_"+aliasPrefix+alias+"_page");
@@ -1527,7 +1527,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var additional=additionalScopes is {Count:>0}
                 ?additionalScopes.Select(scope=>scope.Target.ColumnName).ToHashSet(StringComparer.Ordinal):null;
             // 读取和缓存都按同一个实际父页计算，全局父的各外键或逻辑层位不得各自选择发布页。
-            if(additional is not null&&additionalScopes![0].Global)
+            if(additional is not null&&additionalScopes![0] is {Global:true,SelfTreeBusinessParent:false})
                 _=PublishedMultiGlobalParent(catalog,table.Id,page.Id);
             // 原下拉可引用普通业务页。已选名称和缓存沿该页与候选一致的联接范围。
             var global=GlobalCrossTableTarget.Declared(table);
@@ -1835,7 +1835,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(target.IsRongyu==1)
             {
                 var pageCondition=FixedConditionPlan.Compile(targetPage.WhereSql,columns[target.Id].Keys);
-                parent=ProjectStoredListParent(table,foreign,target,targetPage,pageCondition,pageCondition.Terms.Concat(control.Terms).ToArray());
+                parent=ProjectStoredListParent(table,foreign,target,targetPage,pageCondition,control);
             }
             else
             {
@@ -1922,7 +1922,7 @@ public static partial class MySqlNonRedundantReadCompiler
             TableMetadata target,(string Sql,string Type) source,PageMetadata page,CascadeCacheOwner cacheOwner,
             MultiTargetParentScope? parent,MultiSourceParent? binding,FixedConditionPlan? control=null)
         {
-            if(parent is {Global:true}&&binding is {AdditionalColumns.Count:>0})
+            if(parent is {Global:true,SelfTreeBusinessParent:false}&&binding is {AdditionalColumns.Count:>0})
                 RequireCompoundGlobalSourceParent(catalog,target.Id,page.Id,binding);
             // 同一缓存供所有已发布来源页使用，每个入口都要能证明物理父键与目标逻辑父键等价。
             var sharedTextParent=false;
@@ -2071,10 +2071,22 @@ public static partial class MySqlNonRedundantReadCompiler
             var target=tables[parent.Target.ConfigTableId];
             Use(target,parent.Target);
             Touch(targetAlias,parent.Target.ColumnName);
-            if(!parent.Global&&MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,parent.Target,parent.Parent) is {} key)
+            if((!parent.Global||parent.SelfTreeBusinessParent)&&
+                MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,parent.Target,parent.Parent) is {} key)
             {
                 if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,source,binding,parent.Parent)?.Id!=key.Id)
                     throw new InvalidOperationException("单值名称的来源与目标必须共用已发布的自树业务键。");
+                if(parent.Global)
+                {
+                    // 从生成目录重建回填计划时，校验两端的发布页及拓扑列都对应同一棵树。
+                    var sourceTree=SelfTreeLabel(catalog,binding);
+                    foreach(var scope in parent.AdditionalTargets.Prepend(parent))
+                    {
+                        var targetTree=SelfTreeLabel(catalog,scope.Target);
+                        if(targetTree.Page.Id!=sourceTree.Page.Id||targetTree.Parent.Id!=sourceTree.Parent.Id)
+                            throw new InvalidOperationException("单值名称的来源与字典必须共用同一全局自树父路径。");
+                    }
+                }
                 // 从来源行证明祖先仍可见，同时登记祖先改动后的名称回填及反查路径。
                 var visible=SelfTreeLabelExpression(source,owner,binding,null,conditionOwner:cacheOwner);
                 var scopes=new List<string>{SameSingleParent(targetKey,sourceKey),visible+" IS NOT NULL"};

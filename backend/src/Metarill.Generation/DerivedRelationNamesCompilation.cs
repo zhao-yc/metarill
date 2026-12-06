@@ -33,7 +33,8 @@ internal static class DerivedRelationNamesCompilation
 
     /// <summary>固定读取直接核对逻辑父、同父多范围及项目内目标引用的全局父页。</summary>
     internal static bool EmbedsParentScope(TableModel target,MultiTargetParentScope? parent)=>
-        parent is {Logical:true} or {AdditionalTargets.Count:>0}||!target.IsGlobal&&parent is {Global:true};
+        parent is {Global:true,SelfTreeBusinessParent:true}?false:
+            parent is {Logical:true} or {AdditionalTargets.Count:>0}||!target.IsGlobal&&parent is {Global:true};
 
     /// <summary>功能表的项目内物理父键从请求和当前项目确定，使用已验证的标量过滤。</summary>
     private static bool UsesFunctionProjectParent(RelationModel relation)=>

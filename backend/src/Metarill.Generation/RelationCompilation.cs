@@ -185,6 +185,9 @@ internal static class RelationCompilation
                 ? FunctionTableSelectionCompilation.PublishedParent(model, target, targetPage)
                 : sharedTree is null?DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??
                     PhysicalTargetForLogicalSource(model,owner,page,target,targetPage):null;
+            // 全局树的业务键必须来自共用的已发布树路径，不能进入通用全局主键校验。
+            if(fixedParent is {Global:true,SelfTreeBusinessParent:true})
+                throw new NotSupportedException("原单选的来源与字典必须共用同一全局自树父路径。");
             var where = source.Source.ControlKind == "List"
                 ? ProjectScopedSingleRelationTarget.ListWhereSql(model.Catalog,page.Source,source.Source)
                 : selection is not null && (excelOnly || selection.ImportCondition is not null ||

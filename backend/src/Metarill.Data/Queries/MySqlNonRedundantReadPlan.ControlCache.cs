@@ -16,7 +16,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(target.IsRongyu==1&&foreign.ControlKind=="List"&&!GlobalCrossTableTarget.Declared(target))
             {
                 var condition=FixedConditionPlan.Compile(page.WhereSql,columns[target.Id].Keys);
-                parent=MultiTargetParentScope.CompileListPage(catalog,target,condition.Terms.Concat(control.Terms));
+                parent=ProjectStoredListParent(table,foreign,target,page,condition,control,allowStoredGlobalParent:false);
             }
             else if(target.IsRongyu==1&&foreign.ControlKind=="SelectPage"&&!GlobalCrossTableTarget.Declared(target))
                 parent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,page);
@@ -35,6 +35,16 @@ public static partial class MySqlNonRedundantReadCompiler
             PageMetadata page,MultiTargetParentScope? pageParent,FixedConditionPlan? control)
         {
             if(control is not {Terms.Count:>0})return pageParent;
+            if(pageParent is {Global:true,SelfTreeBusinessParent:true})
+            {
+                // 原控件只可重复已发布的父等值，不能补入另一条自树路径或普通主键。
+                if(control.Terms.Any(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
+                    MultiTargetParentScope.IsParameter(value.Text))&&
+                    (!pageParent.HasTarget(Column(target,term.Field).Id)||term.Comparison!=FixedConditionComparison.Equal||
+                        term.Values.Count!=1)))
+                    throw new InvalidOperationException("下拉控件的自树父范围必须与实际发布页一致。");
+                return pageParent;
+            }
             if(relation.ControlKind=="List"&&!GlobalCrossTableTarget.Declared(target)&&
                 pageParent is not ({Logical:true} or {Global:true}))
             {
@@ -149,7 +159,7 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             else
             {
-                parent=ProjectStoredListParent(source,relation,target,page,pageCondition,terms);
+                parent=ProjectStoredListParent(source,relation,target,page,pageCondition,control);
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
@@ -169,7 +179,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(!global&&parent is {Global:true}&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target)&&!sharedTextParent)
                 throw new InvalidOperationException("冗余字典的全局文本父必须沿同一实际发布路径读取。");
             if (terms.Any(term=>!GlobalPhysicalRelationValue.IsScalar(storage[target.Id],target,Column(target,term.Field))&&
-                !(parent is {Global:false,Logical:false}&&parent.HasTarget(Column(target,term.Field).Id)&&
+                !(parent is {Logical:false}&&(!parent.Global||parent.SelfTreeBusinessParent)&&parent.HasTarget(Column(target,term.Field).Id)&&
                     term.Values is [{Kind:FixedConditionValueKind.Variable,Text:var variable}]&&MultiTargetParentScope.IsParameter(variable)&&
                     MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,Column(target,term.Field),parent.Parent,page) is not null)&&
                 !(sharedTextParent&&term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable||
@@ -237,13 +247,15 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>项目内冗余字典的单值联接使用原候选页的物理父范围。</summary>
         private MultiTargetParentScope? ProjectStoredListParent(TableMetadata source,ColumnMetadata relation,TableMetadata target,
-            PageMetadata page,FixedConditionPlan pageCondition,IReadOnlyList<FixedConditionTerm> terms)
+            PageMetadata page,FixedConditionPlan pageCondition,FixedConditionPlan control,bool allowStoredGlobalParent=true)
         {
-            var storedGlobalParent=source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
+            if(MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,page) is {Global:true} tree)
+                return SingleParentWithControl(target,relation,page,tree,control);
+            var storedGlobalParent=allowStoredGlobalParent&&source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
                 ?MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,pageCondition):null;
             return relation.ControlKind=="SelectPage"
                 ?ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,page)??storedGlobalParent
-                :MultiTargetParentScope.CompileListPage(catalog,target,terms,
+                :MultiTargetParentScope.CompileListPage(catalog,target,pageCondition.Terms.Concat(control.Terms),
                     allowGlobalParent:target.IsRongyu==0||storedGlobalParent is not null);
         }
 
