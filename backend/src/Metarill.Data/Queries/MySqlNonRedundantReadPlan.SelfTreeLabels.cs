@@ -106,9 +106,12 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         if((textKey?control.LogicalType!="string":control.LogicalType is not("int32" or "int64" or "string"))||
             !IsSelfTreeControl(control))return null;
+        var declaredGlobal=GlobalCrossTableTarget.Declared(source);
+        var projectDictionary=declaredGlobal&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,page)
+            ?.HasTarget(control.Id)==true;
         if(control.LogicalType!="int32")
         {
-            if(GlobalCrossTableTarget.Declared(source)||
+            if(declaredGlobal&&!projectDictionary||
                 CascadeTreeStorageColumns.BusinessNodeReference(control.ControlDetail) is not {} node||node.Table==source.TableName)
                 return null;
             var target=catalog.ConfigTables.SingleOrDefault(table=>table.TableName==node.Table);
@@ -120,7 +123,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==control.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
         if(source.IsRongyu is not(0 or 1)||source.IsView!=0||source.IsFunctionTable!=0||
-            page.ConfigTableId!=source.Id||GlobalCrossTableTarget.Declared(source)||
+            page.ConfigTableId!=source.Id||declaredGlobal&&!projectDictionary||
             !IsPhysicalTreeKey(source,MetadataStoragePolicy.ForTable(catalog,source),control,allowIndependentInt32:true)||
             !CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay))
             throw new NotSupportedException("独立自树父范围缺少正式的物理选值列或固定拓扑。");
@@ -431,8 +434,13 @@ public static partial class MySqlNonRedundantReadCompiler
             var control=column.ControlKind=="CascadeTree"?column:
                 column.ColumnName.EndsWith("_name",StringComparison.Ordinal)?
                     columns[root.Id].GetValueOrDefault(column.ColumnName[..^5]+"_id"):null;
+            // 普通回显已按来源行项目查询；仍须用实际发布页证明独立 INT 树业务键。
+            var publishedTreeParent=control is not null&&(MultiCandidateProjectScoped&&MultiCandidatePage is not null&&
+                MultiCandidateParent is {SelfTreeBusinessParent:true} parent&&parent.HasTarget(control.Id)||
+                !GlobalCrossCandidate&&HasGlobalRowProject(root)&&catalog.ConfigPages.Where(page=>page.ConfigTableId==root.Id)
+                    .Any(page=>MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,root,page)?.HasTarget(control.Id)==true));
             if(control is not {ControlKind:"CascadeTree"}||CascadeSourceMode.Read(Definition(control))!="selfTree"||
-                !IsPhysicalTreeKey(root,rootStorage,control)||column.IsVirtualColumn!=0||
+                !IsPhysicalTreeKey(root,rootStorage,control,allowIndependentInt32:publishedTreeParent)||column.IsVirtualColumn!=0||
                 column.Id!=control.Id&&(column.LogicalType!="string"||rootStorage.IsPhysical(column)||ExactDataManageValues.IsSensitiveField(column.ColumnName)))
                 return false;
             var proof=SelfTreeLabel(catalog,control);

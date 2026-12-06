@@ -394,7 +394,8 @@ public static class GlobalCrossTableTarget
         if(!Declared(table)||!IsBusinessPage(page))return false;
         var columns=ConditionColumns(catalog,table,allowLogical:true);
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
-        return IsListParentPage(table,page,condition,columns);
+        return MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,table,page) is not null||
+            IsListParentPage(table,page,condition,columns);
     }
 
     /// <summary>复选专用父字段只能由原多值入口证明。</summary>
@@ -425,6 +426,14 @@ public static class GlobalCrossTableTarget
         var storedSelection=table.IsRongyu==1&&(selectionPage||listParent);
         if(table.IsRongyu!=0&&!storedSelection)return null;
         if(!condition.Variables.Any(MultiTargetParentScope.IsParameter))return null;
+        // 当前项目约束字典自身，节点及祖先仍按实际发布的树范围校验。
+        if(allowSelectionParentOnly&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,table,page) is {} treeParent)
+        {
+            RequirePublishedSinglePage(catalog,table,page);
+            RequireTarget(catalog,table,page,true,allowAccount:true,allowMultiParent:true,allowStoredProject:true,
+                publishedPhysicalParent:treeParent);
+            return treeParent;
+        }
         // 单值用途不接受原复选专用物理字段，交给各自的候选入口验证。
         if(HasCheckboxOnlyParentField(condition,columns))return null;
         var cross=condition.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(table,columns,field));

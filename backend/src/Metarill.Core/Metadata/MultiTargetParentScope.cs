@@ -206,18 +206,37 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
     }
 
+    /// <summary>显式按项目发布的全局非冗余字典允许使用实际自树业务父键。</summary>
+    public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    {
+        if(!GlobalCrossTableTarget.Declared(table)||table.IsRongyu!=0||
+            page.Extra.GetValueOrDefault("type").ToString() is not ("" or "0" or "1")||
+            table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
+            !ReferenceEquals(catalog.ConfigTables.SingleOrDefault(item=>item.Id==table.Id),table)||
+            !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(item=>item.Id==page.Id),page)||
+            !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))
+            return null;
+        var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        if(!storage.PhysicalColumns.Any(column=>column is {ColumnName:"yz_project_id",LogicalType:"int64" or "string"}&&
+            GlobalPhysicalRelationValue.IsScalar(storage,table,column)))return null;
+        var condition=ProjectCheckboxPhysicalConditions(catalog,table,page,allowAccount:true,allowGlobalDictionary:true);
+        return condition is not null&&condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope)
+            ?CompileProjectSelfTreeParent(catalog,table,condition,page,allowGlobalTree:true,allowGlobalDictionary:true):null;
+    }
+
     /// <summary>每个父条件均须使用同一自树业务键，不能和普通外键主键混用。</summary>
     private static MultiTargetParentScope? CompileProjectSelfTreeParent(MetadataCatalog catalog,TableMetadata table,
-        FixedConditionPlan condition,PageMetadata? page=null,bool allowGlobalTree=false)
+        FixedConditionPlan condition,PageMetadata? page=null,bool allowGlobalTree=false,bool allowGlobalDictionary=false)
     {
-        if(GlobalCrossTableTarget.Declared(table))return null;
+        if(GlobalCrossTableTarget.Declared(table)&&!allowGlobalDictionary)return null;
         var parents=condition.Terms.Where(ParentTerm).ToArray();
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         if(parents.Length==0||parents.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&
             IsStoredSelfTreeSelection(storage,column)&&CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail)?.Table!=table.TableName)))
             return null;
-        var parent=CompileCheckboxPage(catalog,table,condition,allowGlobalParent:allowGlobalTree,allowStoredPhysicalParents:true);
+        var parent=allowGlobalDictionary?CompileGlobalPage(catalog,table,condition,checkbox:true):
+            CompileCheckboxPage(catalog,table,condition,allowGlobalParent:allowGlobalTree,allowStoredPhysicalParents:true);
         if(parent is not {Logical:false}||parent.Global&&!allowGlobalTree||
             PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is not {} key||
             parent.AdditionalTargets.Any(scope=>scope.Logical||PhysicalSelfTreeKey(catalog,table,scope.Target,parent.Parent,page)?.Id!=key.Id))
@@ -228,11 +247,12 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
 
     /// <summary>固定字典页证明物理范围。仅明确支持账号条件的控件可启用已发布的账号等值。</summary>
     internal static FixedConditionPlan? ProjectCheckboxPhysicalConditions(MetadataCatalog catalog,TableMetadata table,
-        PageMetadata page,bool allowAccount=false,bool allowExactPhysical=false,bool allowJoinedTree=false)
+        PageMetadata page,bool allowAccount=false,bool allowExactPhysical=false,bool allowJoinedTree=false,
+        bool allowGlobalDictionary=false)
     {
         var configuredExact=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
         if (table.IsRongyu is not (0 or 1) || table.IsView!=0 || table.IsFunctionTable!=0 ||
-            GlobalCrossTableTarget.Declared(table) || page.ConfigTableId!=table.Id ||
+            GlobalCrossTableTarget.Declared(table)&&!allowGlobalDictionary || page.ConfigTableId!=table.Id ||
             table.YzProjectId.Length>0 && table.YzProjectId!=catalog.YzProjectId ||
             page.YzProjectId.Length>0 && page.YzProjectId!=catalog.YzProjectId ||
             configuredExact.Length>0&&!allowExactPhysical)

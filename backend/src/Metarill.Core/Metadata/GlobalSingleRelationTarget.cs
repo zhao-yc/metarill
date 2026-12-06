@@ -466,7 +466,8 @@ public static class GlobalSingleRelationTarget
         var storedListAccount=allowsLogical&&target.IsRongyu==1&&foreign.ControlKind=="List"&&(fixedList||cacheControl)&&boundStoredList&&
             condition.Variables.Any(AccountConditionVariables.IsSupported);
         var listParent=foreign.ControlKind=="List"&&pageId.Length>0&&
-            GlobalCrossTableTarget.IsListParentPage(target,page,condition,expanded);
+            (GlobalCrossTableTarget.IsListParentPage(target,page,condition,expanded)||
+                MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,page) is not null);
         var listProjectParent=listParent&&GlobalCrossTableTarget.IsProjectListParentPage(target,page,condition);
         var projectListPage=foreign.ControlKind=="List"&&pageId.Length>0&&
             (GlobalCrossTableTarget.IsProjectSinglePage(target,page,condition,allowListPage:true)||listProjectParent);
@@ -556,7 +557,8 @@ public static class GlobalSingleRelationTarget
         foreach(var field in condition.Fields)
         {
             var column=expanded.Single(item=>item.ColumnName==field);
-            if(Scalar(column)||joinedFields.Contains(field)||storedFilters?.Contains(field)==true)continue;
+            if(Scalar(column)||joinedFields.Contains(field)||storedFilters?.Contains(field)==true||
+                fixedParent is {SelfTreeBusinessParent:true}&&fixedParent.HasTarget(column.Id))continue;
             if(!ExactDataManageValues.IsSensitiveField(field)&&
                 (scopedSelfTree&&CascadeTreeStorageColumns.IsLogicalNameField(target,expanded,field)||
                     scopedCrossTable&&CrossTableStorageColumns.IsLogicalPathField(target,expanded,field)))continue;

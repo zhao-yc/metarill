@@ -301,8 +301,10 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
     /// <summary>列表与数量共享实际父参数约束，禁止无父范围的读取。</summary>
     private static void RequireMultiParentFilter(MySqlNonRedundantReadPlan plan,IReadOnlyList<FixedReadFilter> filters)
     {
+        // 树页使用字节精确的单值 IN 绑定文本父键，与等值父范围相同。
         if(plan.RequiredMultiParent is {} parent&&!filters.Any(filter=>filter.Field==parent&&
-            filter.Comparison==FixedReadComparison.Equal&&filter.Value is not null))
+            (filter.Comparison==FixedReadComparison.Equal&&filter.Value is not null||
+             filter is {ExactTextTree:true,Comparison:FixedReadComparison.In,Value:IReadOnlyList<object?> {Count:1}})))
             throw new InvalidOperationException("多值目标页读取必须绑定实际父ID。");
     }
 

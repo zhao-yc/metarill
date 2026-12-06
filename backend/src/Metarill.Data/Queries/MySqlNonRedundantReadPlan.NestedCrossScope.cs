@@ -157,7 +157,9 @@ public static partial class MySqlNonRedundantReadCompiler
             else if(treeNames.Count>0)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page,allowMultiParent:hasParentScope,checkbox:checkbox);
             else if((displayBindings is null||crossLevelCandidate)&&!accountParentPage&&physicalParent is null)
                 GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page);
-            else GlobalCrossTableTarget.RequireMultiCandidate(catalog,table,page,checkbox);
+            // 单值自树父范围已由该页的 SingleParent 证明，复用其业务键与项目约束。
+            else if(physicalParent is not {SelfTreeBusinessParent:true})
+                GlobalCrossTableTarget.RequireMultiCandidate(catalog,table,page,checkbox);
         }
         if(!globalExactSingle&&!projectSingle&&!accountParentPage&&physicalParent is null&&
             projectParent is not ({Global:true} or {AdditionalTargets.Count:>0})&&logical.Count==0&&
@@ -961,7 +963,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 MultiTargetParentScope.PhysicalSelfTreeKey(catalog,root,parent.Target,parent.Parent,page) is {} treeKey)
             {
                 // 候选、名称读取及重算沿完整发布路径，刷新计划同时登记叶和祖先依赖。
-                var visible=SelfTreeLabelExpression(root,rootAlias,parent.Target,null,conditionOwner:MultiParentOwner?.Owner);
+                var publishedGlobalDictionary=GlobalCrossTableTarget.Declared(root)&&MultiCandidateProjectScoped&&
+                    parent.SelfTreeBusinessParent&&MultiCandidatePage is not null;
+                var visible=SelfTreeLabelExpression(root,rootAlias,parent.Target,null,conditionOwner:MultiParentOwner?.Owner,
+                    globalTreeJoin:publishedGlobalDictionary);
                 var scope="("+visible+") IS NOT NULL";
                 if(MultiParentOwner is not {} treeOwner)return scope;
                 if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,treeOwner.Owner.Table,treeOwner.Column,parent.Parent)?.Id!=treeKey.Id)
@@ -1918,7 +1923,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new InvalidOperationException("单值名称缓存的目标范围与发布证明不一致。");
             // 中间页即使没有自树父条件，也仍属于此处验证过的同父名称路径。
             var treeParent=IsSingleDictionaryPage(proof.Page)
-                ?MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,proof.Page):null;
+                ?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,proof.Page)??
+                    MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,proof.Page):null;
             if(treeParent is not null)cacheOwner=cacheOwner with{SingleTreeParent=true};
             if(proof.Control is {} control&&(!GlobalCrossTableTarget.Declared(target)||control.Terms.Count>0))
             {
