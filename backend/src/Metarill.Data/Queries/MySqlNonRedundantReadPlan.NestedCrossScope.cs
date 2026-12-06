@@ -654,8 +654,9 @@ public static partial class MySqlNonRedundantReadCompiler
         if(scopes.Any(scope=>scope is not {Global:true,Logical:false}||scope.Parent.Id!=primary.Parent.Id))
             throw new InvalidOperationException("List 的父字段必须绑定同一个实际发布父页。");
 
-        var published=PublishedPhysicalMultiParent(catalog,primary);
-        if(scopes.Skip(1).Any(scope=>PublishedPhysicalMultiParent(catalog,scope).Id!=published.Id))
+        // 原下拉的独立上级可以按实际发布页限定当前项目，读取计划继续绑定同一项目参数。
+        var published=PublishedPhysicalMultiParent(catalog,primary,projectBoundLevel:true);
+        if(scopes.Skip(1).Any(scope=>PublishedPhysicalMultiParent(catalog,scope,projectBoundLevel:true).Id!=published.Id))
             throw new InvalidOperationException("List 的父字段必须绑定同一个实际发布父页。");
         return (primary with{AdditionalTargets=scopes[1..]},published);
     }
@@ -862,7 +863,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>物理外键必须直接绑定父表，控件与附加页面声明冲突时拒绝发布。</summary>
     private static PageMetadata PublishedPhysicalMultiParent(MetadataCatalog catalog,MultiTargetParentScope parent,
-        string? cascadePageId=null,bool allowStoredUpper=false)
+        string? cascadePageId=null,bool allowStoredUpper=false,bool projectBoundLevel=false)
     {
         var definition=Definition(parent.Target);
         var explicitPage=MultiPageId(definition);
@@ -880,7 +881,7 @@ public static partial class MySqlNonRedundantReadCompiler
             (pageId.Length==0||page.Id==pageId)).Take(2).ToArray();
         if(pages.Length!=1)throw new InvalidOperationException("全局物理父键必须绑定唯一发布页。");
         if(!allowStoredUpper||GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,pages[0]) is null)
-            RequireFixedGlobalParent(catalog,parent.Parent,pages[0]);
+            RequireFixedGlobalParent(catalog,parent.Parent,pages[0],projectBoundLevel);
         return pages[0];
     }
 
@@ -2020,7 +2021,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 sharedTextParent=storedPath?.Levels[^1].TextKey==true;
                 visible+=(visible.Length==0?"":" AND ")+(storedPath is null?
                     SinglePhysicalParentCondition(table,owner,alias,parent,binding!.Column,cacheOwner,sourceParent,sourceFrom,
-                        cacheSourcePages:binding.SourcePages):
+                        cacheSourcePages:binding.SourcePages,
+                        projectBoundUpper:control?.Terms.Any(UsesListParentParameter)==true):
                     StoredBusinessCacheVisibility(table,owner,binding!,target,alias,storedPath,cacheOwner,parent.AdditionalTargets));
             }
             if(control is {Terms.Count:>0})
@@ -2151,7 +2153,8 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>项目内和全局父均要求来源和目标实际父键相同；全局父再执行唯一发布页范围。</summary>
         private string SinglePhysicalParentCondition(TableMetadata source,string owner,string targetAlias,
             MultiTargetParentScope parent,ColumnMetadata binding,CascadeCacheOwner? cacheOwner=null,string? sourceParent=null,
-            string? sourceFrom=null,PageMetadata? sourcePage=null,IReadOnlyList<PageMetadata>? cacheSourcePages=null)
+            string? sourceFrom=null,PageMetadata? sourcePage=null,IReadOnlyList<PageMetadata>? cacheSourcePages=null,
+            bool projectBoundUpper=false)
         {
             // 同一联接可能分别参与显示和筛选，每条父范围须有独立的 SQL 参数名。
             var parentAlias=aliasPrefix+"single_parent_"+targetAlias+"_"+singlePhysicalParentScopeCount++;
@@ -2210,7 +2213,8 @@ public static partial class MySqlNonRedundantReadCompiler
             IReadOnlySet<string> dependencies;
             if(parent.Global)
             {
-                var page=PublishedPhysicalMultiParent(catalog,parent);
+                // 名称回填也读取实际下拉上级，不把具备项目归属的上级退化成无范围字典。
+                var page=PublishedPhysicalMultiParent(catalog,parent,projectBoundLevel:projectBoundUpper);
                 var plan=CompileMultiParentPage(catalog,parent.Parent,page,parentAlias,parentAlias+"_",cacheOwner,trackReverse);
                 TrackPhysicalGlobalParentPage(plan,page.Id);
                 parentFrom=plan.From;

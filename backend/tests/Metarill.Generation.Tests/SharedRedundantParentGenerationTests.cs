@@ -209,6 +209,90 @@ public sealed class SharedRedundantParentGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>按实际项目发布的冗余来源和字典共用原父级，页级下拉条件与物理缓存各沿自己的范围。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Global_redundant_mixed_parent_preserves_the_published_list(bool sourceForm, bool controlUpper)
+    {
+        var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject: false, files: true);
+        var source = catalog.ConfigTables.Single(table => table.Id == "2");
+        source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        // 物理副本只有一份，保留实际使用这组附加筛选的子页，避免夹具混入第二种缓存定义。
+        var otherPages = catalog.ConfigPages.Where(page => page.ConfigTableId == source.Id && page.Id != "206")
+            .Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
+        catalog.ConfigPages.RemoveAll(page => otherPages.Contains(page.Id));
+        catalog.ConfigPageColumns.RemoveAll(field => otherPages.Contains(field.ConfigPageId));
+        catalog.ConfigMenus.RemoveAll(menu => menu.ConfigPageId is { } id && otherPages.Contains(id));
+        var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
+        dictionary.WhereSql = "yz_project_id=@current_yz_project_id AND " + dictionary.WhereSql;
+        AddCache("3910", "owner_country");
+        if (controlUpper)
+        {
+            GlobalSharedParentGenerationTests.AddMixedParentUpper(catalog, "int64");
+            catalog.ConfigColumns.Add(new() { Id = "3974", ConfigTableId = "397", YzProjectId = catalog.YzProjectId,
+                ColumnName = "yz_project_id", LogicalType = "int64" });
+            var upper = catalog.ConfigPages.Single(page => page.Id == "3971");
+            upper.WhereSql = "yz_project_id=@current_yz_project_id AND " + upper.WhereSql;
+            AddCache("3911", "entry_division");
+        }
+        if (sourceForm) GlobalSharedParentGenerationTests.AddMixedParentForm(catalog);
+        var model = GenerationModel.Create(catalog, "Example.GlobalR1MixedParent");
+        var table = model.Tables.Single(candidate => candidate.Source.Id == source.Id);
+        var page = table.Pages.Single(candidate => candidate.Source.Id == "206");
+        var list = table.Columns.Single(column => column.Source.Id == "91");
+
+        SharedRedundantParentCompilation.Require(model, table, page);
+        var plans = Metarill.Data.Queries.RedundantSharedParents.Compile(catalog, source.Id, page.Source.Id);
+        Assert.Equal(dictionary.Id, plans[list.Source.Id].Levels[^1].PageId);
+        Assert.Equal(controlUpper, plans[list.Source.Id].Levels[^1].ListRecord is not null);
+        var relation = Assert.Single(RelationCompilation.ForPage(model, page), candidate => candidate.SourceColumn == list);
+        Assert.Equal(controlUpper ? "3971" : null, relation.ControlParentPageId);
+        Assert.Equal(sourceForm, relation.Conditions?.Forms.Count > 0);
+        Assert.Contains(RelationPropagationCompilation.DerivedBindings(model), binding =>
+            binding.Cache.Source.ColumnName == "owner_country_name" && binding.ScopedSinglePageId == dictionary.Id);
+        Assert.Contains("owner_country_name", MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns[table.Source.TableName]);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+        Assert.Single(new Metarill.Runtime.Files.FileMetadataContext([catalog]).Catalogs);
+        if (!sourceForm || !controlUpper) return;
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-global-r1-list-upper");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package = new ApplicationPackager().Create(catalog, output, "Example.GlobalR1MixedParent",
+                NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var service = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/SharedParentSourceService.g.cs"));
+            Assert.Contains("OptionsGlobalParent206_91", service);
+            Assert.Contains("[\"formParameters.entryZone\"] = entity.EntryZone", service);
+            Assert.Contains("entity.EntryDivisionId", service);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(output, operation);
+            var probe = NonRedundantApplicationFixture.Start("node", output);
+            probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(), "SharedCrossFilesVueProbe.mjs"));
+            probe.ArgumentList.Add(Path.Combine(output, "frontend"));
+            probe.ArgumentList.Add("independent");
+            probe.ArgumentList.Add("dependent-list");
+            await NonRedundantApplicationFixture.RunAsync(probe);
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+
+        void AddCache(string id, string stem)
+        {
+            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = source.Id, YzProjectId = catalog.YzProjectId,
+                ColumnName = stem + "_name", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(stem + ".name") } });
+        }
+    }
+
     /// <summary>原业务查询及文件范围逐级执行账号条件，并以来源实际存储父键为准。</summary>
     [Theory]
     [InlineData(false,false)]

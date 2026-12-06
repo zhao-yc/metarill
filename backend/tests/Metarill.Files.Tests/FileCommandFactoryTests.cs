@@ -2551,7 +2551,9 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData(false,"string",false)]
     [InlineData(true,"int64",true)]
-    public async Task Redundant_attachment_parent_uses_the_persisted_upper(bool locking,string type,bool global)
+    [InlineData(false,"string",true,true)]
+    [InlineData(true,"int64",true,true)]
+    public async Task Redundant_attachment_parent_uses_the_persisted_upper(bool locking,string type,bool global,bool projectUpper=false)
     {
         const long id=9007199254740993L, upperId=9007199254740995L;
         var catalog=FileRedundantSharedParentScopeTests.Catalog("int64","int64");
@@ -2561,12 +2563,22 @@ public sealed class FileCommandFactoryTests
             catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="enabled=1";
         }
         AddPublishedUpperDivision(catalog,type,"2","1","201","105",type);
-        catalog.ConfigPages.Single(page=>page.Id=="701").YzAdminTypeId="9";
+        var upperPage=catalog.ConfigPages.Single(page=>page.Id=="701");
+        upperPage.YzAdminTypeId="9";
+        if(projectUpper)
+        {
+            // 两个字典分别按同一个已登录项目发布，附件还须从实际行取表单依赖。
+            catalog.ConfigTables.Single(table=>table.Id=="1").Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="yz_project_id=@current_yz_project_id AND enabled=1";
+            catalog.ConfigColumns.Add(new(){Id="76",ConfigTableId="7",YzProjectId="1",ColumnName="yz_project_id",LogicalType="int64"});
+            upperPage.WhereSql="yz_project_id=@current_yz_project_id AND "+upperPage.WhereSql;
+        }
         var foreign=catalog.ConfigColumns.Single(column=>column.Id=="18");
         catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="105"&&field.ConfigColumnId==foreign.Id)
             .Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(new
             {
-                whereSql=global?"name<>'隐藏' AND division_id=@parent_id":"division_id=@parent_id"
+                whereSql=(global?"name<>'隐藏' AND division_id=@parent_id":"division_id=@parent_id")+
+                    (projectUpper?" AND name=@formParameters.name":"")
             });
         var metadata=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(metadata.Catalogs);
@@ -2592,6 +2604,11 @@ public sealed class FileCommandFactoryTests
                 Assert.Equal(locking,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
                 Assert.Contains(29L,values);
                 Assert.Contains(upperId,values);
+                if(projectUpper)
+                {
+                    Assert.Contains("b.`yz_project_id`=@project_scope_number",sql);
+                    Assert.Contains(1L,values);
+                }
                 return upperVisible?Row(("id",upperId)):new DataTable().CreateDataReader();
             }
             Assert.Contains("FROM `file_shared_country`",sql);
@@ -2600,9 +2617,10 @@ public sealed class FileCommandFactoryTests
             {
                 calls.Add("下拉");
                 Assert.Equal(locking,sql.Contains(" FOR UPDATE OF ",StringComparison.Ordinal));
-                if(!global)Assert.Contains("`yz_project_id`",sql);
+                if(!global||projectUpper)Assert.Contains("`yz_project_id`",sql);
                 Assert.Contains(upperValue,values);
                 if(global)Assert.Contains("隐藏",values);
+                if(projectUpper)Assert.Contains("表单范围",values);
                 return dictionaryMatches?PublishedParentRow(sql,id):new DataTable().CreateDataReader();
             }
             calls.Add("父路径");
@@ -2613,6 +2631,7 @@ public sealed class FileCommandFactoryTests
         async Task<bool> Check()
         {
             var record=new Dictionary<string,object?>{{foreign.ColumnName,id}};
+            if(projectUpper)record["name"]="表单范围";
             Task<string[]> Read()=>path.PathKeysAsync(store,record,actor,locking,default);
             await Assert.ThrowsAsync<UnauthorizedAccessException>(Read);
             Assert.Empty(calls);

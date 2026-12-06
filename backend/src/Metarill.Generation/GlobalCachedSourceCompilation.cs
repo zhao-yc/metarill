@@ -87,7 +87,14 @@ internal static class GlobalCachedSourceCompilation
         // 各下拉页可选择已开放的名称，持久副本所用目标、存储列及附加条件仍受固定证明约束。
         if(foreign.Source.ControlKind=="List"&&binding.ScopedSingle&&JsonNode.Parse(overlay) is JsonObject detail)
         {
-            if(binding.Target.Source.IsRongyu==0&&detail.All(pair=>pair.Key=="whereSql"))return;
+            if (detail.All(pair => pair.Key == "whereSql"))
+            {
+                if (binding.Target.Source.IsRongyu == 0) return;
+                var page = binding.Source.Pages.Single(candidate => candidate.Source.Id == field.ConfigPageId);
+                // 全表已证明缓存条件一致。本页还须使用业务与附件共同发布的同父范围。
+                if (SharedRedundantParentCompilation.HasPublishedListScope(model, binding.Source, page, foreign, binding.Page))
+                    return;
+            }
             if(binding.Target.IsGlobal&&(detail.ContainsKey("nameField")||detail.ContainsKey("pageId"))&&
                 detail.All(pair=>pair.Key is "pageId" or "tableId" or "table" or "nameField"||
                     pair.Key=="whereSql"&&binding.Target.Source.IsRongyu==0))

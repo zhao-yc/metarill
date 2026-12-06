@@ -87,9 +87,32 @@ public static partial class MySqlNonRedundantReadCompiler
                 var pageParent=ProjectScopedSingleRelationTarget.PageParent(catalog,target,page)??MultiParent(catalog,page);
                 parent=SingleParentWithControl(target,foreign,page,pageParent,control);
             }
-            var binding=sourcePage is null?parent?.SingleSource(catalog,table,foreign):
-                parent?.SingleSource(catalog,table,foreign,sourcePage);
+            var binding = parent is { Global: true, Logical: false } && table.IsRongyu == 1 &&
+                foreign.ControlKind == "List" && control.Terms.Any(UsesListParentParameter)
+                ? StoredListUpperCacheBinding(table, foreign, page, parent, sourcePage) : null;
+            binding ??= sourcePage is null ? parent?.SingleSource(catalog, table, foreign)
+                : parent?.SingleSource(catalog, table, foreign, sourcePage);
             return JoinScopedSingleCache(table,owner,foreign,target,source,page,cacheOwner,parent,binding,control);
+        }
+
+        /// <summary>名称副本与附件从同一已发布物理字段取得独立上级，业务路由父参数不参与回填。</summary>
+        private MultiSourceParent? StoredListUpperCacheBinding(TableMetadata table, ColumnMetadata foreign,
+            PageMetadata targetPage, MultiTargetParentScope parent, PageMetadata? sourcePage)
+        {
+            var pages = sourcePage is null ? catalog.ConfigPages.Where(page => page.ConfigTableId == table.Id).ToArray() : [sourcePage];
+            var bindings = new List<MultiSourceParent>(pages.Length);
+            foreach (var page in pages)
+            {
+                var proof = RedundantSharedParents.Compile(catalog, table.Id, page.Id).GetValueOrDefault(foreign.Id);
+                if (proof?.Levels[^1] is not { ListRecord: not null } level || level.PageId != targetPage.Id)
+                    return null;
+                bindings.Add(parent.IndependentStoredListUpper(catalog, table, foreign, page));
+            }
+            if (bindings.Count == 0) return null;
+            var binding = bindings[0];
+            if (bindings.Any(candidate => candidate.Column.Id != binding.Column.Id))
+                throw new InvalidOperationException("同一名称副本的独立上级必须来自同一个物理字段。");
+            return binding with { SourcePages = pages };
         }
 
         /// <summary>项目内下拉允许在实际页面和控件分别声明同父的物理列。</summary>

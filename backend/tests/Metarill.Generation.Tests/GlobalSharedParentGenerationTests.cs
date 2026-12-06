@@ -428,7 +428,7 @@ public sealed class GlobalSharedParentGenerationTests
     }
 
     /// <summary>为混合父级页绑定已开放的表单标量，同时保留该页下拉的其它条件。</summary>
-    private static void AddMixedParentForm(MetadataCatalog catalog)
+    internal static void AddMixedParentForm(MetadataCatalog catalog)
     {
         var project = catalog.YzProjectId;
         catalog.ConfigColumns.AddRange([
