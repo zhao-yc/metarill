@@ -208,12 +208,41 @@ internal static class RelationConditionsCompilation
     internal static string Signature(RelationModel relation)=>HasForms(relation)?", IReadOnlyDictionary<string, object?>? formValues = null":"";
     /// <summary>仅声明了物理表单变量时扩展候选内部合同。</summary>
     internal static bool HasForms(RelationModel relation)=>relation.Conditions?.Forms.Count>0;
-    /// <summary>三个候选入口都按已编译路径读取同一原表单槽。</summary>
-    internal static string ReadArgument(RelationModel relation,string suffix)=>HasForms(relation)?", formValues: ReadOptionsForm"+suffix+"(request.FormParameters)":"";
-    /// <summary>生成固定路径提取器，不复制整个请求或让客户端选择属性路径。</summary>
-    internal static string Reader(RelationModel relation,string suffix)=>!HasForms(relation)?"":
-        "    /// <summary>只提取已发布联动依赖的标量，不信任客户端身份键。</summary>\n"
-        +$"    private static IReadOnlyDictionary<string, object?> ReadOptionsForm{suffix}(JsonElement? formParameters) => new Dictionary<string, object?> {{ "+string.Join(", ",relation.Conditions!.Forms.Select(binding=>"["+JsonSerializer.Serialize(binding.Variable)+"] = "+BindFormValue(binding.Column,"Metarill.Core.Contracts.FixedConditionFormValue.Read(formParameters, new string[] { "+string.Join(", ",binding.Path.Select(part=>JsonSerializer.Serialize(part)))+" }, new string[] { "+string.Join(", ",binding.FallbackPath.Select(part=>JsonSerializer.Serialize(part)))+" })")))+" };\n";
+    /// <summary>同一候选表单解析供旧数组、分页和已选回读共用。</summary>
+    internal static string ReadArgument(PageModel page, RelationModel relation, string suffix) =>
+        HasForms(relation) ? ", formValues: " + ReadExpression(page, relation, suffix) : "";
+
+    /// <summary>只有表单依赖引用本页来源父字段时才把原路由父参数传入。</summary>
+    internal static string ReadExpression(PageModel page, RelationModel relation, string suffix)
+    {
+        if (!HasForms(relation)) return "null";
+        var parent = relation.Conditions!.Forms.Any(binding => UsesRouteParent(page, relation, binding));
+        return $"ReadOptionsForm{suffix}(request.FormParameters{(parent ? ", request.ParentId" : "")})";
+    }
+
+    /// <summary>仅认领实际来源页校验的同一个字段，独立表单父与目标父维持各自的槽。</summary>
+    private static bool UsesRouteParent(PageModel page, RelationModel relation, RelationFormBinding binding) =>
+        !relation.FunctionForm && relation.SourceParents.Count > 0 &&
+        page.Scopes.Any(scope => scope.Source == "parent" && scope.Column.Source.Id == binding.Column.Source.Id);
+
+    /// <summary>生成固定路径提取器，已发布的来源父值随原父真实校验进入候选范围。</summary>
+    internal static string Reader(PageModel page, RelationModel relation, string suffix)
+    {
+        if (!HasForms(relation)) return "";
+        var forms = relation.Conditions!.Forms;
+        var parent = forms.Any(binding => UsesRouteParent(page, relation, binding)) ? ", string? parentId" : "";
+        var values = forms.Select(binding =>
+        {
+            var value = UsesRouteParent(page, relation, binding) ? "parentId" :
+                "Metarill.Core.Contracts.FixedConditionFormValue.Read(formParameters, new string[] { " +
+                string.Join(", ", binding.Path.Select(part => JsonSerializer.Serialize(part))) + " }, new string[] { " +
+                string.Join(", ", binding.FallbackPath.Select(part => JsonSerializer.Serialize(part))) + " })";
+            return "[" + JsonSerializer.Serialize(binding.Variable) + "] = " + BindFormValue(binding.Column, value);
+        });
+        return "    /// <summary>只提取已发布联动依赖的标量，不信任客户端身份键。</summary>\n" +
+            $"    private static IReadOnlyDictionary<string, object?> ReadOptionsForm{suffix}(JsonElement? formParameters{parent}) => new Dictionary<string, object?> {{ " +
+            string.Join(", ", values) + " };\n";
+    }
     /// <summary>最终写入从真实实体取值，不能用候选请求缓存伪造依赖。</summary>
     private static string WriteArgument(RelationModel relation)=>!HasForms(relation)?"":", "+EntityValues(relation,"entity");
     /// <summary>写入和导出都从窄投影实际实体取值，生成表达式不接受客户端替换。</summary>

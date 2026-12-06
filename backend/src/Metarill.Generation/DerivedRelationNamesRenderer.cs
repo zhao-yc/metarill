@@ -179,7 +179,7 @@ internal static class DerivedRelationNamesRenderer
 
 """);
         if(!visible)return result.ToString();
-        var form=RelationConditionsCompilation.HasForms(relation)?"ReadOptionsForm"+suffix+"(request.FormParameters)":"null";
+        var form=RelationConditionsCompilation.ReadExpression(page,relation,suffix);
         result.Append($$"""
     /// <summary>保留旧数组5000项上限，使用同一固定名称排序，不静默截断。</summary>
     public Task<IReadOnlyList<GeneratedOption>> Options{{suffix}}Async(PageRequest request,RuntimeActor actor,CancellationToken cancellationToken,string? targetParentId=null{{detailSignature}})=>{{GlobalCachedSourceCompilation.ReadSession(model)}}.InReadSnapshotAsync<IReadOnlyList<GeneratedOption>>(async()=>

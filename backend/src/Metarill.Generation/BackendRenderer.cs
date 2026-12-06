@@ -1369,7 +1369,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 relation.CanonicalProjectParent||relation.LogicalSourceParent||
                 relation.Conditions is not null||logicalPlan is not null||
                 relation.Target.Source.IsRongyu==0&&FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
-            result.Append(RelationConditionsCompilation.Declaration(relation, suffix)).Append(RelationConditionsCompilation.Reader(relation,suffix));
+            result.Append(RelationConditionsCompilation.Declaration(relation, suffix)).Append(RelationConditionsCompilation.Reader(page,relation,suffix));
             result.Append(FixedPageConditionCompilation.Declaration(relation.TargetPage,"OptionsPageCondition"+suffix))
                 .Append(SharedRedundantParentCompilation.AccountDeclaration(model,relation.Target,relation.TargetPage,"OptionsAccountParentScope"+suffix));
             result.AppendLine("    /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>")
@@ -1519,7 +1519,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             result.AppendLine("    /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>")
                 .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> Options{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null{detailSignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);")
-                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, targetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
+                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, targetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(page,relation,suffix)});")
                 .Append(RenderListOptionDetail(relation, suffix, "includeOptionDetail", $"query{optionOrder}.Limit(5001)",
                     $"if (rows.Count > 5000) throw new InvalidOperationException({Literal(limitError)});", "return options;"))
                 .AppendLine($"        var entities = await query{optionOrder}.Limit(5001).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
@@ -1529,7 +1529,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("    /// <summary>关键词参数化，分页和数量基于同一范围；固定声明排序追加主键，其余沿用名称和ID。</summary>")
                 .AppendLine($"    public async Task<PageResult<GeneratedOption>> OptionsPage{suffix}Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken)")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request); request.Validate();")
-                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
+                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(page,relation,suffix)});")
                 .AppendLine("        if (!string.IsNullOrEmpty(request.Keyword))").AppendLine("        {").AppendLine("            var keyword = request.Keyword;")
                 .AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} != null && entity.{relation.NameColumn.Property}.Contains(keyword));")
                 .AppendLine("        }").AppendLine("        var total = await query.CountAsync(cancellationToken);")
@@ -1541,7 +1541,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("    /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>")
                 .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected{suffix}Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken{detailSignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();")
-                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
+                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(page,relation,suffix)});")
                 .AppendLine("        if (selected.Length == 0) return [];")
                 .Append(RenderListOptionDetail(relation, suffix, "includeOptionDetail", $"query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200)",
                     "if (rows.Count != selected.Length) throw new InvalidOperationException(\"关联已选项不存在、已删除或不在当前可选范围。\");", "return options;"))

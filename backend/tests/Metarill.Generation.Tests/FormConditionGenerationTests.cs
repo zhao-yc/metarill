@@ -174,6 +174,71 @@ public sealed class FormConditionGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>子页下拉直接使用来源父路由，平铺和嵌套表单槽都不能覆盖同一个已发布父键。</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task Original_options_bind_the_source_parent_without_a_duplicate_filter(int targetStorage)
+    {
+        var catalog = Catalog();
+        foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
+        foreach (var page in catalog.ConfigPages) page.YzProjectId = catalog.YzProjectId;
+        var target = catalog.ConfigTables.Single(table => table.Id == "3");
+        target.IsRongyu = targetStorage;
+        // 父字段由页面范围固定，可读但没有额外的列表筛选框。
+        catalog.ConfigPageColumns.Add(new() { Id = "20126", ConfigPageId = "201", ConfigColumnId = "26", IsShow = 1, IsEdit = 0 });
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "25")
+            .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        catalog.ConfigColumns.Single(column => column.Id == "25").ControlDetail = JsonSerializer.Serialize(new
+        {
+            tableId = "3", nameField = targetStorage == 0 ? "id" : "name",
+            whereSql = "parent_id=@formParameters.relationSource.parentId AND name LIKE @formParameters.allowed"
+        });
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-options-source-form-parent");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, "Example.FormSourceParent");
+            var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/RelationSourceService.g.cs"));
+            Assert.Equal(3, code.Split("ReadOptionsForm201_25(request.FormParameters, request.ParentId)", StringSplitOptions.None).Length - 1);
+            Assert.Contains("ValidateOptionsSourceParents201Async(parentId, actor, cancellationToken)", code);
+            Assert.Equal(targetStorage == 0, code.Contains("DerivedOptionsScope201_25Async", StringComparison.Ordinal));
+            var list = await File.ReadAllTextAsync(Path.Combine(generated, "frontend/pages/yzp/relation_source-list-201.vue"));
+            Assert.Contains("\"requireParent\":true", list, StringComparison.Ordinal);
+            Assert.DoesNotContain("v-model='filters.parentId'", list, StringComparison.Ordinal);
+
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType("Example.FormSourceParent.Generated.Services.RelationSourceService", true)!;
+            var reader = service.GetMethod("ReadOptionsForm201_25", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+            const long parent = 9007199254740993L;
+            const string parentText = "9007199254740993";
+            const string variable = "formParameters.relationSource.parentId";
+            foreach (var form in new[]
+            {
+                JsonSerializer.SerializeToElement(new { allowed = "可选%" }),
+                JsonSerializer.SerializeToElement(new { allowed = "可选%", parentId = "9007199254740994",
+                    relationSource = new { parentId = "9007199254740995" } })
+            })
+            {
+                var values = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(reader.Invoke(null, [form, parentText]));
+                Assert.Equal(parent, values[variable]);
+                Assert.Equal("可选%", values["formParameters.allowed"]);
+                var noRoute = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(reader.Invoke(null, [form, null]));
+                Assert.Null(noRoute[variable]);
+            }
+
+            var missing = JsonSerializer.SerializeToElement(new { parentId = parentText });
+            var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => reader.Invoke(null, [missing, parentText]));
+            Assert.IsType<ArgumentException>(error.InnerException);
+        }
+        finally
+        {
+            await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>未配置自动回传或只开放列表的依赖继续使用原槽。</summary>
     [Theory]
     [InlineData("query")]
