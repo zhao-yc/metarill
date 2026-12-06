@@ -1784,7 +1784,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     allowStoredTarget:multiLabel&&(CrossNamePage(owner) is null||MultiNameSourcePage(owner) is not null)||
                         target.IsRongyu==1&&IsSingleDictionaryPage(sourcePage)&&
                         (singleControlJoinAliases.Contains(owner)||
-                            ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,sourcePage).Count>0)) is {} projectNested)
+                            ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,sourcePage).Count>0||
+                            // 同父字典的派生名称也须继承下游物理字典条件，失效后仍能反查原副本。
+                            trackReverse&&MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,table,sourcePage) is not null)) is {} projectNested)
             {
                 if(projectNested.Scoped&&target.IsRongyu==1)
                 {
