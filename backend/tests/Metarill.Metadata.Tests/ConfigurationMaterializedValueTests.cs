@@ -8504,7 +8504,15 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
     [InlineData(true, true, false)]
-    public async Task Joined_id_display_dependencies_survive_field_changes(bool mcp, bool derived, bool explicitCompanion)
+    [InlineData(false, false, true, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, true, true)]
+    [InlineData(false, false, true, false, true)]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(true, true, true, true, true)]
+    public async Task Joined_id_display_dependencies_survive_field_changes(bool mcp, bool derived, bool explicitCompanion,
+        bool legacySourceDisplay = false, bool legacyPath = false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = 1;
@@ -8518,7 +8526,12 @@ public sealed partial class ConfigurationMaterializedValueTests
         Field(103, 10, "client_id", "int64")["link_config_table_id"] = 11L;
         var joined = Field(104, 10, "client_region_id", "int64");
         joined["is_join_column"] = 1;
-        joined["column_full_name"] = "client.region_id";
+        joined["column_full_name"] = legacyPath ? "\t ClIeNt_ID.ReGiOn_ID \r\n" : "client.region_id";
+        if (legacySourceDisplay)
+        {
+            joined["control_kind"] = "List";
+            joined["control_detail"] = """{"nameField":"NAME"}""";
+        }
         if (explicitCompanion) Field(105, 10, "client_region_name", "string");
         Field(106, 10, "region_caption", "string");
         var target = Field(113, 11, "region_id", "int64");

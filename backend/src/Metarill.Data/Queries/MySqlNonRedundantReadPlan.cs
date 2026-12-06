@@ -548,10 +548,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 !storage[root.Id].IsPhysical(candidate) || CrossFlag(candidate, "isJoinColumn") ||
                 RefreshDisplayPath(RelationStorageColumns.ReadJoinPath(source)) is not { } path) return;
 
-            // 与整表维护一致，只补未单独声明派生来源的物理辅助列。
+            // 字典按原列名规则匹配旧配置，回填路径以实际物理列名登记，与整表维护使用同一键。
             companion = candidate;
-            refreshFields = new HashSet<string>(StringComparer.Ordinal) { joinField, auxiliary };
-            refreshPaths = new Dictionary<string, string>(StringComparer.Ordinal) { [auxiliary] = path };
+            refreshFields = new HashSet<string>(StringComparer.Ordinal) { source.ColumnName, candidate.ColumnName };
+            refreshPaths = new Dictionary<string, string>(StringComparer.Ordinal) { [candidate.ColumnName] = path };
         }
 
         /// <summary>只收集编译时选定的发布页，包含名称回填实际经过的嵌套范围。</summary>

@@ -139,8 +139,10 @@ public sealed class RelationMaintenanceCatalogTests
     [InlineData(1, "ID", null, null, false, false)]
     [InlineData(0, " Id ", null, null, false, false)]
     [InlineData(1, "title", "maintenance_target", "company_title", false, true)]
+    [InlineData(1, "title", "maintenance_target", "company_title", true, false, true)]
+    [InlineData(0, "title", "maintenance_company", "title", true, false, true)]
     public void Joined_id_companion_uses_the_target_columns_own_display(int targetStorage, string display,
-        string? labelTable, string? labelColumn, bool explicitCompanion, bool nested)
+        string? labelTable, string? labelColumn, bool explicitCompanion, bool nested, bool legacySourceDisplay = false)
     {
         var model = Catalog();
         model.ConfigTables.Single(table => table.Id == "target").IsRongyu = targetStorage;
@@ -148,7 +150,7 @@ public sealed class RelationMaintenanceCatalogTests
         AddBasics(model, "company");
         model.ConfigColumns.AddRange([
             new() { Id = "source_company", ConfigTableId = "source", ColumnName = "target_company_id",
-                ControlKind = "List", ControlDetail = """{"nameField":"name"}""", LogicalType = "int64", LinkConfigTableId = "company",
+                ControlKind = "List", ControlDetail = JsonSerializer.Serialize(new { nameField = legacySourceDisplay ? "NAME" : "name" }), LogicalType = "int64", LinkConfigTableId = "company",
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("target.company_id") } },
             new() { Id = "source_label", ConfigTableId = "source", ColumnName = "target_company_name", LogicalType = "string", ColumnLength = "100" },
             new() { Id = "target_company", ConfigTableId = "target", ColumnName = "company_id", ControlKind = "SelectPage",
@@ -207,6 +209,13 @@ public sealed class RelationMaintenanceCatalogTests
         Assert.Equal("target.company_title", companion.Path);
         Assert.Equal(labelTable, companion.TargetTable);
         Assert.Equal(labelColumn, companion.TargetColumn);
+        if (legacySourceDisplay)
+        {
+            var preview = MySqlNonRedundantReadCompiler.CompileJoinRefresh(model, owner.Id, selected.ColumnName);
+            var origin = preview.Origins[companion.Name];
+            Assert.Equal(labelTable, origin.Table);
+            Assert.Equal(labelColumn, origin.Column);
+        }
         Assert.Contains(catalog.Mixed.Consumers.Single(item => item.Table.Option.TableName == "maintenance_source").Read.Reverse,
             dependency => dependency.TargetTable == labelTable &&
                 dependency.Outputs.TryGetValue(companion.Name, out var fields) && fields.Contains(labelColumn!));

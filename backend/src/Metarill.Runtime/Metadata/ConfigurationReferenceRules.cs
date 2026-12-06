@@ -206,7 +206,8 @@ internal static class ConfigurationReferenceRules
         IReadOnlyDictionary<string, TableMetadata> tables, IReadOnlyDictionary<string, PageMetadata> pages,
         ConfigurationRelationReference target, Action<ColumnMetadata>? invalid = null)
     {
-        var byName = columns.ToLookup(column => (column.ConfigTableId, column.ColumnName));
+        var columnsByTable = columns.GroupBy(column => column.ConfigTableId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToLookup(column => column.ColumnName, StringComparer.OrdinalIgnoreCase), StringComparer.Ordinal);
         var tableNames = tables.Values.ToLookup(table => table.TableName, StringComparer.Ordinal);
         MetadataCatalog? displayCatalog = null;
         var implicitDisplays = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
@@ -249,10 +250,14 @@ internal static class ConfigurationReferenceRules
         if (target.Kind == ConfigurationRelationReferenceKind.Column) found.Remove(target.Id);
         return found;
 
+        // 与实际回填一样，表以项目内配置 ID 定位，列以 MySQL 大小写规则匹配。
+        ColumnMetadata? FindColumn(string tableId, string name) =>
+            columnsByTable.GetValueOrDefault(tableId)?[name].SingleOrDefault();
+
         // 完整路径由当前目录中的实际关系与目标字段组成。任一层无效时不从相似名称推断引用。
         List<ConfigurationRelationReference>? ReadPath(ColumnMetadata source)
         {
-            var parts = Extra(source, "columnFullName").Split('.');
+            var parts = RelationStorageColumns.ReadJoinPath(source).Split('.');
             if (parts.Length < 2 || parts.Any(part => !MetadataValidation.IsIdentifier(part))) return null;
             var tableId = source.ConfigTableId;
             var ids = new List<ConfigurationRelationReference>();
@@ -263,15 +268,14 @@ internal static class ConfigurationReferenceRules
             }
             foreach (var segment in parts[..^1])
             {
-                var relation = byName[(tableId, segment + "_id")].SingleOrDefault() ??
-                    byName[(tableId, segment)].SingleOrDefault() ??
-                    (parts.Length == 2 ? byName[(tableId, segment + "_ids")].SingleOrDefault() : null);
+                var relation = FindColumn(tableId, segment + "_id") ?? FindColumn(tableId, segment) ??
+                    (parts.Length == 2 ? FindColumn(tableId, segment + "_ids") : null);
                 if (relation is null || relation.IsVirtualColumn != 0 || ResolveTarget(relation, segment, ids) is not { } table)
                     return null;
                 ids.Add(new(ConfigurationRelationReferenceKind.Column, relation.Id));
                 tableId = table.Id;
             }
-            var leaf = byName[(tableId, parts[^1])].SingleOrDefault();
+            var leaf = FindColumn(tableId, parts[^1]);
             if (leaf is null || leaf.IsVirtualColumn != 0) return null;
             ids.Add(new(ConfigurationRelationReferenceKind.Column, leaf.Id));
             AddDisplayReferences(source, leaf, ids);
@@ -288,7 +292,7 @@ internal static class ConfigurationReferenceRules
         {
             var selected = controls.SelectMany(control => control.levels.Where(matchesSlot)).Distinct().ToArray();
             if (selected.Length != 1 || ByName(selected[0].Table) is not { } targetTable ||
-                byName[(targetTable.Id, field)].SingleOrDefault() is not { IsVirtualColumn: 0 } leaf) return null;
+                FindColumn(targetTable.Id, field) is not { IsVirtualColumn: 0 } leaf) return null;
 
             var references = new List<ConfigurationRelationReference> { new(ConfigurationRelationReferenceKind.Column, leaf.Id) };
             AddDisplayReferences(source, leaf, references);
@@ -303,7 +307,7 @@ internal static class ConfigurationReferenceRules
                         if (columns.SingleOrDefault(candidate => candidate.ConfigTableId == table.Id &&
                             string.Equals(candidate.ColumnName, name, StringComparison.OrdinalIgnoreCase)) is { } member)
                             references.Add(new(ConfigurationRelationReferenceKind.Column, member.Id));
-                    if (byName[(control.ConfigTableId, level.Prefix + "_id")].SingleOrDefault() is { } slot)
+                    if (FindColumn(control.ConfigTableId, level.Prefix + "_id") is { } slot)
                         references.Add(new(ConfigurationRelationReferenceKind.Column, slot.Id));
                 }
             }
@@ -317,11 +321,11 @@ internal static class ConfigurationReferenceRules
                 !source.ColumnName.EndsWith("_id", StringComparison.Ordinal) || !leaf.ColumnName.EndsWith("_id", StringComparison.Ordinal)) return;
             var cacheName = MetadataStoragePolicy.Auxiliary(source);
             if (cacheName.Length == 0) return;
-            var cache = byName[(source.ConfigTableId, cacheName)].SingleOrDefault();
+            var cache = FindColumn(source.ConfigTableId, cacheName);
             if (cache is null ? !HasImplicitDisplay(source) : cache.IsVirtualColumn != 0 || IsJoinColumn(cache)) return;
             var name = MetadataStoragePolicy.Auxiliary(leaf);
             if (name.Length == 0) return;
-            if (byName[(leaf.ConfigTableId, name)].SingleOrDefault() is { IsVirtualColumn: 0 } display)
+            if (FindColumn(leaf.ConfigTableId, name) is { IsVirtualColumn: 0 } display)
             {
                 AddColumns(display);
                 return;
@@ -332,7 +336,7 @@ internal static class ConfigurationReferenceRules
                 ? SelectionControlDetail.DeclaredNameField(leaf.ControlDetail) : "name";
             var displayReferences = new List<ConfigurationRelationReference>();
             if (ResolveTarget(leaf, leaf.ColumnName[..^3], displayReferences) is not { } table ||
-                byName[(table.Id, label)].SingleOrDefault() is not { IsVirtualColumn: 0 } value) return;
+                FindColumn(table.Id, label) is not { IsVirtualColumn: 0 } value) return;
             references.AddRange(displayReferences);
             AddColumns(value);
 
