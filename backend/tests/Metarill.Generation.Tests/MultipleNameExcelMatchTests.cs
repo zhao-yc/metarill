@@ -63,7 +63,19 @@ public sealed class MultipleNameExcelMatchTests
             Seed(11, "north");
             Seed(12, "South");
             Seed(13, "");
-            await AssertIds(["North", "north", ""], ["10", "11", "13"]);
+            Seed(16, "\u00a0");
+            // 未编码的非法数组不能当成清空，数组里的原文名称仍按实际候选还原。
+            foreach (var malformed in new[] { "\u00a0", "\u2007", "\u202f", "\u0085" })
+            {
+                var error = await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Cell(malformed)));
+                Assert.Equal(PageImportError.Array, error.Code);
+                Assert.Equal("名称数组", error.ColumnName);
+            }
+            foreach (var blank in new string?[] { null, "", " \t", "\u001c" })
+                Assert.Equal(JsonValueKind.Null, (await runtime.Parse(Cell(blank)))["targetIds"].ValueKind);
+            Assert.False((await runtime.Parse(new())).ContainsKey("targetIds"));
+            await AssertIds([], []);
+            await AssertIds(["North", "north", "", "\u00a0"], ["10", "11", "13", "16"]);
             await AssertIds(["SOUTH"], ["12"]);
             await Assert.ThrowsAsync<PageImportException>(() => runtime.Parse(Row(["NORTH"])));
             if (checkbox) Assert.Equal("[\"North\",\"north\",\"\"]", await ExportCheckboxNames());
@@ -117,7 +129,9 @@ public sealed class MultipleNameExcelMatchTests
         return catalog;
     }
 
-    private static Dictionary<string, object?> Row(string[] names) => new() { ["名称数组"] = JsonSerializer.Serialize(names) };
+    private static Dictionary<string, object?> Row(string[] names) => Cell(JsonSerializer.Serialize(names));
+
+    private static Dictionary<string, object?> Cell(string? text) => new() { ["名称数组"] = text };
 
     /// <summary>仅授来源 Excel 导入导出，任何额外页面权限请求使测试失败。</summary>
     private sealed class SourceExcelAuthorization(RuntimeActor actor) : IRuntimeAuthorization

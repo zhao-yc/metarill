@@ -16,7 +16,7 @@ internal static class DatabaseCheckboxExcelRenderer
             .AppendLine("        await Task.CompletedTask;")
             .AppendLine("        if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor||session.CurrentTransaction is null)throw new UnauthorizedAccessException(\"复选导入要求来源真实身份和实际事务。\");")
             .AppendLine($"        relationAuthorization.RequirePagePermission({Literal(page.Source.Id)},\"import\");")
-            .AppendLine("        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString()))return JsonSerializer.SerializeToElement<object?>(null);");
+            .AppendLine("        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(cell.GetString()))return JsonSerializer.SerializeToElement<object?>(null);");
         if(table.Source.IsRongyu==1)
         {
             result.AppendLine("        try{return DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))??JsonSerializer.SerializeToElement<object?>(null);}catch(ArgumentException error){throw PageImportException.Input(PageImportError.Array,inner:error);}");
