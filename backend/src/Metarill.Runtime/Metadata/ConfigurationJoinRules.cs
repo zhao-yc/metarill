@@ -128,7 +128,7 @@ internal static class ConfigurationJoinRules
         return null;
     }
 
-    /// <summary>用单次配置或整批清空的最终覆盖，复核仍在使用这些控件的表级名称联接。</summary>
+    /// <summary>用单次或整批保存后的映射复核名称联接，含字典页实际开放的派生值和物理副本。</summary>
     internal static async Task RequirePageFieldChangesAsync(SqlRowStore store, long project,
         IReadOnlyDictionary<string, PageColumnMetadata?> replacements, CancellationToken token)
     {
@@ -139,19 +139,28 @@ internal static class ConfigurationJoinRules
         var catalog = await ReadCatalogAsync(store, project, rows, token);
         await LoadPlanInputsAsync(store, catalog, project, token);
 
-        var affected = catalog.ConfigPageColumns.Where(field => replacements.ContainsKey(field.Id)).Select(field => field.ConfigColumnId)
+        var previous = catalog.ConfigPageColumns.Where(field => replacements.ContainsKey(field.Id)).ToArray();
+        var affected = previous.Select(field => field.ConfigColumnId)
             .Concat(replacements.Values.OfType<PageColumnMetadata>().Select(field => field.ConfigColumnId)).ToHashSet(StringComparer.Ordinal);
-        var controls = catalog.ConfigColumns.Where(column => affected.Contains(column.Id) && column.ControlKind is "List" or "SelectPage").ToArray();
-        if (controls.Length == 0) return;
+        var removedProjections = previous.Where(field => Visible(field) &&
+            (replacements[field.Id] is not { } next || !Visible(next) ||
+                next.ConfigPageId != field.ConfigPageId || next.ConfigColumnId != field.ConfigColumnId))
+            .Select(field => field.ConfigColumnId).ToHashSet(StringComparer.Ordinal);
+        var references = catalog.ConfigColumns.Where(column =>
+            affected.Contains(column.Id) && column.ControlKind is "List" or "SelectPage" ||
+            removedProjections.Contains(column.Id) && ConfigurationReferenceRules.IsJoinColumn(column)).ToArray();
+        if (references.Length == 0) return;
         var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
         var pages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
-        var consumers = controls.SelectMany(control => ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns,
-            tables, pages, new(ConfigurationRelationReferenceKind.Column, control.Id))).ToHashSet(StringComparer.Ordinal);
+        var consumers = references.SelectMany(reference => ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns,
+            tables, pages, new(ConfigurationRelationReferenceKind.Column, reference.Id))).ToHashSet(StringComparer.Ordinal);
         var candidates = catalog.ConfigColumns.Where(column => consumers.Contains(column.Id) &&
             ConfigurationReferenceRules.IsJoinColumn(column)).ToArray();
         RequirePreservedPlans(catalog, tables, candidates, () => catalog.ConfigPageColumns = catalog.ConfigPageColumns
             .Where(field => !replacements.ContainsKey(field.Id)).Concat(replacements.Values.OfType<PageColumnMetadata>()).ToList(),
-            "页面控件覆盖修改");
+            "页面字段配置修改");
+
+        static bool Visible(PageColumnMetadata field) => field.IsVisibleInGrid() || field.IsVisibleInEdit();
     }
 
     /// <summary>只保护修改前能编译的联接，允许继续修复历史未发布的配置。</summary>

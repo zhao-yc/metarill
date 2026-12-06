@@ -8051,6 +8051,62 @@ public sealed partial class ConfigurationMaterializedValueTests
         await pages.UpdateAsync("31",JsonSerializer.SerializeToElement(new {whereSql="rank_no >= 0"}),default);
         Assert.Equal("rank_no >= 0",SqlRowStore.Text(f.Get("config_page",31L),"where_sql"));
 
+        if (dictionaryJoin)
+        {
+            // 该投影既不是字典主名称也不是排序字段，仍由另一张表的级联联接引用。
+            AddField(128, 11, "detail_note", "varchar", "string");
+            Publish(318, 31, 128);
+            var projection = Assert.Single(published.ConfigColumns, column =>
+                column.ConfigTableId == owner.Id && column.ColumnName == countryProjection);
+            f.Get("config_page_column", 317)["is_in_grid"] = 0;
+            var hidden = await metadata.LoadProjectAsync("1");
+            Assert.ThrowsAny<Exception>(() => NonRedundantReads.RequireJoinProjection(hidden, owner, projection));
+            f.Get("config_page_column", 317)["is_in_grid"] = 1;
+
+            var before = f.Snapshot();
+            var editOnly = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 1 };
+            var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+            var softDelete = new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now };
+            var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteMapping(RecordMutationOperation.Update, hide));
+            Assert.Contains(countryProjection, rejected.Message);
+            rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteMapping(RecordMutationOperation.Delete, softDelete));
+            Assert.Contains(countryProjection, rejected.Message);
+            var snapshot = await workbench.PageFieldsAsync("31");
+            var batch = JsonSerializer.SerializeToElement(new[]
+            {
+                new { id = "318", isInGrid = 0, isInEdit = 0 },
+                new { id = "317", isInGrid = 0, isInEdit = 0 }
+            });
+            rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(batch, snapshot.Revision));
+            Assert.Contains(countryProjection, rejected.Message);
+            Assert.Equal(before, f.Snapshot());
+            await WriteMapping(RecordMutationOperation.Update, editOnly);
+            snapshot = await workbench.PageFieldsAsync("31");
+            await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+            {
+                new { id = "318", isInGrid = 0, isInEdit = 0 }
+            }), snapshot.Revision);
+            Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 318), "is_in_grid"));
+            NonRedundantReads.RequireJoinProjection(await metadata.LoadProjectAsync("1"), owner, projection);
+
+            // 普通逐行保存和删除均从生成 Service 使用的同事务验证入口进入。
+            Task<bool> WriteMapping(RecordMutationOperation mode, Dictionary<string, object?> patch) =>
+                f.Session.InTransactionAsync(async () =>
+                {
+                    var actor = f.Authorization.RequireAdministrator();
+                    var definition = f.Registry.Platform.ConfigTables.Single(table => table.TableName == "config_page_column");
+                    var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == definition.Id);
+                    await guard.BeforeMutationAsync(new(configPage.Id, definition.TableName, mode, actor, f.Session.CurrentTransaction!));
+                    var original = (await f.Store.ReadForUpdateAsync("config_page_column", Row(("id", 317L)))).Single();
+                    var changed = new Dictionary<string, object?>(original);
+                    foreach (var (key, value) in patch) changed[key] = value;
+                    await guard.BeforeWriteAsync(new(configPage.Id, definition.TableName, mode, 317L, actor, original,
+                        changed, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                    Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 317L, patch));
+                    return true;
+                });
+        }
+
         var catalog = await metadata.LoadProjectAsync("1");
         var physical = MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables.Single(table=>table.Id=="10"));
         foreach (var (prefix,fieldName) in new[]{("country",countryField),("depot","rank_no")})

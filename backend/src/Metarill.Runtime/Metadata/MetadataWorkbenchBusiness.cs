@@ -162,6 +162,18 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             }
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, SqlRowStore.Id(scope.Project), pageId,
                 publishing, cancellationToken, hiding);
+            // 工作台按整批保存后的可读映射复核级联联接，避免成功隐藏其它页面仍在读取的字典副列。
+            if (scope.Columns.Any(column => hiding.Contains(SqlRowStore.Id(column)) &&
+                MetadataWorkbenchRules.StoredFlag(column.GetValueOrDefault("is_join_column")) == 1))
+            {
+                var replacements = patches.ToDictionary(patch => patch.Id.ToString(CultureInfo.InvariantCulture), patch =>
+                {
+                    var row = new Dictionary<string, object?>(fields[patch.Id]);
+                    foreach (var (key, value) in patch.Values) row[key] = value;
+                    return (PageColumnMetadata?)MetadataRepository.DecodeRow<PageColumnMetadata>(row);
+                }, StringComparer.Ordinal);
+                await ConfigurationJoinRules.RequirePageFieldChangesAsync(store, projectId, replacements, cancellationToken);
+            }
             foreach (var patch in patches)
             {
                 var field = fields[patch.Id];

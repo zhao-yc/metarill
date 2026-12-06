@@ -273,14 +273,14 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var nextPageId = SqlRowStore.Id(current, "config_page_id");
         var nextColumnId = SqlRowStore.Id(current, "config_column_id");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
-        await RequirePreservedPageFieldJoinAsync(validation, project, token);
+        var keepsDisplay = wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId;
+        await RequirePreservedPageFieldJoinAsync(validation, project, wasVisible && !keepsDisplay, token);
         var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
             ? current : null;
         // 功能表启用另一个父字段也会使现存控件失去唯一绑定，新增或跨页挂载先按目标详情复核。
         if (validation.Operation != RecordMutationOperation.Delete && ConfigurationFieldVisibilityRules.Edits(current) &&
             (!updatesOriginal || !ConfigurationFieldVisibilityRules.Edits(original) || nextPageId != pageId))
             await ConfigurationFunctionFormRules.CheckMappingAsync(store, project, nextPageId, validation.RecordId, current, token);
-        var keepsDisplay = wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId;
         if (keepsDisplay && (!ConfigurationFieldVisibilityRules.Edits(original) || ConfigurationFieldVisibilityRules.Edits(current)))
         {
             if (ConfigurationFieldVisibilityRules.Edits(original) && validation.SubmittedFields.Contains("control_detail") &&
@@ -315,7 +315,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     }
 
     /// <summary>复核显式覆盖和继承表级字典的入口变化，从真实配置行保留未提交的字段。</summary>
-    private async Task RequirePreservedPageFieldJoinAsync(RecordMutationValidation validation, long project, CancellationToken token)
+    private async Task RequirePreservedPageFieldJoinAsync(RecordMutationValidation validation, long project,
+        bool losesProjection, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
@@ -333,11 +334,12 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         {
             var previousColumn = SqlRowStore.Id(original, "config_column_id");
             var nextColumn = SqlRowStore.Id(current, "config_column_id");
-            // 继承配置的下拉只按页面是否存在映射确定回填来源，改变可见性不会增减来源。
-            if (update && previousColumn == nextColumn &&
-                SqlRowStore.Id(original, "config_page_id") == SqlRowStore.Id(current, "config_page_id")) return;
+            var mappingChanged = !update || previousColumn != nextColumn ||
+                SqlRowStore.Id(original, "config_page_id") != SqlRowStore.Id(current, "config_page_id");
+            if (!mappingChanged && !losesProjection) return;
             var columns = new[] { previousColumn, nextColumn }.Where(id => id > 0).Distinct().ToArray();
-            if (!await HasGlobalStoredListSourceAsync(project, columns, token)) return;
+            if (!await HasPageFieldJoinDependencyAsync(project, columns, mappingChanged,
+                losesProjection ? previousColumn : null, token)) return;
         }
 
         var id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
@@ -355,11 +357,15 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             new Dictionary<string, PageColumnMetadata?> { [id] = replacement }, token);
     }
 
-    /// <summary>按实际字段识别使用共享名称副本的全局冗余下拉，普通空覆盖无需重编联接目录。</summary>
-    private async Task<bool> HasGlobalStoredListSourceAsync(long project, IReadOnlyCollection<long> columnIds, CancellationToken token)
+    /// <summary>仅重新检查失去发布映射的联接字段，或因映射增减而改变回填来源的全局冗余下拉。</summary>
+    private async Task<bool> HasPageFieldJoinDependencyAsync(long project, IReadOnlyCollection<long> columnIds,
+        bool mappingChanged, long? removedProjection, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var columns = await store.ReadForUpdateByIdsAsync("config_column", "id", columnIds, scope, token);
+        if (columns.Any(row => SqlRowStore.Id(row) == removedProjection &&
+                MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return true;
+        if (!mappingChanged) return false;
         var ownerIds = columns.Where(row => SqlRowStore.Text(row, "control_kind") == "List")
             .Select(row => SqlRowStore.Id(row, "config_table_id")).Where(id => id > 0).Distinct().ToArray();
         var tables = await store.ReadForUpdateByIdsAsync("config_table", "id", ownerIds, scope, token);
