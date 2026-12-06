@@ -600,12 +600,201 @@ public sealed class CascadeTreeSourceParentTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
-    private sealed class CheckboxSourceAuthorization(RuntimeActor actor,bool allowTargetList=false):IRuntimeAuthorization
+    /// <summary>原下拉与选档共用树的业务键。真实生成后的父节点、保存外键和 Excel 反查须一致。</summary>
+    [Theory]
+    [InlineData(0,0,"string","List")]
+    [InlineData(0,1,"int32","List")]
+    [InlineData(1,0,"int64","List")]
+    [InlineData(1,1,"string","List")]
+    [InlineData(0,0,"int32","SelectPage")]
+    [InlineData(0,1,"int64","SelectPage")]
+    [InlineData(1,0,"string","SelectPage")]
+    [InlineData(1,1,"string","SelectPage")]
+    public async Task Original_single_choice_uses_the_shared_self_tree_business_parent(
+        int sourceStorage,int targetStorage,string keyType,string control)
+    {
+        const string ns="Example.SingleTreeParent";
+        var text=keyType=="string";
+        object root=text?"00-root":11L;
+        object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
+        var parentId=Convert.ToString(leaf,CultureInfo.InvariantCulture)!;
+        var catalog=NonRedundantSelfTreeTests.Catalog("single_tree_parent",keyType,keyType);
+        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=sourceStorage;
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.WhereSql+=" AND tree_id=@parent_id";
+        page.Extra.Remove("type");
+        page.IsNew=page.IsSave=page.IsImport=page.IsExport=1;
+        page.Extra["exportMethod"]=JsonSerializer.SerializeToElement(control=="SelectPage"?"edit":"list");
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25",keyType);
+        var treeColumn=catalog.ConfigColumns.Single(item=>item.Id=="25");
+        catalog.ConfigTables.Add(new(){Id="4",TableName="single_tree_parent_tag",IsRongyu=targetStorage});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="28",ConfigTableId="2",ColumnName="tag_id",Name="标签",LogicalType="int64",LinkConfigTableId="4",
+                ControlKind=control,ControlDetail="""{"tableId":"4","pageId":"401","nameField":"name"}""",
+                Extra=new(){["linkConfigPageId"]=JsonSerializer.SerializeToElement("401")}},
+            new(){Id="29",ConfigTableId="2",ColumnName="tag_name",Name="标签名称",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("tag.name")}},
+            new(){Id="41",ConfigTableId="4",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="42",ConfigTableId="4",ColumnName="name",Name="标签名称",LogicalType="string"},
+            new(){Id="43",ConfigTableId="4",ColumnName="yz_project_id",LogicalType="int64"},
+            new(){Id="44",ConfigTableId="4",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="45",ConfigTableId="4",ColumnName="tree_id",LogicalType=treeColumn.LogicalType,
+                ColumnLength=treeColumn.ColumnLength,LinkConfigTableId="3",ControlKind="CascadeTree",ControlDetail=treeColumn.ControlDetail}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="401",ConfigTableId="4",WhereSql="yz_project_id=@current_yz_project_id AND tree_id=@parent_id",
+            Extra=new(){["type"]=JsonSerializer.SerializeToElement(1)}});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="40142",ConfigPageId="401",ConfigColumnId="42",IsShow=1,IsEdit=1},
+            new(){Id="20128",ConfigPageId="201",ConfigColumnId="28",IsShow=1,IsEdit=1},
+            new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",IsShow=1}
+        ]);
+        RedundantMultiNameCacheTests.Published(catalog);
+        var model=GenerationModel.Create(catalog,ns);
+        var owner=model.Tables.Single(item=>item.Source.Id=="2");
+        var sourcePage=owner.Pages.Single();
+        var relation=Assert.Single(RelationCompilation.ForPage(model,sourcePage,true),item=>item.SourceColumn.Source.Id=="28");
+        Assert.NotNull(relation.SharedSelfTreeParent);
+        Assert.True(ControlRenderer.RelationContext(sourcePage,relation,false).SameParent);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+        var detail=OriginalUniappDetailRenderer.Render(model,owner,sourcePage,[]);
+        if(control=="SelectPage")Assert.Contains(":parent_id=\"parent_id\"",detail);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-single-tree-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor=new RuntimeActor(901,"同父单选",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"SingleTreeParentSource",actor:actor,
+                authorization:new CheckboxSourceAuthorization(actor,allowTargetList:true,allowTreeList:true));
+            runtime.Add("SingleTreeParentTree",new Dictionary<string,object?>{
+                ["Id"]=51L,["NodeBusinessKey"]=root,["Name"]="树根",["Status"]=1,["YzProjectId"]=catalog.YzProjectId});
+            runtime.Add("SingleTreeParentTree",new Dictionary<string,object?>{
+                ["Id"]=52L,["NodeBusinessKey"]=leaf,["Name"]="树叶",["Status"]=1,["YzProjectId"]=catalog.YzProjectId,
+                ["ParentSingleTreeParentTreeId"]=root});
+            runtime.Add("SingleTreeParentTag",new Dictionary<string,object?>{
+                ["Id"]=71L,["TreeId"]=leaf,["Name"]="同名标签",["YzProjectId"]=catalog.YzProjectId});
+            runtime.Add("SingleTreeParentTag",new Dictionary<string,object?>{
+                ["Id"]=72L,["TreeId"]=root,["Name"]="同名标签",["YzProjectId"]=catalog.YzProjectId});
+            if(control=="SelectPage")
+            {
+                using var target=new SharedExcelReadTransport(assembly,ns,"SingleTreeParentTag",pageId:"401",actor:actor);
+                target.Add("SingleTreeParentTree",new Dictionary<string,object?>{
+                    ["Id"]=51L,["NodeBusinessKey"]=root,["Name"]="树根",["Status"]=1,["YzProjectId"]=catalog.YzProjectId});
+                target.Add("SingleTreeParentTree",new Dictionary<string,object?>{
+                    ["Id"]=52L,["NodeBusinessKey"]=leaf,["Name"]="树叶",["Status"]=1,["YzProjectId"]=catalog.YzProjectId,
+                    ["ParentSingleTreeParentTreeId"]=root});
+                const System.Reflection.BindingFlags targetMethods=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                var verify=target.GeneratedService.GetType().GetMethod("ValidateParents401Async",targetMethods)!;
+                await (Task)verify.Invoke(target.GeneratedService,[parentId,actor,CancellationToken.None,false])!;
+                await Assert.ThrowsAsync<RecordParentScopeException>(()=>
+                    (Task)verify.Invoke(target.GeneratedService,["52",actor,CancellationToken.None,false])!);
+            }
+            if(control=="List")
+            {
+                var selected=await runtime.SelectedOptions("28",new(){ParentId=parentId,SelectedIds=["71"]});
+                Assert.Equal((71L,"同名标签"),Assert.Single(selected));
+                await Assert.ThrowsAsync<InvalidOperationException>(()=>
+                    runtime.SelectedOptions("28",new(){ParentId=parentId,SelectedIds=["72"]}));
+                await Assert.ThrowsAsync<ArgumentException>(()=>
+                    runtime.SelectedOptions("28",new(){ParentId=parentId,TargetParentId="51",SelectedIds=["71"]}));
+            }
+            var imported=await runtime.Parse(new(){["标签"]="同名标签"},parentId);
+            Assert.Equal("71",imported["tagId"].GetString());
+
+            var service=runtime.GeneratedService;
+            var type=assembly.GetType(ns+".Generated.Entities.SingleTreeParentSource",true)!;
+            var entity=Activator.CreateInstance(type)!;
+            var parent=type.GetProperty("TreeId")!;
+            parent.SetValue(entity,Convert.ChangeType(leaf,Nullable.GetUnderlyingType(parent.PropertyType)??parent.PropertyType,
+                CultureInfo.InvariantCulture));
+            var foreign=type.GetProperty("TagId")!;
+            const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var validate=service.GetType().GetMethod("ValidateRelations201Async",hidden)!;
+            await Validate(71L);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate(72L));
+            Assert.Contains("lock:SingleTreeParentTree",runtime.Reads);
+            Assert.Contains("lock:SingleTreeParentTag",runtime.Reads);
+            AssertSingleNamePlans(assembly,service.GetType(),sourceStorage);
+            if(sourceStorage==1)
+            {
+                var sourceService=await File.ReadAllTextAsync(Path.Combine(directory,"generated","Services","SingleTreeParentSourceService.g.cs"));
+                Assert.Contains("ProjectRelationMutationPropagator(session).AfterMutationAsync",sourceService);
+                Assert.Contains("entity.TagName=Metarill.Data.Queries.NonRedundantReads.Value<string?>",sourceService);
+                runtime.Add("SingleTreeParentSource",new Dictionary<string,object?>{
+                    ["Id"]=81L,["TreeId"]=leaf,["TagId"]=71L,["TagName"]="旧名称",["YzProjectId"]=catalog.YzProjectId});
+                runtime.Add("SingleTreeParentSource",new Dictionary<string,object?>{
+                    ["Id"]=82L,["TreeId"]=leaf,["TagId"]=72L,["TagName"]="越界旧名称",["YzProjectId"]=catalog.YzProjectId});
+                var export=await runtime.Export(new PageRequest{ParentId=parentId});
+                var label=Array.IndexOf(export.Headers.ToArray(),"标签");
+                Assert.True(label>=0);
+                Assert.Equal(2,export.Rows.Count);
+                Assert.Contains(export.Rows,row=>Equals("同名标签",row[label]));
+                Assert.Contains(export.Rows,row=>row[label] is null);
+            }
+
+            Task Validate(long id)=>runtime.Session.InTransactionAsync(async()=>
+            {
+                foreign.SetValue(entity,id);
+                var arguments=validate.GetParameters().Select(parameter=>parameter.Name switch
+                {
+                    "entity"=>entity,"actor"=>actor,"creating"=>true,"submitted"=>new HashSet<string>{"tag_id"},
+                    "cancellationToken"=>CancellationToken.None,_ when parameter.HasDefaultValue=>parameter.DefaultValue,
+                    _=>throw new InvalidOperationException("未识别原生成保存校验参数："+parameter.Name)
+                }).ToArray();
+                await (Task)validate.Invoke(service,arguments)!;
+                return true;
+            });
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>生成宿主从精简目录重建名称计划。读取、导出与持久副本使用树路径，逆向键使用真实节点业务列。</summary>
+    private static void AssertSingleNamePlans(System.Reflection.Assembly assembly,Type service,int storage)
+    {
+        const System.Reflection.BindingFlags internalInstance=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        const System.Reflection.BindingFlags internalStatic=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+        if(storage==0)
+        {
+            foreach(var field in new[]{"ReadPlan201","ExportReadPlan201"})
+            {
+                var plan=Assert.IsType<NonRedundantReadPlan>(service.GetField(field,internalStatic)!.GetValue(null));
+                CheckSql(plan.GetType().GetProperty("MySql",internalInstance)!.GetValue(plan)!);
+            }
+            return;
+        }
+        var catalog=assembly.GetTypes().Single(type=>type.Name=="GeneratedRelationMaintenance").GetProperty("Catalog")!.GetValue(null)!;
+        var entries=(System.Collections.IDictionary)catalog.GetType().GetProperty("Plans",internalInstance)!.GetValue(catalog)!;
+        var entry=entries["2"]!;
+        Assert.Null(entry.GetType().GetProperty("Error")!.GetValue(entry));
+        var read=entry.GetType().GetProperty("Read")!.GetValue(entry)!;
+        CheckSql(read);
+        var reverse=(System.Collections.IEnumerable)read.GetType().GetProperty("Reverse",internalInstance)!.GetValue(read)!;
+        Assert.Contains(reverse.Cast<object>(),item=>
+            Equals("single_tree_parent_tree",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+            item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
+            outputs.ContainsKey("tag_name")&&
+            item.GetType().GetProperty("NodeKey",internalInstance)!.GetValue(item) is {} key&&
+            Equals("node_business_key",key.GetType().GetProperty("Column")!.GetValue(key)));
+
+        static void CheckSql(object plan)
+        {
+            var sql=Assert.IsType<string>(plan.GetType().GetMethod("Expression",internalInstance)!.Invoke(plan,["tag_name"]))+
+                Assert.IsType<string>(plan.GetType().GetMethod("FromForFields",internalInstance)!.Invoke(plan,[new[]{"tag_name"}]));
+            Assert.Contains("WITH RECURSIVE",sql);
+            Assert.Contains("node_business_key",sql);
+            Assert.Contains("tree_id` AS CHAR)=BINARY CAST(",sql);
+        }
+    }
+
+    private sealed class CheckboxSourceAuthorization(RuntimeActor actor,bool allowTargetList=false,bool allowTreeList=false):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
         public void RequirePagePermission(string pageId,string operation)
         {
-            if(allowTargetList&&pageId=="401"&&operation=="list")return;
+            if(operation=="list"&&(allowTargetList&&pageId=="401"||allowTreeList&&pageId=="301"))return;
             if(pageId!="201"||operation is not("list" or "import" or "export"))
                 throw new UnauthorizedAccessException();
         }

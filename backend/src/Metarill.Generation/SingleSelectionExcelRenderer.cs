@@ -46,7 +46,9 @@ internal static class SingleSelectionExcelRenderer
         // 固定反查使用候选相同的规范父键比较，文本外键不交给 MySQL 排序规则等值。
         var canonicalParent=relation.CanonicalProjectParent||relation.CompoundProjectSource||relation.CompoundProjectTarget;
         var filters=string.Join("\n",relation.TargetPage.Scopes.Select(scope=>
-            canonicalParent&&scope.Source=="parent"&&scope.Column.Type=="string?"&&
+            relation.UsesSharedTreeStringParent(scope.Column)&&scope.Source=="parent"
+            ?$"        filters.Add(FixedReadFilter.ForTextParent({Literal(scope.Column.Source.ColumnName)},targetParentId!{(relation.SharedSelfTreeParent is {TextKey:true}?",businessKey:true":"")}));"
+            :canonicalParent&&scope.Source=="parent"&&scope.Column.Type=="string?"&&
                 relation.FixedParent?.HasTarget(scope.Column.Source.Id,logicalOnly:true)!=true
             ?$"        filters.Add(FixedReadFilter.ForTextParent({Literal(scope.Column.Source.ColumnName)},targetParentId!));"
             :"        filters.Add(new("+Literal(scope.Column.Source.ColumnName)+",FixedReadComparison.Equal,"+

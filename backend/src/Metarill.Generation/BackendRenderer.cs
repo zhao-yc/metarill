@@ -386,8 +386,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         if(sharedRedundant)result.AppendLine("        ValidateActor(actor);").AppendLine($"        _=SharedR1ParentKey{page.Source.Id}(parentId);");
         else if(multiGlobal is not null)result.AppendLine("        ValidateActor(actor);");
         if(projectSelectionParent is not null)
-            result.AppendLine("        ValidateActor(actor);")
-                .AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var selectionParentKey)||selectionParentKey<=0||parentId!=selectionParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前单选页要求规范正整数parentId。\");");
+        {
+            result.AppendLine("        ValidateActor(actor);");
+            if(numericParent)
+                result.AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var selectionParentKey)||selectionParentKey<=0||parentId!=selectionParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前单选页要求规范正整数parentId。\");");
+        }
         result.Append(SharedRedundantParentCompilation.RequireListParent(model,table,page,locking));
         var checkedGlobalParent=false;
         var number = 0;
@@ -1392,7 +1395,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var fixedWriteExact = !relation.FunctionForm && DerivedRelationNamesCompilation.UsesFixedRead(model,relation) &&
                 ExactDataManageCompilation.Declared(relation.TargetPage) &&
                 (logicalPlan is not null || DerivedRelationNamesCompilation.UsesExactSingle(relation));
-            var lockScope=fixedWriteExact||textSourceParent||relation.ScopedStoredSingle||relation.StoredNameWrite||relation.FixedGlobalSelection||relation.CompoundProjectSource||relation.CompoundProjectTarget||
+            var lockScope=fixedWriteExact||textSourceParent||relation.SharedSelfTreeParent is not null||relation.ScopedStoredSingle||relation.StoredNameWrite||relation.FixedGlobalSelection||relation.CompoundProjectSource||relation.CompoundProjectTarget||
                 relation.CanonicalProjectParent||relation.LogicalSourceParent||
                 relation.Conditions is not null||logicalPlan is not null||
                 relation.Target.Source.IsRongyu==0&&FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
@@ -1430,10 +1433,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 relation.CanonicalFunctionParent||relation.ControlParentPageId is not null||relation.FunctionParentBusinessKey is {Type:"int?" or "long?"}||
                 relation.ScopedStoredSingle&&!relation.Target.IsGlobal&&targetParentScopes.Length>1||
                 relation.FixedGlobalSelection&&targetParentScopes.Any(scope=>scope.Column.Type=="string?");
-            if(relation.SharedTextParent is not null)
+            if(relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null)
             {
-                // 已验证来源路径与目标页使用同一发布父记录，显式目标参数只能确认原值。
-                result.AppendLine("        if(targetParentId is not null&&!string.Equals(targetParentId,parentId,StringComparison.Ordinal))throw new ArgumentException(\"关联目标父必须与来源文本业务键一致。\");")
+                // 来源已经验证完整树路径。目标复用同一节点键，显式参数只能确认该键。
+                var conflict=relation.SharedSelfTreeParent is null?"关联目标父必须与来源文本业务键一致。":"关联目标父必须与来源自树业务键一致。";
+                result.AppendLine($"        if(targetParentId is not null&&!string.Equals(targetParentId,parentId,StringComparison.Ordinal))throw new ArgumentException({Literal(conflict)});")
                     .AppendLine("        targetParentId=parentId;");
             }
             else if (relation.TargetParents.Count > 0)
@@ -1488,8 +1492,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             foreach (var (column, _) in targetParentScopes)
             {
                 // 与名称联接使用同一种规范十进制比较，字符串父键不能因数据库排序规则而跨范围。
-                if(relation.SharedTextParent==column||relation.UsesStoredTextParent(column))
-                    result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},targetParentId!,businessKey:true);");
+                if(relation.SharedTextParent==column||relation.UsesStoredTextParent(column)||relation.UsesSharedTreeStringParent(column))
+                    result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},targetParentId!{(relation.SharedSelfTreeParent is null or {TextKey:true}?",businessKey:true":"")});");
                 else if(canonicalParent&&column.Type=="string?")
                     result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},targetParentId!);");
                 else

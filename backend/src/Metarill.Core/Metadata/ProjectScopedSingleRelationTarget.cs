@@ -136,8 +136,9 @@ public static class ProjectScopedSingleRelationTarget
     public static MultiTargetParentScope? PageParent(MetadataCatalog catalog,TableMetadata target,PageMetadata page)
     {
         if(target.IsRongyu is not (0 or 1)||GlobalCrossTableTarget.Declared(target)||page.ConfigTableId!=target.Id||
-            page.Extra.GetValueOrDefault("type").ToString()=="2"||
-            target.IsRongyu==1&&!HasPhysicalSingleExact(catalog,target,page,"List"))return null;
+            page.Extra.GetValueOrDefault("type").ToString()=="2")return null;
+        if(MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is {} treeParent)return treeParent;
+        if(target.IsRongyu==1&&!HasPhysicalSingleExact(catalog,target,page,"List"))return null;
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
         var expanded=RelationStorageColumns.Expand(target,columns);
         var condition=FixedConditionPlan.Compile(page.WhereSql,expanded.Select(column=>column.ColumnName));
@@ -169,6 +170,7 @@ public static class ProjectScopedSingleRelationTarget
             page.Extra.GetValueOrDefault("type").ToString()!="1")return null;
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
+        if(MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is {} treeParent)return treeParent;
         // 级联控件及其标量层位交给完整路径证明。显式下拉仍使用自己的物理父范围。
         if(target.IsRongyu==1&&condition.Terms.Any(term=>
             term.Field.EndsWith("_id",StringComparison.Ordinal)&&
@@ -257,7 +259,9 @@ public static class ProjectScopedSingleRelationTarget
         var linkedPage=Text(foreign,"linkConfigPageId");
         var fixedList=foreign.ControlKind=="List"&&UsesFixedListCandidates(catalog);
         var storedList=target.IsRongyu==1&&foreign.ControlKind=="List"&&(fixedList||
-            catalog.ConfigPages.Any(page=>page.Id==linkedPage&&CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page)));
+            catalog.ConfigPages.Any(page=>page.Id==linkedPage&&
+                (CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page)||
+                    MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is not null)));
         var storedSelection=target.IsRongyu==1&&foreign.ControlKind=="SelectPage";
         if(owner.IsRongyu!=1||!IsProjectRole(owner,foreign,target,allowStoredTarget:storedList||storedSelection))return null;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id).ToArray();

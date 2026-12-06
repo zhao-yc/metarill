@@ -169,6 +169,9 @@ public static partial class MySqlNonRedundantReadCompiler
             if(!global&&parent is {Global:true}&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target)&&!sharedTextParent)
                 throw new InvalidOperationException("冗余字典的全局文本父必须沿同一实际发布路径读取。");
             if (terms.Any(term=>!GlobalPhysicalRelationValue.IsScalar(storage[target.Id],target,Column(target,term.Field))&&
+                !(parent is {Global:false,Logical:false}&&parent.HasTarget(Column(target,term.Field).Id)&&
+                    term.Values is [{Kind:FixedConditionValueKind.Variable,Text:var variable}]&&MultiTargetParentScope.IsParameter(variable)&&
+                    MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,Column(target,term.Field),parent.Parent,page) is not null)&&
                 !(sharedTextParent&&term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable||
                     control.Terms.Contains(term)&&value.Text.StartsWith("formParameters.",StringComparison.Ordinal))&&
                     ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,target,Column(target,term.Field)))))

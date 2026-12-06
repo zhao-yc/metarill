@@ -480,12 +480,13 @@ internal static partial class NonRedundantReadCompilation
                 table.Columns.SingleOrDefault(column=>column.JsonName==context.TargetParentField);
             if(parent is null||(!Physical(model,table,parent)&&
                 !(relation.LogicalSourceParent&&NonRedundantCrossParentCompilation.Managed(model,table,page,parent)))||
-                parent.Type is not("string?" or "long?" or "long"))
+                parent.Type is not("string?" or "long?" or "long")&&
+                !(parent.Type=="int?"&&relation.SharedSelfTreeParent is not null))
                 throw new NotSupportedException("项目内实时名称缺少当前页已证明的来源父键。");
         }
         return new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id,parent?.Source.Id)
         {
-            SourcePageId=relation.ScopedStoredSingle||relation.MixedStoredTextParent||relation.CompoundProjectSource||UsesPageBoundGlobalSingle(relation)||
+            SourcePageId=relation.ScopedStoredSingle||relation.MixedStoredTextParent||relation.SharedSelfTreeParent is not null||relation.CompoundProjectSource||UsesPageBoundGlobalSingle(relation)||
                 relation.FixedParent is not null||relation.Target.IsGlobal&&parent is not null||UsesGlobalSingleCrossName(relation)||
                 UsesProjectSelectionDisplay(model,table,relation)?page.Source.Id:null,
             ControlSourcePageId=relation.ScopedStoredSingle||UsesProjectControlRead(relation)?page.Source.Id:null

@@ -1474,10 +1474,11 @@ public static partial class MySqlNonRedundantReadCompiler
             else if(parent is not null)
             {
                 var field=columns[owner.Id].Values.Single(item=>item.Id==binding.SourceParentId);
-                if(field.Id==relation.Id||field.LogicalType is not("string" or "int64")||
+                var treeKey=publishedSource is null?null:MultiTargetParentScope.PhysicalSelfTreeKey(catalog,owner,field,parent.Parent);
+                if(field.Id==relation.Id||treeKey is null&&(field.LogicalType is not("string" or "int64")||
                     !GlobalPhysicalRelationValue.IsScalar(storage[owner.Id],owner,field)||
                     (field.LinkConfigTableId.Length>0?field.LinkConfigTableId!=parent.Parent.Id:
-                        field.ColumnName!=parent.Parent.TableName+"_id"))
+                        field.ColumnName!=parent.Parent.TableName+"_id")))
                     throw new InvalidOperationException("项目内单值读取父键与目标发布页不一致。");
                 predicate+=" AND "+SinglePhysicalParentCondition(owner,ownerAlias,prefix,parent,field);
             }
@@ -2067,7 +2068,24 @@ public static partial class MySqlNonRedundantReadCompiler
                 Use(source,binding);
                 Touch(owner,binding.ColumnName);
             }
-            Use(tables[parent.Target.ConfigTableId],parent.Target);Touch(targetAlias,parent.Target.ColumnName);
+            var target=tables[parent.Target.ConfigTableId];
+            Use(target,parent.Target);
+            Touch(targetAlias,parent.Target.ColumnName);
+            if(!parent.Global&&MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,parent.Target,parent.Parent) is {} key)
+            {
+                if(MultiTargetParentScope.PhysicalSelfTreeKey(catalog,source,binding,parent.Parent)?.Id!=key.Id)
+                    throw new InvalidOperationException("单值名称的来源与目标必须共用已发布的自树业务键。");
+                // 从来源行证明祖先仍可见，同时登记祖先改动后的名称回填及反查路径。
+                var visible=SelfTreeLabelExpression(source,owner,binding,null,conditionOwner:cacheOwner);
+                var scopes=new List<string>{SameSingleParent(targetKey,sourceKey),visible+" IS NOT NULL"};
+                foreach(var additional in parent.AdditionalTargets)
+                {
+                    Use(target,additional.Target);
+                    Touch(targetAlias,additional.Target.ColumnName);
+                    scopes.Add(SameSingleParent(targetAlias+"."+Q(additional.Target.ColumnName),sourceKey));
+                }
+                return "("+string.Join(" AND ",scopes)+")";
+            }
             Use(parent.Parent,Column(parent.Parent,"id"));
             var canonical="BINARY CAST("+primary+" AS CHAR)";
             var sameSource=canonical+"=BINARY CAST("+sourceKey+" AS CHAR)";

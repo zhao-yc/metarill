@@ -66,11 +66,11 @@ internal static class ForeignValidationRenderer
                 .AppendLine($"        if ((creating || submitted.Contains({Literal(binding.ForeignKey.Source.ColumnName)})) && entity.{binding.ForeignKey.Property} is null) {{ entity.{binding.Storage.Property} = null; submitted.Add({Literal(binding.Storage.Source.ColumnName)}); }}");
         var constantRelations = RelationCompilation.ForPage(model,page).Concat(RelationCompilation.ForPage(model,page,true)
             .Where(relation=>DerivedRelationNamesCompilation.UsesFixedRead(model,relation)||DerivedRelationNamesCompilation.UsesLogicalPage(relation)||
-                RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||relation.Target.IsGlobal||relation.StoredNameWrite))
+                RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null||relation.Target.IsGlobal||relation.StoredNameWrite))
             .GroupBy(relation=>relation.SourceColumn.Source.Id)
             .Select(group=>group.FirstOrDefault(relation=>relation.StoredNameWrite)??group.First())
             .Where(relation=>relation.Conditions is not null||relation.TargetPage.Condition is not null||relation.Target.IsGlobal||relation.StoredNameWrite||
-                RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||
+                RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null||
                 RelationCompilation.HasFixedListIdParent(relation)||
                 DerivedRelationNamesCompilation.UsesSelfTreeExact(relation)||DerivedRelationNamesCompilation.UsesExactSingle(relation))
             .ToDictionary(relation=>relation.SourceColumn.Source.Id);

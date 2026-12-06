@@ -99,7 +99,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var fields=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id))
             .Select(column=>column.ColumnName);
         var condition=FixedConditionPlan.Compile(string.Join(" AND ",declarations),fields);
-        return CompileSelectionPage(catalog,table,condition,allowGlobalParent,allowStoredPhysicalParents:true);
+        return CompileProjectSelfTreeParent(catalog,table,condition) ??
+            CompileSelectionPage(catalog,table,condition,allowGlobalParent,allowStoredPhysicalParents:true);
     }
 
     /// <summary>识别可能由冗余级联证明的全局文本父范围，实际发布层位仍由调用方复核。</summary>
@@ -185,20 +186,25 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ? parent : null;
     }
 
-    /// <summary>项目内多值页面的全部固定父字段均为同一个已发布自树业务键。</summary>
-    public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    /// <summary>项目内页面的全部固定父字段均为同一个已发布自树业务键。</summary>
+    public static MultiTargetParentScope? CompileProjectSelfTreeMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        ProjectCheckboxPhysicalConditions(catalog,table,page) is {} syntax?CompileProjectSelfTreeParent(catalog,table,syntax,page):null;
+
+    /// <summary>每个父条件均须使用同一自树业务键，不能和普通外键主键混用。</summary>
+    private static MultiTargetParentScope? CompileProjectSelfTreeParent(MetadataCatalog catalog,TableMetadata table,
+        FixedConditionPlan condition,PageMetadata? page=null)
     {
+        if(GlobalCrossTableTarget.Declared(table))return null;
+        var parents=condition.Terms.Where(ParentTerm).ToArray();
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
-        var syntax=FixedConditionPlan.Compile(page.WhereSql,RelationStorageColumns.Expand(table,columns).Select(column=>column.ColumnName));
-        var parents=syntax.Terms.Where(ParentTerm).ToArray();
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
-        if(parents.Length==0||parents.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&IsStoredSelfTreeSelection(storage,column))))
+        if(parents.Length==0||parents.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&
+            IsStoredSelfTreeSelection(storage,column)&&CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail)?.Table!=table.TableName)))
             return null;
-        var parent=CompileProjectCheckboxPhysicalPage(catalog,table,page);
-        if(parent is null||PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is not {} key||
-            parent.AdditionalTargets.Any(scope=>PhysicalSelfTreeKey(catalog,table,scope.Target,parent.Parent,page)?.Id!=key.Id))
-            return null;
-        return parent;
+        var parent=CompileCheckboxPage(catalog,table,condition,allowStoredPhysicalParents:true);
+        return parent is {Global:false,Logical:false}&&PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is {} key&&
+            parent.AdditionalTargets.All(scope=>!scope.Logical&&PhysicalSelfTreeKey(catalog,table,scope.Target,parent.Parent,page)?.Id==key.Id)
+            ?parent:null;
     }
 
     /// <summary>普通字典页只允许项目归属、物理父字段和固定物理条件。</summary>
@@ -354,7 +360,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     {
         var columns=catalog.ConfigColumns.Where(item=>item.ConfigTableId==source.Id).ToArray();
         var targetTable=catalog.ConfigTables.SingleOrDefault(table=>table.Id==Target.ConfigTableId);
-        var treeKey=targetTable is null||Logical||relation.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")
+        var treeKey=targetTable is null||Logical||relation.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase" or "List" or "SelectPage")
             ?null:PhysicalSelfTreeKey(catalog,targetTable,Target,Parent);
         var keys=columns.Where(column=>((PhysicalKey(catalog,source,column)||checkbox&&CheckboxKey(catalog,source,column,target:false))&&
             References(column,Parent))||(checkbox||treeKey is not null)&&PhysicalSelfTreeKey(catalog,source,column,Parent) is not null).ToArray();

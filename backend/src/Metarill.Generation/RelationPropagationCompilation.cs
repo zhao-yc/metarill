@@ -405,6 +405,14 @@ internal static class RelationPropagationCompilation
                 }
             }
             var relation=model.Catalog.ConfigColumns.Single(column=>column.Id==binding.ForeignColumnId);
+            if(binding.ScopedSinglePageId is {} singlePage&&target.Pages.Single(page=>page.Source.Id==singlePage) is {} single&&
+                MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,single.Source) is not null)
+            {
+                checkboxNamePages.Add(singlePage);
+                checkboxNamePages.UnionWith(single.Scopes.Where(scope=>scope.Source=="parent")
+                    .Select(scope=>CascadeTreeReadCompilation.SourceParent(model,target,single,scope.Column))
+                    .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
+            }
             if(relation.ControlKind=="MultiSelectPage")
             {
                 var detail=SelectionControlDetail.Resolve(relation.ControlDetail,null,

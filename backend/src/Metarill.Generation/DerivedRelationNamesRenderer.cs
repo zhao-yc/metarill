@@ -131,7 +131,9 @@ internal static class DerivedRelationNamesRenderer
 """ : $"            var rows=await new NonRedundantReader(session).RowsAsync({ReadPlan("includeOptionDetail")},filters,[{originalOrder}],200,cancellationToken,actor.ProjectId,scope.Condition);";
         // 固定名称查询单独执行，冗余字典的文本业务键与普通候选使用同一字节比较规则。
         var filters=string.Join("\n",relation.TargetPage.Scopes.Concat(relation.Scopes).DistinctBy(scope=>scope.Column.Source.Id)
-            .Select(scope=>scope.Source=="parent"&&(relation.UsesStoredTextParent(scope.Column)||
+            .Select(scope=>scope.Source=="parent"&&relation.UsesSharedTreeStringParent(scope.Column)
+                ?$"        filters.Add(FixedReadFilter.ForTextParent({Literal(scope.Column.Source.ColumnName)},targetParentId!{(relation.SharedSelfTreeParent is {TextKey:true}?",businessKey:true":"")}));"
+                :scope.Source=="parent"&&(relation.UsesStoredTextParent(scope.Column)||
                 relation.UsesFunctionTextParent&&relation.FixedParent?.HasTarget(scope.Column.Source.Id,logicalOnly:true)==true)
                 ?$"        filters.Add(FixedReadFilter.ForTextParent({Literal(scope.Column.Source.ColumnName)},targetParentId!,businessKey:true));"
                 :(relation.CompoundProjectSource||relation.CompoundProjectTarget||relation.CanonicalProjectParent||

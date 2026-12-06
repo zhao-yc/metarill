@@ -38,7 +38,7 @@ internal static class OriginalRemoteOptionsCompilation
         // 来源与目标分别取已发布键；独立字典无需接收来源的文本业务键作为自己的父参数。
         if (relation.SourceParents.Count > 0 && CrossTableReadCompilation.TextSourceParent(model,source,page) is not null)
             definition["textParent"] = true;
-        if (relation.UsesFunctionTextParent || context.SameParent && relation.SharedTextParent is not null)
+        if (relation.UsesFunctionTextParent || context.SameParent && (relation.SharedTextParent is not null||relation.SharedSelfTreeParent is {TextKey:true}))
             definition["textTargetParent"] = true;
         // 来源父字段已由候选端点从实际路由绑定，不参与当前表单的自动回传判断。
         var forms = relation.Conditions?.Forms

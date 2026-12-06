@@ -55,9 +55,11 @@ internal static partial class BackendRenderer
                 DerivedRelationNamesCompilation.UsesGlobalPrimaryKeyDisplay(relation)||
                 NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
                 UsesProjectSelectionDisplay(relation)).ToArray();
-        scopedPages=scopedPages.Concat(scopedRelations.Select(relation=>(relation.Target,relation.TargetPage)));
+        scopedPages=scopedPages.Concat(scopedRelations.Select(relation=>(relation.Target,relation.TargetPage)))
+            .Concat(scopedRelations.Select(relation=>relation.SharedSelfTreeParent).OfType<CascadeTreeReadModel>()
+                .Select(tree=>(tree.Target,tree.TargetPage)));
         // 固定单值读取在宿主重新装载时，从实际来源页重新验证物理或逻辑父键。
-        var scopedOwners=scopedRelations.Where(relation=>relation.ScopedStoredSingle||relation.CompoundProjectSource||
+        var scopedOwners=scopedRelations.Where(relation=>relation.ScopedStoredSingle||relation.SharedSelfTreeParent is not null||relation.CompoundProjectSource||
             relation.ListPageOverride||relation.SelectionPageOverride||relation.LogicalSourceParent||relation.CompoundGlobalSource||
             DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan(relation)||
             NonRedundantReadCompilation.UsesProjectControlRead(relation)||NonRedundantReadCompilation.UsesGlobalSingleCrossName(relation)||
@@ -245,6 +247,8 @@ internal static partial class BackendRenderer
                 .SelectMany(table=>table.Pages.SelectMany(page=>CascadeTreeReadCompilation.ForService(model,table,page))))
             .Select(tree=>tree.TargetPage.Source.Id).ToHashSet(StringComparer.Ordinal);
         // 同父复选的名称投影在精简目录中也要重新校验真实自树及祖先。
+        cascadeNamePages.UnionWith(scopedRelations.Select(relation=>relation.SharedSelfTreeParent)
+            .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
         cascadeNamePages.UnionWith(scopedCheckboxes.Select(checkbox=>checkbox.SharedSelfTreeParent)
             .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
         cascadeNamePages.UnionWith(multiSelections.Where(selection=>selection.SharedSelfTreeParent is not null)

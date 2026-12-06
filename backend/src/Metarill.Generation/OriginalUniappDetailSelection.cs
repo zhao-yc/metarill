@@ -90,6 +90,9 @@ onPopSelect{{{id}}}(row) { this.permissionVersion++;if(this.{{{ro}}} || !this._s
     /// <summary>单选目标父沿用同父或唯一声明外键；缺少可读映射必须拒绝，不能空父退全量。</summary>
     private static string TargetParent(OriginalDetailContext c,ColumnModel foreign,TableModel targetTable,PageModel target)
     {
+        // 两页已经校验同一棵树和业务键时，直接沿用原页参数，无需读取其他来源页面的配置。
+        if(CascadeTreeReadCompilation.CommonFixedSourceParent(c.Model,c.Table,c.Page,targetTable,target) is not null)
+            return "parent_id";
         // 非冗余单选复用该关系在当前页已经证明的父层位，不从稀疏字段的表关联猜测。
         var relation=c.Table.Source.IsRongyu==0
             ?RelationCompilation.ForPage(c.Model,c.Page,scopeSourceId:foreign.Source.Id).SingleOrDefault()

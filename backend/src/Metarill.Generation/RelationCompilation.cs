@@ -34,6 +34,10 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
         (ControlParentPageId is not null||parent.AdditionalTargets.Count>0||!parent.Global&&parent.Target.LogicalType=="string");
     internal bool ExcelTargetExact { get; init; }
     internal ColumnModel? SharedTextParent { get; init; }
+    internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
+    /// <summary>文本存储按实际业务键比较，整数业务键的字符串存储仍使用规范数值。</summary>
+    internal bool UsesSharedTreeStringParent(ColumnModel column)=>SharedSelfTreeParent is not null&&column.Type=="string?"&&
+        TargetPage.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column==column);
     internal bool MixedStoredTextParent=>SharedTextParent is not null&&LogicalSourceParent&&Target.Source.IsRongyu==1;
     /// <summary>冗余字典的已证实父字段在普通查询和固定名称导出中都按原文本比较。</summary>
     internal bool UsesStoredTextParent(ColumnModel column)=>Target.Source.IsRongyu==1&&
@@ -176,10 +180,11 @@ internal static class RelationCompilation
                 throw new InvalidOperationException("主键下拉的目标页声明与写入关系不一致。");
             if (!targetPage.Readable.Any(column => column.Source.Id == name.Source.Id)) throw new InvalidOperationException("关联名称列未在目标页开放读取。");
             // 原单选的附加条件已经逐项证明属于目标页，逻辑父和固定条件由同一页面计划执行。
+            var sharedTree = functionForm?null:CascadeTreeReadCompilation.CommonFixedSourceParent(model,owner,page,target,targetPage);
             var fixedParent = functionForm
                 ? FunctionTableSelectionCompilation.PublishedParent(model, target, targetPage)
-                : DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??
-                    PhysicalTargetForLogicalSource(model,owner,page,target,targetPage);
+                : sharedTree is null?DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??
+                    PhysicalTargetForLogicalSource(model,owner,page,target,targetPage):null;
             var where = source.Source.ControlKind == "List"
                 ? ProjectScopedSingleRelationTarget.ListWhereSql(model.Catalog,page.Source,source.Source)
                 : selection is not null && (excelOnly || selection.ImportCondition is not null ||
@@ -245,12 +250,16 @@ internal static class RelationCompilation
             var targetParents = targetPage.Scopes.Concat(scopes).Where(scope => scope.Source == "parent")
                 .Select(scope => fixedParent?.HasTarget(scope.Column.Source.Id)==true
                     ?model.Tables.Single(table=>table.Source.Id==fixedParent.Parent.Id)
-                    :accountParent?Parent(model,scope.Column,target,targetPage):Parent(model,scope.Column))
+                    :accountParent||sharedTree is not null?Parent(model,scope.Column,target,targetPage):Parent(model,scope.Column))
                 .DistinctBy(parent => parent.Source.Id).ToArray();
             var binding = FixedParentRelationCompilation.Resolve(model, page, source, sourceParents, targetParents, targetPage.Scopes.Concat(scopes).ToArray());
+            if(sharedTree is not null&&(binding.Declared||
+                scopes.Any(scope=>scope.Source=="parent"&&!targetPage.Scopes.Contains(scope))||
+                ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id))
+                throw new NotSupportedException("关联必须引用实际发布字典及同一自树父业务键。");
             ColumnModel? sharedTextParent=null;
             // 即使实体相同，文本业务键也不能隐式代入关系目标的主键父范围。
-            if(targetParents.Any(parent=>sourceParents.Any(sourceParent=>sourceParent.Source.Id==parent.Source.Id))&&
+            if(sharedTree is null&&targetParents.Any(parent=>sourceParents.Any(sourceParent=>sourceParent.Source.Id==parent.Source.Id))&&
                 CrossTableReadCompilation.TextSourceParent(model,owner,page) is not null)
             {
                 sharedTextParent=textParent??SharedRedundantParentCompilation.CommonTextParent(model,owner,page,target,targetPage,
@@ -344,7 +353,7 @@ internal static class RelationCompilation
                     ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(model.Catalog,target.Source,targetPage.Source,"SelectPage"));
             var sourceKeys=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column)
                 .DistinctBy(column=>column.Source.Id).ToArray();
-            var projectParentScope=sharedTextParent is null&&!functionForm&&!binding.Declared&&!owner.IsGlobal&&!target.IsGlobal&&
+            var projectParentScope=sharedTree is null&&sharedTextParent is null&&!functionForm&&!binding.Declared&&!owner.IsGlobal&&!target.IsGlobal&&
                 (selectionParent is not null||scopedStoredList||source.Source.ControlKind=="List"&&target.Source.IsRongyu==0);
             var sameParentTable=sourceParents is [var sourceParent]&&targetParents is [var targetParent]&&
                 sourceParent.Source.Id==targetParent.Source.Id;
@@ -370,12 +379,13 @@ internal static class RelationCompilation
                 throw new InvalidOperationException("原单值关联缺少已发布的来源复合物理父键。");
             var canonicalProjectParent=singleTextParent&&publishedParent is {Logical:false,Global:false}&&
                 publishedParent.SingleSource(model.Catalog,owner.Source,source.Source,page.Source).Column.Id==sourceKeys[0].Source.Id;
-            var parentProof=sharedTextParent is null?fixedParent??storedSelectionParent:fixedParent;
+            var parentProof=sharedTree is not null?MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source):
+                sharedTextParent is null?fixedParent??storedSelectionParent:fixedParent;
             // 同父下拉条件允许由当前页配置，只从该页认领实际开放的上级来源键。
             var mixedControlUpper=controlParentPageId is not null&&page.Scopes.Count(scope=>scope.Source=="parent")>1;
             var sourceBinding=compoundProjectSource??(parentProof is null||functionForm?null:
                 redundantControlUpper?parentProof.IndependentStoredListUpper(model.Catalog,owner.Source,source.Source,page.Source):
-                owner.Source.IsRongyu==0&&(mixedControlUpper||globalListPageScope||!owner.IsGlobal&&!target.IsGlobal)
+                sharedTree is not null||owner.Source.IsRongyu==0&&(mixedControlUpper||globalListPageScope||!owner.IsGlobal&&!target.IsGlobal)
                     ?parentProof.SingleSource(model.Catalog,owner.Source,source.Source,page.Source)
                     :parentProof.SingleSource(model.Catalog,owner.Source,source.Source));
             if(fixedParent is {Global:true}&&sourceBinding is {AdditionalColumns.Count:>0})
@@ -407,8 +417,10 @@ internal static class RelationCompilation
                     : null,
                 ListPageOverride = listPageOverride,
                 SelectionPageOverride = globalSelectionPageOverride,
-                ScopedStoredSingle = sharedTextParent is null&&(scopedStoredList||scopedStoredSelection),
+                ScopedStoredSingle = sharedTextParent is null&&(scopedStoredList||scopedStoredSelection||
+                    sharedTree is not null&&target.Source.IsRongyu==1),
                 SharedTextParent = sharedTextParent,
+                SharedSelfTreeParent = sharedTree,
                 FixedGlobalSelection = globalFixedSelection,
                 CompoundProjectSource = compoundProjectSource is not null,
                 CompoundStoredTextSource = owner.Source.IsRongyu==1&&sharedTextParent is not null&&
@@ -492,7 +504,8 @@ internal static class RelationCompilation
         if(HasFixedTargetScope(target,targetPage)||DerivedRelationNamesCompilation.UsesExactSingleTarget(target,targetPage)||ListIdSetting(model,page,source))return true;
         var effective=ProjectScopedSingleRelationTarget.ListWhereSql(model.Catalog,page.Source,source.Source);
         var owner=model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId);
-        return SharedRedundantParentCompilation.CommonTextParent(model,owner,page,target,targetPage) is not null||
+        return CascadeTreeReadCompilation.CommonFixedSourceParent(model,owner,page,target,targetPage) is not null||
+            SharedRedundantParentCompilation.CommonTextParent(model,owner,page,target,targetPage) is not null||
             target.Source.IsRongyu==1&&NonRedundantCrossParentCompilation.CommonTextParent(model,owner,page,target,targetPage,allowStoredTarget:true) is not null||
             target.Source.IsRongyu==1 && UsesProjectListPage(model,target,page,source) &&
                 ProjectScopedSingleRelationTarget.ListPageId(model.Catalog,page.Source,source.Source)==targetPage.Source.Id &&
