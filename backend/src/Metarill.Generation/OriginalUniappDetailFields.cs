@@ -33,7 +33,7 @@ internal static class OriginalUniappDetailFields
         if (description.Length > 0 && column.Source.ControlKind is not ("Image" or "MultiImage")) c.Fields.AppendLine($"<view class='input-tips'>{Html(description)}</view>");
         c.Fields.AppendLine("</uni-forms-item>");
         var watch = new StringBuilder();
-        if (Enabled(column.Source.Extra, "isAutoPostBack")) watch.Append($"var parameters=uni.getStorageSync(this.formParametersName)||{{}}; parameters.{GenerationModel.Camel(c.Table.Source.TableName)}=parameters.{GenerationModel.Camel(c.Table.Source.TableName)}||{{}}; parameters.{GenerationModel.Camel(c.Table.Source.TableName)}.{name}=newVal; uni.setStorageSync(this.formParametersName,parameters); this.initDynamicLists();");
+        if (Enabled(column.Source.Extra, "isAutoPostBack")) watch.Append($"var parameters=uni.getStorageSync(this.formParametersName)||{{}}; parameters.{GenerationModel.Camel(c.Table.Source.TableName)}=parameters.{GenerationModel.Camel(c.Table.Source.TableName)}||{{}}; parameters.{GenerationModel.Camel(c.Table.Source.TableName)}.{name}=newVal; uni.setStorageSync(this.formParametersName,parameters); this.scheduleOriginalOptions();");
         // 配置自动保存的字段只处理真正可编辑的本地变更；服务器回显不能再次触发保存。
         if (!f.ReadOnly && Enabled(f.Settings.Extra, "isAutoSaveAfterChange"))
             watch.Append($"if(this.loadEntitySuccess && !this._applyingServerForm && !this.{ro} && JSON.stringify(newVal)!==JSON.stringify(oldVal)) this.saveEntity();");
@@ -209,12 +209,12 @@ internal static class OriginalUniappDetailFields
             : null;
         var captureForm=form is null?"":$"const optionForm=that.{form}();if(optionForm===null)return;";
         var currentForm=form is null?"":$"&&optionForm===that.{form}()";
-        var parameters=form is null?"uni.getStorageSync(that.formParametersName)":"JSON.parse(optionForm)";
+        var parameters=form is null?"that.originalOptionParameters()":"JSON.parse(optionForm)";
         var parentData=checkboxParent is not null?"parentId:optionParent,":
             "parentId:that.parent_id,"+(target is null?"":"targetParentId:optionParent,");
         var load = context?.UnresolvedTarget==true
             ? "that."+list+"=[];uni.showModal({showCancel:false,content:'关联目标父范围尚未明确，不能加载候选项'});"
-            : "(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["+Js(column.Source.Id)+"]||0)+1;that._originalOptions["+Js(column.Source.Id)+"]=optionSequence;const optionParent="+(target is null?"null":"String("+target+"??'')")+";"+captureForm+"that.originalRequest({url:"+Js(endpoint)+",isCurrent:()=>optionSequence===that._originalOptions["+Js(column.Source.Id)+"]&&"+(target is null?"true":"optionParent===String("+target+"??'')")+currentForm+",data:{"+parentData+"formParameters:"+parameters+(f.ReadOnly?",id:that.entity."+column.JsonName:",...(that.readOnlyCondition?{id:that.entity."+column.JsonName+"}:{})")+"},method:'POST',sendSessionId:true,success(res){if(res.code===200){that."+list+"=res.data||[];"+(checkbox?"that."+column.JsonName+"Change();":"")+"}else uni.showModal({showCancel:false,content:res.msg});}});})();";
+            : "(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["+Js(column.Source.Id)+"]||0)+1;that._originalOptions["+Js(column.Source.Id)+"]=optionSequence;const optionParent="+(target is null?"null":"String("+target+"??'')")+";"+captureForm+"that.requestOriginalOptions({url:"+Js(endpoint)+",isCurrent:()=>optionSequence===that._originalOptions["+Js(column.Source.Id)+"]&&"+(target is null?"true":"optionParent===String("+target+"??'')")+currentForm+",data:{"+parentData+"formParameters:"+parameters+(f.ReadOnly?",id:that.entity."+column.JsonName:",...(that.readOnlyCondition?{id:that.entity."+column.JsonName+"}:{})")+"},method:'POST',sendSessionId:true,success(res){if(res.code===200){that."+list+"=res.data||[];"+(checkbox?"that."+column.JsonName+"Change();":"")+"}else uni.showModal({showCancel:false,content:res.msg});}});})();";
         // 独立父字段即使没有开启旧联动标志，也必须失效原候选缓存；实体的已选ID/名称不被清空。
         if(targetField is not null)
         {
@@ -230,9 +230,9 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
             var invalidParent = textParent ? "!isTextParentKey(optionParent)" : int32Parent ? "!isInt32ParentKey(optionParent)" :
                 "!/^[1-9][0-9]{0,18}$/.test(optionParent)||optionParent.length===19&&optionParent>'9223372036854775807'";
             var guard = $"if(!that._alive||!that.permissionsReady||that.id&&!that.recordReady||{invalidParent})return;";
-            load=load.Replace(";that.originalRequest({", ";"+guard+"that.originalRequest({",StringComparison.Ordinal);
+            load=load.Replace(";that.requestOriginalOptions({", ";"+guard+"that.requestOriginalOptions({",StringComparison.Ordinal);
         }
-        c.Methods.AppendLine($"{method}() {{const that=this;that.{list}=[];{load}}},");
+        c.Methods.AppendLine($"{method}() {{if(!this.canLoadOriginalOptions())return;const that=this;that.{list}=[];{load}}},");
         if(form is null)(dynamic?c.DynamicInit:c.Init).AppendLine($"that.{method}();");
     }
     /// <summary>原联动复选使用当前详情的已编译槽，首次读回和同一轮字段变化统一触发一次。</summary>

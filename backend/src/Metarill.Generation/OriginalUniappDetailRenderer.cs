@@ -129,6 +129,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             ["//##watch_columns##"]=c.Watches.ToString(),["//##original_option_watchers##"]=c.OptionWatchers.ToString(),["//##computed_columns##"]=c.Computed.ToString(),["//##computed_buttons##"]="",
             ["//##customer_button_handlers##"]=c.Methods.ToString(),["//##rtf_edit_function##"]="",["//##img_component_events##"]="",["//##lists_select_change##"]="",
             ["//##init_lists##"]=c.Init.ToString(),["//##init_dynamic_lists##"]=c.DynamicInit.ToString(),
+            ["##option_form_fields##"]=Js(c.FieldsMetadata.Where(field => !field.Derived &&
+                Enabled(field.Column.Source.Extra, "isAutoPostBack")).Select(field => field.Column.JsonName).ToArray()),
             ["//##refresh_child_tables##"]=RefreshChildren(children),
             ["//##insert_parent_id_value##"]=string.Join("\n",page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>$"that.entity.{scope.Column.JsonName}=that.parent_id;")),
             ["##save_layout_error##"]=tabs?"            this.revealDetailValidationError(err);\n":"",

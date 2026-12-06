@@ -60,6 +60,11 @@ export default {
     }
   },
   watch: {
+    readOnlyCondition(readOnly) {
+      if (this.page_is_function_table) return;
+      if (readOnly) this.invalidateOriginalOptions();
+      else this.scheduleOriginalOptions(true);
+    },
     props_id() { if (this.is_props) this.initPage({ id: this.props_id, parent_id: this.props_parent_id, parent_page_sn: this.props_parent_page_sn }); },
     props_parent_id() { if (this.is_props) this.initPage({ id: this.props_id, parent_id: this.props_parent_id, parent_page_sn: this.props_parent_page_sn }); },
     //##watch_columns##
@@ -136,7 +141,7 @@ export default {
       this.detailLoadState = 'ready';
       // 功能表无物理详情，仅启用原控件与当前表单候选。
       if (this.page_is_function_table) this.markOriginalRecordReady();
-      this.initLists();
+      this.scheduleOriginalOptions(true);
     },
     retryDetailLoad() {
       if (this.detailLoadState === 'error' && this.detailLoadOptions) this.initPage(this.detailLoadOptions);
@@ -203,11 +208,56 @@ export default {
     //##rtf_edit_function##
     //##img_component_events##
     //##lists_select_change##
-    initLists: function () {
-      // 整页只读时只展示详情数据，不加载编辑候选项接口。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
+    /** 留在只读显示中的已选文本仍来自原详情，编辑候选仅在当前表单就绪时加载。 */
+    canLoadOriginalOptions() {
+      return this._alive && this.permissionsReady && this.detailLoadState === 'ready'
+        && (this.page_is_function_table || !this.readOnlyCondition);
+    },
+    invalidateOriginalOptions() {
+      this._originalOptionsEpoch = (this._originalOptionsEpoch || 0) + 1;
+      this._originalOptionWork = null;
+    },
+    /** 合并同一轮详情回填和联动观察器，恢复编辑时同时补载固定及动态候选。 */
+    scheduleOriginalOptions(includeFixed = false) {
+      if (!this.canLoadOriginalOptions()) return;
+      if (this.page_is_function_table) {
+        if (includeFixed) this.initLists();
+        else this.initDynamicLists();
         return;
       }
+      if (this._originalOptionWork) {
+        this._originalOptionWork.includeFixed ||= includeFixed;
+        return;
+      }
+      const work = { includeFixed };
+      const current = this.originalContext();
+      this._originalOptionWork = work;
+      this.$nextTick(() => {
+        if (this._originalOptionWork !== work) return;
+        this._originalOptionWork = null;
+        if (!current() || !this.canLoadOriginalOptions()) return;
+        if (work.includeFixed) this.initLists();
+        this.initDynamicLists();
+      });
+    },
+    /** 详情回填时可能尚未触发字段观察器，候选直接消费当前表单的已配置联动值。 */
+    originalOptionParameters() {
+      const stored = uni.getStorageSync(this.formParametersName) || {};
+      const fields = ##option_form_fields##;
+      const values = {...stored.##table_camel_name##};
+      for (const field of fields) values[field] = this.entity[field];
+      return {...stored, ##table_camel_name##: values};
+    },
+    /** 只读切换或重新读取当前记录后，旧候选回执不再写入原组件。 */
+    requestOriginalOptions(options) {
+      if (!this.canLoadOriginalOptions()) return null;
+      const epoch = this._originalOptionsEpoch;
+      const previous = options.isCurrent;
+      const isCurrent = () => this.canLoadOriginalOptions() && epoch === this._originalOptionsEpoch && (!previous || previous());
+      return this.originalRequest({...options, isCurrent});
+    },
+    initLists: function () {
+      if (!this.canLoadOriginalOptions()) return;
       var that = this;
       //##init_lists##
     },
@@ -217,10 +267,7 @@ export default {
       //##refresh_child_tables##
     },
     initDynamicLists: function () {
-      // 整页只读时不响应联动候选项加载。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
-        return;
-      }
+      if (!this.canLoadOriginalOptions()) return;
       var that = this;
       //##init_dynamic_lists##
     },
@@ -255,7 +302,7 @@ export default {
       if (this.page_is_function_table) {
         // 功能表没有物理业务表，刷新时只重载候选数据，避免访问标准详情接口。
         this.markOriginalRecordReady();
-        this.initLists();
+        this.scheduleOriginalOptions(true);
         return;
       }
       const that = this;
@@ -283,10 +330,11 @@ export default {
             return;
           }
           settled = true;
+          that.invalidateOriginalOptions();
           that.applyOriginalServerForm(res.data);
           that.markOriginalRecordReady();
           that.detailLoadState = 'ready';
-          that.initLists();
+          that.scheduleOriginalOptions(true);
         },
         fail,
         complete: fail

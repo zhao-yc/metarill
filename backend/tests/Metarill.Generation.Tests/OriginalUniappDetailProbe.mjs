@@ -126,6 +126,51 @@ if (scenario === 'load-retry') {
   assert.equal(f.state.detailLoadState, 'loading')
  }
 }
+if (scenario === 'resume-options') {
+ const f = fixture()
+ const fixed = () => f.requests.filter(request => /\/findNameIdRelation\d+$/.test(request.url))
+ const dynamic = () => f.requests.filter(request => /\/findNameIdMulti\d+$/.test(request.url))
+ try {
+  f.setParentReadonly(true)
+  await f.flush()
+  await f.loaded()
+  assert.equal(f.state.detailLoadState, 'ready')
+  assert.equal(f.state.readOnlyCondition, true)
+  assert.equal(fixed().length + dynamic().length, 0)
+
+  f.setParentReadonly(false)
+  await f.flush()
+  assert.equal(fixed().length, 1, '父页恢复可编辑时应补载固定候选')
+  assert.equal(dynamic().length, 1, '父页恢复可编辑时应补载联动候选')
+  assert.equal(dynamic()[0].data.formParameters.demoCustomer.name, f.row.name)
+  const stale = fixed()[0]
+
+  f.setParentReadonly(true)
+  await f.flush()
+  f.respond(stale, [{value: '81', text: '旧选项'}])
+  await f.flush()
+  assert.deepEqual(plain(f.state.relation_list), [])
+
+  f.setParentReadonly(false)
+  await f.flush()
+  assert.equal(fixed().length, 2)
+  assert.equal(dynamic().length, 2)
+  const current = fixed()[1]
+  f.respond(stale, [{value: '82', text: '重复旧回执'}])
+  f.respond(current, [{value: '83', text: '当前选项'}])
+  await f.flush()
+  assert.deepEqual(plain(f.state.relation_list), [{value: '83', text: '当前选项'}])
+
+  f.state.entity.name = '新联动值'
+  await f.flush()
+  assert.equal(fixed().length, 2)
+  assert.equal(dynamic().length, 3)
+  assert.equal(dynamic()[2].data.formParameters.demoCustomer.name, '新联动值')
+ } finally {
+  f.app.unmount()
+ }
+ process.exit(0)
+}
 if(scenario==='integer-defaults'){
  const f=fixture({})
  try {
@@ -173,7 +218,8 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
  const input=()=>find(notes(),node=>node.props.type==='textarea')
  const readable=()=>find(notes(),node=>node.props.style?.['white-space']==='pre-wrap')
  const value='首行\n第二行 '+ '长文本'.repeat(40)
- const originalRequestCount=f.requests.length
+ const writes=()=>f.requests.filter(request=>/\/(add|update)(?:\?|$)/.test(request.url))
+ const originalWriteCount=writes().length
  f.state.entity.notes=value;await f.flush()
  assert.equal(input().props.modelValue,value);assert.equal(input().props.maxlength,'-1')
  f.setParentReadonly(true);await f.flush()
@@ -184,7 +230,7 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
  f.state.entity.notes=null;await f.flush()
  assert.equal(Boolean(find(readable(),node=>node.text.length>0)),false)
  f.setParentReadonly(false);await f.flush()
- assert.equal(input().props.modelValue,null);assert.equal(f.requests.length,originalRequestCount)
+ assert.equal(input().props.modelValue,null);assert.equal(writes().length,originalWriteCount)
  f.state.saveEntity();await f.flush();const save=f.requests.find(request=>request.url.includes('/update?'));assert(save);assert.strictEqual(save.data,f.state.entity);assert.equal(save.data.readOnlyEcho,'服务端只读回显');assert.equal(save.data.notes,null);assert.equal(save.data.rtf,null);assert.equal(save.data.amount,0);assert.equal(save.data.isEnabled,0);assert.equal(save.data.id,id);assert.equal(save.data.yzProjectId,undefined);assert.equal(save.data.parentId,undefined);assert.match(save.url,/parentId=9007199254742000/);assert.equal(f.validations(),1)
  f.state.entity.notes='请求期间继续编辑的草稿'
  const writeCount=()=>f.requests.filter(request=>request.url.includes('/update?')).length

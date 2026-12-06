@@ -23,7 +23,7 @@ public sealed class OriginalUniappDetailTests
         Assert.Contains("createDetailLayoutMixin",detail);Assert.Contains("v-show='activeDetailGroupKey ===",detail);Assert.Contains("revealDetailValidationError(err)",detail);Assert.Contains("class='bottom-buttons",detail);Assert.Contains(">关闭</button>",detail);
         Assert.Contains("<uni-data-checkbox",detail);Assert.Contains("<zxz-uni-data-select",detail);Assert.DoesNotContain("<yzp-relation-select",detail);Assert.DoesNotContain("<uni-data-select",detail);
         Assert.Contains("<uni-file-picker",detail);Assert.Contains("<yzp-file-library v-model=",detail);Assert.Contains("access-mode='PROTECTED'",detail);Assert.Contains("<yzp-cascade-tree",detail);Assert.Contains("cascadeTreeOptions",detail);Assert.Contains("<yzp-rtf-preview :html='entity.rtf' />",detail);Assert.DoesNotContain("v-html='entity.rtf'",detail);
-        Assert.Contains("parentId:that.parent_id,formParameters:uni.getStorageSync(that.formParametersName)",detail);Assert.Contains("data: that.entity",detail);Assert.DoesNotContain("buildPayload",detail);Assert.Contains("customerButtonHandler900",detail);Assert.Contains("showCustomerButtons",detail);Assert.DoesNotContain("##",detail);
+        Assert.Contains("parentId:that.parent_id,formParameters:that.originalOptionParameters()",detail);Assert.Contains("data: that.entity",detail);Assert.DoesNotContain("buildPayload",detail);Assert.Contains("customerButtonHandler900",detail);Assert.Contains("showCustomerButtons",detail);Assert.DoesNotContain("##",detail);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-original-detail");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(output);
         try {await File.WriteAllTextAsync(Path.Combine(output,"detail.vue"),detail);await RunProbe(output);}
         finally {await TestDirectoryCleanup.DeleteAsync(output,boundary);}
@@ -35,6 +35,20 @@ public sealed class OriginalUniappDetailTests
         var model = GenerationModel.Create(Catalog(), "Example.DetailRetry");
         var table = model.Tables.Single();
         await Probe(OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []), "load-retry");
+    }
+
+    /// <summary>父详情从只读恢复编辑时补载原固定和联动候选，并隔离只读期间的旧回执。</summary>
+    [Fact]
+    public async Task Original_detail_reloads_candidates_after_inherited_readonly_ends()
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Single(column => column.ColumnName == "name").Extra["isAutoPostBack"] =
+            JsonSerializer.SerializeToElement(1);
+        catalog.ConfigColumns.Single(column => column.ColumnName == "multi_ids").Extra["isAutoPostBackQuery"] =
+            JsonSerializer.SerializeToElement(1);
+        var model = GenerationModel.Create(catalog, "Example.DetailCandidateGate");
+        var table = model.Tables.Single();
+        await Probe(OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []), "resume-options");
     }
 
     /// <summary>实际详情模板挂载原输入弹窗，并通过准备、重试和提交只传发布字段及父上下文。</summary>

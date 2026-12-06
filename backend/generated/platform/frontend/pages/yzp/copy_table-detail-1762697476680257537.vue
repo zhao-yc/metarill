@@ -76,10 +76,15 @@ export default {
     }
   },
   watch: {
+    readOnlyCondition(readOnly) {
+      if (this.page_is_function_table) return;
+      if (readOnly) this.invalidateOriginalOptions();
+      else this.scheduleOriginalOptions(true);
+    },
     props_id() { if (this.is_props) this.initPage({ id: this.props_id, parent_id: this.props_parent_id, parent_page_sn: this.props_parent_page_sn }); },
     props_parent_id() { if (this.is_props) this.initPage({ id: this.props_id, parent_id: this.props_parent_id, parent_page_sn: this.props_parent_page_sn }); },
-    'entity.fromYzProjectId'(newVal,oldVal) { if(!this._alive || this.readOnlyCondition) return; var parameters=uni.getStorageSync(this.formParametersName)||{}; parameters.copyTable=parameters.copyTable||{}; parameters.copyTable.fromYzProjectId=newVal; uni.setStorageSync(this.formParametersName,parameters); this.initDynamicLists(); },
-'entity.toYzProjectId'(newVal,oldVal) { if(!this._alive || this.readOnlyCondition) return; var parameters=uni.getStorageSync(this.formParametersName)||{}; parameters.copyTable=parameters.copyTable||{}; parameters.copyTable.toYzProjectId=newVal; uni.setStorageSync(this.formParametersName,parameters); this.initDynamicLists(); },
+    'entity.fromYzProjectId'(newVal,oldVal) { if(!this._alive || this.readOnlyCondition) return; var parameters=uni.getStorageSync(this.formParametersName)||{}; parameters.copyTable=parameters.copyTable||{}; parameters.copyTable.fromYzProjectId=newVal; uni.setStorageSync(this.formParametersName,parameters); this.scheduleOriginalOptions(); },
+'entity.toYzProjectId'(newVal,oldVal) { if(!this._alive || this.readOnlyCondition) return; var parameters=uni.getStorageSync(this.formParametersName)||{}; parameters.copyTable=parameters.copyTable||{}; parameters.copyTable.toYzProjectId=newVal; uni.setStorageSync(this.formParametersName,parameters); this.scheduleOriginalOptions(); },
 
   },
   computed: {
@@ -163,7 +168,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
       this.detailLoadState = 'ready';
       // 功能表无物理详情，仅启用原控件与当前表单候选。
       if (this.page_is_function_table) this.markOriginalRecordReady();
-      this.initLists();
+      this.scheduleOriginalOptions(true);
     },
     retryDetailLoad() {
       if (this.detailLoadState === 'error' && this.detailLoadOptions) this.initPage(this.detailLoadOptions);
@@ -230,7 +235,7 @@ beginOriginalDetail(options) {
  this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={fromYzProjectId:"",fromConfigTableId:"",toYzProjectId:"",toConfigFirstMenuId:"",};this.changes={};this.loadEntitySuccess=false;this.detailLoadState='loading';this.detailLoadError='';this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
 },
 /** 卸载只取消本详情的任务与订阅，不触发保存或父表刷新。 */
-disposeOriginalDetail() {this._alive=false;this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},
+disposeOriginalDetail() {this._alive=false;this.invalidateOriginalOptions();this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},
 /** 当前身份用于迟到隔离，不能替代后端真实授权。 */
 currentIdentity() {return JSON.stringify([uni.getStorageSync('loginStateId')||'',uni.getStorageSync('sysParams')||{}]);},
 /** 新建保存只允许过渡到服务端确认的ID，父级和身份仍沿用原详情。 */
@@ -327,11 +332,11 @@ runOriginalButton(id) {
  if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(modal.confirm)execute();}});else execute();
 },
 
-    loadOriginalOptions1762697710948913154() {const that=this;that.from_yz_project_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697710948913154"]||0)+1;that._originalOptions["1762697710948913154"]=optionSequence;const optionParent=null;that.originalRequest({url:"/admin/auto/copy_table/1762697476680257537/findNameIdFromYzProject1762697710948913154",isCurrent:()=>optionSequence===that._originalOptions["1762697710948913154"]&&true,data:{parentId:that.parent_id,formParameters:uni.getStorageSync(that.formParametersName),...(that.readOnlyCondition?{id:that.entity.fromYzProjectId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.from_yz_project_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
+    loadOriginalOptions1762697710948913154() {if(!this.canLoadOriginalOptions())return;const that=this;that.from_yz_project_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697710948913154"]||0)+1;that._originalOptions["1762697710948913154"]=optionSequence;const optionParent=null;that.requestOriginalOptions({url:"/admin/auto/copy_table/1762697476680257537/findNameIdFromYzProject1762697710948913154",isCurrent:()=>optionSequence===that._originalOptions["1762697710948913154"]&&true,data:{parentId:that.parent_id,formParameters:that.originalOptionParameters(),...(that.readOnlyCondition?{id:that.entity.fromYzProjectId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.from_yz_project_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
 fromYzProjectIdDetailChange(item) { if(this.fromYzProjectIdReadOnly) return; this.entity.fromYzProjectId=item ? item.id : ''; this.entity.fromYzProjectName=item ? item.name : ''; },
-loadOriginalOptions1762697711867465729() {const that=this;that.from_config_table_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697711867465729"]||0)+1;that._originalOptions["1762697711867465729"]=optionSequence;const optionParent=null;that.originalRequest({url:"/admin/auto/copy_table/1762697476680257537/findNameIdFromConfigTable1762697711867465729",isCurrent:()=>optionSequence===that._originalOptions["1762697711867465729"]&&true,data:{parentId:that.parent_id,formParameters:uni.getStorageSync(that.formParametersName),...(that.readOnlyCondition?{id:that.entity.fromConfigTableId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.from_config_table_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
+loadOriginalOptions1762697711867465729() {if(!this.canLoadOriginalOptions())return;const that=this;that.from_config_table_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697711867465729"]||0)+1;that._originalOptions["1762697711867465729"]=optionSequence;const optionParent=null;that.requestOriginalOptions({url:"/admin/auto/copy_table/1762697476680257537/findNameIdFromConfigTable1762697711867465729",isCurrent:()=>optionSequence===that._originalOptions["1762697711867465729"]&&true,data:{parentId:that.parent_id,formParameters:that.originalOptionParameters(),...(that.readOnlyCondition?{id:that.entity.fromConfigTableId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.from_config_table_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
 fromConfigTableIdDetailChange(item) { if(this.fromConfigTableIdReadOnly) return; this.entity.fromConfigTableId=item ? item.id : ''; this.entity.fromConfigTableName=item ? item.name : ''; },
-loadOriginalOptions1762697712580497410() {const that=this;that.to_yz_project_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697712580497410"]||0)+1;that._originalOptions["1762697712580497410"]=optionSequence;const optionParent=null;that.originalRequest({url:"/admin/auto/copy_table/1762697476680257537/findNameIdToYzProject1762697712580497410",isCurrent:()=>optionSequence===that._originalOptions["1762697712580497410"]&&true,data:{parentId:that.parent_id,formParameters:uni.getStorageSync(that.formParametersName),...(that.readOnlyCondition?{id:that.entity.toYzProjectId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.to_yz_project_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
+loadOriginalOptions1762697712580497410() {if(!this.canLoadOriginalOptions())return;const that=this;that.to_yz_project_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697712580497410"]||0)+1;that._originalOptions["1762697712580497410"]=optionSequence;const optionParent=null;that.requestOriginalOptions({url:"/admin/auto/copy_table/1762697476680257537/findNameIdToYzProject1762697712580497410",isCurrent:()=>optionSequence===that._originalOptions["1762697712580497410"]&&true,data:{parentId:that.parent_id,formParameters:that.originalOptionParameters(),...(that.readOnlyCondition?{id:that.entity.toYzProjectId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.to_yz_project_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
 toYzProjectIdDetailChange(item) { if(this.toYzProjectIdReadOnly) return; this.entity.toYzProjectId=item ? item.id : ''; this.entity.toYzProjectName=item ? item.name : ''; },
 selectionCurrent1762697713180282881() { return this._selection1762697713180282881?.()===true; },
 openSelect1762697713180282881() { if(this.toConfigFirstMenuIdReadOnly)return; const parent=String(this.entity.toYzProjectId??'');if(!/^[1-9][0-9]{0,18}$/.test(parent)||parent.length===19&&parent>'9223372036854775807'){uni.showModal({showCancel:false,content:'目标父范围尚未明确，请先选择或保存父记录。'});return;}const current=this.originalContext();this.originalSelectionParent1762697713180282881=parent;this._selection1762697713180282881=()=>current()&&parent===String(this.entity.toYzProjectId??'');this.originalSelection1762697713180282881=true;this.$nextTick(()=>{if(this._selection1762697713180282881?.())this.$refs.selectPageDialog1762697713180282881.open();}); },
@@ -344,11 +349,56 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
     
     
     
-    initLists: function () {
-      // 整页只读时只展示详情数据，不加载编辑候选项接口。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
+    /** 留在只读显示中的已选文本仍来自原详情，编辑候选仅在当前表单就绪时加载。 */
+    canLoadOriginalOptions() {
+      return this._alive && this.permissionsReady && this.detailLoadState === 'ready'
+        && (this.page_is_function_table || !this.readOnlyCondition);
+    },
+    invalidateOriginalOptions() {
+      this._originalOptionsEpoch = (this._originalOptionsEpoch || 0) + 1;
+      this._originalOptionWork = null;
+    },
+    /** 合并同一轮详情回填和联动观察器，恢复编辑时同时补载固定及动态候选。 */
+    scheduleOriginalOptions(includeFixed = false) {
+      if (!this.canLoadOriginalOptions()) return;
+      if (this.page_is_function_table) {
+        if (includeFixed) this.initLists();
+        else this.initDynamicLists();
         return;
       }
+      if (this._originalOptionWork) {
+        this._originalOptionWork.includeFixed ||= includeFixed;
+        return;
+      }
+      const work = { includeFixed };
+      const current = this.originalContext();
+      this._originalOptionWork = work;
+      this.$nextTick(() => {
+        if (this._originalOptionWork !== work) return;
+        this._originalOptionWork = null;
+        if (!current() || !this.canLoadOriginalOptions()) return;
+        if (work.includeFixed) this.initLists();
+        this.initDynamicLists();
+      });
+    },
+    /** 详情回填时可能尚未触发字段观察器，候选直接消费当前表单的已配置联动值。 */
+    originalOptionParameters() {
+      const stored = uni.getStorageSync(this.formParametersName) || {};
+      const fields = ["fromYzProjectId","toYzProjectId"];
+      const values = {...stored.copyTable};
+      for (const field of fields) values[field] = this.entity[field];
+      return {...stored, copyTable: values};
+    },
+    /** 只读切换或重新读取当前记录后，旧候选回执不再写入原组件。 */
+    requestOriginalOptions(options) {
+      if (!this.canLoadOriginalOptions()) return null;
+      const epoch = this._originalOptionsEpoch;
+      const previous = options.isCurrent;
+      const isCurrent = () => this.canLoadOriginalOptions() && epoch === this._originalOptionsEpoch && (!previous || previous());
+      return this.originalRequest({...options, isCurrent});
+    },
+    initLists: function () {
+      if (!this.canLoadOriginalOptions()) return;
       var that = this;
       that.loadOriginalOptions1762697710948913154();
 that.loadOriginalOptions1762697712580497410();
@@ -360,10 +410,7 @@ that.loadOriginalOptions1762697712580497410();
       
     },
     initDynamicLists: function () {
-      // 整页只读时不响应联动候选项加载。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
-        return;
-      }
+      if (!this.canLoadOriginalOptions()) return;
       var that = this;
       that.loadOriginalOptions1762697711867465729();
 
@@ -399,7 +446,7 @@ that.loadOriginalOptions1762697712580497410();
       if (this.page_is_function_table) {
         // 功能表没有物理业务表，刷新时只重载候选数据，避免访问标准详情接口。
         this.markOriginalRecordReady();
-        this.initLists();
+        this.scheduleOriginalOptions(true);
         return;
       }
       const that = this;
@@ -427,10 +474,11 @@ that.loadOriginalOptions1762697712580497410();
             return;
           }
           settled = true;
+          that.invalidateOriginalOptions();
           that.applyOriginalServerForm(res.data);
           that.markOriginalRecordReady();
           that.detailLoadState = 'ready';
-          that.initLists();
+          that.scheduleOriginalOptions(true);
         },
         fail,
         complete: fail
