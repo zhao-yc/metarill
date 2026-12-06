@@ -121,6 +121,50 @@ public sealed class SchemaPlannerTests
         Assert.DoesNotContain("DROP", change.Sql);
     }
 
+    /// <summary>同一份元数据的整库和定向建表预览遵守已知的 InnoDB 键长上限。</summary>
+    [Theory]
+    [InlineData(769, 0, false)]
+    [InlineData(600, 673, false)]
+    [InlineData(600, 672, true)]
+    public void Fresh_table_preview_checks_the_combined_utf8mb4_index_key(int characters, int binaryBytes, bool allowed)
+    {
+        var name = Column("name", "string", 0);
+        name.ColumnLength = characters.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var key = Column("binary_key", "binary", 0);
+        key.ColumnLength = binaryBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var catalog = binaryBytes == 0 ? Catalog(name) : Catalog(name, key);
+        catalog.ConfigIndexes = [JsonSerializer.SerializeToElement(new
+            { id = "idx", indexName = "yzp_idx_name", configTableId = "table1", isEnabled = 1 })];
+        catalog.ConfigIndexColumns = [JsonSerializer.SerializeToElement(new
+            { configIndexId = "idx", configColumnId = name.Id, sortNo = 10 })];
+        if (binaryBytes > 0)
+        {
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new
+                { configIndexId = "idx", configColumnId = key.Id, sortNo = 20 }));
+        }
+
+        var desired = MySqlSchemaPlanner.Compile(catalog, "test_db");
+        var empty = new DatabaseSchema("test_db", []);
+        if (allowed)
+        {
+            Assert.Equal("createTable", Assert.Single(MySqlSchemaPlanner.Compare(empty, desired)).Kind);
+            Assert.Equal("createTable",
+                Assert.Single(SchemaService.CompareOperation(SchemaOperationKind.CreateTable, empty, desired)).Kind);
+        }
+        else
+        {
+            var full = Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(empty, desired));
+            var scoped = Assert.Throws<SchemaOperationRejectedException>(() =>
+                SchemaService.CompareOperation(SchemaOperationKind.CreateTable, empty, desired));
+            Assert.Contains("test_record.yzp_idx_name", full.Message);
+            Assert.Contains("3072", full.Message);
+            Assert.Equal(full.Message, scoped.Message);
+        }
+
+        // 存量表可能使用其他字符集，不能把新表的字符宽度套用到原有结构。
+        Assert.Empty(MySqlSchemaPlanner.Compare(desired, desired));
+    }
+
     [Fact]
     public void Widening_is_allowed_but_shrinking_and_nullable_to_required_are_rejected()
     {

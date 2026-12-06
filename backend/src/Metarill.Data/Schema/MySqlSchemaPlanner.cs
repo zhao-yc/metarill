@@ -116,6 +116,7 @@ public static class MySqlSchemaPlanner
             var actual = current.Tables.SingleOrDefault(t => t.Name == expectedTable.Name);
             if (actual is null)
             {
+                RequireFreshTableIndexKeyLengths(expectedTable);
                 changes.Add(new SchemaChange("createTable", expectedTable.Name, null,
                     $"CREATE TABLE {Quote(expectedTable.Name)} ({string.Join(", ", expectedTable.Columns.Select(column => Definition(column)).Concat((expectedTable.Indexes ?? []).Select(IndexDefinition)))}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"));
                 continue;
@@ -155,6 +156,31 @@ public static class MySqlSchemaPlanner
             // 未声明列不自动删除：元数据可能仅管辖一部分列，显式删除需后续独立方案。
         }
         return changes.AsReadOnly();
+    }
+
+    /// <summary>新表固定使用 utf8mb4。只拦截字符和二进制列本身就超过 InnoDB 键长上限的配置。</summary>
+    private static void RequireFreshTableIndexKeyLengths(TableSchema table)
+    {
+        const int maximumIndexKeyBytes = 3072;
+        const int utf8mb4MaximumBytesPerCharacter = 4;
+        if (table.Indexes is not { Count: > 0 } indexes) return;
+        var columns = table.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var index in indexes)
+        {
+            long bytes = 0;
+            foreach (var name in index.Columns)
+            {
+                var storeType = columns[name].StoreType;
+                if (TrySize(storeType, "varchar", out var length))
+                    bytes += (long)length * utf8mb4MaximumBytesPerCharacter;
+                else if (TrySize(storeType, "varbinary", out length))
+                    bytes += length;
+            }
+            // 行格式及页大小还可能降低实际限制，存量表的字符集也可能不同。
+            if (bytes > maximumIndexKeyBytes)
+                throw new InvalidOperationException(
+                    $"新表索引 {table.Name}.{index.Name} 的字符和二进制字段按声明长度合计 {bytes} 字节，超过 InnoDB 的 {maximumIndexKeyBytes} 字节键长上限。请缩短索引字段长度或调整索引字段组合。");
+        }
     }
 
     /// <summary>对完整受管辖快照排序和摘要，识别预览后其他任务造成的结构漂移。</summary>

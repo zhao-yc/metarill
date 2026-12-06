@@ -10,19 +10,17 @@ using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
 using MySqlConnector;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Metarill.Api.Tests;
 
-public sealed class PlatformBootstrapSchemaTests
+public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
 {
     /// <summary>运行显式初始化到结构预览，核对受管实体表、登录日志表及非物理功能表。</summary>
     [Fact]
     public async Task Explicit_platform_bootstrap_previews_the_login_audit_table()
     {
-        var directory = MetadataDirectory();
-        var registry = new MetadataRegistry(Path.Combine(directory, "platform.json"), Path.Combine(directory, "demo.json"));
-        var models = new ProjectPhysicalModels(MetadataRegistry.Load(Path.Combine(directory, "files.json")),
-            MetadataRegistry.Load(Path.Combine(directory, "security.json")), registry);
+        var (registry, models) = LoadPublishedModels();
         var provider = new PreviewProvider();
         var options = new DatabaseOptions { Provider = "mysql", ExpectedDatabase = "offline_platform" };
         using var session = new DatabaseSession(options, DispatchProxy.Create<IFreeSql, UnusedOrm>(), provider);
@@ -37,6 +35,68 @@ public sealed class PlatformBootstrapSchemaTests
         var expectedTables = registry.Platform.ConfigTables.Where(table => table.IsFunctionTable == 0 && table.IsView == 0)
             .Select(table => table.TableName).Append("yz_manager_log").Order(StringComparer.Ordinal);
         Assert.Equal(expectedTables, provider.PreviewTables);
+    }
+
+    /// <summary>从空库的生产建表计划核对关系 ID、排序列及同形索引，包含合成的基础设施表。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Shipped_mysql_catalog_keeps_key_types_and_distinct_indexes(bool platform)
+    {
+        var (registry, models) = LoadPublishedModels();
+        var catalog = models.Compose(platform ? registry.Platform : registry.Demo);
+        const string database = "offline_structure_audit";
+        var schema = MySqlSchemaPlanner.Compile(catalog, database);
+        var plan = MySqlSchemaPlanner.Compare(new DatabaseSchema(database, []), schema);
+
+        Assert.Equal(schema.Tables.Count, plan.Count);
+        Assert.All(plan, change => Assert.Equal("createTable", change.Kind));
+        Assert.DoesNotContain(schema.Tables, table => table.Name == "copy_table");
+        foreach (var table in schema.Tables)
+        {
+            var primary = Assert.Single(table.Columns, column => column.PrimaryKey);
+            Assert.Equal("id", primary.Name);
+            Assert.Equal("bigint", primary.StoreType);
+            Assert.False(primary.Nullable);
+            foreach (var column in table.Columns)
+            {
+                var type = (table.Name, column.Name) switch
+                {
+                    // OAuth 客户端与幂等请求标识属于字符串协议，即使名称以 _id 结尾。
+                    ("sys_agent_grant", "client_id") or ("sys_agent_task", "request_id") => "varchar",
+                    (_, "sort_no") => "int",
+                    (_, var name) when name.EndsWith("_id", StringComparison.Ordinal) => "bigint",
+                    _ => null
+                };
+                if (type == "varchar")
+                    Assert.StartsWith("varchar(", column.StoreType);
+                else if (type is not null)
+                    Assert.Equal(type, column.StoreType);
+            }
+
+            var indexes = new[] { new IndexSchema("PRIMARY", true, ["id"]) }.Concat(table.Indexes ?? []);
+            var duplicates = indexes.GroupBy(index => (index.Unique, OrderedColumns: string.Join(",",
+                    index.Columns.Select((column, position) =>
+                        column.ToLowerInvariant() + ":" + (index.Directions?[position] ?? "ASC")))))
+                .Where(group => group.Skip(1).Any())
+                .Select(group => string.Join("、", group.Select(index => index.Name)));
+            Assert.True(!duplicates.Any(), $"{table.Name} 存在同形索引：{string.Join("；", duplicates)}");
+        }
+
+        output.WriteLine($"{(platform ? "平台" : "示例")}：{schema.Tables.Count} 表，"
+            + $"{schema.Tables.Sum(table => table.Columns.Count)} 列，"
+            + $"{schema.Tables.Sum(table => table.Indexes?.Count ?? 0)} 个配置索引，"
+            + $"{plan.Count} 条建表计划。");
+    }
+
+    /// <summary>测试与显式自举共用同一套发布目录和基础设施合成器。</summary>
+    private static (MetadataRegistry Registry, ProjectPhysicalModels Models) LoadPublishedModels()
+    {
+        var directory = MetadataDirectory();
+        var registry = new MetadataRegistry(Path.Combine(directory, "platform.json"), Path.Combine(directory, "demo.json"));
+        var models = new ProjectPhysicalModels(MetadataRegistry.Load(Path.Combine(directory, "files.json")),
+            MetadataRegistry.Load(Path.Combine(directory, "security.json")), registry);
+        return (registry, models);
     }
 
     /// <summary>查找当前编译来源，固定测试使用同一份发布元数据。</summary>
