@@ -22,12 +22,14 @@ internal static class ConfigurationRelationTargetRename
                 ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree"))
             .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
         var parentFields = await ReadFunctionParentFieldsAsync();
-        if (controls.Count == 0 && parentFields.Count == 0) return;
+        var ordinaryChanges = await ReadPublishedJoinChangesAsync(store, project, targetId, oldName, newName,
+            columnRows, controls, token);
+        if (controls.Count == 0 && parentFields.Count == 0 && ordinaryChanges.Count == 0) return;
 
         // 级联和功能表的父参数以实际旧表名解析，只接受当前项目内唯一的目标。
         var namedTarget = (parentFields.Count > 0 || controls.Values.Any(source => source.ControlKind == "CascadeTree")) &&
             await IsUniqueNamedTargetAsync();
-        var changes = new Dictionary<(string Table, long Id), Dictionary<string, object?>>();
+        var changes = ordinaryChanges.ToDictionary(item => ("config_column", item.Key), item => item.Value);
         foreach (var (id, source) in controls)
         {
             var detail = RewriteSourceDetail(source, source.ControlDetail);
@@ -140,6 +142,74 @@ internal static class ConfigurationRelationTargetRename
                 return false;
             }
         }
+    }
+
+    /// <summary>保留普通联接路径里实际使用的外键。约定旧表名只在已发布的联接中转成稳定表 ID。</summary>
+    private static async Task<Dictionary<long, Dictionary<string, object?>>> ReadPublishedJoinChangesAsync(
+        SqlRowStore store, long project, long targetId, string oldName, string newName,
+        IReadOnlyList<Dictionary<string, object?>> rows, IReadOnlyDictionary<long, ColumnMetadata> controls,
+        CancellationToken token)
+    {
+        var possible = rows.Where(row => !controls.ContainsKey(SqlRowStore.Id(row)) &&
+                SqlRowStore.Text(row, "column_name").EndsWith("_id", StringComparison.Ordinal) &&
+                (SqlRowStore.Text(row, "join_table") == oldName || SqlRowStore.Text(row, "column_name") == oldName + "_id"))
+            .Select(row => SqlRowStore.Text(row, "id")).ToHashSet(StringComparer.Ordinal);
+        if (possible.Count == 0 || !rows.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1))
+            return [];
+
+        var catalog = await ConfigurationJoinRules.ReadCatalogAsync(store, project, rows, token);
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == targetId.ToString(CultureInfo.InvariantCulture));
+        if (target is not { IsView: 0, IsFunctionTable: 0 } || target.TableName != oldName ||
+            catalog.ConfigTables.Count(table => table.TableName == oldName) != 1) return [];
+
+        var pages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        var candidates = new List<(ColumnMetadata Foreign, Dictionary<string, object?> Patch, IReadOnlySet<string> Consumers)>();
+        foreach (var field in catalog.ConfigColumns.Where(column => possible.Contains(column.Id) && column.IsVirtualColumn == 0))
+        {
+            var owner = tables[field.ConfigTableId];
+            if (owner is not { IsRongyu: 0 or 1, IsFunctionTable: 0, IsView: 0 }) continue;
+            var patch = ReadBinding(field, owner);
+            if (patch is null) continue;
+            var consumers = ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables, pages,
+                new(ConfigurationRelationReferenceKind.Column, field.Id));
+            if (consumers.Count > 0) candidates.Add((field, patch, consumers));
+        }
+        if (candidates.Count == 0) return [];
+
+        await ConfigurationJoinRules.LoadPlanInputsAsync(store, catalog, project, token);
+        var consumerIds = candidates.SelectMany(candidate => candidate.Consumers).ToHashSet(StringComparer.Ordinal);
+        var published = catalog.ConfigColumns.Where(column => consumerIds.Contains(column.Id) &&
+                ConfigurationReferenceRules.IsJoinColumn(column) && ConfigurationJoinRules.CanCompile(catalog, tables, column))
+            .Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
+        return candidates.Where(candidate => candidate.Consumers.Overlaps(published)).ToDictionary(
+            candidate => MetadataWorkbenchRules.ParseId(candidate.Foreign.Id), candidate => candidate.Patch);
+
+        Dictionary<string, object?>? ReadBinding(ColumnMetadata field, TableMetadata owner)
+        {
+            if (JoinedTable(field) != oldName)
+                return RelationStorageColumns.LegacyStoredJoinTarget(tables.Values, catalog.YzProjectId, owner, field)?.Id == target.Id
+                    ? new() { ["link_config_table_id"] = targetId } : null;
+
+            var linkedPage = field.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+            try
+            {
+                var detail = SelectionControlDetail.Resolve(field.ControlDetail, null);
+                if (!detail.MatchesTarget(field, detail, target) || !MatchesPage(linkedPage) || !MatchesPage(detail.PageId))
+                    return null;
+                var patch = new Dictionary<string, object?> { ["join_table"] = newName };
+                var rewritten = RewriteDetail(field.ControlDetail, field.ControlKind, oldName, newName);
+                if (rewritten != field.ControlDetail) patch["control_detail"] = rewritten;
+                return patch;
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
+            {
+                // 目标声明冲突或历史草稿仍由原配置入口处理。
+                return null;
+            }
+        }
+
+        bool MatchesPage(string id) => id.Length == 0 || pages.GetValueOrDefault(id)?.ConfigTableId == target.Id;
     }
 
     /// <summary>读取原字段页保存在关联表中的名字。</summary>

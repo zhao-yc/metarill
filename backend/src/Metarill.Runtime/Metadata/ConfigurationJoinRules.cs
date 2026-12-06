@@ -185,7 +185,7 @@ internal static class ConfigurationJoinRules
     }
 
     /// <summary>回填和实时读取使用相同的类型判定，此处只识别真实可发布的旧配置。</summary>
-    private static bool CanCompile(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables, ColumnMetadata column)
+    internal static bool CanCompile(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables, ColumnMetadata column)
     {
         try
         {

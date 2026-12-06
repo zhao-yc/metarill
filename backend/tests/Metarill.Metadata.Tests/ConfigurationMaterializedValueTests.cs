@@ -3912,6 +3912,117 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>改名保持普通联接的实际目标，包含中间表、约定外键和原关联页。</summary>
+    [Theory]
+    [InlineData(1, "convention", false)]
+    [InlineData(1, "convention", true)]
+    [InlineData(1, "named", true)]
+    [InlineData(0, "page", false)]
+    public async Task Dictionary_rename_preserves_published_ordinary_join(int storage, string binding, bool throughBridge)
+    {
+        using var f = new Fixture();
+        const string oldName = "lookup_code";
+        const string newName = "renamed_lookup";
+        f.Get("config_table", 10)["is_rongyu"] = storage;
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", oldName), ("is_rongyu", 1)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "bridge"), ("is_rongyu", 1)));
+        f.Add("config_table", Row(("id", 13L), ("yz_project_id", 2L), ("table_name", oldName), ("is_rongyu", 1)));
+        foreach (var table in new[] { 10L, 11L, 12L })
+        {
+            Field(table * 10 + 1, table, "id", "int64");
+            Field(table * 10 + 2, table, "yz_project_id", "int64");
+        }
+        Field(113, 11, "name", "string");
+        f.Add("config_page", Row(("id", 31L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("config_table_table_name", oldName)));
+        var keyName = binding == "convention" ? oldName + "_id" : "choice_id";
+        var foreign = Field(125, throughBridge ? 12L : 10L, keyName, "int64");
+        if (throughBridge) Field(105, 10L, "bridge_id", "int64")["link_config_table_id"] = 12L;
+        if (binding != "convention") foreign["join_table"] = oldName;
+        if (binding == "named") foreign["control_detail"] = Detail(oldName);
+        if (binding == "page") foreign["link_config_page_id"] = 31L;
+        var alias = (throughBridge ? " BrIdGe_ID." : " ") + keyName.ToUpperInvariant() + ".NaMe ";
+        var projection = Field(106, 10L, "lookup_name", "string");
+        projection["is_join_column"] = 1;
+        projection["column_full_name"] = alias;
+        var unused = Field(126, 12L, throughBridge ? "unrelated_id" : keyName, "int64");
+        unused["join_table"] = oldName;
+        Field(127, 12L, "other_project_id", "int64", 2)["join_table"] = oldName;
+        var conflicting = Field(128, 10L, "conflicting_id", "int64");
+        conflicting["join_table"] = oldName;
+        conflicting["link_config_table_id"] = 12L;
+        var deleted = Field(129, 10L, "deleted_id", "int64");
+        deleted["join_table"] = oldName;
+        deleted["delete_no"] = DateTime.UtcNow;
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var pageId = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6191080026669056").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        var originalCatalog = await metadata.LoadProjectAsync("1");
+        RequirePublication(originalCatalog);
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Rename(failAtEnd: true));
+        Assert.Equal("模拟改名事务末段失败", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Rename());
+
+        var saved = f.Get("config_column", 125L);
+        Assert.Equal(keyName, saved["column_name"]);
+        Assert.Equal(alias, f.Get("config_column", 106L)["column_full_name"]);
+        if (binding == "convention")
+            Assert.Equal(11L, SqlRowStore.Id(saved, "link_config_table_id"));
+        else
+            Assert.Equal(newName, saved["join_table"]);
+        if (binding == "named") Assert.Equal(Detail(newName), saved["control_detail"]);
+        if (binding == "page") Assert.Equal(31L, SqlRowStore.Id(saved, "link_config_page_id"));
+        foreach (var id in new[] { 126L, 127L, 128L, 129L }) Assert.Equal(oldName, f.Get("config_column", id)["join_table"]);
+        Assert.Equal(newName, f.Get("config_page", 31L)["config_table_table_name"]);
+
+        // 即使旧表名后来分给另一张表，原联接也继续跟随原目标 ID。
+        f.Add("config_table", Row(("id", 14L), ("yz_project_id", 1L), ("table_name", oldName), ("is_rongyu", 1)));
+        var currentCatalog = await metadata.LoadProjectAsync("1");
+        RequirePublication(currentCatalog);
+        var tables = currentCatalog.ConfigTables.ToDictionary(table => table.Id);
+        var pages = currentCatalog.ConfigPages.ToDictionary(page => page.Id);
+        Assert.Contains("106", ConfigurationReferenceRules.FindRelationConsumers(currentCatalog.ConfigColumns,
+            tables, pages, new(ConfigurationRelationReferenceKind.Table, "11")));
+        Assert.DoesNotContain("106", ConfigurationReferenceRules.FindRelationConsumers(currentCatalog.ConfigColumns,
+            tables, pages, new(ConfigurationRelationReferenceKind.Table, "14")));
+        if (storage == 1) Assert.Contains(newName, RelationMaintenanceCatalog.Compile(currentCatalog).MixedTargets);
+
+        static string Detail(string table) => JsonSerializer.Serialize(new { table, buttonText = "lookup_code" });
+
+        Task<bool> Rename(bool failAtEnd = false) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = Row(("table_name", oldName), ("is_rongyu", 1));
+            var current = Row(("table_name", newName), ("is_rongyu", 1));
+            var patch = Row(("table_name", newName));
+            await guard.BeforeMutationAsync(new(pageId, "config_table", RecordMutationOperation.Update, actor, f.Session.CurrentTransaction!));
+            await guard.BeforeWriteAsync(new(pageId, "config_table", RecordMutationOperation.Update, 11L, actor, original, current,
+                patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_table", 11L, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_table", 11L, patch));
+            if (failAtEnd) throw new InvalidOperationException("模拟改名事务末段失败");
+            return true;
+        });
+
+        Dictionary<string, object?> Field(long id, long table, string name, string type, long project = 1)
+        {
+            var row = Row(("id", id), ("yz_project_id", project), ("config_table_id", table), ("column_name", name),
+                ("logical_type", type), ("column_type", type == "string" ? "nvarchar" : "bigint"),
+                ("column_length", type == "string" ? "60" : ""), ("control_kind", "Text"),
+                ("is_db_not_null", name == "id" ? 1 : 0));
+            f.Add("config_column", row);
+            return row;
+        }
+
+        static void RequirePublication(MetadataCatalog catalog) => NonRedundantReads.RequireJoinProjection(catalog,
+            catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(column => column.Id == "106"));
+    }
+
     /// <summary>原表改名事务同步功能表已绑定的标量父参数和当前详情使用的约定父参数。</summary>
     [Fact]
     public async Task Function_parent_parameters_follow_the_dictionary_rename()
