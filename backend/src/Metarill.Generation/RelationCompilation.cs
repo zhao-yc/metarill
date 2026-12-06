@@ -17,7 +17,7 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
     // 全局固定页要求当前读锁，但不进入项目内冗余下拉的名称投影路径。
     internal bool FixedGlobalSelection { get; init; }
     internal bool CompoundProjectSource { get; init; }
-    internal bool CompoundStoredTextSource { get; init; }
+    internal bool CompoundStoredBusinessSource { get; init; }
     internal bool CompoundProjectTarget { get; init; }
     internal bool CanonicalProjectParent { get; init; }
     internal IReadOnlyList<ColumnModel> IndependentOrder { get; init; } = [];
@@ -362,7 +362,7 @@ internal static class RelationCompilation
             var sameParentTable=sourceParents is [var sourceParent]&&targetParents is [var targetParent]&&
                 sourceParent.Source.Id==targetParent.Source.Id;
             // 替代业务键不能仅凭父表相同就沿用同一个父参数。
-            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu==0&&target.Source.IsRongyu==0&&
+            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu is (0 or 1)&&target.Source.IsRongyu==0&&
                 !owner.IsGlobal&&!target.IsGlobal&&
                 (NonRedundantCrossParentCompilation.UsesInt32Parent(model,owner,page)||
                     NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
@@ -370,7 +370,7 @@ internal static class RelationCompilation
                 scopes.Any(scope=>scope.Source=="parent"&&!fixedParent.HasTarget(scope.Column.Source.Id,logicalOnly:true))||
                 !NonRedundantCrossParentCompilation.SharesInt32Parent(model,owner,page,target,targetPage)))
                 throw new NotSupportedException("原单值关联的来源和目标必须共用同一发布的跨表 INT 父键。");
-            var compoundSource=projectParentScope&&sameParentTable&&sourceKeys.Length>1&&
+            var compoundSource=projectParentScope&&!sharedInt32CrossParent&&sameParentTable&&sourceKeys.Length>1&&
                 sourceKeys.All(column=>NonRedundantReadCompilation.Physical(model,owner,column));
             var targetKeys=targetPage.Scopes.Concat(scopes).Where(scope=>scope.Source=="parent")
                 .Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id).Take(2).ToArray();
@@ -437,7 +437,7 @@ internal static class RelationCompilation
                 SharedSelfTreeParent = sharedTree,
                 FixedGlobalSelection = globalFixedSelection,
                 CompoundProjectSource = compoundProjectSource is not null,
-                CompoundStoredTextSource = owner.Source.IsRongyu==1&&sharedTextParent is not null&&
+                CompoundStoredBusinessSource = owner.Source.IsRongyu==1&&(sharedTextParent is not null||sharedInt32CrossParent)&&
                     sourceBinding is {AdditionalColumns.Count:>0},
                 CompoundProjectTarget = compoundTarget&&publishedParent is {Logical:false,Global:false,AdditionalTargets.Count:>0},
                 CanonicalProjectParent = canonicalProjectParent,

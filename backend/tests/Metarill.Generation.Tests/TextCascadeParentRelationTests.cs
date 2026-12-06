@@ -335,11 +335,21 @@ public sealed class TextCascadeParentRelationTests
 
     /// <summary>原下拉和选档把同一发布的 INT 跨表业务键用于候选、保存和原工作簿。</summary>
     [Theory]
-    [InlineData("OnlyNew", "list")]
-    [InlineData("OverWriteByFirstColumn", "edit")]
-    public async Task Published_int32_cross_parent_scopes_original_single_choices(string import, string export)
+    [InlineData("OnlyNew", "list", 0)]
+    [InlineData("OverWriteByFirstColumn", "edit", 0)]
+    [InlineData("OnlyNew", "list", 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", 1, true)]
+    public async Task Published_int32_cross_parent_scopes_original_single_choices(string import, string export, int sourceStorage,
+        bool compound = false)
     {
-        var catalog = Int32SingleChoiceCatalog(import, export);
+        var catalog = Int32SingleChoiceCatalog(import, export, sourceStorage);
+        if (compound)
+        {
+            AddSecondTextAncestor(catalog);
+            var field = catalog.ConfigColumns.Single(column => column.Id == "290");
+            field.LogicalType = "int32";
+            field.ColumnLength = "";
+        }
         const string ns = "Example.Int32CrossSingleChoices";
         var model = GenerationModel.Create(catalog, ns);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -357,7 +367,8 @@ public sealed class TextCascadeParentRelationTests
             Assert.True(ui.SameParent);
             Assert.False(ui.UnresolvedTarget);
             Assert.True(relation.SharedInt32CrossParent);
-            Assert.True(relation.LogicalSourceParent);
+            Assert.Equal(sourceStorage == 0, relation.LogicalSourceParent);
+            Assert.Equal(compound, relation.CompoundStoredBusinessSource);
 
             var plan = Metarill.Data.Queries.NonRedundantReads.CompileCrossPageCandidate(
                 catalog, relation.Target.Source.Id, relation.TargetPage.Source.Id, ["id"], []);
@@ -369,6 +380,30 @@ public sealed class TextCascadeParentRelationTests
                 session.Select<ScopeRow>(), session, plan, "same_int_parent", catalog.YzProjectId, false, "2147483648"));
         }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if (sourceStorage == 1)
+        {
+            var caches = RelationPropagationCompilation.DerivedBindings(model)
+                .Where(binding => binding.Foreign.Source.Id is "700" or "702").ToArray();
+            Assert.Equal(new[] { "810", "820" }, caches.Select(binding => binding.ScopedSinglePageId));
+            var maintenance = MixedRelationPropagationCompilation.ForModel(model);
+            Assert.Contains("business_key", maintenance.MixedTargetKeys("textrel_country"));
+            Assert.Contains("listitem_name", maintenance.MixedSourceColumns["textrel_source"]);
+            Assert.Contains("singleitem_name", maintenance.MixedSourceColumns["textrel_source"]);
+
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(
+                maintenance.GetType().GetProperty("Plans", flags)!.GetValue(maintenance));
+            var cachePlan = plans["2"]!;
+            Assert.Null(cachePlan.GetType().GetProperty("Error")!.GetValue(cachePlan));
+            var read = cachePlan.GetType().GetProperty("Read")!.GetValue(cachePlan)!;
+            foreach (var field in new[] { "listitem_name", "singleitem_name" })
+            {
+                var expression = Assert.IsType<string>(read.GetType().GetMethod("Expression", flags)!.Invoke(read, [field]));
+                Assert.Contains("b.`country_id`", expression);
+                Assert.Contains("`business_key`", expression);
+                if (compound) Assert.Contains("b.`other_country_id`", expression);
+            }
+        }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-int32-cross-single-choices");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -379,10 +414,12 @@ public sealed class TextCascadeParentRelationTests
             foreach (var id in new[] { "700", "702" })
             {
                 Assert.Contains($"OptionsMembership201_{id}.BindAccount(actor)", service);
-                Assert.Contains($"OptionsScope201_{id}Async(logicalRelationParentId, null, actor, cancellationToken, true, false", service);
+                var sourceParent = sourceStorage == 0 ? "logicalRelationParentId" : "entity.CountryId?.ToString(CultureInfo.InvariantCulture)";
+                Assert.Contains($"OptionsScope201_{id}Async({sourceParent}, null, actor, cancellationToken, true, false", service);
                 Assert.Contains($"ImportRelation201_{id}Async", service);
             }
             Assert.DoesNotContain("var targetParent0 = session.Select<TextrelCountry>", service);
+            if (compound) Assert.Contains("单值关联来源记录的父键必须一致", service);
             Assert.Contains("Export201Async", service);
             foreach (var operation in new[] { "restore", "build" })
                 await NonRedundantApplicationFixture.BuildAsync(directory, operation);
@@ -391,10 +428,12 @@ public sealed class TextCascadeParentRelationTests
     }
 
     /// <summary>字典改用真实主键父范围时，来源的 INT 业务键不能被透传过去。</summary>
-    [Fact]
-    public void Int32_relation_does_not_reuse_alternate_parent_as_primary_key()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Int32_relation_does_not_reuse_alternate_parent_as_primary_key(int sourceStorage)
     {
-        var catalog = Int32SingleChoiceCatalog("OnlyNew", "list");
+        var catalog = Int32SingleChoiceCatalog("OnlyNew", "list", sourceStorage);
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "8106");
         catalog.ConfigColumns.RemoveAll(column => column.Id == "8106");
         catalog.ConfigColumns.Single(column => column.Id == "8104").LogicalType = "int64";
@@ -405,9 +444,9 @@ public sealed class TextCascadeParentRelationTests
     }
 
     /// <summary>为原下拉与单选发布使用同一项目内 INT 祖先的独立字典。</summary>
-    private static MetadataCatalog Int32SingleChoiceCatalog(string import, string export)
+    private static MetadataCatalog Int32SingleChoiceCatalog(string import, string export, int sourceStorage = 0)
     {
-        var catalog = Catalog(0, import, export);
+        var catalog = Catalog(sourceStorage, import, export);
         // 单值关系使用独立字典，避免其他控件的父范围影响本用例。
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" &&
             field.ConfigColumnId is "704" or "705" or "706" or "707");
@@ -1315,7 +1354,7 @@ public sealed class TextCascadeParentRelationTests
             Assert.Equal("282",relation.FixedSourceParent?.Source.Id);
             Assert.True(ControlRenderer.RelationContext(page,relation,false).SameParent);
             Assert.True(relation.FixedParent?.Logical);
-            Assert.Equal(compound,relation.CompoundStoredTextSource);
+            Assert.Equal(compound,relation.CompoundStoredBusinessSource);
         });
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var caches=RelationPropagationCompilation.DerivedBindings(model)

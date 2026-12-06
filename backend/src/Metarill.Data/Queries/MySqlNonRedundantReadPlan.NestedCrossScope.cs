@@ -1973,7 +1973,14 @@ public static partial class MySqlNonRedundantReadCompiler
             if(table.IsRongyu==1&&target.IsRongyu==0&&parent is {Logical:true}&&binding is not null&&
                 (!parent.Global||binding.AdditionalColumns.Count>0&&parent.Target.LogicalType=="string")&&
                 !GlobalCrossTableTarget.Declared(table)&&!GlobalCrossTableTarget.Declared(target))
-                sharedTextParent=UsesSharedSparseTextParent(target,page,parent,table,binding);
+            {
+                if(!parent.Global&&parent.LogicalAlternateKey(catalog,target) is {LogicalType:"int32"})
+                {
+                    if(!UsesSharedSparseBusinessParent(target,page,parent,table,binding,int32Key:true))
+                        throw new InvalidOperationException("单值名称缓存缺少共同发布的 INT 业务父路径。");
+                }
+                else sharedTextParent=UsesSharedSparseBusinessParent(target,page,parent,table,binding);
+            }
             var sourceParent=binding is not null&&(parent?.Logical==true||binding.LogicalPages.Count>0||binding.AdditionalColumns.Count>0)
                 ?SingleSourceParentValue(table,owner,binding,cacheOwner):null;
             // 反查需要从最终写回的根表出发，保存中间记录及逻辑父表达式引用的祖先别名。

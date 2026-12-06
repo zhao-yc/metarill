@@ -1460,7 +1460,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 Touch(alias,"id");RegisterReverse(alias,target,prefix,source,sourceType,targetKey is null?null:Column(target,targetKey));
                 if(directSave)directSaveAliases.Add(alias);
             }
-            if(refreshFields is not null&&sourceType is not("int64" or "string"))throw new NotSupportedException("维护关系ID必须为int64或规范字符串。");
+            // 普通关系仍绑定 BIGINT 主键，跨表维护才可沿已发布的同位宽业务键反查。
+            var int32BusinessKey=sourceType=="int32"&&targetKey is not null&&reverseAlternate&&
+                Column(target,targetKey).LogicalType=="int32";
+            if(refreshFields is not null&&sourceType is not("int64" or "string")&&!int32BusinessKey)
+                throw new NotSupportedException("维护关系ID必须为int64、规范字符串或已发布的INT业务键。");
             var keySql=alias+"."+Q(targetKey??"id");
             var textTarget=targetKey is not null&&Column(target,targetKey).LogicalType=="string";
             var equality=textTarget

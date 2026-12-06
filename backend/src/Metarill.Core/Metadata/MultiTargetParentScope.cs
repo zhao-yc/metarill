@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Metarill.Core.Security;
 
 namespace Metarill.Core.Metadata;
@@ -468,14 +469,26 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var projectSource=!Global&&source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&targetTable is not null&&!globalDictionary;
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
+        var storedCrossParent=projectSingleSource&&source.IsRongyu==1&&Logical&&targetTable is {IsRongyu:0}&&
+            LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate?alternate:null;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
             (sourcePageId is null||page.Id==sourcePageId)).ToArray();
         var selected=sourcePages.Select(page=>
         {
             var fields=allFields.Select(column=>column.ColumnName);
-            var scoped=FixedConditionPlan.Compile(page.WhereSql,fields).Terms.Where(term=>
-                term.Comparison==FixedConditionComparison.Equal&&term.Values.Count==1&&
+            var condition=FixedConditionPlan.Compile(page.WhereSql,fields);
+            var scoped=condition.Terms.Where(term=>term.Comparison==FixedConditionComparison.Equal&&term.Values.Count==1&&
                 term.Values[0].Kind==FixedConditionValueKind.Variable&&IsParameter(term.Values[0].Text)).ToArray();
+            if(storedCrossParent is not null)
+            {
+                // INT 字典按实际持久的级联上级取值。完整候选和名称计划继续复核发布路径。
+                var stored=allFields.Where(column=>scoped.Any(term=>term.Field==column.ColumnName))
+                    .OrderBy(column=>column.Id,StringComparer.Ordinal).ToArray();
+                if(stored.Length==0||stored.Length!=condition.Terms.Count(ParentTerm)||stored.Any(column=>column.Id==relation.Id||
+                    !UsesStoredCrossInt32Key(catalog,source,page,columns,column,storedCrossParent)))
+                    throw Invalid();
+                return (Column:(ColumnMetadata?)stored[0],Page:(PageMetadata?)null,AdditionalColumns:stored[1..]);
+            }
             // 独立表单父级只能从实际详情开放的唯一物理字段取得。
             if(allowFormParent&&scoped.Length==0)
             {
@@ -571,6 +584,34 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         }
         return new(selected[0].Column!,selected.Select(item=>item.Page).OfType<PageMetadata>().ToArray())
             {AdditionalColumns=selected[0].AdditionalColumns,SourcePages=sourcePages};
+    }
+
+    /// <summary>R1 来源的当前页父参数须绑定同一实体、同一唯一 INT 业务键和实际物理槽。</summary>
+    private bool UsesStoredCrossInt32Key(MetadataCatalog catalog,TableMetadata source,PageMetadata page,
+        IReadOnlyList<ColumnMetadata> columns,ColumnMetadata slot,ColumnMetadata key)
+    {
+        if(slot.LogicalType is not ("int32" or "int64" or "string")||
+            !GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,source),source,slot)||
+            slot.LinkConfigTableId.Length>0&&slot.LinkConfigTableId!=Parent.Id)return false;
+        var found=false;
+        foreach(var control in columns.Where(column=>column.ControlKind=="CascadeTree"&&
+            CrossTableStorageColumns.ContainsPathField(column,slot.ColumnName)))
+        {
+            var prefixes=CrossTableStorageColumns.LevelPrefixes(control);
+            var index=Array.FindIndex(prefixes.ToArray(),prefix=>prefix+"_id"==slot.ColumnName);
+            if(index<0)continue;
+            var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==control.Id)
+                ?.Extra.GetValueOrDefault("controlDetail").ToString();
+            if(!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,overlay,allowPageRoleAliases:true))
+                return false;
+            using var definition=JsonDocument.Parse(control.ControlDetail);
+            var level=definition.RootElement.GetProperty("levels")[index];
+            if(level.GetProperty("table").GetString()!=Parent.TableName||
+                CrossTableStorageColumns.AlternateLevelKey(catalog,Parent,level)?.Id!=key.Id)
+                return false;
+            found=true;
+        }
+        return found;
     }
 
     /// <summary>区分实际物理自树节点业务键与普通实体主键，页覆盖不能重定向拓扑。</summary>

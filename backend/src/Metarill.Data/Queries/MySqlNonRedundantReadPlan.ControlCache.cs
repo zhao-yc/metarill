@@ -279,7 +279,7 @@ public static partial class MySqlNonRedundantReadCompiler
             // 每个稀疏字段都须从本页还原同一真实文本祖先，不能只证明代表列。
             var fields=sourceParent.AdditionalColumns.Prepend(sourceParent.Column);
             var targets=targetParent.AdditionalTargets.Prepend(targetParent).ToArray();
-            var matches=fields.SelectMany(field=>targets.Select(scope=>UsesSharedStoredTextParent(source,
+            var matches=fields.SelectMany(field=>targets.Select(scope=>MatchesStoredCrossBusinessParent(source,
                 new(field,sourceParent.LogicalPages),target,[targetPage],scope.Target,compoundStored:false))).ToArray();
             if(matches.Any(match=>match)&&matches.Any(match=>!match))
                 throw new InvalidOperationException("非冗余复合来源父必须逐条使用相同发布文本父路径。");
@@ -293,29 +293,30 @@ public static partial class MySqlNonRedundantReadCompiler
             return true;
         }
 
-        /// <summary>稀疏目标的每个文本父层位必须与所有冗余来源页的持久文本键一致。</summary>
-        private bool UsesSharedSparseTextParent(TableMetadata sparse,PageMetadata sparsePage,MultiTargetParentScope scope,
-            TableMetadata stored,MultiSourceParent storedParent)
+        /// <summary>稀疏字典的业务父层位必须与全部冗余来源页的持久键一致。</summary>
+        private bool UsesSharedSparseBusinessParent(TableMetadata sparse,PageMetadata sparsePage,MultiTargetParentScope scope,
+            TableMetadata stored,MultiSourceParent storedParent,bool int32Key=false)
         {
             var storedPages=catalog.ConfigPages.Where(page=>page.ConfigTableId==stored.Id).ToArray();
-            var compoundTarget=scope.HasCompoundLogicalTextKey(catalog,sparse,allowGlobalParent:true);
+            var compoundTarget=int32Key?scope.HasSameLogicalKey(catalog,sparse):
+                scope.HasCompoundLogicalTextKey(catalog,sparse,allowGlobalParent:true);
             IEnumerable<MultiTargetParentScope> targets=compoundTarget?scope.AdditionalTargets.Prepend(scope):[scope];
             var storedFields=storedParent.AdditionalColumns.Prepend(storedParent.Column);
             // 逐对证明发布路径。先检查全部字段，前一字段无文本路径时仍要拒绝后续混用业务键。
-            var matches=targets.SelectMany(child=>storedFields.Select(field=>UsesSharedStoredTextParent(
+            var matches=targets.SelectMany(child=>storedFields.Select(field=>MatchesStoredCrossBusinessParent(
                 sparse,new(child.Target,[sparsePage]),stored,storedPages,field,
-                !compoundTarget&&scope.AdditionalTargets.Count>0,storedToSparse:true))).ToArray();
+                !compoundTarget&&scope.AdditionalTargets.Count>0,storedToSparse:true,int32Key:int32Key))).ToArray();
             return matches.All(match=>match);
         }
 
-        /// <summary>保存、传播和回填也从实际发布的各来源页复核物理文本键，不能按存储类型猜测。</summary>
-        private bool UsesSharedStoredTextParent(TableMetadata sparse,MultiSourceParent sparseParent,TableMetadata stored,
-            IReadOnlyList<PageMetadata> storedPages,ColumnMetadata storedColumn,bool compoundStored,bool storedToSparse=false)
+        /// <summary>保存、传播和回填从实际发布页复核业务键，不能按存储类型猜测。</summary>
+        private bool MatchesStoredCrossBusinessParent(TableMetadata sparse,MultiSourceParent sparseParent,TableMetadata stored,
+            IReadOnlyList<PageMetadata> storedPages,ColumnMetadata storedColumn,bool compoundStored,bool storedToSparse=false,bool int32Key=false)
         {
             var field=sparseParent.Column.ColumnName;
             var bindings=sparseParent.LogicalPages.SelectMany(page=>CrossMembershipBindings(catalog,sparse,page,
                 new HashSet<string>(StringComparer.Ordinal){field})).DistinctBy(binding=>binding.SourceColumnId).ToArray();
-            var paths=new List<(string TableId,string PageId,string NameId,string? Parent,string Key,bool Text)[]>();
+            var paths=new List<(string TableId,string PageId,string NameId,string? Parent,string Key,bool Text,bool Int32)[]>();
             foreach(var binding in bindings)
             {
                 var control=catalog.ConfigColumns.Single(column=>column.Id==binding.SourceColumnId&&column.ConfigTableId==sparse.Id);
@@ -333,22 +334,24 @@ public static partial class MySqlNonRedundantReadCompiler
                     var name=Value(entry,"nameField");
                     var key=CrossTableStorageColumns.AlternateLevelKey(catalog,table,entry);
                     return (table.Id,binding.Levels[levelIndex].PageId,Column(table,name.Length==0?"name":name).Id,
-                        levelIndex==0?null:Value(entry,"parentField"),key?.ColumnName??"id",key?.LogicalType=="string");
+                        levelIndex==0?null:Value(entry,"parentField"),key?.ColumnName??"id",key?.LogicalType=="string",key?.LogicalType=="int32");
                 }).ToArray());
             }
-            var sparseText=paths.Any(path=>path[^1].Text);
-            if(!sparseText&&(!storedToSparse||storedColumn.LogicalType!="string"))return false;
+            var sparseBusinessKey=paths.Any(path=>int32Key?path[^1].Int32:path[^1].Text);
+            if(!sparseBusinessKey&&(int32Key||!storedToSparse||storedColumn.LogicalType!="string"))return false;
             var published=storedPages.Select(page=>RedundantSharedParents.Compile(catalog,stored.Id,page.Id)
                 .GetValueOrDefault(storedColumn.Id)).ToArray();
-            if(!sparseText&&!published.Any(path=>path?.Levels[^1].TextKey==true))return false;
-            if(!sparseText||published.Length==0||sparse.YzProjectId!=catalog.YzProjectId||stored.YzProjectId!=catalog.YzProjectId||
+            if(!sparseBusinessKey&&!published.Any(path=>path?.Levels[^1].TextKey==true))return false;
+            if(!sparseBusinessKey||published.Length==0||sparse.YzProjectId!=catalog.YzProjectId||stored.YzProjectId!=catalog.YzProjectId||
                 sparseParent.LogicalPages.Concat(storedPages).Any(page=>page.YzProjectId!=catalog.YzProjectId)||
                 sparseParent.AdditionalColumns.Count>0||compoundStored||
-                published.Any(expected=>expected is null||paths.Any(path=>!path[^1].Text||path.Length!=expected.Levels.Count||
-                    path.Where((level,index)=>!level.Equals((expected.Levels[index].TableId,expected.Levels[index].PageId,
-                        expected.Levels[index].NameId,expected.Levels[index].Parent,expected.Levels[index].KeyColumn,
-                        expected.Levels[index].TextKey))).Any())))
-                throw new InvalidOperationException("非冗余与冗余记录必须使用相同发布文本父路径。");
+                published.Any(expected=>expected is null||paths.Any(path=>!(int32Key?path[^1].Int32:path[^1].Text)||
+                    path.Length!=expected.Levels.Count||path.Where((level,index)=>!level.Equals((
+                        expected.Levels[index].TableId,expected.Levels[index].PageId,expected.Levels[index].NameId,
+                        expected.Levels[index].Parent,expected.Levels[index].KeyColumn,expected.Levels[index].TextKey,
+                        expected.Levels[index].Int32Key))).Any())))
+                throw new InvalidOperationException(int32Key?"非冗余与冗余记录必须使用相同发布 INT 父路径。":
+                    "非冗余与冗余记录必须使用相同发布文本父路径。");
             return true;
         }
 

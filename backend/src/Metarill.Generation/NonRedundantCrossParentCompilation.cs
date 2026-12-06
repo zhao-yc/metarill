@@ -29,8 +29,16 @@ internal static class NonRedundantCrossParentCompilation
 
     /// <summary>确定来源的页面参数是否使用跨表 INT 业务键，即使实体列的存储类型较宽。</summary>
     internal static bool UsesInt32Parent(GenerationModel model,TableModel table,PageModel page)=>
-        page.Scopes.Any(scope=>scope.Source=="parent"&&Find(model,table,page,scope.Column) is {} path&&
-            path.Read.Levels[path.Index].Int32Key);
+        page.Scopes.Any(scope=>scope.Source=="parent"&&Int32Path(model,table,page,scope.Column) is not null);
+
+    /// <summary>取实际发布的稀疏层位或已持久化的冗余祖先槽。</summary>
+    private static SharedRedundantParentPath? Int32Path(GenerationModel model,TableModel table,PageModel page,ColumnModel field)
+    {
+        var path=table.Source.IsRongyu==1
+            ?SharedRedundantParentCompilation.ForColumn(model,table,page,field).SingleOrDefault()
+            :Find(model,table,page,field) is {} sparse?new SharedRedundantParentPath(sparse.Read,sparse.Index):null;
+        return path is {Level.Int32Key:true}?path:null;
+    }
 
     /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
     internal static bool SharesInt32Parent(GenerationModel model,TableModel source,PageModel sourcePage,
@@ -41,15 +49,14 @@ internal static class NonRedundantCrossParentCompilation
 
         string? Identity(TableModel table,PageModel page)
         {
-            if(table.Source.IsRongyu!=0||table.IsGlobal||table.Source.YzProjectId!=model.Catalog.YzProjectId||
+            if(table.Source.IsRongyu is not (0 or 1)||table.IsGlobal||table.Source.YzProjectId!=model.Catalog.YzProjectId||
                 page.Source.YzProjectId!=model.Catalog.YzProjectId)return null;
             var fields=page.Scopes.Where(scope=>scope.Source=="parent")
                 .Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id);
-            var paths=fields.Select(column=>Find(model,table,page,column)).ToArray();
-            if(paths.Length==0||paths.Any(path=>path is null||!path.Value.Read.Levels[path.Value.Index].Int32Key))
-                return null;
-            var identities=paths.Select(path=>SharedRedundantParentCompilation.Identity(
-                new SharedRedundantParentPath(path!.Value.Read,path.Value.Index))).Distinct(StringComparer.Ordinal).ToArray();
+            var paths=fields.Select(column=>Int32Path(model,table,page,column)).ToArray();
+            if(paths.Length==0||paths.Any(path=>path is null))return null;
+            var identities=paths.Select(path=>SharedRedundantParentCompilation.Identity(path!))
+                .Distinct(StringComparer.Ordinal).ToArray();
             return identities is [var identity]?identity:null;
         }
     }
