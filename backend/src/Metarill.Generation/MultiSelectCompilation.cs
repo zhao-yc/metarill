@@ -154,9 +154,15 @@ internal static class MultiSelectCompilation
             var derived=DerivedMultiNamesCompilation.Declared(model,target,name);
             // 功能表确认直接使用目标页的查询范围；业务表的写入和导入也需要同一精确范围。
             var exactTarget=functionForm?null:ExactDataManageCompilation.Resolve(model,target,targetPage);
-            // 非冗余备用页单独证明与来源共用的树路径，冗余名称副本仍绑定表级字典页。
+            var fixedPage=root.PageId;
+            var pageOverride=pageId!=fixedPage;
+            var storedDictionaryOverride = storedProjectName && !functionForm && table.Source.IsRongyu == 1 && pageOverride;
+            if (storedDictionaryOverride && (changedName ||
+                !EquivalentStoredDictionary(model, target, targetPage, name, root, effective)))
+                return Gap("已存联接名称的冗余多选要求备用字典发布同一名称及相同范围。");
+            // 同范围备用页也须独立证明共用的树节点键和祖先，名称回填仍使用表级字典。
             var sharedSelfTreeParent=!functionForm&&
-                (pageId==root.PageId||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
+                (!pageOverride||storedDictionaryOverride||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
             var scoped=sharedSelfTreeParent is null&&storedInt32Parent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
@@ -168,12 +174,6 @@ internal static class MultiSelectCompilation
                 return Gap("共用文本父键的多选需要已证明的标量名称和发布页面条件。");
 
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
-            var fixedPage=root.PageId;
-            var pageOverride=pageId!=fixedPage;
-            var storedDictionaryOverride = storedProjectName && !functionForm && table.Source.IsRongyu == 1 && pageOverride;
-            if (storedDictionaryOverride && (changedName ||
-                !EquivalentStoredDictionary(model, target, targetPage, name, root, effective)))
-                return Gap("已存联接名称的冗余多选要求备用字典发布同一名称及相同范围。");
             if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
             if(!functionForm&&storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))

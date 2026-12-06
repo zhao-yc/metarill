@@ -694,9 +694,11 @@ public static partial class MySqlNonRedundantReadCompiler
                     MultiCandidateParent is {SelfTreeBusinessParent:true} or {StoredCrossInt32Key:not null} &&
                     MultiCandidateParent.HasTarget(column.Id)&&
                     rootStorage.IsPhysical(column);
+                // 多选自树的回填只读取实际字典发布的显示列，文本联接副本也须经过同一证明。
                 return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) || publishedParentKey ||
                     scopedPhysicalCandidate && multiLabel && field == cascadeLabelField && SelectedMultiPage is {} projectDictionary &&
-                    MultiValueLabel.IsTyped(column.LogicalType) &&
+                    (MultiValueLabel.IsTyped(column.LogicalType) ||
+                     column.LogicalType == "string" && projectDictionary.Extra.GetValueOrDefault("type").ToString() == "2") &&
                     ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,root,projectDictionary,column) ||
                     scopedPhysicalCandidate && rootStorage.IsPhysical(column) &&
                     (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
