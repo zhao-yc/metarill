@@ -13,9 +13,9 @@ function queryIdentity() {
 	return JSON.stringify(snapshot([read('loginStateId') || '', read('sysParams') || {}]))
 }
 
-/** 子表没有父记录时不能请求全表，数字零仍是有效的父记录标识。 */
-function missingParent(page) {
-	return page.is_son_page && (page.parent_id === null || page.parent_id === undefined || String(page.parent_id).trim() === '')
+/** 按 JavaWhitespace.IsBlank 解释文本父键，保留不换行空格等实际业务字符。 */
+export function isTextParentKey(value) {
+	return typeof value === 'string' && !/^[\u0009-\u000d\u001c-\u0020\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*$/.test(value)
 }
 
 /** 读取服务端页数和条数，缺省或非法数字按零展示。 */
@@ -32,9 +32,15 @@ export function mergeListRowAfterSave(row, entity) {
 }
 
 /** 创建普通列表与子表共用的状态机；页面仍负责首次加载和自己的交互。 */
-export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onParentChanged, additionalData, emptyResult, canLoad, showNetworkError = false, skeleton = false } = {}) {
+export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onParentChanged, additionalData, emptyResult, canLoad, showNetworkError = false, skeleton = false, textParent = false } = {}) {
 	// 请求任务、代次和查询快照不进入 Vue 响应式对象，也不在不同组件间共享。
 	const instances = new WeakMap()
+
+	/** 子页按生成时确定的父键类型判断能否加载，普通数字父键继续允许零。 */
+	function missingParent(page) {
+		const parent = page.parent_id
+		return page.is_son_page && (textParent ? !isTextParentKey(parent) : parent == null || String(parent).trim() === '')
+	}
 
 	/** 按组件实例惰性建立请求状态。 */
 	function state(page) {
@@ -301,6 +307,8 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 		/** Vue 子表组件销毁入口。 */
 		beforeUnmount() { dispose(this) },
 		methods: {
+			/** 打开子详情和加载列表共用同一父键判断。 */
+			isMissingListParent() { return missingParent(this) },
 			/** 只清理当前身份的旧行、分页、统计与在途请求；下一次登录仍可刷新。 */
 			resetListContext() { resetContext(this) },
 			/** 文件选择及回执只属于发起时的列表上下文，普通查询刷新不影响仍在当前页的操作。 */

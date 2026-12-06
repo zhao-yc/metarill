@@ -14,6 +14,7 @@ internal static partial class OriginalUniappListRenderer
     {
         var kind = Integer(page.Source.Extra, "type", 0);
         var child = page.Scopes.Any(scope => scope.Source == "parent");
+        var textParent = child && CrossTableReadCompilation.TextSourceParent(model, table, page) is not null;
         var selection = kind == 2;
         var detail = table.Source.TableName + "_detail_" + page.Source.Id;
         var emitsDetail = OriginalDetailContext.EmitsPage(page.Source);
@@ -24,7 +25,7 @@ internal static partial class OriginalUniappListRenderer
         var layout = Integer(page.Source.Extra, "mobileListPageStyleType", 1);
         if (layout is < 1 or > 3) throw new InvalidOperationException("原移动列表布局只支持1、2、3，不得静默换成新布局。");
         var fields = page.ListColumns;
-        var filter = Filters(model, table, page);
+        var filter = Filters(model, table, page, textParent);
         // 默认筛选整组应用，避免字段顺序触发级联清理或用半组条件回读远程选项。
         var filterDefaults = filter.Defaults;
         if (filterDefaults.Length > 0 &&
@@ -73,7 +74,7 @@ internal static partial class OriginalUniappListRenderer
                 .Replace("##row_detail_click##", mobileRowAction, StringComparison.Ordinal),
             ["multi_select_buttons"] = selection ? "<view class=\"multi-select-page-buttons\"><button size=\"mini\" @click=\"toggleSelectedOnly\">{{ showSelectedOnly ? '查看全部' : '仅看已选' }}</button><button type=\"primary\" size=\"mini\" @click=\"sureSelect\">选好了（{{ selectedList.length }}）</button><button size=\"mini\" @click=\"sureClose\">关闭</button></view>" : "",
             ["child_detail_popup"] = canPopup ? Popup(page, detail) : "",
-            ["script_top"] = ScriptTop(model, table, page, detail, canPopup || listEdit, selection, child, filter.OptionFields, filter.RemoteOptions, filter.CheckboxOptions),
+            ["script_top"] = ScriptTop(model, table, page, detail, canPopup || listEdit, selection, child, textParent, filter.OptionFields, filter.RemoteOptions, filter.CheckboxOptions),
             ["//##other_return_data##"] = data.ToString(),
             ["//##lists_list_and_index##"] = "",
             ["//##const_list_column_ranges##"] = "",
@@ -88,6 +89,7 @@ internal static partial class OriginalUniappListRenderer
             ["table_name"] = table.Source.TableName, ["page_sn"] = page.Source.Id, ["page_id"] = page.Source.Id,
             // 父级只读提示随子详情的新页面导航传递，弹窗和行内详情仍通过原属性继承。
             ["parent_read_only_query"] = child ? " + (this.is_son_page && this.parentReadOnlyCondition ? '&parentReadOnly=1' : '')" : "",
+            ["parent_missing_guard"] = textParent ? "this.isMissingListParent()" : "this.is_son_page && utils.isBlank(this.parent_id)",
             ["toDetailNewGuard"] = child ? "if (id === '' && (this.readOnlyCondition || !this.page_is_new)) {" : "if (id === '' && (this.readOnlyCondition || !this.page_is_new || !yzp.hasPagePermission(this.page_sn, 'is_new'))) {",
             ["toDetailQueryGuard"] = child ? "if (id !== '' && !this.page_is_edit) {" : "if (id !== '' && (!this.page_is_edit || !yzp.hasPagePermission(this.page_sn, 'is_query'))) {"
         };

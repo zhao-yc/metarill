@@ -105,6 +105,12 @@ originalChildrenReady() { return this.recordReady && this.permissionsReady && Bo
 readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Boolean(this.id && !this.recordReady) || Boolean(this.parentReadOnlyCondition || this.routeReadOnly || getApp().globalData.readOnly || (this.page_is_function_table ? !this.page_is_update : this.id ? !this.page_is_update : !this.page_is_new)) || !yzp.hasPagePermission(this.page_sn,this.page_is_function_table || this.id ? 'is_update' : 'is_new'){{(readOnly is not null ? " || Boolean("+readOnly.JavaScript+")" : "")}}; },
 """);
         c.Data.Append($"page_is_update:{ChildrenCompilation.CanUpdate(page).ToString().ToLowerInvariant()},page_is_save:{ChildrenCompilation.CanUpdate(page).ToString().ToLowerInvariant()},page_is_delete:{(table.Source.IsFunctionTable==0&&page.Source.IsDelete==1).ToString().ToLowerInvariant()},page_is_new:{(table.Source.IsFunctionTable==0&&page.Source.IsNew==1).ToString().ToLowerInvariant()},page_is_copy:{(table.Source.IsFunctionTable==0&&page.Source.IsCopy==1).ToString().ToLowerInvariant()},page_is_function_table:{(table.Source.IsFunctionTable==1).ToString().ToLowerInvariant()},detailGridColumns:{c.GridColumns},permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{{}},");
+        // 业务父键可以含空格、加号和 URL 保留符，记录主键仍按原模板解释。
+        var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&(
+            NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
+            SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)));
+        if (textParent || children.Any(child => child.ParentBusinessKey?.Type == "string?"))
+            c.Imports.AppendLine("import { isTextParentKey } from '@/common/yzp_runtime/listPageRuntime';");
         var childMarkup=Children(c);var values=new Dictionary<string,string>
         {
             ["##mobile_nav_bar##"]=$"<view v-if=\"!is_props\"><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-if='!readOnlyCondition' :border=\"false\" title=\"{Html(page.Source.Name)}\" @clickRight=\"showCustomerButtons\" :rightIcon=\"hasVisibleCustomerButtons ? 'more-filled' : ''\"></uni-nav-bar><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-else :border=\"false\" title=\"{Html(page.Source.Name)}\"></uni-nav-bar></view>",
@@ -128,15 +134,11 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             ["//##original_methods##"]=Runtime(c),["##table_name##"]=table.Source.TableName,["##table_camel_name##"]=GenerationModel.Camel(table.Source.TableName),["##page_sn##"]=page.Source.Id,
             ["##$uni-primary##"]=c.PrimaryColor,["##is_auto_back_on_mobile_save##"]=Enabled(page.Source.Extra,"isAutoBackOnMobileSave").ToString().ToLowerInvariant()
         };
-        // 业务父键可以含空格、加号和 URL 保留符，记录主键仍按原模板解释。
-        var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&(
-            NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
-            SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)));
         values["##parent_id_input##"]=textParent
             ?"typeof (e.parent_id || e.parentId) === 'string' ? (e.parent_id || e.parentId) : ''"
             :"originalRecordId(e.parent_id || e.parentId)";
         values["##parent_id_is_blank##"]=textParent
-            ?"typeof this.parent_id !== 'string' || this.parent_id.trim().length === 0"
+            ?"!isTextParentKey(this.parent_id)"
             :"utils.isBlank(this.parent_id) || this.parent_id === 'undefined' || this.parent_id === 'null'";
         values["##parent_id_query_value##"]=textParent?"encodeURIComponent(this.parent_id)":"this.parent_id";
         AddInFlightSaveRecovery(c,values);
@@ -300,7 +302,7 @@ activeSonItem() {
                 var read=key.Type switch
                 {
                     "int?" => "Number.isInteger(value)&&value>0&&value<=2147483647?String(value):''",
-                    "string?" => "typeof value==='string'&&value.trim().length>0?value:''",
+                    "string?" => "isTextParentKey(value)?value:''",
                     _ => "typeof value==='string'&&/^[1-9][0-9]*$/.test(value)?value:''"
                 };
                 return $"[{field},value=>{read}]";

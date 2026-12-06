@@ -13,15 +13,13 @@ internal static partial class OriginalUniappListRenderer
     private sealed record ListFilters(string Markup, string Data, string Defaults, string Methods, string Requests, string Reset, int Count, IReadOnlyList<string> OptionFields, IReadOnlyList<string> RemoteOptions, IReadOnlyList<CheckboxOptionScope> CheckboxOptions);
 
     /// <summary>原筛选只在提交时生效；不新增排序器、查询按钮或清除按钮。</summary>
-    private static ListFilters Filters(GenerationModel model, TableModel table, PageModel page)
+    private static ListFilters Filters(GenerationModel model, TableModel table, PageModel page, bool textPageParent)
     {
         var markup = new StringBuilder(); var data = new StringBuilder(); var defaults = new StringBuilder();
         var methods = new StringBuilder(); var requests = new StringBuilder(); var reset = new StringBuilder();
         // 只下发本页实际生成的远程候选数组，退出清理不猜测实体属性。
         var optionFields = new List<string>();var remoteOptions = new List<string>();
         var checkboxOptions = new List<CheckboxOptionScope>();
-        // 独立字典也要以来源发布的文本键校验父路由，不要求目标字典共用该父级。
-        var textPageParent = CrossTableReadCompilation.TextSourceParent(model, table, page) is not null;
         // 原名称输入框与查询使用同一个已编译的键，包括未进入列表投影的自动名称。
         var nameFilters = SelectionNameFilterCompilation.ForPage(model, table, page).Bindings
             .ToDictionary(binding => binding.Source.Source.Id, binding => binding.FilterKey, StringComparer.Ordinal);

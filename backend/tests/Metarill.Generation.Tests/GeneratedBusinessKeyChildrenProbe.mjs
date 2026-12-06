@@ -3,10 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { mountGenerated } from './GeneratedOriginalVueHarness.mjs'
 
-const [root, payload, type] = process.argv.slice(2)
+const [root, payload, type, scenario] = process.argv.slice(2)
 const data = JSON.parse(payload)
 const original = String(data.businessKey)
-const savedValue = type === 'int32' ? 2147483647 : type === 'string' ? ' A-02+南&区 ' : '9007199254740999'
+const savedValue = scenario === 'specialTextKey' ? '\u202f'
+  : type === 'int32' ? 2147483647 : type === 'string' ? ' A-02+南&区 ' : '9007199254740999'
 const saved = String(savedValue)
 const read = name => readFile(join(root, 'frontend/pages/yzp', name), 'utf8')
 const parent = mountGenerated(await read('crosschild_country-detail-301.vue'), {}, { id: data.id })
@@ -51,6 +52,16 @@ try {
   await detail.flush()
   const detailRequest = detail.requests.find(entry => entry.options.url.includes('/detail/'))
   assert.equal(new URL(detailRequest.options.url, 'http://localhost').searchParams.get('parentId'), saved)
+
+  if (scenario === 'specialTextKey') {
+    const pageCalls = list.pages().length
+    const navCalls = list.navigations.length
+    list.setProps({ parent_id: '\u001c ' })
+    await list.flush()
+    list.state.toDetail('205')
+    assert.equal(list.pages().length, pageCalls)
+    assert.equal(list.navigations.length, navCalls)
+  }
 
   parent.state.initPage({ id: '102' })
   await parent.flush()

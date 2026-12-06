@@ -4,7 +4,7 @@
       // 回执只影响打开详情时的登录和父级上下文。
       const detailIdentity = this.originalListIdentity();
       const detailCurrent = () => this._originalListAlive && detailIdentity === this.originalListIdentity();
-      if (this.is_son_page && utils.isBlank(this.parent_id)) {
+      if (##parent_missing_guard##) {
         uni.showModal({
           showCancel: false,
           content: "为避免数据丢失，请先保存当前页面的数据"

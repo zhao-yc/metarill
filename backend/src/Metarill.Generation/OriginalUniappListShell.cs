@@ -7,7 +7,7 @@ namespace Metarill.Generation;
 internal static partial class OriginalUniappListRenderer
 {
     /// <summary>后台固定端点复用原状态机；选择桥接只替换内部完整回读。</summary>
-    private static string ScriptTop(GenerationModel model, TableModel table, PageModel page, string detail, bool importDetail, bool selection, bool child, IReadOnlyList<string> optionFields, IReadOnlyList<string> remoteOptions, IReadOnlyList<CheckboxOptionScope> checkboxOptions)
+    private static string ScriptTop(GenerationModel model, TableModel table, PageModel page, string detail, bool importDetail, bool selection, bool child, bool textParent, IReadOnlyList<string> optionFields, IReadOnlyList<string> remoteOptions, IReadOnlyList<CheckboxOptionScope> checkboxOptions)
     {
         var endpoint = "/admin/auto/" + table.Source.TableName + "/" + page.Source.Id;
         var pageEndpoint = PlatformTableCopy.IsMenuPicker(table.Source, page.Source)
@@ -31,6 +31,7 @@ internal static partial class OriginalUniappListRenderer
             new { field = scope.Field, parentScoped = scope.ParentScoped, formFields = scope.FormFields }));
         result.Append("export default {mixins:[createOriginalListOptionsMixin({targetParentFields:").Append(J(optionParents)).Append(",optionFields:").Append(J(optionFields)).Append(checkboxScopes).Append("}),").Append(remoteOptions.Count==0?"":"createOriginalRemoteOptionsMixin(["+string.Join(',',remoteOptions)+"],'filters'),").Append("createListPageMixin({")
             .Append(Integer(page.Source.Extra, "type", 0) == 0 ? "skeleton:true," : "")
+            .Append(textParent ? "textParent:true," : "")
             .Append("canLoad(){return !!uni.getStorageSync('loginStateId');},url:").Append(J(pageEndpoint)).Append(",pageSize:").Append(page.Source.PageSize).Append(",request(options){return yzp.request(").Append(listRequest).Append(");},onParentChanged(){");
         if (!selection) result.Append("if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}");
         if (importDetail) result.Append("if(this.closeChildDetailPopup)this.closeChildDetailPopup();");

@@ -142,7 +142,8 @@ public sealed class GeneratedChildrenTests
     [Theory]
     [InlineData(0,"string")][InlineData(1,"string")][InlineData(0,"int64")][InlineData(1,"int64")]
     [InlineData(0,"int32")][InlineData(1,"int32")]
-    public async Task Cross_table_children_use_the_business_key_from_the_confirmed_parent(int redundant,string logicalType)
+    [InlineData(0,"string", "\u00a0")][InlineData(1,"string", "\u2007")]
+    public async Task Cross_table_children_use_the_business_key_from_the_confirmed_parent(int redundant,string logicalType,string? specialTextKey = null)
     {
         const string ns="Example.CrossChild";
         var catalog=BusinessKeyCatalog(redundant,logicalType,true);
@@ -161,7 +162,7 @@ public sealed class GeneratedChildrenTests
             {
                 "int32" => int.MaxValue - 1,
                 "int64" => 9007199254740997L,
-                _ => " 001+甲&北%# "
+                _ => specialTextKey ?? " 001+甲&北%# "
             };
             entityType.GetProperty("Id")!.SetValue(entity,101L);
             entityType.GetProperty("BusinessKey")!.SetValue(entity,value);
@@ -176,6 +177,7 @@ public sealed class GeneratedChildrenTests
             probe.ArgumentList.Add(generated);
             probe.ArgumentList.Add(payload.GetRawText());
             probe.ArgumentList.Add(logicalType);
+            if (specialTextKey is not null) probe.ArgumentList.Add("specialTextKey");
             await NonRedundantApplicationFixture.RunAsync(probe);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output,boundary); }
