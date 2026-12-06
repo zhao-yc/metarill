@@ -44,8 +44,11 @@ internal static class RedundantSelfTreeSubset
     {
         if(table.IsGlobal)
         {
-            if(page.Scopes.Any(scope=>scope.Source=="parent")&&GlobalCachedParentCompilation.ForSelfTree(model,table,page) is null)
-                throw new NotSupportedException("全局R1自树来源需要唯一发布的独立物理List父范围。");
+            // 原独立物理父仍沿既有证明；树父只能来自实际发布页的业务键。
+            if(page.Scopes.Any(scope=>scope.Source=="parent"&&
+                CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is null)&&
+                GlobalCachedParentCompilation.ForSelfTree(model,table,page) is null)
+                throw new NotSupportedException("全局R1自树来源需要已发布的自树业务父范围或独立物理List父范围。");
             return;
         }
         var physical=MetadataStoragePolicy.ForTable(model.Catalog,table.Source);

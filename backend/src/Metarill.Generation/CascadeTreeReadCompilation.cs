@@ -73,7 +73,7 @@ internal static class CascadeTreeReadCompilation
             return null;
         // 显式全局字典的页级项目与实际树父范围都通过发布证明时，向原入口交付业务节点键。
         if(table.IsGlobal&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(
-            model.Catalog,table.Source,page.Source)?.HasTarget(column.Source.Id)!=true)
+            model.Catalog,table.Source,page.Source,allowStoredSource:true)?.HasTarget(column.Source.Id)!=true)
             return null;
         var tree=Resolve(model,table,page,column).Definition;
         // Resolve 已按全局字典的真实发布页校验共享或项目范围，父校验继续复用该读取计划。

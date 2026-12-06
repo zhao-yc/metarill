@@ -206,10 +206,11 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
     }
 
-    /// <summary>显式按项目发布的全局非冗余字典允许使用实际自树业务父键。</summary>
-    public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    /// <summary>按项目发布的全局字典与冗余业务来源都须证明实际自树业务父键。</summary>
+    public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
+        bool allowStoredSource=false)
     {
-        if(!GlobalCrossTableTarget.Declared(table)||table.IsRongyu!=0||
+        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!(allowStoredSource&&table.IsRongyu==1))||
             page.Extra.GetValueOrDefault("type").ToString() is not ("" or "0" or "1")||
             table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
             !ReferenceEquals(catalog.ConfigTables.SingleOrDefault(item=>item.Id==table.Id),table)||
@@ -235,7 +236,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         if(parents.Length==0||parents.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&
             IsStoredSelfTreeSelection(storage,column)&&CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail)?.Table!=table.TableName)))
             return null;
-        var parent=allowGlobalDictionary?CompileGlobalPage(catalog,table,condition,checkbox:true):
+        var parent=allowGlobalDictionary?CompileStoredGlobalPage(catalog,table,condition,checkbox:true):
             CompileCheckboxPage(catalog,table,condition,allowGlobalParent:allowGlobalTree,allowStoredPhysicalParents:true);
         if(parent is not {Logical:false}||parent.Global&&!allowGlobalTree||
             PhysicalSelfTreeKey(catalog,table,parent.Target,parent.Parent,page) is not {} key||

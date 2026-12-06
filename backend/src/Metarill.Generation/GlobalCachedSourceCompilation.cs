@@ -88,7 +88,7 @@ internal static class GlobalCachedSourceCompilation
         if(foreign.Source.ControlKind=="List"&&binding.ScopedSingle&&JsonNode.Parse(overlay) is JsonObject detail)
         {
             if(binding.Target.Source.IsRongyu==0&&detail.All(pair=>pair.Key=="whereSql"))return;
-            if(binding.Target.IsGlobal&&detail.ContainsKey("nameField")&&
+            if(binding.Target.IsGlobal&&(detail.ContainsKey("nameField")||detail.ContainsKey("pageId"))&&
                 detail.All(pair=>pair.Key is "pageId" or "tableId" or "table" or "nameField"||
                     pair.Key=="whereSql"&&binding.Target.Source.IsRongyu==0))
             {

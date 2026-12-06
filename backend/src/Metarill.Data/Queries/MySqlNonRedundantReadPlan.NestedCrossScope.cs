@@ -1987,7 +1987,8 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 sharedTextParent=textPath is not null;
                 visible+=(visible.Length==0?"":" AND ")+(textPath is null?
-                    SinglePhysicalParentCondition(table,owner,alias,parent,binding!.Column,cacheOwner,sourceParent,sourceFrom):
+                    SinglePhysicalParentCondition(table,owner,alias,parent,binding!.Column,cacheOwner,sourceParent,sourceFrom,
+                        cacheSourcePages:binding.SourcePages):
                     StoredTextCacheVisibility(table,owner,binding!,target,alias,textPath,cacheOwner));
             }
             if(control is {Terms.Count:>0})
@@ -2095,7 +2096,7 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>项目内和全局父均要求来源和目标实际父键相同；全局父再执行唯一发布页范围。</summary>
         private string SinglePhysicalParentCondition(TableMetadata source,string owner,string targetAlias,
             MultiTargetParentScope parent,ColumnMetadata binding,CascadeCacheOwner? cacheOwner=null,string? sourceParent=null,
-            string? sourceFrom=null,PageMetadata? sourcePage=null)
+            string? sourceFrom=null,PageMetadata? sourcePage=null,IReadOnlyList<PageMetadata>? cacheSourcePages=null)
         {
             // 同一联接可能分别参与显示和筛选，每条父范围须有独立的 SQL 参数名。
             var parentAlias=aliasPrefix+"single_parent_"+targetAlias+"_"+singlePhysicalParentScopeCount++;
@@ -2126,9 +2127,12 @@ public static partial class MySqlNonRedundantReadCompiler
                             throw new InvalidOperationException("单值名称的来源与字典必须共用同一全局自树父路径。");
                     }
                 }
-                // 全局来源仅从当前业务页发布的实际项目下读取，不把字典项目范围借给来源行。
-                var globalSource=source.Id==root.Id&&owner==rootAlias&&sourcePage is not null&&
-                    MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,sourcePage)?.HasTarget(binding.Id)==true;
+                // 实时读取证明当前页。物理副本由全部来源页共用，回填须逐页证明同一项目归属和业务父键。
+                var globalSource=source.Id==root.Id&&owner==rootAlias&&GlobalCrossTableTarget.Declared(source)&&
+                    (sourcePage is not null&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,sourcePage)
+                        ?.HasTarget(binding.Id)==true||cacheSourcePages is {Count:>0}&&cacheSourcePages.All(page=>
+                        MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,page,allowStoredSource:true)
+                            ?.HasTarget(binding.Id)==true));
                 // 从来源行证明祖先仍可见，同时登记祖先改动后的名称回填及反查路径。
                 var visible=SelfTreeLabelExpression(source,owner,binding,null,conditionOwner:cacheOwner,globalTreeJoin:globalSource);
                 var scopes=new List<string>{SameSingleParent(targetKey,sourceKey),visible+" IS NOT NULL"};

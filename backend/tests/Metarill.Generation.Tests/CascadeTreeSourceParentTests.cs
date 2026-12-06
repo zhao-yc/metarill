@@ -1413,6 +1413,14 @@ public sealed class CascadeTreeSourceParentTests
         string keyType,string control,bool overridePage)=>
         VerifySingleChoice(0,0,keyType,control,false,"shared",globalDictionary:true,overridePage:overridePage,globalSource:true);
 
+    /// <summary>带项目列的全局冗余业务页按同一树父和实际字典页维护名称副本。</summary>
+    [Theory]
+    [InlineData("int32","List",true)]
+    [InlineData("string","SelectPage",false)]
+    public Task Original_global_cached_source_maintains_project_bound_single_dictionary_under_self_tree_parent(
+        string keyType,string control,bool overridePage)=>
+        VerifySingleChoice(1,0,keyType,control,false,"shared",globalDictionary:true,overridePage:overridePage,globalSource:true);
+
     private static async Task VerifySingleChoice(
         int sourceStorage,int targetStorage,string keyType,string control,bool accountScoped,string treeScope,bool exactScope=false,
         bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false,
@@ -1615,6 +1623,7 @@ public sealed class CascadeTreeSourceParentTests
                 Assert.Contains("entity.TagName=Metarill.Data.Queries.NonRedundantReads.Value<string?>",sourceService);
                 SeedSource(81L,71L,store);
                 SeedSource(82L,72L,store);
+                if(globalSource)SeedSource(85L,71L,store,otherProject);
                 if(accountScoped)
                 {
                     SeedSource(83L,73L,store);
@@ -1661,10 +1670,10 @@ public sealed class CascadeTreeSourceParentTests
                 runtime.Add("SingleTreeParentTag",fields);
             }
 
-            void SeedSource(long id,long tag,long storeId)
+            void SeedSource(long id,long tag,long storeId,string? project=null)
             {
                 var fields=new Dictionary<string,object?>{
-                    ["Id"]=id,["TreeId"]=leaf,["TagId"]=tag,["TagName"]="旧名称",["YzProjectId"]=catalog.YzProjectId};
+                    ["Id"]=id,["TreeId"]=leaf,["TagId"]=tag,["TagName"]="旧名称",["YzProjectId"]=project??catalog.YzProjectId};
                 if(accountScoped)fields["StoreId"]=storeId;
                 runtime.Add("SingleTreeParentSource",fields);
             }
@@ -1874,6 +1883,11 @@ public sealed class CascadeTreeSourceParentTests
         var read=entry.GetType().GetProperty("Read")!.GetValue(entry)!;
         CheckSql(read);
         var reverse=(System.Collections.IEnumerable)read.GetType().GetProperty("Reverse",internalInstance)!.GetValue(read)!;
+        if(projectSource&&projectDictionary)
+            Assert.Contains(reverse.Cast<object>(),item=>
+                Equals("single_tree_parent_tag",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> fields&&
+                fields.TryGetValue("tag_name",out var dependencies)&&dependencies.IsSupersetOf(["name","yz_project_id","tree_id","delete_no"]));
         Assert.Contains(reverse.Cast<object>(),item=>
             Equals("single_tree_parent_tree",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
             item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
