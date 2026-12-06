@@ -36,9 +36,10 @@ internal static class DerivedRelationNamesCompilation
         parent is {Global:true,SelfTreeBusinessParent:true}?false:
             parent is {Logical:true} or {AdditionalTargets.Count:>0}||!target.IsGlobal&&parent is {Global:true};
 
-    /// <summary>功能表的项目内物理父键从请求和当前项目确定，使用已验证的标量过滤。</summary>
+    /// <summary>功能表的物理父字段按已验证的标量过滤，业务键仍沿字典发布的祖先路径复核。</summary>
     private static bool UsesFunctionProjectParent(RelationModel relation)=>
-        relation.FunctionForm&&!relation.Target.IsGlobal&&relation.FixedParent is {Global:false,Logical:false};
+        relation.FunctionForm&&!relation.Target.IsGlobal&&relation.FixedParent is {Logical:false} parent&&
+        (!parent.Global||parent.StoredCrossInt32Key is not null);
 
     /// <summary>控件独立父字段和功能表的项目内物理父键由候选过滤器承接。</summary>
     internal static bool EmbedsParentScope(RelationModel relation)=>

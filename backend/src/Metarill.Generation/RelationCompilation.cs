@@ -214,7 +214,7 @@ internal static class RelationCompilation
             string? controlParentPageId=null;
             if(functionForm&&source.Source.ControlKind=="List")
             {
-                if(fixedParent is {Global:true,Logical:false} pageParent)
+                if(fixedParent is {Global:true,Logical:false,StoredCrossInt32Key:null} pageParent)
                     fixedParent=FunctionTableSelectionCompilation.ApplyListParentScopes(model,target,targetPage,pageParent,scopes);
                 else if(fixedParent is null&&scopes.Any(scope=>scope.Source=="parent"&&
                     ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true))

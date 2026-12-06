@@ -133,7 +133,8 @@ internal static class MultiSelectCompilation
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
             var storedInt32Parent=target.Source.IsRongyu==1&&!table.IsGlobal
-                ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,targetPage.Source):null;
+                ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,targetPage.Source,
+                    allowGlobalParent:functionForm):null;
             var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
             var globalExactRead=(table.Source.IsRongyu==0&&(table.IsGlobal||changedName)||
@@ -222,7 +223,7 @@ internal static class MultiSelectCompilation
                     .DistinctBy(parent => parent.Source.Id).ToArray();
             if (scopedParent?.Global!=true&&sharedTextParent is null&&targetParents.Any(parent => !parent.Columns.Any(column => column.Source.ColumnName == "yz_project_id"))) return Gap("目标父表未声明项目归属。");
             // 共用自树已证明全局树的发布范围，普通全局父仍按自己的记录键计划校验。
-            var globalRecordParent=scopedParent is {Global:true,SelfTreeBusinessParent:false};
+            var globalRecordParent=storedInt32Parent is null&&scopedParent is {Global:true,SelfTreeBusinessParent:false};
             if(globalRecordParent)_=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id);
             // 来源父参数进入固定字典时，存在性校验必须使用同一实际整数业务键。
             var targetAlternateKey=storedInt32Parent?.StoredCrossInt32Key??
@@ -293,7 +294,7 @@ internal static class MultiSelectCompilation
                 var textParent = CrossTableReadCompilation.TextSourceParent(model, target, targetPage) is not null;
                 return new(new(source, target, targetPage, name, name.IsId ? null : SelectionDisplayFieldCompilation.FunctionFormNames(table, source, name), same,
                     targetField, targetParents, effective.ButtonText)
-                    { GlobalParent = scopedParent?.Global == true, FunctionTextParent = textParent, FunctionInt32Parent = functionInt32Parent }, null);
+                    { GlobalParent = globalRecordParent, FunctionTextParent = textParent, FunctionInt32Parent = functionInt32Parent }, null);
             }
 
             ColumnModel? names = null;

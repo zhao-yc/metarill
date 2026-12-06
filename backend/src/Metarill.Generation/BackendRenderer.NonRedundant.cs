@@ -346,7 +346,7 @@ internal static partial class BackendRenderer
             helpers+="    /// <summary>多值控件的目标页与逻辑范围在发布时冻结。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileScopedMultiLabel(string tableId,string pageId,string field,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileScopedMultiLabel(Snapshot,tableId,pageId,field,outputs,dependencies,singleTargets);\n";
         if(controlParentRelations.Length>0)
             helpers+="    /// <summary>独立 List 父键由实际控件配置发布，字典页保持自己的范围。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileControlGlobalParent(string tableId,string pageId,string[] fieldIds)=>Metarill.Data.Queries.NonRedundantReads.CompileControlGlobalParent(Snapshot,tableId,pageId,fieldIds);\n";
-        if(functionRelations.Any(relation=>relation.ControlParentPageId is null&&relation.FixedParent is {Global:true})||
+        if(functionRelations.Any(relation=>relation.ControlParentPageId is null&&relation.FixedParent is {Global:true,StoredCrossInt32Key:null})||
             model.Tables.Any(table=>table.Pages.Any(page=>MultiGlobalParentCompilation.SingleTarget(model,table,page) is not null||
             MultiGlobalParentCompilation.PhysicalPageParent(model,table,page) is not null||
             MultiSelectCompilation.ForService(model,table,page).Any(multi=>multi.GlobalParent)||

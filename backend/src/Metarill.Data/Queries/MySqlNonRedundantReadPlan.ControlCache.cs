@@ -7,16 +7,16 @@ public static partial class MySqlNonRedundantReadCompiler
 {
     /// <summary>识别项目内冗余字典实际发布的 INT 父列，由两端调用方继续核对祖先身份。</summary>
     internal static MultiTargetParentScope? ProjectStoredInt32Parent(MetadataCatalog catalog,TableMetadata target,
-        PageMetadata page,FixedConditionPlan? condition=null,FixedConditionPlan? control=null)
+        PageMetadata page,FixedConditionPlan? condition=null,FixedConditionPlan? control=null,bool allowGlobalParent=false)
     {
         if(page.ConfigTableId!=target.Id||target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
         condition??=FixedConditionPlan.Compile(page.WhereSql,RelationStorageColumns.ForTable(catalog,target).Select(field=>field.ColumnName));
-        return StoredCrossDictionaryParent(catalog,target,page,condition,control,allowTextKey:false);
+        return StoredCrossDictionaryParent(catalog,target,page,condition,control,allowTextKey:false,allowGlobalParent:allowGlobalParent);
     }
 
     /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
     private static MultiTargetParentScope? StoredCrossDictionaryParent(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
-        FixedConditionPlan condition,FixedConditionPlan? control,bool allowTextKey)
+        FixedConditionPlan condition,FixedConditionPlan? control,bool allowTextKey,bool allowGlobalParent=false)
     {
         if(target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
         static bool ParentTerm(FixedConditionTerm term)=>term.Values.Any(value=>
@@ -39,7 +39,8 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new InvalidOperationException("冗余字典只能使用实际发布的业务祖先及相同的父条件。");
         var level=paths[0]!.Levels[^1];
         var parent=catalog.ConfigTables.Single(table=>table.Id==level.TableId);
-        if(GlobalCrossTableTarget.Declared(parent))
+        // 功能表可消费已证明的全局 INT 祖先；普通业务关系沿用原项目内来源证明。
+        if(GlobalCrossTableTarget.Declared(parent)&&(!allowGlobalParent||!int32Key))
             throw new InvalidOperationException("项目内 INT 字典的父范围需要实际项目归属。");
         var key=int32Key?RelationStorageColumns.ForTable(catalog,parent).Single(field=>field.ColumnName==level.KeyColumn):null;
         return new(parent,fields[0],false)

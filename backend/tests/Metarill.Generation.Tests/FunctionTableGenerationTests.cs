@@ -214,7 +214,11 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("list", false)]
     [InlineData("checkbox", true)]
     [InlineData("checkbox", false)]
-    public async Task Function_options_use_published_stored_int32_parent(string control, bool exact)
+    [InlineData("list", true, true)]
+    [InlineData("list", false, true)]
+    [InlineData("checkbox", true, true)]
+    [InlineData("checkbox", false, true)]
+    public async Task Function_options_use_published_stored_int32_parent(string control, bool exact, bool globalAncestor = false)
     {
         var list = control == "list";
         var catalog = list ? WithFunctionList(Catalog(), "logical") : WithScopedCheckbox(WithCascades(Catalog()), 0);
@@ -224,18 +228,25 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var targetPage = catalog.ConfigPages.Single(page => page.Id == "103");
         if (!exact) targetPage.Extra.Remove("exactDataManageMatchField");
         // 普通场景验证仅有常量的祖先发布页，精确场景再叠加当前经销商约束。
-        var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
-        catalog.ConfigColumns.Add(new(){Id="409",ConfigTableId="4",ColumnName="status",LogicalType="int32"});
-        parentPage.WhereSql = string.IsNullOrWhiteSpace(parentPage.WhereSql) ? "status=1" : parentPage.WhereSql + " AND status=1";
-        if (exact)
+        var accountScope = exact || globalAncestor;
+        if (globalAncestor)
+            PublishGlobalBusinessSelectionParent(catalog);
+        else
         {
-            const string dealerScope = "dealer_id=@current_dealer_id";
-            catalog.ConfigColumns.Add(new(){Id="407",ConfigTableId="4",ColumnName="dealer_id",LogicalType="int64"});
-            parentPage.WhereSql += " AND " + dealerScope;
-            // 冗余名称回填需要业务行和所有发布入口使用同一个物理经销商归属。
-            catalog.ConfigColumns.Add(new(){Id="119",ConfigTableId="1",ColumnName="dealer_id",LogicalType="int64"});
-            foreach (var customerPage in catalog.ConfigPages.Where(page => page.ConfigTableId == "1"))
-                customerPage.WhereSql = string.IsNullOrWhiteSpace(customerPage.WhereSql) ? dealerScope : customerPage.WhereSql + " AND " + dealerScope;
+            var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
+            catalog.ConfigColumns.Add(new(){Id="409",ConfigTableId="4",ColumnName="status",LogicalType="int32"});
+            parentPage.WhereSql = string.IsNullOrWhiteSpace(parentPage.WhereSql) ? "status=1" : parentPage.WhereSql + " AND status=1";
+            if (accountScope)
+            {
+                catalog.ConfigColumns.Add(new(){Id="407",ConfigTableId="4",ColumnName="dealer_id",LogicalType="int64"});
+                parentPage.WhereSql += " AND dealer_id=@current_dealer_id";
+            }
+        }
+        if (accountScope) ConfigureStoredInt32DealerOwnership(catalog, globalAncestor);
+        if (globalAncestor)
+        {
+            var target = catalog.ConfigTables.Single(table => table.Id == "1");
+            Assert.Throws<InvalidOperationException>(() => NonRedundantReads.CompileProjectStoredInt32Parent(catalog, target, targetPage));
         }
         if (list)
         {
@@ -263,12 +274,12 @@ public sealed class FunctionTableGenerationTests : IDisposable
             var level = Assert.Single(Assert.Single(paths).Levels);
             Assert.Equal("business_key", level.KeyColumn);
             Assert.Equal("301", level.PageId);
-            Assert.NotNull(level.ProjectType);
+            Assert.Equal(globalAncestor, level.ProjectType is null);
             Assert.True(level.SoftDelete);
             Assert.True(level.Int32Key);
             Assert.Contains("status=1", level.ConditionDefinition);
-            Assert.Equal(exact, level.ConditionDefinition.Contains("dealer_id=@current_dealer_id", StringComparison.Ordinal));
-            if (exact)
+            Assert.Equal(accountScope, level.ConditionDefinition.Contains("dealer_id=@current_dealer_id", StringComparison.Ordinal));
+            if (accountScope)
             {
                 var actor = new RuntimeActor(7, "测试账号", false, "100", "70") { DealerId = 7 };
                 Assert.NotNull(level.Condition!.BindAccount(actor));
@@ -1005,11 +1016,20 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("single", false)]
     [InlineData("multi", true)]
     [InlineData("multi", false)]
-    public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact)
+    [InlineData("single", true, true)]
+    [InlineData("single", false, true)]
+    [InlineData("multi", true, true)]
+    [InlineData("multi", false, true)]
+    public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact, bool globalAncestor = false)
     {
         var catalog = WithSingleSelection(Catalog(), "logical");
         ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
         catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
+        if (globalAncestor)
+        {
+            PublishGlobalBusinessSelectionParent(catalog);
+            ConfigureStoredInt32DealerOwnership(catalog, globalAncestor);
+        }
         // 本用例只验证原弹层，功能表上的另一个数据库复选字段独立覆盖。
         catalog.ConfigColumns.RemoveAll(field => field.Id == "38");
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "38");
@@ -1049,7 +1069,20 @@ public sealed class FunctionTableGenerationTests : IDisposable
         {
             using var binary = File.OpenRead(Path.Combine(output, "backend/Application.Host/bin/Debug/net10.0/Application.Host.dll"));
             var assembly = context.LoadFromStream(binary);
-            RuntimeHelpers.RunClassConstructor(assembly.GetType("Example.FunctionForm.Generated.Services.CustomerService", true)!.TypeHandle);
+            var service = assembly.GetType("Example.FunctionForm.Generated.Services.CustomerService", true)!;
+            RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            if (globalAncestor)
+            {
+                const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+                var paths = Assert.IsType<RedundantSharedParentPlan[]>(service.GetField("AccountParentScope103", hidden)!.GetValue(null));
+                var ancestor = Assert.Single(Assert.Single(paths).Levels);
+                Assert.Equal("business_key", ancestor.KeyColumn);
+                Assert.Equal("301", ancestor.PageId);
+                Assert.Null(ancestor.ProjectType);
+                Assert.Contains("dealer_id=@current_dealer_id", ancestor.ConditionDefinition);
+                Assert.Throws<UnauthorizedAccessException>(() =>
+                    ancestor.Condition!.BindAccount(new RuntimeActor(7, "测试账号", false, "100", "70")));
+            }
         }
         finally { context.Unload(); }
     }
@@ -1081,6 +1114,15 @@ public sealed class FunctionTableGenerationTests : IDisposable
         if (int32Parent)
             foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "94" or "506" or "business_4"))
                 column.LogicalType = "int32";
+    }
+
+    /// <summary>冗余名称回填要求业务行和所有发布入口使用同一个物理经销商归属。</summary>
+    private static void ConfigureStoredInt32DealerOwnership(MetadataCatalog catalog, bool globalAncestor)
+    {
+        const string dealerScope = "dealer_id=@current_dealer_id";
+        catalog.ConfigColumns.Add(new(){Id="119",ConfigTableId="1",ColumnName="dealer_id",LogicalType=globalAncestor?"string":"int64"});
+        foreach (var customerPage in catalog.ConfigPages.Where(page => page.ConfigTableId == "1"))
+            customerPage.WhereSql = string.IsNullOrWhiteSpace(customerPage.WhereSql) ? dealerScope : customerPage.WhereSql + " AND " + dealerScope;
     }
 
     /// <summary>用原级联第一层发布全局字典，业务键使用实际单列唯一约束。</summary>

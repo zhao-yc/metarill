@@ -1377,7 +1377,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 includeInt32Paths:functionStoredParent);
             if(functionStoredParent&&accountParents.Count==0)
                 throw new InvalidOperationException("功能表下拉缺少已发布的冗余 INT 父路径。");
-            var fixedGlobalParent=relation.FixedParent is {Global:true} globalParent?globalParent:null;
+            var fixedGlobalParent=relation.FixedParent is {Global:true,StoredCrossInt32Key:null} globalParent?globalParent:null;
             var targetParentPlan="OptionsGlobalParent"+suffix;
             if(fixedGlobalParent is not null)
                 result.Append(MultiGlobalParentCompilation.Declaration(model,relation,targetParentPlan));

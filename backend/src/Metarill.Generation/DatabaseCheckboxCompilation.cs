@@ -297,7 +297,8 @@ internal static class DatabaseCheckboxCompilation
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
             var functionStoredParent = functionForm && namePage is not null
-                ? Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, namePage.Source)
+                ? Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, namePage.Source,
+                    allowGlobalParent: true)
                 : null;
             var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
@@ -612,7 +613,7 @@ internal static class DatabaseCheckboxCompilation
                 if(fields.Length!=1)return Gap("功能表页面须开启唯一的目标父表单字段。");
                 sourceParent=fields[0];
                 parents=[parent];
-                if(parent.IsGlobal)
+                if(parent.IsGlobal&&targetBinding?.StoredCrossInt32Key is null)
                 {
                     if(targetBinding is not {Global:true}||namePage is null)return Gap("全局目标父需要显式发布的复选目标页。");
                     _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,namePage.Source.Id);
@@ -717,7 +718,7 @@ internal static class DatabaseCheckboxCompilation
                 logicalBindings.Any(binding=>binding.Path is {} path&&path.Read.Levels[path.Index].AlternateKey?.Source.LogicalType is "int32" or "int64"))
                 return Gap("全局复选的来源与目标父范围必须使用同一个已发布业务键。");
             if(parents.Any(parent=>Protected(parent)||!(parent.IsGlobal&&
-                (globalParentPage is not null||explicitGlobalPath||independentSourceParent||sharedSelfTreeParent))&&!HasIdentity(model,parent)))
+                (globalParentPage is not null||functionStoredParent is {Global:true}||explicitGlobalPath||independentSourceParent||sharedSelfTreeParent))&&!HasIdentity(model,parent)))
                 return Gap("来源父须具有普通业务项目归属或实际全局层位证明。");
             // 原非冗余候选优先采用控件排序，省略时继承实际目标页排序。
             var orderBy=definition.OrderBy;

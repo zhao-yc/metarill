@@ -74,7 +74,8 @@ internal static class MultiGlobalParentCompilation
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
         var parentCount=parents.Length;
         // 自树父值匹配业务节点及实际祖先，不能按同名实体主键编译成单值父。
-        if(parentCount==0||parents.All(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null))
+        if(parentCount==0||UsesStoredGlobalInt32Parent(model,table,page)||
+            parents.All(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null))
             return null;
         // 精确条件约束当前业务行。自树原来的独立父页校验仍使用已发布的物理 List 父角色。
         if(GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)&&
@@ -109,7 +110,8 @@ internal static class MultiGlobalParentCompilation
     {
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
         // 全部父字段都由原自树校验时，页面无需再生成全局实体主键计划。
-        if(parents.Length==0||parents.All(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null))
+        if(parents.Length==0||UsesStoredGlobalInt32Parent(model,table,page)||
+            parents.All(scope=>CascadeTreeReadCompilation.SourceParent(model,table,page,scope.Column) is not null))
             return null;
         var independentGlobal=parents.Length==1&&parents[0].Column.Source.ControlKind is ("List" or "SelectPage")&&
             GlobalSingleRelationTarget.HasIndependentGlobalParentPage(model.Catalog,table.Source,page.Source);
@@ -225,9 +227,19 @@ internal static class MultiGlobalParentCompilation
         return null;
     }
 
+    /// <summary>冗余页已发布全局 INT 级联父时，目标页直接使用祖先路径校验业务键。</summary>
+    private static bool UsesStoredGlobalInt32Parent(GenerationModel model,TableModel table,PageModel page)
+    {
+        if(table.Source.IsRongyu!=1)return false;
+        var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
+        return parents.Length>0&&parents.All(scope=>SharedRedundantParentCompilation.ForColumn(model,table,page,scope.Column)
+            .Any(path=>path.Level.Int32Key&&path.Level.Target.IsGlobal));
+    }
+
     /// <summary>按目标页证明的实际全局父键，原多值引用保持已有同页校验。</summary>
     internal static PageModel? PhysicalTarget(GenerationModel model,TableModel table,PageModel page)
     {
+        if(UsesStoredGlobalInt32Parent(model,table,page))return null;
         if(PhysicalSingleTarget(model,table,page) is not null||PhysicalPageParent(model,table,page) is not null)return page;
         if(LogicalCompoundTarget(model,table,page) is {} compound&&compound.AdditionalTargets.Any(scope=>!scope.Logical))return page;
         if(!FixedPageConditionCompilation.HasMultiTargetScope(model,table,page))return null;
