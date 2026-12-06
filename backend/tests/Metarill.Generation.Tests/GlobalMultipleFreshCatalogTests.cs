@@ -136,6 +136,56 @@ public sealed class GlobalMultipleFreshCatalogTests
         Assert.False(Directory.Exists(output));
     }
 
+    /// <summary>原日期区间不能提供单个绑定值，显式文本和字符串月份仍可作为复选依赖。</summary>
+    [Theory]
+    [InlineData("date", "date", null, "'2026-12-06'", false)]
+    [InlineData("datetime", "date_time", null, "'2026-12-06 10:20:30'", false)]
+    [InlineData("date", "date", "Month", "'2026-12-06'", false)]
+    [InlineData("datetime", "Text", "DateTime", "'2026-12-06 10:20:30'", false)]
+    [InlineData("date", "date", "Text", "'2026-12-06'", true)]
+    [InlineData("string", "Month", null, "'2026-12'", true)]
+    public void Linked_checkbox_filter_uses_the_published_control_value_shape(
+        string logicalType, string control, string? overrideControl, string literal, bool scalar)
+    {
+        var catalog = Catalog("cross3");
+        var dependency = catalog.ConfigColumns.Single(column => column.Id == "2106");
+        dependency.LogicalType = logicalType;
+        dependency.ControlKind = control;
+        if (overrideControl is not null)
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == dependency.Id)
+                .Extra["controlKind"] = JsonSerializer.SerializeToElement(overrideControl);
+
+        // 类型变化后更新其它候选页的固定值，隔离当前复选的表单依赖。
+        catalog.ConfigColumns.Single(column => column.ConfigTableId == "3" && column.ColumnName == "segment").LogicalType = logicalType;
+        catalog.ConfigPages.Single(page => page.Id == "302").WhereSql = $"status=1 AND segment={literal}";
+        var hiddenCheckbox = catalog.ConfigColumns.Single(column => column.Id == "2208");
+        hiddenCheckbox.ControlDetail = hiddenCheckbox.ControlDetail.Replace("segment=1", "segment=" + literal, StringComparison.Ordinal);
+
+        var model = GenerationModel.Create(catalog, "Example.CalendarCheckbox");
+        var table = model.Tables.Single(table => table.Source.Id == "2");
+        var page = Assert.Single(table.Pages);
+        var checkbox = table.Columns.Single(column => column.Source.Id == "2204");
+        var result = DatabaseCheckboxCompilation.Resolve(model, table, page, checkbox);
+
+        if (scalar)
+        {
+            Assert.NotNull(result.Definition);
+            Assert.Equal(dependency.Id, Assert.Single(result.Definition.Conditions!.Forms).Column.Source.Id);
+            new FrontendPackager().Validate(catalog);
+            var list = OriginalUniappListRenderer.Render(model, table, page);
+            Assert.Contains("\"name\":\"segment\"", list, StringComparison.Ordinal);
+            Assert.Contains(logicalType == "string"
+                ? "this.filters.segment=value;"
+                : "v-model='filters.segment' confirm-type='search'", list, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Null(result.Definition);
+        Assert.Contains(dependency.ColumnName, result.Reason);
+        var diagnostic = Assert.Throws<GenerationConfigurationException>(() => new FrontendPackager().Validate(catalog));
+        Assert.Contains(dependency.Id, diagnostic.CheckboxFilterIssue!.MissingColumnIds);
+    }
+
     /// <summary>隐藏全局复选也不能绕过发布证明；全局消费者、缓存目标和矛盾覆盖仍拒绝。</summary>
     [Theory][InlineData("ownerGlobal")][InlineData("targetR0WithoutSelectionPage")][InlineData("cachedName")][InlineData("unpublished")][InlineData("variable")][InlineData("multiPage")][InlineData("checkboxPage")][InlineData("hiddenBad")]
     public async Task Unproven_global_multiple_rejects_before_package_staging(string kind)
