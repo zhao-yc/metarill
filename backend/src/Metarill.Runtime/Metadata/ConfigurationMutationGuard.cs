@@ -14,7 +14,9 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id",
             "column_type", "logical_type"];
 
-    private static readonly string[] JoinPageFields = ["where_sql", "exact_data_manage_match_field", "type", "yz_admin_type_id", "config_table_id"];
+    // 开放写入会把原只读页加入名称副本的来源范围，须和父级及字典条件一并校验。
+    private static readonly string[] JoinPageFields =
+        ["where_sql", "exact_data_manage_match_field", "type", "yz_admin_type_id", "config_table_id", .. ReadOnlyViewPagePolicy.WriteActionFields];
 
     private static readonly HashSet<string> ConfigurationTables = new(StringComparer.Ordinal)
     {

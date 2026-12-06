@@ -15,7 +15,9 @@ public sealed class McpPageConfigurationBusiness(SqlRowStore store, HttpRuntimeA
 {
     private const string Page = "6191175925956608";
     private const string Table = "config_page";
-    private static readonly string[] ScopeKeys = ["yz_project_id", "config_table_id", "yz_admin_type_id", "where_sql", "exact_data_manage_match_field", "type"];
+    private static readonly string[] ScopeKeys =
+        ["yz_project_id", "config_table_id", "yz_admin_type_id", "where_sql", "exact_data_manage_match_field", "type",
+            .. ReadOnlyViewPagePolicy.WriteActionFields];
     private static readonly HashSet<string> TextOptions =
         ["name", "title", "exactDataManageMatchField", "orderBy", "whereSql", "childPlace", "detailLayout"];
     private static readonly HashSet<string> EnabledByDefault = ["isEdit", "isNew", "isSave", "isDelete", "isSearch", "isUpdate", "isUpdateEditColumnsOnly"];

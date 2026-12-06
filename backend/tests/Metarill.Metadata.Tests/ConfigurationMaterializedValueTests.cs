@@ -8696,6 +8696,82 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>原只读总览开放写入后，与实际业务页须使用同一名称副本字典。</summary>
+    [Theory]
+    [InlineData(false, "is_update")]
+    [InlineData(true, "is_update")]
+    [InlineData(true, "is_save")]
+    [InlineData(false, "import_method")]
+    public async Task Page_write_actions_preserve_the_shared_global_name_dictionary(bool mcp, string field)
+    {
+        using var f = new Fixture();
+        AddScopedJoinDirectory(f, "List", 0);
+        f.Get("config_table", 10)["scope_kind"] = "global";
+        f.Get("config_table", 11)["scope_kind"] = "global";
+        f.Provider.Rows["config_column"].Remove(f.Get("config_column", 105));
+        const string project = "yz_project_id=@current_yz_project_id";
+        f.Get("config_page", 30)["where_sql"] = project;
+        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("yz_admin_type_id", 90L), ("where_sql", project + " AND name <> '停用客户'")));
+        f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("yz_admin_type_id", 90L), ("where_sql", project), ("is_new", 0), ("is_save", 0),
+            ("is_update", field == "is_save" ? null : (object)0), ("is_delete", 0), ("is_copy", 0), ("is_import", 0),
+            ("import_method", "")));
+        AddSelectionProjection(f, 78, 33, 104);
+        AddSelectionProjection(f, 79, 31, 113);
+        AddSelectionProjection(f, 80, 32, 113);
+        AddBinding(77, 30);
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        await RequirePublishedDictionary();
+
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var pages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        object value = field == "import_method" ? "OnlyNew" : 1;
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        AddBinding(81, 33);
+        await Save();
+        Assert.Equal(value.ToString(), SqlRowStore.Text(f.Get("config_page", 33), field));
+        await RequirePublishedDictionary();
+
+        void AddBinding(long id, long page)
+        {
+            AddSelectionProjection(f, id, page, 103);
+            f.Get("config_page_column", id)["control_detail"] = """{"pageId":"32"}""";
+        }
+
+        async Task RequirePublishedDictionary()
+        {
+            var catalog = await metadata.LoadProjectAsync("1");
+            var source = catalog.ConfigTables.Single(table => table.Id == "10");
+            var cache = catalog.ConfigColumns.Single(column => column.Id == "104");
+            Assert.True(NonRedundantReads.JoinRefreshUsesPage(catalog, source, cache, "32"));
+        }
+
+        Task Save() => mcp
+            ? pages.UpdateAsync("33", JsonSerializer.SerializeToElement(new Dictionary<string, object>
+                { [MetadataRegistry.Camel(field)] = value }), default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                const string page = "6191175925956608";
+                var actor = f.Authorization.RequireAdministrator();
+                var original = f.Get("config_page", 33);
+                var current = new Dictionary<string, object?>(original) { [field] = value };
+                var patch = Row((field, value));
+                await guard.BeforeMutationAsync(new(page, "config_page", RecordMutationOperation.Update, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_page", RecordMutationOperation.Update, 33, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page", 33, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_page", 33, actor.ProjectId, patch, false, f.Session.CurrentTransaction!));
+                return true;
+            });
+    }
+
     /// <summary>新来源页保留已发布名称联接需要的行归属，从表建页只继承实际缺少的账号等值。</summary>
     [Theory]
     [InlineData(false, "List", 0)]

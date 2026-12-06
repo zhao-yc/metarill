@@ -74,7 +74,8 @@ internal static partial class BackendRenderer
             || platformButton && column.Source.ColumnName is ("config_custom_page_id" or "config_page_id" or "config_table_id")
             || platformCustomPage && CustomPagePermissionPolicy.Fields.Contains(column.Source.ColumnName)
             || platformTableConfig && column.Source.ColumnName is ("is_rongyu" or "table_name")
-            || platformPageConfig && column.Source.ColumnName is ("type" or "where_sql" or "exact_data_manage_match_field")
+            || platformPageConfig && (column.Source.ColumnName is ("type" or "where_sql" or "exact_data_manage_match_field") ||
+                ReadOnlyViewPagePolicy.WriteActionFields.Contains(column.Source.ColumnName))
             || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit" or "control_detail")
             || platformColumn && column.Source.ColumnName is ("config_table_id" or "column_name" or "is_virtual_column" or "control_kind" or
                 "is_join_column" or "column_type" or "logical_type" or "precision" or "scale" or "column_length" or "is_db_not_null" or
