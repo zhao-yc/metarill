@@ -148,8 +148,8 @@ public static class SelfTreeCache
         var nodeScope=HasPublishedTreeNodeScope(catalog,publishedPageId,value.Id);
         var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"idField","id"));
         var key=keyName=="id"?null:CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
-        // 同表缓存与实际拓扑共用 INT 父列，不能把普通关联或宽键当作此列的输入。
-        if(foreign.LogicalType=="int32"&&(source.Id!=target.Id||foreign.Id!=parent.Id||key?.LogicalType!="int32"))throw Invalid();
+        // 缓存以实际节点键定位，独立叶列和直接父列都不得缩窄目标键。
+        if(foreign.LogicalType=="int32"&&key?.LogicalType!="int32")throw Invalid();
         if(!CascadeTreeStorageColumns.CanStoreParentKey(parent,key))throw Invalid();
         if(key is not null)
         {

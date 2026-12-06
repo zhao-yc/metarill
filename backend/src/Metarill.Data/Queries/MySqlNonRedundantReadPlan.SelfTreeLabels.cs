@@ -167,8 +167,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var key=keyName=="id"?members.Single(column=>column.ColumnName=="id"):
             CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
         var parent=members.Single(column=>string.Equals(column.ColumnName,Value(tree,"parentField"),StringComparison.OrdinalIgnoreCase));
-        if(control.LogicalType=="int32"&&(control.ConfigTableId!=target.Id||control.Id!=parent.Id||key.LogicalType!="int32"))
-            throw new NotSupportedException("INT 自树控件必须绑定同表物理父列和实际 INT 节点键。");
+        if(control.LogicalType=="int32"&&key.LogicalType!="int32")
+            throw new NotSupportedException("INT 自树控件必须绑定实际 INT 节点键。");
         var name=members.Single(column=>string.Equals(column.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"),StringComparison.OrdinalIgnoreCase));
         if(parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
             !CascadeTreeStorageColumns.CanStoreParentKey(parent,key)||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||

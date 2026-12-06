@@ -5403,6 +5403,103 @@ public sealed partial class ConfigurationMaterializedValueTests
             : workbench.SaveBatchColumnsAsync(body);
     }
 
+    /// <summary>业务表使用独立 INT 叶列选取字典的 INT 业务键，配置入口和页面继承须保存真实位宽。</summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task Independent_self_tree_int32_leaf_can_be_saved_from_both_configuration_entries(bool mcp, int storage)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_table", 10)["is_rongyu"] = storage;
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "upper_code"), ("name", "上级编码"), ("logical_type", "int32"), ("column_type", "int")));
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        const string detail = """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"upper_code"}}""";
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var wide = detail.Replace("node_code", "id", StringComparison.Ordinal);
+        var before = f.Snapshot();
+        Assert.NotEmpty(Assert.Single((await Preview(wide)).Rows).Errors);
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => Save(wide));
+        Assert.Equal(before, f.Snapshot());
+        var valid = Assert.Single((await Preview(detail)).Rows);
+        Assert.Empty(valid.Errors);
+        Assert.Equal("int32", valid.LogicalType);
+        Assert.Equal(before, f.Snapshot());
+        await Save(detail);
+        var field = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "chosen_country_id");
+        Assert.Equal("int32", field["logical_type"]);
+        Assert.Equal("int", field["column_type"]);
+        Assert.Equal(detail, field["control_detail"]);
+
+        var fieldId = SqlRowStore.Id(field);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        if (mcp)
+        {
+            var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+            await api.UpdateAsync(fieldId.ToString(), JsonSerializer.SerializeToElement(new { name = "选定国家", columnType = "int" }), null, default);
+        }
+        else
+        {
+            var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
+            await f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                var original = new Dictionary<string, object?>(f.Get("config_column", fieldId));
+                original.TryAdd("is_virtual_column", 0);
+                original.TryAdd("is_join_column", 0);
+                var patch = Row(("name", "选定国家"), ("column_type", "int"));
+                var current = new Dictionary<string, object?>(original) { ["name"] = patch["name"], ["column_type"] = patch["column_type"] };
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                await guard.BeforeMutationAsync(new(page.Id, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(page.Id, "config_column", operation, fieldId, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", fieldId, patch));
+                await f.Observer.BeforeCommitAsync(new(page.Id, "config_column", fieldId, actor.ProjectId, patch, false, transaction));
+                return true;
+            });
+        }
+        Assert.Equal("选定国家", f.Get("config_column", fieldId)["name"]);
+        Assert.Equal("int32", f.Get("config_column", fieldId)["logical_type"]);
+
+        var pageFieldId = SqlRowStore.Id(Assert.Single(f.Provider.Rows["config_page_column"], row =>
+            SqlRowStore.Id(row, "config_column_id") == fieldId));
+        var overlay = detail.Replace("\"upper_code\"", "\"upper_code\",\"filterMatchMode\":\"exact\"");
+        await SaveOverlay(overlay);
+        Assert.Equal(overlay, f.Get("config_page_column", pageFieldId)["control_detail"]);
+        var published = f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => SaveOverlay(overlay.Replace("upper_code", "other_parent")));
+        Assert.Equal(published, f.Snapshot());
+
+        Task SaveOverlay(string definition) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row(("control_detail", definition));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", pageFieldId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", pageFieldId, patch));
+            return true;
+        });
+
+        static string Content(string controlDetail) => JsonSerializer.Serialize(new[] {
+            new { columnName = "chosen_country_id", name = "已选国家", columnType = "int", controlKind = "CascadeTree", controlDetail }
+        });
+        static JsonElement Body(string input) => JsonSerializer.SerializeToElement(new { config_table_id = "10", content = input });
+        Task<BatchColumnPreview> Preview(string value) => mcp
+            ? workbench.PreviewMcpColumnsAsync("10", Content(value), default)
+            : workbench.PreviewBatchColumnsAsync(Body(Content(value)));
+        Task Save(string value) => mcp
+            ? workbench.SaveMcpColumnsAsync("10", Content(value), default)
+            : workbench.SaveBatchColumnsAsync(Body(Content(value)));
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

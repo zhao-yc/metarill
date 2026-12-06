@@ -134,7 +134,7 @@ public sealed class RelationMutationPlan
             var cross=CrossTableCacheProof.Require(catalog,source,foreign,target,value,cache,definition,definitions);
             var selfTree=SelfTreeCache.Require(catalog,source,foreign,target,value,cache,definition,cross);
             if(foreign.LogicalType=="int32"&&!selfTree)
-                throw new InvalidOperationException("INT 传播外键必须是已证明的同表自树父列。");
+                throw new InvalidOperationException("INT 传播外键必须是已证明的自树选值列。");
             if(value.LogicalType is not("string" or "int64" or "int32" or "decimal" or "bool" or "date" or "datetime" or "time")&&
                 !scalarLabel&&!((selfTree||cross||foreign.ControlKind is "List" or "SelectPage")&&MultiValueLabel.IsTyped(value.LogicalType)))
                 throw new InvalidOperationException("传播缓存与目标值类型不一致。");

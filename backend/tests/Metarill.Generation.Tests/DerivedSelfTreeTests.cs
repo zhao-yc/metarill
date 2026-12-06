@@ -202,10 +202,12 @@ public sealed class DerivedSelfTreeTests
     [InlineData("int32","int64",true)]
     [InlineData("int32","int32",false)]
     [InlineData("int32","int32",true)]
-    public async Task Derived_tree_names_keep_the_business_key(string keyType,string parentType,bool redundant)
+    [InlineData("int32","int32",false,"int32")]
+    [InlineData("int32","int32",true,"int32")]
+    public async Task Derived_tree_names_keep_the_business_key(string keyType,string parentType,bool redundant,string sourceType="string")
     {
         const string ns="Example.DerivedTreeBusinessKey";
-        var catalog=Catalog("derived_key","string",parentType,automatic:false);
+        var catalog=Catalog("derived_key",sourceType,parentType,automatic:sourceType=="int32");
         NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25",keyType);
         if(redundant)catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;
         var target=catalog.ConfigPages.Single(page=>page.Id=="301");
@@ -215,8 +217,20 @@ public sealed class DerivedSelfTreeTests
         var source=catalog.ConfigPages.Single(page=>page.Id=="201");
         source.IsExport=1;
         source.IsImport=1;
-        var name=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="26");
-        name.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        if(sourceType=="int32")
+        {
+            source.IsSave=1;
+            if(redundant)
+            {
+                source.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+                source.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
+            }
+        }
+        if(sourceType!="int32")
+        {
+            var name=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="26");
+            name.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-derived-tree-key");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
@@ -243,8 +257,13 @@ public sealed class DerivedSelfTreeTests
                 mysql=read.GetType().GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(read)!;
             }
             var leaf=Assert.IsType<string>(mysql.GetType().GetMethod("Expression",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(mysql,["tree_name"]));
-            Assert.Contains("`node_business_key`",leaf);
-            Assert.Contains("`derived_key_company`",leaf);
+            if(sourceType=="int32"&&!redundant)
+                Assert.Equal("NULL",leaf); // 未单列配置的名称由原列表投影批量回填。
+            else
+            {
+                Assert.Contains("`node_business_key`",leaf);
+                Assert.Contains("`derived_key_company`",leaf);
+            }
             var generatedSource=await File.ReadAllTextAsync(Path.Combine(generated,"Services/DerivedKeySourceService.g.cs"));
             Assert.Contains("ImportCascade201_25Async",generatedSource);
             Assert.Contains("ExcelCascadeTreeId(entity)",generatedSource);
@@ -254,14 +273,31 @@ public sealed class DerivedSelfTreeTests
                 Assert.Contains(keyType=="int32"
                     ?"new(\"node_business_key\",FixedReadComparison.Equal,(int)id)"
                     :"new(\"node_business_key\",FixedReadComparison.Equal,id)",generatedSource);
+            if(sourceType=="int32")
+            {
+                new FrontendPackager().Validate(catalog);
+                Assert.Contains("entity.TreeId=checked((int)id)",generatedSource);
+                var json=Metarill.Runtime.JsonDefaults.Options;
+                var dtoType=assembly.GetType(ns+".Generated.DTOs.DerivedKeySourcePage201UpdateRequest",true)!;
+                var request=JsonSerializer.Deserialize("""{"treeId":"2147483647"}""",dtoType,json)!;
+                var id=Assert.IsType<Metarill.Core.Contracts.Optional<int?>>(dtoType.GetProperty("TreeId")!.GetValue(request));
+                Assert.True(id.IsSpecified);
+                Assert.Equal(int.MaxValue,id.Value);
+                Assert.Throws<JsonException>(()=>JsonSerializer.Deserialize("""{"treeId":"2147483648"}""",dtoType,json));
+                var voType=assembly.GetType(ns+".Generated.VOs.DerivedKeySourcePage201Vo",true)!;
+                var vo=Activator.CreateInstance(voType)!;
+                voType.GetProperty("TreeId")!.SetValue(vo,int.MaxValue);
+                Assert.Equal("2147483647",JsonSerializer.SerializeToElement(vo,json).GetProperty("treeId").GetString());
+            }
             if(keyType=="int32"&&!redundant)
-                await ExerciseInt32KeyQueries(assembly,service,candidate,ns,catalog.YzProjectId,parentType=="int32");
+                await ExerciseInt32KeyQueries(assembly,service,candidate,ns,catalog.YzProjectId,parentType=="int32",sourceType=="int32");
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
     /// <summary>执行实际生成的派生候选和批量图，确认 SQL 参数类型及越界读取。</summary>
-    private static async Task ExerciseInt32KeyQueries(Assembly assembly,Type serviceType,NonRedundantReadPlan plan,string ns,string project,bool int32Parent)
+    private static async Task ExerciseInt32KeyQueries(Assembly assembly,Type serviceType,NonRedundantReadPlan plan,string ns,string project,
+        bool int32Parent,bool implicitInt32Leaf)
     {
         var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
         {
@@ -295,6 +331,27 @@ public sealed class DerivedSelfTreeTests
         var missing=await session.InReadSnapshotAsync(()=>graph.PathsAsync([outside]));
         Assert.Null(missing[outside]);
         Assert.Equal(2,transport.Commands.Count);
+
+        if(implicitInt32Leaf)
+        {
+            var read=Assert.IsType<NonRedundantReadPlan>(serviceType.GetField("ReadPlan201",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+            IReadOnlyDictionary<string,object?> sourceRow=read.OutputTypes.ToDictionary(pair=>pair.Key,pair=>pair.Key switch
+            {
+                "id"=>1L, "yz_project_id"=>long.Parse(project), "tree_id"=>int.MaxValue, _=>(object?)null
+            });
+            var projectRows=serviceType.GetMethod("ProjectRead201Async",hidden)!;
+            var projected=await session.InReadSnapshotAsync(async () =>
+            {
+                var task=(Task)projectRows.Invoke(service,[new[]{sourceRow},actor,CancellationToken.None,false])!;
+                await task;
+                return Assert.IsAssignableFrom<System.Collections.IEnumerable>(task.GetType().GetProperty("Result")!.GetValue(task));
+            });
+            // 真实页投影使用已声明的 INT 选值回填原名称。
+            var row=Assert.Single(projected.Cast<object>());
+            var json=JsonSerializer.SerializeToElement(row,row.GetType(),Metarill.Runtime.JsonDefaults.Options);
+            Assert.Equal("2147483647",json.GetProperty("treeId").GetString());
+            Assert.Equal("根节点",json.GetProperty("treeName").GetString());
+        }
 
         // 实际导入解析从名称和已发布父范围恢复业务键，既有表单字段仍是字符串。
         var import=serviceType.GetMethod("ImportCascade201_25Async",hidden)!;

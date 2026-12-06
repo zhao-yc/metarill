@@ -62,7 +62,7 @@ public static class CascadeTreeStorageColumns
         var columns=declared.ToArray();
         if(!CanExpandNames(table))return columns;
         var result=columns.ToList();
-        foreach(var source in columns.Where(column=>IsPhysicalSelfTreeKey(column,allowAlternate:true,owningTable:table.TableName)))
+        foreach(var source in columns.Where(column=>IsPhysicalSelfTreeKey(column,allowAlternate:true)))
         {
             var name=source.ColumnName[..^3]+"_name";MetadataValidation.RequireIdentifier(name);
             // 包括虚拟、错误类型和大小写冲突的显式列都不覆盖，正式生成继续暴露其缺口。
@@ -77,7 +77,7 @@ public static class CascadeTreeStorageColumns
     /// <summary>原自树叶名随来源字段自动发布，显式同名字段由其独立的页面映射管理。</summary>
     public static string? ImplicitReadName(TableMetadata table, ColumnMetadata source, IReadOnlyList<ColumnMetadata> declared)
     {
-        if (!CanExpandNames(table) || source.ConfigTableId != table.Id || !IsPhysicalSelfTreeKey(source, allowAlternate: true, owningTable: table.TableName))
+        if (!CanExpandNames(table) || source.ConfigTableId != table.Id || !IsPhysicalSelfTreeKey(source, allowAlternate: true))
             return null;
         var name = source.ColumnName[..^3] + "_name";
         return declared.Any(column => column.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase)) ? null : name;
@@ -100,24 +100,24 @@ public static class CascadeTreeStorageColumns
         var columns = declared.Where(column => column.ConfigTableId == table.Id).ToArray();
         return columns.Any(column => column.ColumnName == field && column.LogicalType == "string" && column.IsVirtualColumn == 0) &&
             columns.Any(column => column.ColumnName == field[..^5] + "_id" &&
-                IsPhysicalSelfTreeKey(column, allowAlternate:true, owningTable:table.TableName));
+                IsPhysicalSelfTreeKey(column, allowAlternate:true));
     }
 
     /// <summary>结构扩展和原父范围只识别表级声明的实际自树外键。</summary>
     internal static bool IsPhysicalSelfTreeKey(ColumnMetadata column)=>IsPhysicalSelfTreeKey(column,allowAlternate:false);
 
-    private static bool IsPhysicalSelfTreeKey(ColumnMetadata column,bool allowAlternate,bool formParameter=false,string? owningTable=null)=>
+    private static bool IsPhysicalSelfTreeKey(ColumnMetadata column,bool allowAlternate,bool formParameter=false)=>
         column.ControlKind=="CascadeTree"&&(column.IsVirtualColumn==0||formParameter&&column.IsVirtualColumn==1)&&!Enabled(column,"isJoinColumn")&&
         (string.Equals(column.LogicalType,"string",StringComparison.OrdinalIgnoreCase)||
             string.Equals(column.LogicalType,"int64",StringComparison.OrdinalIgnoreCase)||
             string.Equals(column.LogicalType,"int32",StringComparison.OrdinalIgnoreCase)&&
-                (formParameter||allowAlternate&&DirectParentBusinessKey(column.ControlDetail,column.ColumnName,owningTable) is not null))&&
+                (formParameter||allowAlternate&&BusinessNodeReference(column.ControlDetail) is not null))&&
         column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
         column.ColumnName is not("yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id")&&
         SelfTree(column.ControlDetail,allowAlternate);
 
-    /// <summary>识别把物理父列本身用作自树控件的声明；节点类型和唯一索引由保存与编译入口核对。</summary>
-    public static string? DirectParentBusinessKey(string detail, string columnName, string? owningTable)
+    /// <summary>识别自树的目标业务键声明，保存和生成仍须证明目标的实际类型及唯一索引。</summary>
+    public static (string Table, string Parent, string Key)? BusinessNodeReference(string detail)
     {
         try
         {
@@ -126,16 +126,21 @@ public static class CascadeTreeStorageColumns
             if (!Object(root) || CascadeSourceMode.Read(root) != "selfTree" ||
                 !root.TryGetProperty("selfTree", out var tree) || !Object(tree)) return null;
             var target = Text(tree, "table", "");
-            if (target.Length == 0 || owningTable is not null && target != owningTable ||
-                !string.Equals(Text(tree, "parentField", ""), columnName, StringComparison.OrdinalIgnoreCase)) return null;
+            var parent = Text(tree, "parentField", "");
             var key = NormalizePrimaryField(Text(tree, "idField", "id"));
-            return key == "id" || string.Equals(key, columnName, StringComparison.OrdinalIgnoreCase) ? null : key;
+            return target.Length == 0 || parent.Length == 0 || key == "id" ||
+                string.Equals(key, parent, StringComparison.OrdinalIgnoreCase) ? null : (target, parent, key);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
         {
             return null;
         }
     }
+
+    /// <summary>只有把物理父列本身用作自树控件时，才能复用目标表的父列证明。</summary>
+    public static string? DirectParentBusinessKey(string detail, string columnName, string? owningTable) =>
+        BusinessNodeReference(detail) is { } node && (owningTable is null || node.Table == owningTable) &&
+        string.Equals(node.Parent, columnName, StringComparison.OrdinalIgnoreCase) ? node.Key : null;
 
     /// <summary>只识别无重复键的全局selfTree形状，未知/损坏定义不猜列；页级覆盖不能改变表结构。</summary>
     private static bool SelfTree(string json,bool allowAlternate)

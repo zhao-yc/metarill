@@ -167,7 +167,8 @@ public sealed class CascadeMultiLabelReadTests
         var read = NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []).MySql;
         Assert.Equal(account, read.RequiresAccount);
         Assert.Contains("WITH RECURSIVE", read.From);
-        Assert.Contains("parent_key IS NULL", read.From);
+        Assert.Contains("WHERE (CAST(rtree0_walk.parent_key AS CHAR) IS NULL OR NOT (CAST(rtree0_walk.parent_key AS CHAR) REGEXP", read.From);
+        Assert.Contains("LIMIT 1) IS NOT NULL THEN", read.From);
         Assert.Contains(alternate ? ".`business_key`=BINARY CASE WHEN" : ".`id` AS CHAR)=BINARY CASE WHEN", read.From);
         Assert.Equal(new MySqlValueOrigin("ds_tree", "status"), read.Origins["leaf_status"]);
 

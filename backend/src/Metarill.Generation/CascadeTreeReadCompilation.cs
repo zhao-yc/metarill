@@ -108,9 +108,9 @@ internal static class CascadeTreeReadCompilation
             if(!CascadeTreeStorageColumns.CanStoreParentKey(parent.Source,key.Source))
                 return Gap("自树父字段类型必须容纳已发布的节点键。");
             if(table.Source.IsFunctionTable==0&&source.Type=="int?"&&
-                (target.Source.Id!=table.Source.Id||parent.Source.Id!=source.Source.Id||key.Type!="int?"||
-                    !Physical(source)))
-                return Gap("实体 INT 控件必须是同表自树的物理父列并引用实际 INT 节点键。");
+                (key.Type!="int?"||table.Source.IsView!=0||!NonRedundantReadCompilation.Physical(model,table,source)||
+                    GenerationModel.Enabled(source.Source.Extra,"isJoinColumn")))
+                return Gap("实体 INT 自树控件必须是物理列并引用实际 INT 节点键。");
             var derived=!NonRedundantReadCompilation.Physical(model,target,name);
             var storedName=!derived&&!Physical(name)&&SelfTreeCache.IsPublishedStoredName(model.Catalog,target.Source,name.Source);
             if(!derived&&!storedName&&!Physical(name))return Gap("物理Join名称仍需独立缓存证明。");
