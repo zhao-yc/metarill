@@ -45,7 +45,12 @@ public sealed class GeneratedMultiSelectContractTests
     [InlineData(1, "decimal", true)]
     [InlineData(0, "datetime", true)]
     [InlineData(1, "bool", false)]
-    public async Task Project_multiselect_reads_published_stored_join_labels(int mode, string labelType, bool fixedCondition)
+    [InlineData(0, "string", false, true)]
+    [InlineData(0, "decimal", true, true)]
+    [InlineData(1, "string", false, true)]
+    [InlineData(1, "decimal", true, true)]
+    public async Task Project_multiselect_reads_published_stored_join_labels(int mode, string labelType, bool fixedCondition,
+        bool alternateDictionary = false)
     {
         const string ns = "Example.ProjectStoredMultiSelect";
         var catalog = Catalog();
@@ -61,11 +66,11 @@ public sealed class GeneratedMultiSelectContractTests
         var targetPage = catalog.ConfigPages.Single(page => page.Id == "301");
         sourcePage.WhereSql = targetPage.WhereSql = "yz_project_id=@current_yz_project_id";
         sourcePage.IsImport = sourcePage.IsExport = 1;
-        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == sourcePage.Id && field.ConfigColumnId == "25")
-            .Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        var selectionField = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == sourcePage.Id && field.ConfigColumnId == "25");
+        selectionField.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
         if (fixedCondition)
         {
-            targetPage.WhereSql += " AND available_flag=1";
+            if (!alternateDictionary || mode == 1) targetPage.WhereSql += " AND available_flag=1";
             catalog.ConfigColumns.Add(new() { Id = "398", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
                 ColumnName = "available_flag", LogicalType = "int32" });
         }
@@ -86,6 +91,33 @@ public sealed class GeneratedMultiSelectContractTests
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         target.IsRongyu = 1;
         Assert.True(ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog, target, targetPage, label));
+        if (alternateDictionary)
+        {
+            var alternate = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(targetPage))!;
+            alternate.Id = "302";
+            catalog.ConfigPages.Add(alternate);
+            if (mode == 0)
+            {
+                // 非冗余来源可用备用页独立发布简称，固定条件也可与表级全称字典不同。
+                if (fixedCondition) alternate.WhereSql += " AND available_flag=1";
+                catalog.ConfigColumns.Add(new() { Id = "126", ConfigTableId = "1", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "short_label_value", LogicalType = labelType });
+                label = new ColumnMetadata { Id = "399", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "short_name", LogicalType = labelType };
+                label.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+                label.Extra["columnFullName"] = JsonSerializer.SerializeToElement("parent.short_label_value");
+                catalog.ConfigColumns.Add(label);
+            }
+            else if (fixedCondition)
+                alternate.WhereSql = "available_flag=01 AND yz_project_id=@current_yz_project_id";
+            var targetIdentity = catalog.ConfigColumns.Single(column => column.ConfigTableId == target.Id && column.ColumnName == "id");
+            catalog.ConfigPageColumns.Add(new() { Id = "3021", YzProjectId = catalog.YzProjectId,
+                ConfigPageId = alternate.Id, ConfigColumnId = targetIdentity.Id, IsShow = 1 });
+            catalog.ConfigPageColumns.Add(new() { Id = "3022", YzProjectId = catalog.YzProjectId,
+                ConfigPageId = alternate.Id, ConfigColumnId = label.Id, IsShow = 1 });
+            selectionField.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { pageId = alternate.Id, nameField = label.ColumnName });
+            targetPage = alternate;
+        }
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == source.Id);
         var result = MultiSelectCompilation.Resolve(model, table, Assert.Single(table.Pages),
@@ -104,7 +136,8 @@ public sealed class GeneratedMultiSelectContractTests
             var generated = Path.Combine(root, "generated");
             new CSharpGenerator().Generate(catalog, generated, ns);
             var detail = File.ReadAllText(Path.Combine(generated, "frontend/pages/yzp/relation_source-detail-201.vue"));
-            Assert.Contains("selected-name-field=\"name\"", detail);
+            Assert.Contains(mode == 0 && alternateDictionary ? "selected-name-field=\"shortName\"" : "selected-name-field=\"name\"", detail);
+            Assert.Contains($"relation_target-list-{targetPage.Id}.vue", detail);
             Assert.Contains("readonlyDisplayText(entity.targetNames)", detail);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
             var service = assembly.GetType(ns + ".Generated.Services.RelationSourceService", true)!;
@@ -112,7 +145,14 @@ public sealed class GeneratedMultiSelectContractTests
             Assert.NotNull(service.GetMethod("Import201Async"));
             Assert.NotNull(service.GetMethod("Export201Async"));
             if (mode == 1)
+            {
                 DatabaseCheckboxGenerationTests.AssertTargetNameMaintenance(assembly);
+                if (alternateDictionary)
+                {
+                    var code = File.ReadAllText(Path.Combine(generated, "Services/RelationSourceService.g.cs"));
+                    Assert.Contains("RequirePagePermission(\"302\", \"list\")", code);
+                }
+            }
             else
             {
                 var read = Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201",
@@ -122,13 +162,26 @@ public sealed class GeneratedMultiSelectContractTests
                 var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(mysql.GetType()
                     .GetProperty("ArrayNamePredicates", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(mysql));
                 var nameFilter = predicates["target_names"];
-                Assert.Contains("`name`", nameFilter);
+                Assert.Contains($"`{label.ColumnName}`", nameFilter);
                 Assert.Contains("`relation_target`", nameFilter);
                 if (fixedCondition) Assert.Contains("`available_flag`", nameFilter);
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
 
+        if (mode == 1 && alternateDictionary && fixedCondition)
+        {
+            // 同一名称副本的保存和原维护必须在同一范围判定目标，不能接受范围已变化的备用页。
+            var previousCondition = targetPage.WhereSql;
+            targetPage.WhereSql = "available_flag=2 AND yz_project_id=@current_yz_project_id";
+            var changed = GenerationModel.Create(catalog, ns);
+            var changedTable = changed.Tables.Single(item => item.Source.Id == source.Id);
+            var unavailable = MultiSelectCompilation.Resolve(changed, changedTable, Assert.Single(changedTable.Pages),
+                changedTable.Columns.Single(column => column.Source.Id == "25"));
+            Assert.Null(unavailable.Definition);
+            Assert.Contains("相同范围", unavailable.Reason);
+            targetPage.WhereSql = previousCondition;
+        }
         // 实际字典页撤掉投影后，不能继续依据表级字段打开原选择控件。
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == targetPage.Id && field.ConfigColumnId == label.Id);
         var restricted = GenerationModel.Create(catalog, ns);

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 
 namespace Metarill.Generation;
 
@@ -169,8 +170,10 @@ internal static class MultiSelectCompilation
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
             var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
-            if (storedProjectName && !functionForm && table.Source.IsRongyu == 1 && pageOverride)
-                return Gap("已存联接名称的冗余多选须沿用表级发布字典页。");
+            var storedDictionaryOverride = storedProjectName && !functionForm && table.Source.IsRongyu == 1 && pageOverride;
+            if (storedDictionaryOverride && (changedName ||
+                !EquivalentStoredDictionary(model, target, targetPage, name, root, effective)))
+                return Gap("已存联接名称的冗余多选要求备用字典发布同一名称及相同范围。");
             if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
             if(!functionForm&&storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
@@ -183,7 +186,8 @@ internal static class MultiSelectCompilation
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
                 (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||
                     Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,target.Source,targetPage.Source));
-            if(!functionForm&&pageOverride&&!pageRead&&(scoped||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate))))
+            if(!functionForm&&pageOverride&&!pageRead&&!storedDictionaryOverride&&
+                (scoped||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate))))
                 return Gap("限定范围的目标页必须与表级读取和缓存绑定一致。");
             var query=FixedPageQueryCompilation.For(target,targetPage);
             var definition=new SelectionControlDefinition(pageId,name.Source.ColumnName,effective.ButtonText,effective.WhereSql,"");
@@ -408,6 +412,23 @@ internal static class MultiSelectCompilation
                 }, null);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException) { return Gap("配置或范围无法安全编译：" + error.Message); }
+    }
+
+    /// <summary>备用弹窗沿实际页面授权，表级名称回填仍用默认页，两边必须发布同列及等价的固定范围。</summary>
+    private static bool EquivalentStoredDictionary(GenerationModel model, TableModel target, PageModel alternate, ColumnModel label,
+        SelectionControlDetail root, SelectionControlDetail effective)
+    {
+        var primary = target.Pages.SingleOrDefault(page => page.Source.Id == root.PageId);
+        if (primary is null || !SelectionPageRenderer.Enabled(primary) ||
+            primary.Source.YzAdminTypeId != alternate.Source.YzAdminTypeId ||
+            ExactDataManageCompilation.Declared(primary) || ExactDataManageCompilation.Declared(alternate) ||
+            !ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, primary.Source, label.Source))
+            return false;
+
+        var types = target.Columns.ToDictionary(column => column.Source.ColumnName, column => column.Source.LogicalType,
+            StringComparer.OrdinalIgnoreCase);
+        return FixedConditionSqlPlan.HaveEquivalentConditions(primary.Source.WhereSql, alternate.Source.WhereSql, types, null) &&
+            FixedConditionSqlPlan.HaveEquivalentConditions(root.WhereSql, effective.WhereSql, types, primary.Source.WhereSql);
     }
 
     /// <summary>核对普通物理文本，类型化的显示字段另走物理标量检查。</summary>
