@@ -1079,6 +1079,83 @@ public sealed class DatabaseCheckboxGenerationTests
         Assert.Empty(DatabaseCheckboxCompilation.ForPage(model,table,Assert.Single(table.Pages)));
     }
 
+    /// <summary>原数据库复选读取项目内字典已发布的联接名称副本，名称按实际存储列传输。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Project_checkbox_reads_the_dictionary_published_stored_join_label(bool nonRedundant)
+    {
+        const string ns = "Example.ProjectStoredCheckbox";
+        var catalog = Published(Catalog(nonRedundant));
+        var dictionary = catalog.ConfigTables.Single(table => table.Id == "3");
+        dictionary.IsRongyu = 1;
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "201");
+        var dictionaryPage = catalog.ConfigPages.Single(page => page.Id == "301");
+        sourcePage.WhereSql = dictionaryPage.WhereSql = "yz_project_id=@current_yz_project_id";
+        sourcePage.IsImport = sourcePage.IsExport = 1;
+        var source = catalog.ConfigColumns.Single(column => column.Id == "25");
+        source.ControlDetail = """{"tableId":"3","pageId":"301","nameField":"name"}""";
+        var sourceCache = catalog.ConfigColumns.Single(column => column.Id == "27");
+        sourceCache.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        sourceCache.Extra["columnFullName"] = JsonSerializer.SerializeToElement("target.name");
+        var parent = catalog.ConfigColumns.Single(column => column.Id == "36");
+        parent.ControlKind = "List";
+        parent.ControlDetail = """{"tableId":"1","pageId":"101","nameField":"name"}""";
+        var label = catalog.ConfigColumns.Single(column => column.Id == "32");
+        label.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        label.Extra["columnFullName"] = JsonSerializer.SerializeToElement("parent.name");
+
+        Assert.True(ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog, dictionary, label));
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = Assert.Single(table.Pages);
+        var result = DatabaseCheckboxCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == source.Id));
+        Assert.True(result.Definition is not null, result.Reason);
+        var definition = Assert.IsType<DatabaseCheckboxModel>(result.Definition);
+        Assert.False(definition.DerivedName);
+        Assert.Equal(label.Id, definition.Name.Source.Id);
+        Assert.Equal(dictionaryPage.Id, definition.NameTargetPage?.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-stored-project-label");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, output, ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var generated = await File.ReadAllTextAsync(Path.Combine(output, "Services/RelationSourceService.g.cs"));
+            Assert.Contains("Name=row.Name", generated);
+            Assert.Contains(nonRedundant
+                ? "legacyScope.Where(row=>row.Name==name)"
+                : "DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))", generated);
+            var service = assembly.GetType(ns + ".Generated.Services.RelationSourceService", true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("Import201Async"));
+            Assert.NotNull(service.GetMethod("Export201Async"));
+            if (nonRedundant)
+            {
+                const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+                var plan = Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201",
+                    BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+                var read = plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
+                var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(read.GetType()
+                    .GetProperty("ArrayNamePredicates", hidden)!.GetValue(read));
+                Assert.Contains("multi_value.`name`", Assert.Single(predicates).Value);
+            }
+            else AssertTargetNameMaintenance(assembly);
+
+            // 字典列从候选页撤下后，即使物理副本仍在，也不能作为复选显示名称。
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == dictionaryPage.Id && field.ConfigColumnId == label.Id);
+            model = GenerationModel.Create(catalog, ns);
+            table = model.Tables.Single(item => item.Source.Id == "2");
+            result = DatabaseCheckboxCompilation.Resolve(model, table, Assert.Single(table.Pages),
+                table.Columns.Single(column => column.Source.Id == source.Id));
+            Assert.Null(result.Definition);
+            Assert.Contains("物理联接名称", result.Reason);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
+    }
+
     /// <summary>普通字典从实际来源表单取附加条件，名称和简称使用同一维护计划。</summary>
     [Theory]
     [InlineData(0,false,false)]

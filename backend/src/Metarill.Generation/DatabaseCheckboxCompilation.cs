@@ -227,12 +227,23 @@ internal static class DatabaseCheckboxCompilation
                 publishedGlobalCheckbox:publishedGlobalPage is not null);
             if(name is null||!idLabel&&name.Type!="string?"&&!scalarLabel||name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name))
                 return Gap("名称必须为已声明的非凭据且已证明的标量。");
-            var derived=!NonRedundantReadCompilation.Physical(model,target,name);if(!derived&&GenerationModel.Enabled(name.Source.Extra,"isJoinColumn")&&(!target.IsGlobal||!GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source)))return Gap("物理Join名称仍需独立缓存证明。");
+            var derived = !NonRedundantReadCompilation.Physical(model, target, name);
             if(!target.IsGlobal&&!HasIdentity(model,target))return Gap("目标缺少真实项目归属。");
             var linkedPage=source.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
             if(linkedPage.Length==0&&publishedGlobalPage is not null)linkedPage=publishedGlobalPage.Source.Id;
             var explicitPage=definition.PageId.Length>0?definition.PageId:linkedPage;
             var namePage=target.Pages.SingleOrDefault(candidate=>candidate.Source.Id==explicitPage);
+            if (!derived && GenerationModel.Enabled(name.Source.Extra, "isJoinColumn"))
+            {
+                // 项目内字典的已存联接名称必须由实际候选页明确开放，路径仍按同一项目证明。
+                var stored = target.IsGlobal
+                    ? GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,
+                        MetadataStoragePolicy.ForTable(model.Catalog, target.Source), target.Source, name.Source)
+                    : namePage is not null && ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog, target.Source, name.Source) &&
+                        model.Catalog.ConfigPageColumns.Any(field => field.ConfigPageId == namePage.Source.Id &&
+                            field.ConfigColumnId == name.Source.Id && (field.IsVisibleInGrid() || field.IsVisibleInEdit()));
+                if (!stored) return Gap("物理联接名称必须由实际字典页发布，并有已存副本证明。");
+            }
             if(functionForm&&explicitPage.Length>0&&namePage is null)return Gap("功能表复选的显式目标页未在实际目标表发布。");
             var exactTarget=namePage is null?null:ExactDataManageCompilation.Resolve(model,target,namePage);
             var nonRedundantGlobalPhysicalParent=scopedGlobalParentPage&&target.Source.IsRongyu==0;
