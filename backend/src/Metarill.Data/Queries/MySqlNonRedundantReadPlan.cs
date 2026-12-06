@@ -1303,10 +1303,13 @@ public static partial class MySqlNonRedundantReadCompiler
             if(ownerAlias is not null&&!matching&&IsSelfTreeControl(relation))
                 return SelfTreeLabel(catalog,relation).Target;
             var publishedCross=PublishedRootCrossTarget(relation,ownerAlias);
-            if(publishedCross is null&&!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
+            var legacyStored=refreshFields is not null&&!GlobalCrossTableTarget.Declared(root)&&
+                !MetadataStoragePolicy.IsRelationColumn(relation)
+                ?RelationStorageColumns.LegacyStoredJoinTarget(tables.Values,catalog.YzProjectId,tables[relation.ConfigTableId],relation):null;
+            if(publishedCross is null&&legacyStored is null&&!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
                 relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&publishedCross is null)
                 throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的级联层位。");
-            var definition=Definition(relation);var target=publishedCross?.Table;
+            var definition=Definition(relation);var target=publishedCross?.Table??legacyStored;
             var id=Value(definition,"tableId");if(target is null&&id.Length>0)target=tables.GetValueOrDefault(id);
             var pageId=Value(definition,"pageId");if(target is null&&pageId.Length>0)target=PageTarget(pageId);
             if(target is null&&relation.LinkConfigTableId.Length>0)target=tables.GetValueOrDefault(relation.LinkConfigTableId);

@@ -14,13 +14,27 @@ public sealed class RelationMaintenanceGenerationTests
     [InlineData(false, "customer.group_id")]
     [InlineData(true, "\t CuStOmEr.GrOuP_ID \r\n")]
     [InlineData(false, "\t CuStOmEr.GrOuP_ID \r\n")]
-    public async Task Generated_maintenance_compiles_companion_from_target_display(bool explicitCompanion, string path)
+    [InlineData(false, "\t MT_JOINED_COMPANION_PARTY_ID.GrOuP_ID \r\n", true)]
+    public async Task Generated_maintenance_compiles_companion_from_target_display(bool explicitCompanion, string path,
+        bool legacyStoredForeign = false)
     {
         const string prefix = "mt_joined_companion";
         const string projectNamespace = "Example.JoinedCompanion";
         var metadata = NonRedundantGeneratedFixture.Catalog(prefix);
         foreach (var table in metadata.ConfigTables)
             table.IsRongyu = 1;
+        if (legacyStoredForeign)
+        {
+            var key = metadata.ConfigColumns.Single(column => column.Id == "15");
+            key.ColumnName = prefix + "_party_id";
+            key.LinkConfigTableId = "";
+            key.ControlKind = "Text";
+            key.ControlDetail = "";
+            metadata.ConfigColumns.Single(column => column.Id == "16").Extra["columnFullName"] =
+                JsonSerializer.SerializeToElement(prefix + "_party.notes");
+            metadata.ConfigColumns.Single(column => column.Id == "17").Extra["columnFullName"] =
+                JsonSerializer.SerializeToElement(prefix + "_party.amount");
+        }
         metadata.ConfigColumns.AddRange([
             new() { Id = "112", ConfigTableId = "1", ColumnName = "customer_group_id", LogicalType = "int64",
                 ControlKind = "List", LinkConfigTableId = "3", ControlDetail = """{"nameField":"name"}""",

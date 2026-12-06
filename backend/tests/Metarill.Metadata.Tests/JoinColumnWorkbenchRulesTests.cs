@@ -242,9 +242,32 @@ public sealed class JoinColumnWorkbenchRulesTests
     /// <summary>前缀名称和完整路径以忽略大小写的原规则去重。</summary>
     [Theory]
     [InlineData("BUYER_NOTES","")][InlineData("legacy_notes","BUYER.NOTES")]
+    [InlineData("legacy_notes","\t BUYER.NOTES \r\n")]
+    [InlineData("legacy_notes","\t BUYER_ID.NOTES \r\n")]
     public void Existing_alias_or_full_path_cannot_be_added_again(string name,string full)
     {
         var f=new Sample();f.Columns.Add(Row(90,("config_table_id",1L),("column_name",name),("column_full_name",full),("is_join_column",1)));Assert.DoesNotContain(f.Build().Plans,plan=>plan.Field.TargetColumnId=="41");
+    }
+
+    /// <summary>共享字典的旧层位只去重实际引用的角色；两种写法重合时按生成联接的外键优先级。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Legacy_join_deduplication_keeps_other_roles_of_the_same_dictionary(bool cascade)
+    {
+        var f = cascade ? CrossSample() : new Sample();
+        var other = cascade ? "receiver_id" : "buyer_id_id";
+        if (!cascade)
+            f.Columns.Add(Row(31, ("config_table_id", 1L), ("column_name", other), ("link_config_table_id", 2L)));
+        var oldPath = cascade ? "\r\n BUYER_ID.RANK_NO " : "\t BUYER_ID.NOTES \r\n";
+        var target = cascade ? "46" : "41";
+        f.Columns.Add(Row(90, ("config_table_id", 1L), ("column_name", "old_label"),
+            ("column_full_name", oldPath), ("is_join_column", 1)));
+        var groups = f.Build().Detail.Groups;
+        var buyer = Assert.Single(groups, group => group.SourceColumnName == "buyer_id");
+        var second = Assert.Single(groups, group => group.SourceColumnName == other);
+        Assert.Equal(!cascade, buyer.Fields.Any(field => field.TargetColumnId == target));
+        Assert.Equal(cascade, second.Fields.Any(field => field.TargetColumnId == target));
     }
     /// <summary>同一关系前缀造成目标列别名冲突时，批量保存必须整体拒绝。</summary>
     [Fact]

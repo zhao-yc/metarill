@@ -227,7 +227,7 @@ internal static class ConfigurationReferenceRules
                 var path = joined ? ReadPath(source) : [];
                 if (path is null) continue;
                 if (ordinaryBinding)
-                    _ = ResolveTarget(source, source.ColumnName[..^3], path);
+                    _ = ResolveTarget(source, path);
                 foreach (var dependency in path.Distinct())
                 {
                     if (!dependents.TryGetValue(dependency, out var consumers)) dependents.Add(dependency, consumers = []);
@@ -270,7 +270,7 @@ internal static class ConfigurationReferenceRules
             {
                 var relation = FindColumn(tableId, segment + "_id") ?? FindColumn(tableId, segment) ??
                     (parts.Length == 2 ? FindColumn(tableId, segment + "_ids") : null);
-                if (relation is null || relation.IsVirtualColumn != 0 || ResolveTarget(relation, segment, ids) is not { } table)
+                if (relation is null || relation.IsVirtualColumn != 0 || ResolveTarget(relation, ids) is not { } table)
                     return null;
                 ids.Add(new(ConfigurationRelationReferenceKind.Column, relation.Id));
                 tableId = table.Id;
@@ -335,7 +335,7 @@ internal static class ConfigurationReferenceRules
             var label = leaf.ControlKind is "List" or "SelectPage"
                 ? SelectionControlDetail.DeclaredNameField(leaf.ControlDetail) : "name";
             var displayReferences = new List<ConfigurationRelationReference>();
-            if (ResolveTarget(leaf, leaf.ColumnName[..^3], displayReferences) is not { } table ||
+            if (ResolveTarget(leaf, displayReferences) is not { } table ||
                 FindColumn(table.Id, label) is not { IsVirtualColumn: 0 } value) return;
             references.AddRange(displayReferences);
             AddColumns(value);
@@ -368,7 +368,7 @@ internal static class ConfigurationReferenceRules
             return generated.Contains(RelationStorageColumns.JoinDisplayIdPrefix + source.Id);
         }
 
-        TableMetadata? ResolveTarget(ColumnMetadata relation, string segment, List<ConfigurationRelationReference> path)
+        TableMetadata? ResolveTarget(ColumnMetadata relation, List<ConfigurationRelationReference> path)
         {
             var detail = relation.ControlKind is "List" or "SelectPage" or "MultiSelectPage"
                 ? Definition(relation.ControlDetail) : new JsonObject();
@@ -391,10 +391,15 @@ internal static class ConfigurationReferenceRules
             }
             if (resolved is null)
             {
-                if (relation.ControlKind == "List") resolved = ByName(MetadataNames.LegacySingleTargetName(relation));
-                else if (string.IsNullOrWhiteSpace(relation.ControlDetail) &&
-                    (relation.ColumnName.EndsWith("_id", StringComparison.Ordinal) || relation.ColumnName.EndsWith("_ids", StringComparison.Ordinal)))
-                    resolved = ByName(segment.EndsWith("_id", StringComparison.Ordinal) ? segment[..^3] : segment);
+                // 旧关系按已匹配字段的真实名称推导目标，路径片段的大小写和外键全名写法不参与查表。
+                if (relation.ControlKind == "List" || MetadataStoragePolicy.IsRelationColumn(relation) &&
+                    string.IsNullOrWhiteSpace(relation.ControlDetail))
+                    resolved = ByName(MetadataNames.LegacySingleTargetName(relation));
+                else if (tables.TryGetValue(relation.ConfigTableId, out var owner))
+                    resolved = RelationStorageColumns.LegacyStoredJoinTarget(tables.Values, owner.YzProjectId, owner, relation);
+                if (resolved is null && string.IsNullOrWhiteSpace(relation.ControlDetail) &&
+                    relation.ColumnName.EndsWith("_ids", StringComparison.Ordinal))
+                    resolved = ByName(relation.ColumnName[..^4]);
             }
             if (resolved is null) return null;
             path.Add(new(ConfigurationRelationReferenceKind.Table, resolved.Id));

@@ -22,6 +22,24 @@ public static class RelationStorageColumns
             path.Equals(foreign + "." + member, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>旧冗余字段的显式联接可沿同名物理 BIGINT 键找到项目内实体。仅供联接路径和回填使用。</summary>
+    public static TableMetadata? LegacyStoredJoinTarget(IEnumerable<TableMetadata> tables, string projectId,
+        TableMetadata owner, ColumnMetadata key)
+    {
+        if (owner is not { IsRongyu: 1, IsView: 0, IsFunctionTable: 0 } || !InProject(owner) ||
+            GlobalCrossTableTarget.Declared(owner) || key.ConfigTableId != owner.Id || key.IsVirtualColumn != 0 ||
+            IsJoin(key) || MetadataStoragePolicy.IsRelationColumn(key) || key.LogicalType != "int64" ||
+            key.ControlKind is not ("" or "Text") || !string.IsNullOrWhiteSpace(key.ControlDetail) ||
+            !key.ColumnName.EndsWith("_id", StringComparison.Ordinal) ||
+            ExactDataManageValues.IsSensitiveField(key.ColumnName)) return null;
+
+        var name = MetadataNames.LegacySingleTargetName(key);
+        return tables.SingleOrDefault(target => target.TableName == name && InProject(target) &&
+            target is { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } && !GlobalCrossTableTarget.Declared(target));
+
+        bool InProject(TableMetadata table) => table.YzProjectId.Length == 0 || table.YzProjectId == projectId;
+    }
+
     /// <summary>级联包含跨表派生，再补普通冗余多值缓存；所有扩展只返回新集合。</summary>
     public static IReadOnlyList<ColumnMetadata> Expand(TableMetadata table,IEnumerable<ColumnMetadata> declared)=>MultiNameStorageColumns.Expand(table,CascadeTreeStorageColumns.Expand(table,declared));
 
@@ -73,7 +91,7 @@ public static class RelationStorageColumns
                 {
                     var fields = Declared(table);
                     var relation = Field(fields, segment + "_id") ?? Field(fields, segment);
-                    if (relation is null || Target(relation) is not { } target) return null;
+                    if (relation is null || Target(table, relation) is not { } target) return null;
                     throughTree |= relation.ControlKind == "CascadeTree";
                     table = target;
                 }
@@ -90,7 +108,7 @@ public static class RelationStorageColumns
                     source = id;
                     continue;
                 }
-                if (table.IsRongyu == 0 && display is null && Target(id) is { } dictionary)
+                if (table.IsRongyu == 0 && display is null && Target(table, id) is { } dictionary)
                     display = Field(Declared(dictionary), SelectionControlDetail.DeclaredNameField(id.ControlKind is "List" or "SelectPage" ? id.ControlDetail : ""));
                 return display is { IsVirtualColumn: 0 } && (display.LogicalType == "string" || MultiValueLabel.IsTyped(display.LogicalType)) &&
                     !ExactDataManageValues.IsSensitiveField(display.ColumnName) && display.ControlKind != "FileLibrary" ? display : null;
@@ -106,10 +124,11 @@ public static class RelationStorageColumns
         IReadOnlyList<ColumnMetadata> Declared(TableMetadata owner) =>
             Expand(owner, catalog.ConfigColumns.Where(column => column.ConfigTableId == owner.Id));
 
-        TableMetadata? Target(ColumnMetadata relation)
+        TableMetadata? Target(TableMetadata owner, ColumnMetadata relation)
         {
-            if (relation.IsVirtualColumn != 0 || !MetadataStoragePolicy.IsRelationColumn(relation) ||
-                relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase" ||
+            if (!MetadataStoragePolicy.IsRelationColumn(relation))
+                return LegacyStoredJoinTarget(catalog.ConfigTables, catalog.YzProjectId, owner, relation);
+            if (relation.IsVirtualColumn != 0 || relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase" ||
                 relation.ColumnName.EndsWith("_ids", StringComparison.Ordinal)) return null;
             var linkedPage = relation.Extra.GetValueOrDefault("linkConfigPageId").ToString();
             var detail = SelectionControlDetail.Resolve(relation.ControlKind is "List" or "SelectPage" ? relation.ControlDetail : "", null);

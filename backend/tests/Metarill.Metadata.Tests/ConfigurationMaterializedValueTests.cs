@@ -8585,8 +8585,11 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(false, false, true, false, true)]
     [InlineData(true, true, true, false, true)]
     [InlineData(true, true, true, true, true)]
+    [InlineData(false, false, true, false, true, true)]
+    [InlineData(true, false, true, false, true, true)]
+    [InlineData(true, true, false, false, true, true)]
     public async Task Joined_id_display_dependencies_survive_field_changes(bool mcp, bool derived, bool explicitCompanion,
-        bool legacySourceDisplay = false, bool legacyPath = false)
+        bool legacySourceDisplay = false, bool legacyPath = false, bool inferredForeignTarget = false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = 1;
@@ -8597,7 +8600,8 @@ public sealed partial class ConfigurationMaterializedValueTests
             Field(table * 10 + 1, table, "id", "int64");
             Field(table * 10 + 2, table, "yz_project_id", "int64");
         }
-        Field(103, 10, "client_id", "int64")["link_config_table_id"] = 11L;
+        var foreign = Field(103, 10, "client_id", "int64");
+        if (!inferredForeignTarget) foreign["link_config_table_id"] = 11L;
         var joined = Field(104, 10, "client_region_id", "int64");
         joined["is_join_column"] = 1;
         joined["column_full_name"] = legacyPath ? "\t ClIeNt_ID.ReGiOn_ID \r\n" : "client.region_id";
@@ -8617,6 +8621,26 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var catalog = await metadata.LoadProjectAsync("1");
+        if (inferredForeignTarget)
+        {
+            var owner = catalog.ConfigTables.Single(table => table.Id == "10");
+            var projection = catalog.ConfigColumns.Single(column => column.Id == "104");
+            NonRedundantReads.RequireJoinProjection(catalog, owner, projection);
+            Assert.Contains("client_region_name", MetadataStoragePolicy.ForTable(catalog, owner).PhysicalColumns
+                .Select(column => column.ColumnName));
+            var plan = RelationMaintenanceCatalog.Compile(catalog);
+            Assert.Contains("client", plan.MixedTargets);
+            Assert.Contains("client_region_id", plan.MixedSourceColumns[owner.TableName]);
+
+            // 同名外键仅供旧冗余联接回填，实时读取和显式全局字典仍须有自己的关联证明。
+            owner.IsRongyu = 0;
+            Assert.Throws<NotSupportedException>(() => NonRedundantReads.RequireJoinProjection(catalog, owner, projection));
+            owner.IsRongyu = 1;
+            var targetTable = catalog.ConfigTables.Single(table => table.Id == "11");
+            targetTable.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            Assert.Throws<NotSupportedException>(() => NonRedundantReads.RequireJoinProjection(catalog, owner, projection));
+            targetTable.Extra.Remove("scopeKind");
+        }
         var references = ConfigurationReferenceRules.Build(catalog, displayId.ToString(CultureInfo.InvariantCulture));
         Assert.Contains(references.Controls, reference => reference.ColumnId == "104" && reference.ReferencePath == "columnFullName");
         Assert.DoesNotContain(ConfigurationReferenceRules.Build(catalog, "106").Controls, reference => reference.ColumnId == "104");

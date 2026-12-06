@@ -24,9 +24,20 @@ internal static class JoinColumnWorkbenchRules
     {
         var project=T(source,"yz_project_id");
         if(tables.Concat(columns).Concat(pages).Any(row=>T(row,"yz_project_id")!=project||row.GetValueOrDefault("delete_no") is not null))throw new InvalidOperationException("联接配置来源不属于当前项目或已删除。");
-        var own=columns.Where(row=>L(row,"config_table_id")==L(source,"id")).ToArray();var names=own.Select(row=>T(row,"column_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);var paths=own.Where(row=>Flag(row,"is_join_column")).Select(row=>T(row,"column_full_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var own=columns.Where(row=>L(row,"config_table_id")==L(source,"id")).ToArray();var names=own.Select(row=>T(row,"column_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var groups=new List<JoinColumnGroup>();var plans=new List<JoinColumnPlan>();
         var cascadeSlots=CrossTableSlots(source,own);
+        var fieldsByName = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        fieldsByName.UnionWith(cascadeSlots.Keys);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var existing in own.Where(row => Flag(row, "is_join_column")))
+        {
+            if (JavaWhitespace.TrimToEmpty(T(existing, "column_full_name")).Split('.') is not [var segment, var member])
+                continue;
+            // 同实际生成的联接一样，先解析前缀外键，再解析原始字段名。两个角色可以指向同一字典。
+            var relationName = fieldsByName.Contains(segment + "_id") ? segment + "_id" : segment;
+            if (fieldsByName.Contains(relationName)) paths.Add(relationName + "." + member);
+        }
         var relations=Sort(own.Where(row=>T(row,"column_name").EndsWith("_id",StringComparison.Ordinal)&&!Flag(row,"is_join_column")))
             .Select(row=>(Id:T(row,"id"),Column:T(row,"column_name"),Name:T(row,"name"),Row:(Dictionary<string,object?>?)row)).ToList();
         relations.AddRange(cascadeSlots.Values.Where(slot=>!names.Contains(slot.Column.ColumnName))
@@ -49,9 +60,9 @@ internal static class JoinColumnWorkbenchRules
                 {
                     var columnName=T(column,"column_name");if(columnName.Length==0||SystemColumns.Contains(columnName)||T(column,"control_kind") is "Title" or "Tab")continue;MetadataValidation.RequireIdentifier(columnName);
                     var full=prefix+"."+columnName;var joined=prefix+"_"+columnName;
-                    if(joined.Equals(relation.Column,StringComparison.OrdinalIgnoreCase)||joined.Equals(auxiliary,StringComparison.OrdinalIgnoreCase)||names.Contains(joined)||paths.Contains(full))continue;
-                    if(scalars is not null&&(!scalars.Contains(T(column,"id"))||joined.Equals(prefix+"_name",StringComparison.OrdinalIgnoreCase)||
-                        paths.Contains(prefix+"_id."+columnName)))continue;
+                    if(joined.Equals(relation.Column,StringComparison.OrdinalIgnoreCase)||joined.Equals(auxiliary,StringComparison.OrdinalIgnoreCase)||
+                        names.Contains(joined)||paths.Contains(relation.Column+"."+columnName))continue;
+                    if(scalars is not null&&(!scalars.Contains(T(column,"id"))||joined.Equals(prefix+"_name",StringComparison.OrdinalIgnoreCase)))continue;
                     MetadataValidation.RequireIdentifier(joined);
                     var next = cascade is null&&columnName.EndsWith("_id", StringComparison.Ordinal) ? Resolve(column, tables, pages) : default;
                     var field = new JoinColumnField(T(column, "id"), T(column, "name"), columnName, T(column, "column_type"),

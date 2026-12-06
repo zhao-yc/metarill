@@ -9,6 +9,29 @@ namespace Metarill.Data.Tests;
 
 public sealed partial class MaintenanceReadProjectionTests
 {
+    /// <summary>旧冗余联接使用真实 BIGINT 键，查询和改名反查都沿同一项目及软删范围。</summary>
+    [Fact]
+    public void Legacy_stored_join_keeps_project_and_active_row_scope()
+    {
+        var metadata = RelationMaintenanceCatalogTests.Catalog();
+        var key = metadata.ConfigColumns.Single(column => column.Id == "foreign");
+        key.ColumnName = "maintenance_target_id";
+        key.LinkConfigTableId = "";
+        var label = metadata.ConfigColumns.Single(column => column.Id == "cache");
+        label.Extra["columnFullName"] = JsonSerializer.SerializeToElement(" \t MAINTENANCE_TARGET_ID.NAME \r\n");
+
+        var maintenance = RelationMaintenanceCatalog.Compile(metadata);
+        var entry = maintenance.Plans["source"];
+        Assert.Null(entry.Error);
+        var plan = Assert.IsType<MySqlNonRedundantReadPlan>(entry.Read);
+        Assert.Contains("b.`maintenance_target_id`", plan.From);
+        Assert.Contains("r0.`yz_project_id`=@project_scope_number", plan.From);
+        Assert.Contains("r0.`delete_no` IS NULL", plan.From);
+        Assert.Contains(plan.Reverse, reverse => reverse.TargetTable == "maintenance_target" &&
+            reverse.Outputs.TryGetValue("target_name", out var fields) && fields.Contains("name"));
+        Assert.Contains("maintenance_target", maintenance.MixedTargets);
+    }
+
     /// <summary>独立角色裁剪无关目标，R0中间与共享前缀保留所有必要祖先；校验真实读取器SQL。</summary>
     [Theory][InlineData("short_name",1,false)][InlineData("target_name",2,false)][InlineData("target_title",2,false)][InlineData("short_name",1,true)][InlineData("target_name",2,true)]
     public async Task Cache_current_read_keeps_only_required_join_closure(string field,int count,bool textId)
