@@ -206,11 +206,11 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
     }
 
-    /// <summary>按项目发布的全局字典与冗余业务来源都须证明实际自树业务父键。</summary>
+    /// <summary>按项目发布的全局字典与业务来源均验证实际树父。业务页的物理精确列由调用入口单独授权。</summary>
     public static MultiTargetParentScope? CompileProjectBoundGlobalSelfTreePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
-        bool allowStoredSource=false)
+        bool businessSource=false)
     {
-        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!(allowStoredSource&&table.IsRongyu==1))||
+        if(!GlobalCrossTableTarget.Declared(table)||(table.IsRongyu!=0&&!(businessSource&&table.IsRongyu==1))||
             page.Extra.GetValueOrDefault("type").ToString() is not ("" or "0" or "1")||
             table.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
             !ReferenceEquals(catalog.ConfigTables.SingleOrDefault(item=>item.Id==table.Id),table)||
@@ -220,7 +220,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         if(!storage.PhysicalColumns.Any(column=>column is {ColumnName:"yz_project_id",LogicalType:"int64" or "string"}&&
             GlobalPhysicalRelationValue.IsScalar(storage,table,column)))return null;
-        var condition=ProjectCheckboxPhysicalConditions(catalog,table,page,allowAccount:true,allowGlobalDictionary:true);
+        var condition=ProjectCheckboxPhysicalConditions(catalog,table,page,allowAccount:true,allowExactPhysical:businessSource,
+            allowGlobalDictionary:true);
         return condition is not null&&condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope)
             ?CompileProjectSelfTreeParent(catalog,table,condition,page,allowGlobalTree:true,allowGlobalDictionary:true):null;
     }

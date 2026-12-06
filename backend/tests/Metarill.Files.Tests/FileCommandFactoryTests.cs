@@ -4804,7 +4804,9 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData(0,"shared")]
     [InlineData(1,"project")]
-    public async Task File_reference_sync_uses_the_published_text_self_tree_parent(int storage,string targetScope)
+    [InlineData(0,"shared",true)]
+    [InlineData(1,"project",true)]
+    public async Task File_reference_sync_uses_the_published_text_self_tree_parent(int storage,string targetScope,bool exact=false)
     {
         const string leaf=" 001-A & ";
         const string root="00-Root";
@@ -4813,6 +4815,7 @@ public sealed class FileCommandFactoryTests
         source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
         var page=catalog.ConfigPages.Single(item=>item.Id=="103");
         page.IsSave=1;
+        if(exact)page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("name");
         var file=catalog.ConfigColumns.Single(column=>column.Id=="17");
         file.ControlDetail="""{"accessMode":"PROTECTED","maxCount":2,"allowedExtensions":[".txt"]}""";
         var registry=new FileMetadataContext([catalog]);
@@ -4820,7 +4823,7 @@ public sealed class FileCommandFactoryTests
         Assert.NotNull(Assert.Single(registry.PageScope(published,published.ConfigPages.Single(item=>item.Id==page.Id)).Parents).TextSelfTree);
 
         var actor=new RuntimeActor(12,"文本附件父级",false,catalog.YzProjectId,"9");
-        var authorization=new JoinedFileAuthorization(actor,true,pageId:page.Id);
+        var authorization=new JoinedFileAuthorization(actor,!exact,pageId:page.Id);
         var provider=new Provider();
         using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
         var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
@@ -4831,7 +4834,9 @@ public sealed class FileCommandFactoryTests
         var syncing=true;
         var rowInProject=true;
         var hideAncestor=false;
+        var inExactScope=true;
         var writes=0;
+        var exactReads=0;
         provider.Read=command=>
         {
             Assert.NotNull(command.Transaction);
@@ -4843,7 +4848,16 @@ public sealed class FileCommandFactoryTests
                 Assert.Contains("`yz_project_id`=@"+parameter,sql);
                 Assert.Equal(1L,command.Parameters[parameter].Value);
                 Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
-                return rowInProject?Row(("id",71L),("yz_project_id",1L),("place_id",leaf),("attachments","[\"81\"]")):
+                var checksExact=command.Parameters.Contains("exact_0");
+                if(checksExact)
+                {
+                    exactReads++;
+                    Assert.True(exact);
+                    Assert.Contains("`name` IN (@exact_0)",sql);
+                    Assert.Equal("分组甲",command.Parameters["exact_0"].Value);
+                }
+                return rowInProject&&(!checksExact||inExactScope)?
+                    Row(("id",71L),("yz_project_id",1L),("place_id",leaf),("attachments","[\"81\"]")):
                     new DataTable().CreateDataReader();
             }
             if(sql.Contains("FROM `file_shared_place`",StringComparison.Ordinal))
@@ -4880,6 +4894,14 @@ public sealed class FileCommandFactoryTests
         var request=new FileReferenceSyncRequest(page.Id,source.Id,file.Id,source.TableName,"71",leaf,file.ColumnName,["81"]);
         await service.SynchronizeReferencesAsync(request);
         Assert.Equal(1,writes);
+        Assert.Equal(exact?1:0,exactReads);
+        if(exact)
+        {
+            inExactScope=false;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
+            Assert.Equal(2,exactReads);
+            Assert.Equal(1,provider.Last!.Rollbacks);
+        }
         foreach(var mismatch in new[]{leaf.Trim(),leaf.ToLowerInvariant(),"52","\u00a0"})
         {
             await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request with{SourceParentId=mismatch}));
@@ -4895,11 +4917,28 @@ public sealed class FileCommandFactoryTests
         syncing=false;
         Assert.False(await CanRead());
         rowInProject=true;
+        if(exact)
+        {
+            Assert.False(await CanRead());
+            inExactScope=true;
+        }
         Assert.True(await CanRead());
         hideAncestor=true;
         Assert.False(await CanRead());
 
         Task<bool> CanRead()=>FileReferenceReadAuthorization.CanReadAsync(store,registry,authorization,81L,actor,default);
+    }
+
+    /// <summary>未发布项目归属的树业务键不能被当成目标记录主键。</summary>
+    [Fact]
+    public void File_scope_with_unpublished_text_tree_key_rejects_the_record_id_fallback()
+    {
+        var catalog=TextSelfTreeFileCatalog(0,0,"shared");
+        var source=catalog.ConfigTables.Single(table=>table.Id=="1");
+        source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="103");
+        page.WhereSql="place_id=@parentId";
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,source,page));
     }
 
     /// <summary>发布原文本自树测试目录，保留字典实际项目条件与唯一业务键。</summary>

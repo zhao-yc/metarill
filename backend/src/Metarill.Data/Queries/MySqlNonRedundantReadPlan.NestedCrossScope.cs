@@ -2129,9 +2129,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
                 // 实时读取证明当前页。物理副本由全部来源页共用，回填须逐页证明同一项目归属和业务父键。
                 var globalSource=source.Id==root.Id&&owner==rootAlias&&GlobalCrossTableTarget.Declared(source)&&
-                    (sourcePage is not null&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,sourcePage)
+                    (sourcePage is not null&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,sourcePage,businessSource:true)
                         ?.HasTarget(binding.Id)==true||cacheSourcePages is {Count:>0}&&cacheSourcePages.All(page=>
-                        MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,page,allowStoredSource:true)
+                        MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,page,businessSource:true)
                             ?.HasTarget(binding.Id)==true));
                 // 从来源行证明祖先仍可见，同时登记祖先改动后的名称回填及反查路径。
                 var visible=SelfTreeLabelExpression(source,owner,binding,null,conditionOwner:cacheOwner,globalTreeJoin:globalSource);

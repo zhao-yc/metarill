@@ -232,6 +232,9 @@ internal static class FileReferenceScope
                     result.Add(new(column,textTree.Target,null,false){TextSelfTree=textTree});
                     continue;
                 }
+                // 声明为树业务键的列需要完整树范围，不能回退成同名主键查询。
+                if(column.ControlKind=="CascadeTree"&&CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not null)
+                    throw Unsupported();
                 var declaredParent=MultiTargetParentScope.DeclaredPhysicalParent(catalog,column);
                 var parents=declaredParent is not null?[declaredParent]:
                     catalog.ConfigTables.Where(candidate=>!string.IsNullOrWhiteSpace(column.LinkConfigTableId)?candidate.Id==column.LinkConfigTableId:candidate.TableName+"_id"==column.ColumnName).ToArray();

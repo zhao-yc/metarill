@@ -132,7 +132,9 @@ public sealed class CascadeTreeSourceParentTests
     [InlineData(1,"ordinary")]
     [InlineData(0,"project")]
     [InlineData(1,"shared")]
-    public async Task Independent_text_tree_choice_drives_the_original_source_parent(int storage,string targetScope)
+    [InlineData(0,"shared",true)]
+    [InlineData(1,"project",true)]
+    public async Task Independent_text_tree_choice_drives_the_original_source_parent(int storage,string targetScope,bool globalExact=false)
     {
         const string ns="Example.TextTreeParent";
         const string node=" 001-A & ";
@@ -141,6 +143,8 @@ public sealed class CascadeTreeSourceParentTests
         var catalog=RedundantMultiNameCacheTests.Published(NonRedundantSelfTreeTests.Catalog("text_tree_parent","string","string"));
         var table=catalog.ConfigTables.Single(item=>item.Id=="2");
         table.IsRongyu=storage;
+        if(globalExact)table.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        var authorization=globalExact?NonRedundantSelfTreeTests.PublishSourceExactScope(catalog):null;
         NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","string");
         var targetPage=catalog.ConfigPages.Single(item=>item.Id=="301");
         if(targetScope!="ordinary")
@@ -168,8 +172,8 @@ public sealed class CascadeTreeSourceParentTests
             var output=Path.Combine(directory,"generated");
             new CSharpGenerator().Generate(catalog,output,ns);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            var actor=new RuntimeActor(901,"文本树来源父级",false,catalog.YzProjectId,"5");
-            using var runtime=new SharedExcelReadTransport(assembly,ns,"TextTreeParentSource",actor:actor);
+            var actor=authorization?.RequireActor()??new RuntimeActor(901,"文本树来源父级",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"TextTreeParentSource",actor:actor,authorization:authorization);
             Add(51,root,null);
             Add(52,node,root);
             Add(53,"broken",hiddenParent);
@@ -202,17 +206,22 @@ public sealed class CascadeTreeSourceParentTests
                 AddSource(101,node,"原样命中");
                 AddSource(102,node.Trim(),"空格不同");
                 AddSource(103,node.ToLowerInvariant(),"大小写不同");
+                if(globalExact)AddSource(104,node,"其他权限行","其他范围");
                 var export=await runtime.Export(new PageRequest{ParentId=node});
                 Assert.Contains("原样命中",Assert.Single(export.Rows));
             }
             else
             {
                 var filters=service.GetType().GetMethod("ReadFilters201",
-                    System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic)!;
-                var bound=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(
-                    filters.Invoke(null,[new PageRequest{ParentId=node},actor]));
+                    System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+                var request=new PageRequest{ParentId=node};
+                var bound=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(globalExact?
+                    filters.Invoke(service,[request,actor,"list",true]):filters.Invoke(null,[request,actor]));
                 Assert.Equal(new[]{node},Assert.IsAssignableFrom<IReadOnlyList<string>>(
                     Assert.Single(bound,filter=>filter.Field=="tree_id").Value));
+                if(globalExact)
+                    Assert.Equal("许可范围",Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<object?>>(
+                        Assert.Single(bound,filter=>filter.Field=="scope_key").Value)));
             }
 
             var compiled=model.Tables.Single(item=>item.Source.Id=="2");
@@ -236,10 +245,14 @@ public sealed class CascadeTreeSourceParentTests
                     ["Id"]=row,["NodeBusinessKey"]=key,["Name"]="树节点"+row,["Status"]=1,
                     ["YzProjectId"]=long.Parse(project??catalog.YzProjectId,CultureInfo.InvariantCulture),
                     ["ParentTextTreeParentTreeId"]=parent});
-            void AddSource(long row,string key,string name)=>
-                runtime.Add("TextTreeParentSource",new Dictionary<string,object?>{
+            void AddSource(long row,string key,string name,string exactValue="许可范围")
+            {
+                var values=new Dictionary<string,object?>{
                     ["Id"]=row,["TreeId"]=key,["TreeName"]="树名",["Name"]=name,
-                    ["YzProjectId"]=long.Parse(catalog.YzProjectId,CultureInfo.InvariantCulture)});
+                    ["YzProjectId"]=long.Parse(catalog.YzProjectId,CultureInfo.InvariantCulture)};
+                if(globalExact)values["ScopeKey"]=exactValue;
+                runtime.Add("TextTreeParentSource",values);
+            }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

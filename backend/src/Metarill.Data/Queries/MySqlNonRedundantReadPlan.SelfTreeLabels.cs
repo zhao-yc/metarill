@@ -108,7 +108,7 @@ public static partial class MySqlNonRedundantReadCompiler
             !IsSelfTreeControl(control))return null;
         var declaredGlobal=GlobalCrossTableTarget.Declared(source);
         var projectDictionary=declaredGlobal&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,source,page,
-            allowStoredSource:true)?.HasTarget(control.Id)==true;
+            businessSource:true)?.HasTarget(control.Id)==true;
         if(control.LogicalType!="int32")
         {
             if(declaredGlobal&&!projectDictionary||

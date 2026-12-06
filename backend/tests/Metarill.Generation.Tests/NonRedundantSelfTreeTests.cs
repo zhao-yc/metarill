@@ -1673,7 +1673,7 @@ public sealed class NonRedundantSelfTreeTests
     }
 
     /// <summary>使用已发布来源页的隐藏物理字段，账号匹配值来自原授权接口。</summary>
-    private static SourceExactAuthorization PublishSourceExactScope(MetadataCatalog catalog)
+    internal static SourceExactAuthorization PublishSourceExactScope(MetadataCatalog catalog)
     {
         catalog.ConfigColumns.Add(new()
         {
@@ -1685,7 +1685,7 @@ public sealed class NonRedundantSelfTreeTests
         return new(new RuntimeActor(901,"全局自树精确范围",false,catalog.YzProjectId,admin.Id));
     }
 
-    private sealed class SourceExactAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    internal sealed class SourceExactAuthorization(RuntimeActor actor):IRuntimeAuthorization
     {
         internal string LastScopeOperation{get;private set;}="";
         public RuntimeActor RequireActor()=>actor;
