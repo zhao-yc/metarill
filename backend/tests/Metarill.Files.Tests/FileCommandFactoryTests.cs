@@ -1344,6 +1344,129 @@ public sealed class FileCommandFactoryTests
         });
     }
 
+    /// <summary>保存或原引用同步保留同表其他页已授权的同一附件，并解除实际移除的文件。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Saving_attachments_preserves_live_references_from_other_pages(bool originalSync)
+    {
+        const long recordId = 9007199254740993L;
+        const long keptFile = 9007199254740994L;
+        const long removedFile = 9007199254740995L;
+        var catalog = new MetadataCatalog
+        {
+            YzProjectId = "1",
+            ConfigTables = [new() { Id = "10", TableName = "shared_record" }],
+            ConfigPages =
+            [
+                new() { Id = "20", ConfigTableId = "10", YzAdminTypeId = "3" },
+                new() { Id = "21", ConfigTableId = "10", YzAdminTypeId = "3", IsSave = 0 },
+                new() { Id = "22", ConfigTableId = "10", YzAdminTypeId = "3", IsSave = 0 }
+            ],
+            YzAdminTypes = [new() { Id = "3" }],
+            ConfigColumns =
+            [
+                new() { Id = "11", ConfigTableId = "10", ColumnName = "id", LogicalType = "int64" },
+                new() { Id = "12", ConfigTableId = "10", ColumnName = "yz_project_id", LogicalType = "int64" },
+                new() { Id = "13", ConfigTableId = "10", ColumnName = "attachments", LogicalType = "text",
+                    ControlKind = "FileLibrary", ControlDetail = """{"accessMode":"PROTECTED","maxCount":2,"extensions":[".txt"]}""" }
+            ],
+            ConfigPageColumns =
+            [
+                new() { Id = "2013", ConfigPageId = "20", ConfigColumnId = "13" },
+                new() { Id = "2113", ConfigPageId = "21", ConfigColumnId = "13", IsEdit = 0 },
+                new() { Id = "2213", ConfigPageId = "22", ConfigColumnId = "13", IsEdit = 0 }
+            ]
+        };
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(
+            Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json")), JsonDefaults.Options)!;
+        var references = new Dictionary<long, (long File, long Page)>
+        {
+            [81] = (keptFile, 20L), [82] = (keptFile, 21L),
+            [83] = (removedFile, 20L), [84] = (removedFile, 21L)
+        };
+        var persisted = JsonSerializer.Serialize(new[] { keptFile, removedFile });
+        var chosen = new[] { keptFile.ToString(CultureInfo.InvariantCulture) };
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var store = new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure));
+        var registry = new FileMetadataContext([catalog]);
+        var ids = new SnowflakeIdGenerator(29);
+        var editor = new JoinedFileAuthorization(new(12, "编辑者", false, "1", "3"), true, pageId: "20");
+        var editingService = new FileLibraryService(store, registry, ids, editor, new());
+        var reader = Reader("21");
+        var readerWithoutReference = Reader("22");
+        provider.Read = command =>
+        {
+            var sql = command.CommandText;
+            if (sql.Contains("FROM `shared_record`", StringComparison.Ordinal))
+                return Row(("id", recordId), ("yz_project_id", 1L), ("attachments", persisted));
+            if (sql.Contains("FROM `yz_file_library`", StringComparison.Ordinal))
+                return Row(("id", Key(command, "p0")), ("yz_project_id", 1L), ("status", "ready"),
+                    ("name", "sample.txt"), ("size", 3L), ("owner_id", 7L), ("access_mode", "PROTECTED"));
+
+            Assert.Contains("FROM `yz_file_ref`", sql);
+            var matches = sql.Contains("`page_id` IN (", StringComparison.Ordinal)
+                ? references.Where(reference => command.Parameters.Cast<DbParameter>().Skip(2)
+                    .Any(parameter => Equals(parameter.Value, reference.Value.Page)))
+                : references.Where(reference => reference.Value == (Key(command, "p0"), Key(command, "p1")));
+            var rows = new DataTable();
+            rows.Columns.Add("id", typeof(long)); rows.Columns.Add("file_id", typeof(long));
+            rows.Columns.Add("page_id", typeof(long)); rows.Columns.Add("record_id", typeof(long));
+            rows.Columns.Add("field_name", typeof(string));
+            foreach (var (id, (file, pageId)) in matches) rows.Rows.Add(id, file, pageId, recordId, "attachments");
+            return rows.CreateDataReader();
+        };
+        provider.Write = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            if (command.CommandText.StartsWith("UPDATE `shared_record`", StringComparison.Ordinal))
+                persisted = Assert.IsType<string>(command.Parameters["p0"].Value);
+            else if (command.CommandText.StartsWith("UPDATE `yz_file_ref`", StringComparison.Ordinal))
+                Assert.True(references.Remove(Key(command, "record_id")));
+            else
+            {
+                Assert.StartsWith("INSERT INTO `yz_file_ref`", command.CommandText);
+                var columns = command.CommandText.Split('(', ')')[1].Split(',');
+                long InsertedKey(string name) => Key(command, "p" + Array.IndexOf(columns, $"`{name}`"));
+                references.Add(InsertedKey("id"), (InsertedKey("file_id"), InsertedKey("page_id")));
+            }
+            return 1;
+        };
+
+        Assert.Equal(keptFile, (await reader.ResolveAsync(keptFile)).FileId);
+        Assert.Equal(removedFile, (await reader.ResolveAsync(removedFile)).FileId);
+        if (originalSync)
+        {
+            persisted = JsonSerializer.Serialize(chosen);
+            var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(editingService, registry, editor));
+            var request = new FileReferenceSyncRequest("20", "10", "13", "shared_record",
+                recordId.ToString(CultureInfo.InvariantCulture), null, "attachments", chosen);
+            Assert.Equal(200, (await controller.SyncReferences(request, default)).Code);
+        }
+        else
+        {
+            await session.InTransactionAsync(async () =>
+            {
+                var changes = new Dictionary<string, object?> { ["attachments"] = JsonSerializer.Serialize(chosen) };
+                Assert.Equal(1, await store.UpdateAsync("shared_record", recordId, changes));
+                var observer = new FileReferenceMutationObserver(store, registry, editor, ids);
+                await observer.BeforeCommitAsync(new("20", "shared_record", recordId, "1", changes, false, session.CurrentTransaction!));
+                return true;
+            });
+        }
+        Assert.Equal(1, provider.Last!.Commits);
+        Assert.Equal(keptFile, (await reader.ResolveAsync(keptFile)).FileId);
+        await Assert.ThrowsAsync<AuthenticatedFileReadDeniedException>(() => reader.ResolveAsync(removedFile));
+        await Assert.ThrowsAsync<AuthenticatedFileReadDeniedException>(() => readerWithoutReference.ResolveAsync(keptFile));
+        Assert.Equal((keptFile, 21L), references[82]);
+        Assert.Equal(new[] { (keptFile, 20L), (keptFile, 21L) }, references.Values.OrderBy(reference => reference.Page));
+
+        FileLibraryService Reader(string page) => new(store, registry, ids,
+            new JoinedFileAuthorization(new(13, "只读者", false, "1", "3"), true, pageId: page), new());
+        static long Key(DbCommand command, string name) => Assert.IsType<long>(command.Parameters[name].Value);
+    }
+
     /// <summary>隐藏空附件只查同一业务表各页的活动引用，其他表的相同记录号不影响保存。</summary>
     [Theory]
     [InlineData(30L, false)]

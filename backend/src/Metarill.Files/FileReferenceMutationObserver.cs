@@ -147,7 +147,6 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
             throw new UnauthorizedAccessException("隐藏文件字段已有引用，不能作为新增空值跳过。");
         foreach (var field in hiddenEmpty) requested.Remove(field);
         affected = affected.Where(column => !hiddenEmpty.Contains(column.ColumnName)).ToArray();
-        var current = references.Where(row => requested.ContainsKey(SqlRowStore.Text(row, "field_name"))).ToArray();
         foreach (var column in affected)
         {
             var policy = FileValidation.Policy(column, options ?? new());
@@ -166,7 +165,11 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
                     throw new InvalidOperationException("文件不符合当前控件的访问级别、大小或扩展名规则。");
             }
         }
-        foreach (var old in current)
+        // 当前页按原协议刷新引用。其他已绑定页面只解除已经移出该字段的文件，避免丢失仍有效的预览权限。
+        var obsolete = references.Where(row =>
+            requested.TryGetValue(SqlRowStore.Text(row, "field_name"), out var selected) &&
+            (SqlRowStore.Text(row, "page_id") == page.Id || !selected.Contains(SqlRowStore.Id(row, "file_id"))));
+        foreach (var old in obsolete)
         {
             // 已锁定的活动引用必须实际解除。否则业务记录、已解除的引用和新引用不能分开提交。
             var written = await store.UpdateAsync("yz_file_ref", SqlRowStore.Id(old),
