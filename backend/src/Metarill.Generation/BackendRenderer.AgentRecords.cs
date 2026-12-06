@@ -80,6 +80,13 @@ internal static partial class BackendRenderer
         return result.AppendLine("    }").ToString();
     }
     /// <summary>同一程序集固定读取类型及方法；旧产物未再生成时不能伪装新预检合同。</summary>
-    private static string AgentRecordAccessAttribute(GenerationModel model,TableModel table,PageModel page)=>AgentRecordOperations(page).Count==0?"":
-        $"[global::Metarill.Core.Contracts.GeneratedAgentWriteAccess({Literal(model.Catalog.YzProjectId)}, {Literal(page.Source.Id)}, {Literal(table.Source.Id)}, typeof(global::{model.Namespace}.Generated.Entities.{table.Name}), typeof({table.Name}Service), nameof({table.Name}Service.ReadAgentRecord{page.Source.Id}Async))]"+Environment.NewLine;
+    private static string AgentRecordAccessAttribute(GenerationModel model,TableModel table,PageModel page)
+    {
+        if (AgentRecordOperations(page).Count == 0) return "";
+        // 与控制器使用同一生成条件，保证预检和实际写入读取相同的查询值。
+        var parentKey = LegacyPageRequestRenderer.PreservesTextParentKey(model, table, page)
+            ? ", PreservesTextParentKey = true"
+            : "";
+        return $"[global::Metarill.Core.Contracts.GeneratedAgentWriteAccess({Literal(model.Catalog.YzProjectId)}, {Literal(page.Source.Id)}, {Literal(table.Source.Id)}, typeof(global::{model.Namespace}.Generated.Entities.{table.Name}), typeof({table.Name}Service), nameof({table.Name}Service.ReadAgentRecord{page.Source.Id}Async){parentKey})]"+Environment.NewLine;
+    }
 }

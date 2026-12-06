@@ -4,6 +4,7 @@ using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -105,7 +106,10 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         try { value = JsonSerializer.Deserialize(body.Span, BodyType, options) ?? throw InvalidRequest(); }
         catch (JsonException) { throw InvalidRequest(); }
         var parent = ReadValue(context, value, ParentProperty, ParentBinding, ParentName, options);
-        if (Button.Page.RequiresParent && string.IsNullOrWhiteSpace(parent)) throw InvalidRequest();
+        // JSON DTO 保留文本父键原值。其他绑定仍拒绝 MVC 可能转换为空的参数。
+        if (Button.Page.RequiresParent &&
+            (JavaWhitespace.IsBlank(parent) || ParentBinding != "body" && string.IsNullOrWhiteSpace(parent)))
+            throw InvalidRequest();
         if (Button.Page.IsFunctionTable) return;
         var raw = ReadValue(context, value, RecordProperty, RecordBinding, RecordName, options);
         if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0) throw InvalidRequest();

@@ -107,6 +107,40 @@ namespace Metarill.Agent.Tests
             await new AgentTaskMiddleware(current=>current.Response.WriteAsJsonAsync(R<object>.Success(new{id="9007199254740993"}),JsonDefaults.Options)).InvokeAsync(context);
             Assert.Equal(200,context.Response.StatusCode);Assert.Equal(9007199254740993,fixture.Reader.Id);Assert.Equal("9",fixture.Reader.Parent);Assert.Equal(1,TaskCount(memory));
         }
+        /// <summary>已发布的文本父键保留原值，任务只能在真实记录预检后登记。</summary>
+        [Theory]
+        [InlineData("Update", "update", "\u00A0", 200)]
+        [InlineData("Delete", "delete", "\u2007", 200)]
+        [InlineData("Copy", "copy", "\u202F", 200)]
+        [InlineData("Update", "update", " 001-A & ", 200)]
+        [InlineData("Update", "update", "\u001C", 400)]
+        [InlineData("Copy", "copy", "\u00A0", 403)]
+        public async Task Generated_write_uses_the_published_text_parent_without_rebinding(
+            string action, string operation, string parentId, int expectedStatus)
+        {
+            using var memory = new PrincipalRealmFixture();
+            using var fixture = new Fixture(memory, parentRequired: true);
+            fixture.Reader.ExpectedParent = expectedStatus == 403 ? "foreign" : parentId;
+            var context = fixture.Context(action, operation, "{\"id\":7}");
+            context.Request.QueryString = QueryString.Create("parentId", parentId);
+            var writes = 0;
+
+            await new AgentTaskMiddleware(current =>
+            {
+                writes++;
+                Assert.Equal(parentId, current.Request.Query["parentId"].ToString());
+                Assert.Equal(1, fixture.Reader.Calls);
+                Assert.Equal("running", SqlRowStore.Text(Assert.Single(memory.Provider.Rows["sys_agent_task"]), "status"));
+                return current.Response.WriteAsJsonAsync(R<object>.Success(new { id = "7" }), JsonDefaults.Options);
+            }).InvokeAsync(context);
+
+            Assert.Equal(expectedStatus, context.Response.StatusCode);
+            Assert.Equal(expectedStatus == 400 ? 0 : 1, fixture.Reader.Calls);
+            if (expectedStatus != 400) Assert.Equal(parentId, fixture.Reader.Parent);
+            Assert.Equal(expectedStatus == 200 ? 1 : 0, writes);
+            Assert.Equal(writes, TaskCount(memory));
+        }
+
         [Theory][InlineData("nonsense")][InlineData("isLocked()")][InlineData("this.entity.constructor")]
         public void Unsupported_condition_excludes_writes_without_removing_read_directory(string condition)
         {
@@ -261,6 +295,7 @@ namespace Metarill.Agent.Tests
     public sealed class RecordWriteReader
     {
         internal bool Locked,Visible=true,RequireParent;internal long VisibleId=7,Id;internal string? Parent,Operation,RulePayload,SelectedIds;internal int Calls;
+        internal string ExpectedParent = "9";
         internal Exception? ReadError;internal bool SynchronousError;
         internal TimeSpan? OpensAt;
         internal DateTime? ExpiresAt,BillingMonth,BusinessDay;
@@ -275,7 +310,7 @@ namespace Metarill.Agent.Tests
                 if(SynchronousError)throw error;
                 return Task.FromException<RecordWriteEntity?>(error);
             }
-            return Task.FromResult(Visible&&id==VisibleId&&(!RequireParent||parent=="9")?new RecordWriteEntity{Id=id,IsLocked=Locked,RulePayload=RulePayload,OpensAt=OpensAt,SelectedIds=SelectedIds,ExpiresAt=ExpiresAt,BillingMonth=BillingMonth,BusinessDay=BusinessDay}:null);
+            return Task.FromResult(Visible&&id==VisibleId&&(!RequireParent||parent==ExpectedParent)?new RecordWriteEntity{Id=id,IsLocked=Locked,RulePayload=RulePayload,OpensAt=OpensAt,SelectedIds=SelectedIds,ExpiresAt=ExpiresAt,BillingMonth=BillingMonth,BusinessDay=BusinessDay}:null);
         }
     }
     public sealed class RecordWriteEntity
@@ -293,7 +328,7 @@ namespace Metarill.Agent.Tests
 }
 namespace Metarill.Agent.Tests.Generated.Controllers
 {
-    [ApiController,Route("api/admin/auto/record_write_fixture/41001"),GeneratedAgentWriteAccess("100","41001","41000",typeof(RecordWriteEntity),typeof(RecordWriteReader),nameof(RecordWriteReader.ReadAgentRecord41001Async))]
+    [ApiController,Route("api/admin/auto/record_write_fixture/41001"),GeneratedAgentWriteAccess("100","41001","41000",typeof(RecordWriteEntity),typeof(RecordWriteReader),nameof(RecordWriteReader.ReadAgentRecord41001Async),PreservesTextParentKey=true)]
     public sealed class RecordWriteFixtureController(RecordWriteReader reader):ControllerBase
     {
         [HttpPost("update"),LegacyPageWriteRequest(typeof(RecordWriteRequest))]public R<string> Update([FromBody]JsonElement entity,[FromQuery]string? parentId){_=reader;return R<string>.Success();}

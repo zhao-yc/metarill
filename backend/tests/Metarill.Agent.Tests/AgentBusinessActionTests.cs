@@ -82,6 +82,51 @@ namespace Metarill.Agent.Tests
             Assert.Equal("31", fixture.Reader.Button); Assert.Equal(fixture.Authorization.RequireActor(), fixture.Reader.Actor);
             Assert.Equal(1, fixture.Reader.Calls); Assert.Equal(0, fixture.Authorization.PageChecks);
         }
+        /// <summary>正文中的文本父键与 MVC 的 DTO 一致，按原规则判空后交给真实记录读取。</summary>
+        [Theory]
+        [InlineData("\u00A0", true)]
+        [InlineData("\u2007", true)]
+        [InlineData("\u202F", true)]
+        [InlineData(" 001-A & ", true)]
+        [InlineData("\u001C", false)]
+        public async Task Explicit_action_uses_the_original_text_parent_in_its_json_body(string parentId, bool valid)
+        {
+            using var fixture = new Fixture("parent");
+            var context = fixture.Context("Preview");
+            var body = JsonSerializer.SerializeToUtf8Bytes(new { recordKey = 7, parentId });
+
+            Task Check() => fixture.Catalog.ValidateActionInvocationAsync("action:fixture.preview", context, body);
+            if (valid)
+            {
+                await Check();
+                Assert.Equal(parentId, fixture.Reader.Parent);
+                Assert.Equal(1, fixture.Reader.Calls);
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<AgentTaskException>(Check);
+                Assert.Equal("YZP_INVALID_ACTION_REQUEST", error.Code);
+                Assert.Equal(0, fixture.Reader.Calls);
+            }
+        }
+
+        /// <summary>手写查询参数可能由 MVC 转为空，不在预检中按另一个父键授权。</summary>
+        [Theory]
+        [InlineData("\u00A0")]
+        [InlineData("\u2007")]
+        [InlineData("\u202F")]
+        [InlineData("\u001C")]
+        public async Task Explicit_action_does_not_authorize_a_parent_lost_by_query_binding(string parentId)
+        {
+            using var fixture = new Fixture("parent");
+            var context = fixture.Context("Query");
+            context.Request.QueryString = QueryString.Create("key", "7").Add("parentId", parentId);
+            var error = await Assert.ThrowsAsync<AgentTaskException>(() =>
+                fixture.Catalog.ValidateActionInvocationAsync("action:fixture.query", context, "{}"u8.ToArray()));
+            Assert.Equal("YZP_INVALID_ACTION_REQUEST", error.Code);
+            Assert.Equal(0, fixture.Reader.Calls);
+        }
+
         [Theory]
         [InlineData("{}")]
         [InlineData("{\"recordKey\":0}")]

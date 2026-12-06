@@ -172,6 +172,14 @@ public sealed class CascadeTreeSourceParentTests
             var output=Path.Combine(directory,"generated");
             new CSharpGenerator().Generate(catalog,output,ns);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var sourceController = Assert.Single(assembly.GetTypes(), type =>
+                type.GetCustomAttributes(typeof(GeneratedAgentWriteAccessAttribute), false)
+                    .OfType<GeneratedAgentWriteAccessAttribute>().Any(access => access.PageId == "201"));
+            var sourceAccess = Assert.Single(sourceController.GetCustomAttributes(typeof(GeneratedAgentWriteAccessAttribute), false)
+                .OfType<GeneratedAgentWriteAccessAttribute>());
+            Assert.True(sourceAccess.PreservesTextParentKey);
+            var controllerCode = await File.ReadAllTextAsync(Path.Combine(output, "Controllers", sourceController.Name + ".g.cs"));
+            Assert.Contains("parentId ??= HttpContext?.Request.Query[\"parentId\"].FirstOrDefault();", controllerCode);
             var actor=authorization?.RequireActor()??new RuntimeActor(901,"文本树来源父级",false,catalog.YzProjectId,"5");
             using var runtime=new SharedExcelReadTransport(assembly,ns,"TextTreeParentSource",actor:actor,authorization:authorization);
             Add(51,root,null);

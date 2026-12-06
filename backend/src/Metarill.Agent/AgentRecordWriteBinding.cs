@@ -59,7 +59,11 @@ internal sealed record AgentRecordWriteBinding(AgentPublishedPage Page,string Op
     internal async Task ValidateAsync(HttpContext context,ReadOnlyMemory<byte> body,IRuntimeAuthorization authorization)
     {
         var options=context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
-        var parent=ReadParent(context);if(Page.RequiresParent&&string.IsNullOrWhiteSpace(parent))throw InvalidRequest();
+        var parent = ReadParent(context);
+        // 只允许明确保留原始查询值的生成控制器使用文本业务父键。
+        if (Page.RequiresParent &&
+            (JavaWhitespace.IsBlank(parent) || !Access.PreservesTextParentKey && string.IsNullOrWhiteSpace(parent)))
+            throw InvalidRequest();
         long id;
         if(IdBinding=="path")
         {

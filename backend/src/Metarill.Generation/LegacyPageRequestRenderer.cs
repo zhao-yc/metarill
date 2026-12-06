@@ -11,9 +11,13 @@ internal static class LegacyPageRequestRenderer
             CrossTableReadCompilation.IsTextParent(model,table,page,scope.Column))
             .Select(scope=>scope.Column.JsonName).ToArray();
 
+    /// <summary>只有控制器会恢复原始查询值的页面，才向 Agent 声明支持原始文本父键。</summary>
+    internal static bool PreservesTextParentKey(GenerationModel model, TableModel table, PageModel page) =>
+        TextParentFields(model, table, page).Length != 0;
+
     /// <summary>ASP.NET Core 会把纯空格查询值绑定为 null，文本父键保留原查询值交由原范围校验。</summary>
     internal static string TextParentFallback(GenerationModel model,TableModel table,PageModel page) =>
-        TextParentFields(model,table,page).Length==0?"":"        parentId ??= HttpContext?.Request.Query[\"parentId\"].FirstOrDefault();\n";
+        PreservesTextParentKey(model, table, page) ? "        parentId ??= HttpContext?.Request.Query[\"parentId\"].FirstOrDefault();\n" : "";
 
     /// <summary>把本页可写、可回显与父范围编译为常量，不从请求接收字段定义。</summary>
     internal static string Controller(GenerationModel model, TableModel table, PageModel page)

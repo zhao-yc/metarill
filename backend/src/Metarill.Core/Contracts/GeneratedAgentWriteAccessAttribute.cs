@@ -10,4 +10,7 @@ public sealed class GeneratedAgentWriteAccessAttribute(string projectId,string p
     public Type EntityType {get;}=entityType;
     public Type ServiceType {get;}=serviceType;
     public string ReadMethod {get;}=readMethod;
+
+    /// <summary>生成控制器从查询中恢复文本父键原值，预检也可以使用该原值校验范围。</summary>
+    public bool PreservesTextParentKey { get; set; }
 }
