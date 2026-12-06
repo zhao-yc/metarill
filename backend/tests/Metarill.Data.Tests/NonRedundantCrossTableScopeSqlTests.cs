@@ -44,6 +44,45 @@ public sealed class NonRedundantCrossTableScopeSqlTests
         Assert.DoesNotContain(NonRedundantCrossTableReadTests.BlockedTitle,sql);Assert.DoesNotContain("9007199254740993",sql);Assert.DoesNotContain("FOR UPDATE",sql);
         Assert.Contains("b.`id`=`a`.`id`",sql);Assert.Equal(new[]{"id"},plan.OutputTypes.Keys);
     }
+    /// <summary>稀疏 INT 叶级父范围使用真实业务键和相同位宽的参数。</summary>
+    [Fact]
+    public void Sparse_int32_parent_matches_the_actual_leaf_key()
+    {
+        var catalog=NonRedundantCrossTableReadTests.Catalog("scope_int","int64","int64");
+        var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
+        control.LogicalType="int32";
+        var definition=System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+        definition["levels"]![2]!["idField"]="business_key";
+        control.ControlDetail=definition.ToJsonString();
+        catalog.ConfigColumns.Add(new(){Id="49",ConfigTableId="4",ColumnName="business_key",LogicalType="int32",IsDbNotNull=1});
+        catalog.ConfigIndexes.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{id="410",configTableId="4",isUnique=1}));
+        catalog.ConfigIndexColumns.Add(System.Text.Json.JsonSerializer.SerializeToElement(new{configIndexId="410",configColumnId="49"}));
+        var plan=NonRedundantReads.CompileWithCrossTables(catalog,"1",["id"],
+            NonRedundantCrossTableReadTests.Scopes(catalog),["place_id"]);
+        using var session=Session();
+        var query=session.Select<Row>();
+        var before=query.ToSql();
+        foreach(var invalid in new object[]{(long)int.MaxValue,int.MinValue,0,"2147483647"})
+            Assert.Throws<ArgumentException>(()=>NonRedundantCrossTableScopeSql.Apply(query,session,plan,"place_id","leaf",invalid,catalog.YzProjectId));
+        Assert.Equal(before,query.ToSql());
+        var sql=NonRedundantCrossTableScopeSql.Apply(query,session,plan,"place_id","leaf",int.MaxValue,catalog.YzProjectId).ToSql();
+        Assert.Contains("@leaf_value",sql);
+        Assert.Contains("b.`id`=`a`.`id`",sql);
+        Assert.Matches(@"cross[0-9]+\.`business_key`",sql);
+        Assert.DoesNotContain("2147483647",sql);
+
+        var table=catalog.ConfigTables.Single(item=>item.Id=="1");
+        var condition=FixedConditionPlan.Compile("place_id=@parent_id",["place_id"]);
+        var parent=Assert.IsType<MultiTargetParentScope>(MultiTargetParentScope.Compile(catalog,table,condition));
+        Assert.True(parent.Logical);
+        Assert.Equal("business_key",parent.LogicalAlternateKey(catalog,table)!.ColumnName);
+        definition["levels"]![2]!["idField"]="id";
+        control.ControlDetail=definition.ToJsonString();
+        Assert.Throws<InvalidOperationException>(()=>MultiTargetParentScope.Compile(catalog,table,condition));
+        Assert.Throws<InvalidOperationException>(()=>NonRedundantReads.CompileWithCrossTables(catalog,"1",["id"],
+            NonRedundantCrossTableReadTests.Scopes(catalog),["place_id"]));
+    }
+
     /// <summary>文本父级由发布层决定，逻辑祖先按字节匹配且所有原值独立绑定。</summary>
     [Fact]
     public void Text_parent_matches_the_logical_ancestor_by_exact_bytes()

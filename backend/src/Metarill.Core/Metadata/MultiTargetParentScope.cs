@@ -224,8 +224,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         if(column is null||column.IsVirtualColumn!=0)throw Invalid();
         var originalKey=!IsCheckboxOnlyParentField(column);
         var checkboxKey=checkbox&&CheckboxKey(catalog,table,column,target:true);
-        if(!originalKey&&!checkboxKey)throw Invalid();
         var logical=CrossTableStorageColumns.IsLogicalPathField(table,columns,column.ColumnName);
+        var logicalInt32=logical&&column.LogicalType=="int32";
+        if(!originalKey&&!checkboxKey&&!logicalInt32)throw Invalid();
         var declared=logical?null:DeclaredPhysicalParent(catalog,column);
         var parent=logical?CrossParent(catalog,columns,column):(PhysicalKey(catalog,table,column)||checkboxKey)
             ?declared??catalog.ConfigTables.SingleOrDefault(item=>References(column,item)):null;
@@ -242,7 +243,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         }
         else if(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,parent,project))
             throw Invalid();
-        return new(parent,column,logical);
+        var scope=new MultiTargetParentScope(parent,column,logical);
+        // 只有实际发布的同位宽节点键可作为逻辑 INT 父，普通物理父身份沿用原规则。
+        if(logicalInt32&&scope.LogicalAlternateKey(catalog,table)?.LogicalType!="int32")throw Invalid();
+        return scope;
     }
 
     /// <summary>读回原页面的表格或详情开放设置，显式覆盖优先。</summary>

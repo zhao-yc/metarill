@@ -141,7 +141,11 @@ public static partial class MySqlNonRedundantReadCompiler
                             parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=levels[^1].Table.Id)
                             throw new InvalidOperationException("跨表父键不是上一层的已证明物理外键。");
                     }
-                    var slot=columns[table.Id][selection.Slots[index].ColumnName];if(slot.LinkConfigTableId.Length>0&&slot.LinkConfigTableId!=target.Id)throw new InvalidOperationException("跨表来源ID位与目标表声明不一致。");
+                    var slot=columns[table.Id][selection.Slots[index].ColumnName];
+                    if(slot.LinkConfigTableId.Length>0&&slot.LinkConfigTableId!=target.Id)
+                        throw new InvalidOperationException("跨表来源ID位与目标表声明不一致。");
+                    if(selection.Slots[index].LogicalType=="int32"&&alternate?.LogicalType!="int32")
+                        throw new InvalidOperationException("稀疏 INT 存储位须引用实际 INT 业务节点键。");
                     var label=selection.Slots[index].ColumnName[..^3]+"_name";if(columns[table.Id].TryGetValue(label,out var declared)&&declared.LogicalType.ToLowerInvariant()!="string")throw new InvalidOperationException("跨表来源显示字段类型与逻辑名称不符。");
                     var logical=RequireCrossCondition(target,page,binding.Levels[index].Condition,selfTreeFields:selfTreeFields,joinedFields:joined);
                     var level=new CrossLevel(target,display,parent,binding.Levels[index],page,logical,selfTreeFields,alternate,joined)

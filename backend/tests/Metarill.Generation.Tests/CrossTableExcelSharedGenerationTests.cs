@@ -1220,6 +1220,102 @@ public sealed class CrossTableExcelSharedGenerationTests
         }
     }
 
+    /// <summary>非冗余页面的查询和写前锁定用同一 INT 叶键，原 Excel 固定列由路由绑定。</summary>
+    [Theory]
+    [InlineData(false,"OnlyNew","list")]
+    [InlineData(true,"OverWriteByFirstColumn","edit")]
+    public async Task Sparse_int32_leaf_drives_the_generated_parent_scope(bool independent,string importMode,string exportMode)
+    {
+        var catalog=Catalog("shared-r0");
+        if(independent)
+        {
+            catalog.ConfigColumns.RemoveAll(column=>column.Id=="80");
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="80");
+        }
+        var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        control.LogicalType="int32";
+        CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,control,onlyLevel:2);
+        catalog.ConfigColumns.Single(column=>column.ColumnName=="business_key").LogicalType="int32";
+        var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="201");
+        sourcePage.WhereSql+=" AND place_id=@parent_id";
+        sourcePage.Extra.Remove("type");
+        sourcePage.IsNew=sourcePage.IsSave=1;
+        sourcePage.Extra["importMethod"]=JsonSerializer.SerializeToElement(importMode);
+        sourcePage.Extra["exportMethod"]=JsonSerializer.SerializeToElement(exportMode);
+        catalog.ConfigColumns.Single(column=>column.Id=="22").SortNo=-1;
+        var model=GenerationModel.Create(catalog,Namespace);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-sparse-int32-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),Namespace);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var guard=new StopBeforeExcelWrite();
+            using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",guard:guard);
+            var bound=false;
+            runtime.AdditionalFixedPredicate=(entity,sql,parameters)=>
+            {
+                if(!parameters.TryGetValue("mt_parent_0_value",out var value))return null;
+                Assert.Equal("SharedExcelSource",entity.Name);
+                Assert.Contains("business_key",sql);
+                Assert.Equal(int.MaxValue,Assert.IsType<int>(value));
+                bound=true;
+                return _=>true;
+            };
+            var actor=new RuntimeActor(901,"INT 父范围",false,catalog.YzProjectId,"5");
+            var type=runtime.GeneratedService.GetType();
+            var method=type.GetMethod("Scope201",BindingFlags.Instance|BindingFlags.NonPublic)!;
+            Assert.NotNull(method.Invoke(runtime.GeneratedService,[actor,"2147483647",false]));
+            Assert.True(bound);
+            var read=type.GetMethod("ReadFilters201",BindingFlags.Static|BindingFlags.NonPublic)!;
+            var filters=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(read.Invoke(null,[new PageRequest{ParentId="2147483647"},actor]));
+            Assert.Equal(int.MaxValue,Assert.IsType<int>(Assert.Single(filters,filter=>filter.Field=="place_id").Value));
+            var invalid=Assert.Throws<TargetInvocationException>(()=>read.Invoke(null,[new PageRequest{ParentId="2147483648"},actor]));
+            Assert.IsType<ArgumentException>(invalid.InnerException);
+            var commandsBefore=runtime.Transport.Commands.Count;
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Import([new(){{"名称","越界"}}],"2147483648"));
+            Assert.Equal(commandsBefore,runtime.Transport.Commands.Count);
+
+            const long project=9007199254740993;
+            Seed("Country",11,"国甲");
+            Seed("Area",21,"区甲","SharedExcelCountryId",11);
+            Seed("Place",31,"城甲","SharedExcelAreaId",21,int.MaxValue);
+            if(!independent)
+            {
+                Seed("Warehouse",41,"仓甲","SharedExcelAreaId",21);
+                var stopped=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([
+                    new(){{"名称","固定叶范围追加"},{"仓库路径","国甲/区甲/仓甲"}}
+                ],"2147483647"));
+                Assert.Same(guard.Stop,stopped);
+                Assert.Equal(RecordMutationOperation.Create,guard.Validation!.Operation);
+            }
+            var expectedQuery=0;
+            runtime.Transport.QueryRows=(sql,parameters)=>
+            {
+                Assert.Contains("FROM `shared_excel_source`",sql);
+                Assert.Contains("`business_key`",sql);
+                Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value is int value&&value==int.MaxValue);
+                expectedQuery++;
+                return new System.Data.DataTable();
+            };
+            var export=await runtime.Export(new PageRequest{ParentId="2147483647"});
+            Assert.Empty(export.Rows);
+            Assert.Contains("主路径",export.Headers);
+            Assert.Equal(1,expectedQuery);
+
+            void Seed(string suffix,long id,string name,string? parent=null,long parentId=0,int? businessKey=null)
+            {
+                var fields=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",1},{"YzProjectId",project}};
+                if(parent is not null)fields[parent]=parentId;
+                if(businessKey is not null)fields["BusinessKey"]=businessKey;
+                runtime.Add("SharedExcel"+suffix,fields);
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>同一目标表用于根和末级时，原 Excel 按层还原父键、名称及选择深度。</summary>
     [Theory]
     [InlineData(1,false,"OnlyNew","list")]

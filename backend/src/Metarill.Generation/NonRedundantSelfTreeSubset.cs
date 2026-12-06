@@ -48,12 +48,15 @@ internal static class NonRedundantSelfTreeSubset
         foreach(var scope in page.Scopes.Where(scope=>scope.Source=="parent"))
         {
             var column=scope.Column;
-            var checkboxKey=column.Type=="int?"&&MultiGlobalParentCompilation.CheckboxPageParent(model,table,page) is {Logical:false} checkbox&&
-                checkbox.HasTarget(column.Source.Id);
-            if(column.IsId||column.Type is not("string?" or "long?")&&!checkboxKey||
+            if(column.IsId||column.Type is not("string?" or "long?" or "int?")||
                 !NonRedundantReadCompilation.Physical(model,table,column)||GenerationModel.Enabled(column.Source.Extra,"isJoinColumn"))
-                throw new InvalidOperationException("非冗余自树父范围必须是真实单值外键。");
+                throw new InvalidOperationException("非冗余父范围必须是真实单值外键。");
             var cross=resolveCross is null?NonRedundantCrossParentCompilation.Find(model,table,page,column):resolveCross(column);
+            // 普通窄外键保留原复选资格，跨表逻辑父另以实际同位宽目标键证明。
+            if(column.Type=="int?"&&!(cross is {} narrow&&narrow.Read.Levels[narrow.Index].Int32Key)&&
+                !(MultiGlobalParentCompilation.CheckboxPageParent(model,table,page) is {Logical:false} checkbox&&
+                    checkbox.HasTarget(column.Source.Id)))
+                throw new InvalidOperationException("非冗余 INT 父范围缺少已发布的同位宽级联键或复选范围。");
             var parent=cross is{} path?path.Read.Levels[path.Index].Target:RelationCompilation.PhysicalParent(model,column);
             // 仅已解析的跨表层位允许以来源表为候选。普通外键不能借自身表绕过父证明。
             if(parent is null||cross is null&&parent.Source.Id==table.Source.Id||parent.Source.IsFunctionTable!=0||parent.Source.IsView!=0)throw new InvalidOperationException("非冗余自树父表缺少明确普通实体归属。");

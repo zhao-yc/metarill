@@ -128,6 +128,8 @@ internal static class NonRedundantCrossParentCompilation
         if(!Enabled(model,table,page))return "";
         var parents=page.Scopes.Where(scope=>scope.Source=="parent"&&Managed(model,table,page,scope.Column)).Select(scope=>scope.Column).ToArray();var suffix=page.Source.Id;
         var textParent=parents.Any(column=>IsText(model,table,page,column));
+        // 路由值必须能进入所有已发布的逻辑父槽，越界先于读取或锁定来源行失败。
+        var numericType=parents.Any(column=>column.Type=="int?")?"int":"long";
         var fields=CrossTableWriteCompilation.ForService(model,table,page).SelectMany(plan=>plan.Levels.Select(level=>level.Id)).Concat(page.Scopes.Select(scope=>scope.Column)).DistinctBy(column=>column.Source.Id).ToArray();
         var result=new StringBuilder().AppendLine("    /// <summary>逻辑父范围只编译id及实际父层位，不锁无关显示路径。</summary>")
             .AppendLine($"    private static readonly NonRedundantReadPlan LogicalParentPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileCross({Literal(table.Source.Id)},new string[]{{\"id\"}},new string[]{{{string.Join(",",parents.Select(column=>Literal(column.Source.ColumnName)))}}}{NonRedundantCrossTableCompilation.BindingArgument(model,table,page)});")
@@ -135,13 +137,18 @@ internal static class NonRedundantCrossParentCompilation
             .AppendLine($"    private static {(textParent?"string":"long")} LogicalParentId{suffix}(string? parentId)")
             .AppendLine("    {").AppendLine(textParent
                 ?"        if(global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(parentId))throw new ArgumentException(\"当前页面要求非空文本parentId。\");return parentId;"
-                :"        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0||parentId!=key.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return key;").AppendLine("    }")
+                :$"        if(!{numericType}.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0||parentId!=key.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return key;").AppendLine("    }")
             .AppendLine("    /// <summary>来源及目标完整路径同项目且可见，写用途加入原事务的当前锁读。</summary>")
             .AppendLine($"    private ISelect<{table.EntityType}> LogicalParentScope{suffix}(ISelect<{table.EntityType}> query,RuntimeActor actor,string? parentId,bool locking)")
             .AppendLine("    {").AppendLine($"        _=LogicalParentId{suffix}(parentId);");
         foreach(var column in parents)
         {
-            var value=column.Type=="string?"?"parentId!":"long.Parse(parentId!,NumberStyles.None,CultureInfo.InvariantCulture)";
+            var value=column.Type switch
+            {
+                "string?"=>"parentId!",
+                "int?"=>"int.Parse(parentId!,NumberStyles.None,CultureInfo.InvariantCulture)",
+                _=>"long.Parse(parentId!,NumberStyles.None,CultureInfo.InvariantCulture)"
+            };
             result.AppendLine($"        query=NonRedundantCrossTableScopeSql.Apply(query,session,{NonRedundantCrossTableCompilation.BoundPlan(model,table,page,"LogicalParentPlan"+suffix)},{Literal(column.Source.ColumnName)},{Literal("mt_parent_"+Array.IndexOf(parents,column))},{value},actor.ProjectId,locking);");
         }
         result.AppendLine("        return query;").AppendLine("    }")

@@ -4571,9 +4571,12 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Redundant_file_parent_uses_the_actual_int32_cascade_leaf(bool locking)
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public async Task File_parent_uses_the_actual_int32_cascade_leaf(bool locking,bool sparse=false)
     {
         var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        if(sparse)catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=0;
         var control=catalog.ConfigColumns.Single(column=>column.Id=="15");
         control.LogicalType="int32";
         var definition=System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
@@ -4619,12 +4622,27 @@ public sealed class FileCommandFactoryTests
             return Row(("id",11L));
         };
         var record=new Dictionary<string,object?>{{"place_id",(long)int.MaxValue}};
+        if(sparse)
+        {
+            record["country_id"]=null;
+            record["area_id"]=null;
+            record["warehouse_id"]=null;
+        }
         await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>path.PathKeysAsync(store,record,actor,false,default));
         Assert.Equal(0,reads);
         record["place_id"]=int.MaxValue;
         Task<string[]> Read()=>path.PathKeysAsync(store,record,actor,locking,default);
         var keys=locking?await session.InTransactionAsync(Read):await Read();
-        Assert.Equal(new[]{"11","21",int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture)},keys);
+        var leaf=int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if(sparse)
+        {
+            var bySlot=path.StorageNames.Zip(keys).ToDictionary(item=>item.First,item=>item.Second,StringComparer.Ordinal);
+            Assert.Equal("11",bySlot["country_id"]);
+            Assert.Equal("21",bySlot["area_id"]);
+            Assert.Equal(leaf,bySlot["place_id"]);
+            Assert.Empty(bySlot["warehouse_id"]);
+        }
+        else Assert.Equal(new[]{"11","21",leaf},keys);
         Assert.Equal(3,reads);
     }
 
