@@ -251,10 +251,13 @@ internal static class RelationCompilation
                 throw new InvalidOperationException("固定条件的候选必须与外键及显示来源的目标一致。");
             var sourceParents = page.Scopes.Where(scope => scope.Source == "parent").Select(scope => Parent(model, scope.Column, owner, page)).DistinctBy(parent => parent.Source.Id).ToArray();
             var accountParent=SharedRedundantParentCompilation.HasAccountPath(model,target,targetPage);
+            var storedInt32Target=owner.Source.IsRongyu==0&&target.Source.IsRongyu==1&&!owner.IsGlobal&&!target.IsGlobal&&
+                NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage);
             var targetParents = targetPage.Scopes.Concat(scopes).Where(scope => scope.Source == "parent")
                 .Select(scope => fixedParent?.HasTarget(scope.Column.Source.Id)==true
                     ?model.Tables.Single(table=>table.Source.Id==fixedParent.Parent.Id)
-                    :accountParent||sharedTree is not null?Parent(model,scope.Column,target,targetPage):Parent(model,scope.Column))
+                    :accountParent||sharedTree is not null||storedInt32Target
+                        ?Parent(model,scope.Column,target,targetPage):Parent(model,scope.Column))
                 .DistinctBy(parent => parent.Source.Id).ToArray();
             var binding = FixedParentRelationCompilation.Resolve(model, page, source, sourceParents, targetParents, targetPage.Scopes.Concat(scopes).ToArray());
             if(sharedTree is not null&&(binding.Declared||
@@ -362,12 +365,15 @@ internal static class RelationCompilation
             var sameParentTable=sourceParents is [var sourceParent]&&targetParents is [var targetParent]&&
                 sourceParent.Source.Id==targetParent.Source.Id;
             // 替代业务键不能仅凭父表相同就沿用同一个父参数。
-            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu is (0 or 1)&&target.Source.IsRongyu==0&&
-                !owner.IsGlobal&&!target.IsGlobal&&
-                (NonRedundantCrossParentCompilation.UsesInt32Parent(model,owner,page)||
-                    NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
-            if(sharedInt32CrossParent&&(binding.Declared||fixedParent is not {Logical:true,Global:false}||
-                scopes.Any(scope=>scope.Source=="parent"&&!fixedParent.HasTarget(scope.Column.Source.Id,logicalOnly:true))||
+            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu is (0 or 1)&&!owner.IsGlobal&&!target.IsGlobal&&
+                (target.Source.IsRongyu==0||owner.Source.IsRongyu==0&&target.Source.IsRongyu==1)&&
+                (storedInt32Target||NonRedundantCrossParentCompilation.UsesInt32Parent(model,owner,page)||
+                    target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
+            var mixedStoredInt32Parent=sharedInt32CrossParent&&storedInt32Target;
+            if(sharedInt32CrossParent&&(binding.Declared||
+                !mixedStoredInt32Parent&&fixedParent is not {Logical:true,Global:false}||
+                scopes.Any(scope=>scope.Source=="parent"&&(mixedStoredInt32Parent?!targetPage.Scopes.Contains(scope):
+                    fixedParent?.HasTarget(scope.Column.Source.Id,logicalOnly:true)!=true))||
                 !NonRedundantCrossParentCompilation.SharesInt32Parent(model,owner,page,target,targetPage)))
                 throw new NotSupportedException("原单值关联的来源和目标必须共用同一发布的跨表 INT 父键。");
             var compoundSource=projectParentScope&&!sharedInt32CrossParent&&sameParentTable&&sourceKeys.Length>1&&
@@ -375,8 +381,8 @@ internal static class RelationCompilation
             var targetKeys=targetPage.Scopes.Concat(scopes).Where(scope=>scope.Source=="parent")
                 .Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id).Take(2).ToArray();
             // 目标复合范围及一对一的文本父键都使用实际发布字段，同父关系不依赖字符串隐式等值。
-            var compoundTarget=projectParentScope&&targetParents.Length==1&&targetKeys.Length>1;
-            var singleTextParent=projectParentScope&&sameParentTable&&sourceKeys is [var singleSource]&&targetKeys is [var singleTarget]&&
+            var compoundTarget=projectParentScope&&!mixedStoredInt32Parent&&targetParents.Length==1&&targetKeys.Length>1;
+            var singleTextParent=projectParentScope&&!mixedStoredInt32Parent&&sameParentTable&&sourceKeys is [var singleSource]&&targetKeys is [var singleTarget]&&
                 (singleSource.Type=="string?"||singleTarget.Type=="string?")&&
                 NonRedundantReadCompilation.Physical(model,owner,singleSource)&&NonRedundantReadCompilation.Physical(model,target,singleTarget);
             var publishedParent=selectionParent;
@@ -408,7 +414,7 @@ internal static class RelationCompilation
             var mixedStoredTextParent=sharedTextParent is not null&&owner.Source.IsRongyu==0&&target.Source.IsRongyu==1;
             var fixedSourceParent = functionForm && targetParents.Length == 1
                 ? FunctionTableSelectionCompilation.ResolveParentField(page, source, targetParents[0].Source)
-                : mixedStoredTextParent ? sourceKeys.MinBy(column=>column.Source.Id,StringComparer.Ordinal)
+                : mixedStoredTextParent||mixedStoredInt32Parent ? sourceKeys.MinBy(column=>column.Source.Id,StringComparer.Ordinal)
                 : sourceBinding is null ? null : owner.Columns.Single(column => column.Source.Id == sourceBinding.Column.Id);
             ColumnModel? functionParentBusinessKey = null;
             if (functionForm && source.Source.ControlKind == "List" && targetParents is [var functionParent] &&
@@ -423,14 +429,14 @@ internal static class RelationCompilation
                 functionParentBusinessKey = functionParent.Columns.Single(column => column.Source.Id == publishedKey.Id);
             }
             var relation=new RelationModel(source,target,targetPage,name,"findNameId"+target.Name+source.Source.Id,scopes,sourceParents,targetParents,binding,ordering,conditions,
-                fixedSourceParent,fixedParent,mixedStoredTextParent||sourceBinding?.LogicalPages.Count>0)
+                fixedSourceParent,fixedParent,mixedStoredTextParent||mixedStoredInt32Parent||sourceBinding?.LogicalPages.Count>0)
             {
                 OptionDetail = !forExcel && source.Source.ControlKind == "List"
                     ? ListOptionDetailProjection.Resolve(model, owner, page, source, target, field?.Extra.GetValueOrDefault("controlDetail").ToString())
                     : null,
                 ListPageOverride = listPageOverride,
                 SelectionPageOverride = globalSelectionPageOverride,
-                ScopedStoredSingle = sharedTextParent is null&&(scopedStoredList||scopedStoredSelection||
+                ScopedStoredSingle = mixedStoredInt32Parent||sharedTextParent is null&&(scopedStoredList||scopedStoredSelection||
                     sharedTree is not null&&target.Source.IsRongyu==1),
                 SharedTextParent = sharedTextParent,
                 SharedInt32CrossParent = sharedInt32CrossParent,
@@ -440,7 +446,7 @@ internal static class RelationCompilation
                 CompoundStoredBusinessSource = owner.Source.IsRongyu==1&&(sharedTextParent is not null||sharedInt32CrossParent)&&
                     sourceBinding is {AdditionalColumns.Count:>0},
                 CompoundProjectTarget = compoundTarget&&publishedParent is {Logical:false,Global:false,AdditionalTargets.Count:>0},
-                CanonicalProjectParent = canonicalProjectParent,
+                CanonicalProjectParent = canonicalProjectParent||mixedStoredInt32Parent&&targetKeys.Any(column=>column.Type=="string?"),
                 IndependentOrder = independentOrder,
                 FunctionForm = functionForm,
                 FunctionParentBusinessKey = functionParentBusinessKey,

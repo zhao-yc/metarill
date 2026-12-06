@@ -463,9 +463,16 @@ public static class CrossTableStorageColumns
         LevelPrefixes(source).Any(prefix=>field==prefix+"_id"||field==prefix+"_name");
 
     /// <summary>识别冗余表中声明使用文本业务键的父层；候选和缓存仍须验证完整发布路径。</summary>
-    public static bool DeclaresStoredTextKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata slot)
+    public static bool DeclaresStoredTextKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata slot)=>
+        slot.LogicalType=="string"&&DeclaresStoredKey(catalog,table,slot,"string");
+
+    /// <summary>识别冗余槽中声明的 INT 业务键，实际发布页和完整路径由调用方复核。</summary>
+    public static bool DeclaresStoredInt32Key(MetadataCatalog catalog,TableMetadata table,ColumnMetadata slot)=>
+        slot.LogicalType is ("int32" or "int64" or "string")&&DeclaresStoredKey(catalog,table,slot,"int32");
+
+    private static bool DeclaresStoredKey(MetadataCatalog catalog,TableMetadata table,ColumnMetadata slot,string type)
     {
-        if(table.IsRongyu!=1||slot.LogicalType!="string")return false;
+        if(table.IsRongyu!=1)return false;
         foreach(var control in catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id&&column.ControlKind=="CascadeTree"))
         {
             var prefixes=LevelPrefixes(control);
@@ -476,7 +483,7 @@ public static class CrossTableStorageColumns
             var tableName=Text(level,"table","");
             var key=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"idField","id"));
             if(key!="id"&&catalog.ConfigTables.SingleOrDefault(candidate=>candidate.TableName==tableName) is {} target&&
-                catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&string.Equals(column.ColumnName,key,StringComparison.OrdinalIgnoreCase)&&column.LogicalType=="string"))
+                catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&string.Equals(column.ColumnName,key,StringComparison.OrdinalIgnoreCase)&&column.LogicalType==type))
                 return true;
         }
         return false;

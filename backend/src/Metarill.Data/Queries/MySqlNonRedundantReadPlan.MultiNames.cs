@@ -355,7 +355,7 @@ public static partial class MySqlNonRedundantReadCompiler
             // 目标只在实际来源路径与物理字典页都证明同一个文本祖先时才能复用来源的可见性。
             var sharedStoredTextParent=target.IsRongyu==1&&!global&&selectedScope is not null&&
                 pageParent is {Logical:false}&&sourceBinding is {LogicalPages.Count:>0}&&
-                UsesSharedStoredTextParent(table,sourceBinding,target,selectedScope,pageParent);
+                UsesSharedStoredBusinessParent(table,sourceBinding,target,selectedScope,pageParent);
             var sharedSparseTextParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
                 (!global||GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&
                 (!GlobalCrossTableTarget.Declared(table)||global&&

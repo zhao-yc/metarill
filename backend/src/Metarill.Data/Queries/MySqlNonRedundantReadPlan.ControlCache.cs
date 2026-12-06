@@ -182,9 +182,19 @@ public static partial class MySqlNonRedundantReadCompiler
                 allowLogicalListForm:!GlobalCrossTableTarget.Declared(source)&&!global);
             if(parentSource?.Column.Id!=sourceParentId)
                 throw new InvalidOperationException("冗余字典选项与来源记录没有相同的已发布父范围。");
-            // 两端确实共享已发布文本祖先时，固定常量或来源表单条件才允许读取联接副本。
-            var sharedTextParent=parent is not null&&parentSource is {LogicalPages.Count:>0}&&!global&&
-                UsesSharedStoredTextParent(source,parentSource,target,page,parent);
+            // 只有经两端发布路径证明的业务键才能直接与持久的字典父列比较。
+            var storedInt32Parent=parent is {Global:false}&&source.IsRongyu==0&&
+                CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,parent.Target);
+            var sharedTextParent=false;
+            var sharedInt32Parent=false;
+            if(parent is not null&&parentSource is {LogicalPages.Count:>0}&&!global)
+            {
+                sharedTextParent=!storedInt32Parent&&UsesSharedStoredBusinessParent(source,parentSource,target,page,parent);
+                if(!sharedTextParent&&!parent.Global)
+                    sharedInt32Parent=UsesSharedStoredBusinessParent(source,parentSource,target,page,parent,int32Key:true);
+            }
+            if(storedInt32Parent&&!sharedInt32Parent)
+                throw new InvalidOperationException("冗余字典缺少与来源共同发布的 INT 父范围。");
             if(!global&&parent is {Global:true}&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target)&&!sharedTextParent)
                 throw new InvalidOperationException("冗余字典的全局文本父必须沿同一实际发布路径读取。");
             // 实时回显只继承实际同父字典页已证明的物理副本条件。
@@ -232,7 +242,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if (parent is not null&&parentSource is not null&&!pageScopeApplied)
             {
                 var sourceParent=SingleSourceParentValue(source,owner,parentSource);
-                if(sharedTextParent)
+                if(sharedTextParent||sharedInt32Parent)
                 {
                     // 来源已验证此祖先，目标物理列比较原业务键即可复用同一祖先和账号范围。
                     Use(target,parent.Target);
@@ -264,6 +274,9 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             if(MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,page) is {Global:true} tree)
                 return SingleParentWithControl(target,relation,page,tree,control);
+            if(source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)&&
+                StoredCrossDictionaryParent(target,page,pageCondition,control) is {} crossParent)
+                return crossParent;
             var storedGlobalParent=allowStoredGlobalParent&&source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
                 ?MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,pageCondition):null;
             return relation.ControlKind=="SelectPage"
@@ -272,17 +285,45 @@ public static partial class MySqlNonRedundantReadCompiler
                     allowGlobalParent:target.IsRongyu==0||storedGlobalParent is not null);
         }
 
-        /// <summary>从实际发布元数据复核两端路径，只有完全相同的文本祖先可跳过主键联接。</summary>
-        private bool UsesSharedStoredTextParent(TableMetadata source,MultiSourceParent sourceParent,TableMetadata target,
-            PageMetadata targetPage,MultiTargetParentScope targetParent)
+        /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
+        private MultiTargetParentScope? StoredCrossDictionaryParent(TableMetadata target,PageMetadata page,
+            FixedConditionPlan condition,FixedConditionPlan control)
         {
-            // 每个稀疏字段都须从本页还原同一真实文本祖先，不能只证明代表列。
+            if(target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
+            static bool ParentTerm(FixedConditionTerm term)=>term.Values.Any(value=>
+                value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text));
+            var terms=condition.Terms.Where(ParentTerm).ToArray();
+            var fields=terms.Select(term=>Column(target,term.Field)).OrderBy(field=>field.Id,StringComparer.Ordinal).ToArray();
+            var int32Key=fields.Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,field));
+            if(!int32Key&&!fields.Any(field=>CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,field)))return null;
+            var plans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
+            var paths=fields.Select(field=>plans.GetValueOrDefault(field.Id)).ToArray();
+            // 原全局文本祖先沿全局字典的专用发布和授权计划执行。
+            if(!int32Key&&paths.Any(path=>path is not null&&GlobalCrossTableTarget.Declared(tables[path.Levels[^1].TableId])))
+                return null;
+            if(paths.Any(path=>path is null||!(int32Key?path.Levels[^1].Int32Key:path.Levels[^1].TextKey))||
+                paths.Select(path=>RedundantSharedParents.Identity(path!)).Distinct(StringComparer.Ordinal).Count()!=1||
+                control.Terms.Any(term=>ParentTerm(term)&&(term.Comparison!=FixedConditionComparison.Equal||
+                    term.Values.Count!=1||!terms.Any(published=>published.Field==term.Field))))
+                throw new InvalidOperationException("冗余字典只能使用实际发布的业务祖先及相同的父条件。");
+            var parent=tables[paths[0]!.Levels[^1].TableId];
+            if(GlobalCrossTableTarget.Declared(parent))
+                throw new InvalidOperationException("项目内 INT 字典的父范围需要实际项目归属。");
+            return new(parent,fields[0],false)
+                {AdditionalTargets=fields.Skip(1).Select(field=>new MultiTargetParentScope(parent,field,false)).ToArray()};
+        }
+
+        /// <summary>从实际发布元数据复核两端路径，只有相同业务键可直接比较。</summary>
+        private bool UsesSharedStoredBusinessParent(TableMetadata source,MultiSourceParent sourceParent,TableMetadata target,
+            PageMetadata targetPage,MultiTargetParentScope targetParent,bool int32Key=false)
+        {
+            // 每个稀疏字段都须从本页还原同一真实祖先，不能只证明代表列。
             var fields=sourceParent.AdditionalColumns.Prepend(sourceParent.Column);
             var targets=targetParent.AdditionalTargets.Prepend(targetParent).ToArray();
             var matches=fields.SelectMany(field=>targets.Select(scope=>MatchesStoredCrossBusinessParent(source,
-                new(field,sourceParent.LogicalPages),target,[targetPage],scope.Target,compoundStored:false))).ToArray();
+                new(field,sourceParent.LogicalPages),target,[targetPage],scope.Target,compoundStored:false,int32Key:int32Key))).ToArray();
             if(matches.Any(match=>match)&&matches.Any(match=>!match))
-                throw new InvalidOperationException("非冗余复合来源父必须逐条使用相同发布文本父路径。");
+                throw new InvalidOperationException("非冗余复合来源父必须逐条使用相同发布业务父路径。");
             if(!matches.All(match=>match))return false;
             foreach(var scope in targets.Where(scope=>scope.Global))
             {
