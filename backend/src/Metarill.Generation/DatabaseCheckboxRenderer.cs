@@ -38,6 +38,18 @@ internal static class DatabaseCheckboxRenderer
             result.Append(Declaration(def,suffix)).Append(Reader(def, suffix, usesPageParent));
             // 同父字典的联接条件在固定候选读中执行，来源和父校验只读取实体范围。
             var fixedPhysicalPage=def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,writeDefinition);
+            var functionStoredPage=def.UsesFunctionInt32Parent&&def.Target.Source.IsRongyu==1
+                ?fixedPhysicalPage??throw new InvalidOperationException("功能表复选缺少已发布的冗余 INT 字典页。"):null;
+            var functionStoredParent=functionStoredPage is not null;
+            var functionStoredScope="CheckboxStoredParentScope"+suffix;
+            if(functionStoredPage is not null)
+            {
+                var parentDeclaration=SharedRedundantParentCompilation.AccountDeclaration(model,def.Target,functionStoredPage,
+                    functionStoredScope,includeInt32Paths:true);
+                if(parentDeclaration.Length==0)
+                    throw new InvalidOperationException("功能表复选缺少已发布的冗余 INT 父路径。");
+                result.Append(parentDeclaration);
+            }
             var usesJoinedTreeScope=derivedWrite&&def.SharedSelfTreeParent is not null&&
                 fixedPhysicalPage is not null&&FixedPageConditionCompilation.HasJoinedFields(fixedPhysicalPage);
             if(fixedPhysicalPage is not null&&!usesJoinedTreeScope)
@@ -104,12 +116,15 @@ internal static class DatabaseCheckboxRenderer
                         :MultiGlobalParentCompilation.CheckBusinessKey(plan,parentBusinessKey,textParent?"parentId!":"parentKey","locking",
                             valueIsInt32:def.UsesFunctionInt32Parent));
                 }
+                // 无记录的功能表按目标字典的实际父路径校验已发布业务键。
+                if(functionStoredParent)
+                    result.AppendLine($"        await global::Metarill.Data.Queries.RedundantSharedParentScopeSql.RequireParentAsync(session,{functionStoredScope},parentKey,actor,locking,cancellationToken);");
                 // 冗余来源持久保存的是级联业务键时，继续沿实际发布父路径验证及锁定。
-                var businessPaths=def.GlobalParent?[]:SharedRedundantParentCompilation.ForColumn(model,table,page,def.SourceParent)
+                var businessPaths=def.GlobalParent||functionStoredParent?[]:SharedRedundantParentCompilation.ForColumn(model,table,page,def.SourceParent)
                     .Where(path=>path.Level.AlternateKey?.Source.LogicalType is "int32" or "int64").ToArray();
                 foreach(var path in businessPaths)
                     result.Append(SharedRedundantParentCompilation.Call(path,page,"locking"));
-                foreach(var parent in def.SourceParents.Where(parent=>!def.GlobalParent&&
+                foreach(var parent in def.SourceParents.Where(parent=>!def.GlobalParent&&!functionStoredParent&&
                     businessPaths.All(path=>path.Level.Target.Source.Id!=parent.Source.Id)))
                 {
                     var parentProject=parent.Columns.Single(column=>column.Source.ColumnName=="yz_project_id");

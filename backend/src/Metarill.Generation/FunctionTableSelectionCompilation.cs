@@ -26,12 +26,10 @@ internal static class FunctionTableSelectionCompilation
             throw new InvalidOperationException("功能表单选名称须为目标页开放的非凭据标量。");
         if(!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(target,targetPage),definition,out var reason))
             throw new InvalidOperationException(reason);
-        // 冗余字典页的父列虽然已落库，仍须使用该列发布的级联业务键解释表单输入。
-        var storedParent = NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, targetPage.Source);
-        var parent = storedParent ?? PublishedParent(model, target, targetPage);
+        var parent = PublishedParent(model, target, targetPage);
         // 与目标页的查询计划共用文本业务键证明，普通物理字符串外键仍使用父记录主键。
         var textParent = CrossTableReadCompilation.TextSourceParent(model, target, targetPage) is not null;
-        var int32Parent = storedParent is not null ||
+        var int32Parent = parent?.StoredCrossInt32Key is not null ||
             parent is not null && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage);
         var fieldParent = parent is null ? null : ResolveParentField(page, source, parent.Parent, allowInt32: int32Parent);
         return new(target, targetPage, name, definition, fieldParent, textParent, int32Parent);
@@ -41,6 +39,9 @@ internal static class FunctionTableSelectionCompilation
     internal static MultiTargetParentScope? PublishedParent(GenerationModel model, TableModel target, PageModel targetPage)
     {
         if (!targetPage.Scopes.Any(scope => scope.Source == "parent")) return null;
+        // 已落库的冗余父列仍按实际发布的级联业务键解释。
+        if (NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, targetPage.Source) is { } storedParent)
+            return storedParent;
         var condition = FixedConditionPlan.Compile(targetPage.Source.WhereSql, target.Columns.Select(column => column.Source.ColumnName));
         var parent=DerivedRelationNamesCompilation.SingleParent(model,target,targetPage)??
             (target.IsGlobal?MultiTargetParentScope.Compile(model.Catalog,target.Source,condition):

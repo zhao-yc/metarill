@@ -1372,7 +1372,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             // 写入和工作簿保留已编译的原范围，只有公开候选增加详情辅助投影。
             var relation = visible?.OptionDetail is { } detail ? binding with { OptionDetail = detail } : binding;
             var suffix = page.Source.Id + "_" + relation.SourceColumn.Source.Id;
-            var accountParents=SharedRedundantParentCompilation.AccountPlans(model,relation.Target,relation.TargetPage);
+            var functionStoredParent=relation.FunctionForm&&relation.FixedParent?.StoredCrossInt32Key is not null;
+            var accountParents=SharedRedundantParentCompilation.AccountPlans(model,relation.Target,relation.TargetPage,
+                includeInt32Paths:functionStoredParent);
+            if(functionStoredParent&&accountParents.Count==0)
+                throw new InvalidOperationException("功能表下拉缺少已发布的冗余 INT 父路径。");
             var fixedGlobalParent=relation.FixedParent is {Global:true} globalParent?globalParent:null;
             var targetParentPlan="OptionsGlobalParent"+suffix;
             if(fixedGlobalParent is not null)
@@ -1401,7 +1405,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 relation.Target.Source.IsRongyu==0&&FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
             result.Append(RelationConditionsCompilation.Declaration(relation, suffix)).Append(RelationConditionsCompilation.Reader(page,relation,suffix));
             result.Append(FixedPageConditionCompilation.Declaration(relation.TargetPage,"OptionsPageCondition"+suffix))
-                .Append(SharedRedundantParentCompilation.AccountDeclaration(model,relation.Target,relation.TargetPage,"OptionsAccountParentScope"+suffix));
+                .Append(SharedRedundantParentCompilation.AccountDeclaration(model,relation.Target,relation.TargetPage,"OptionsAccountParentScope"+suffix,
+                    includeInt32Paths:functionStoredParent));
             result.AppendLine("    /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>")
                 .AppendLine($"    private async Task<ISelect<{relation.Target.EntityType}>> OptionsScope{suffix}Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true{RelationConditionsCompilation.Signature(relation)}{(ormExcelExact ? ", bool excelScope = false" : "")})")
                 .AppendLine("    {");

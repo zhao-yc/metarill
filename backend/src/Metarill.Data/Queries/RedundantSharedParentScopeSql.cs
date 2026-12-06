@@ -87,9 +87,10 @@ public static class RedundantSharedParentScopeSql
         for(var pathIndex=0;pathIndex<paths.Count;pathIndex++)
         {
             var path=paths[pathIndex];
+            var int32BusinessKey = path.Levels.LastOrDefault() is {Int32Key:true,TextKey:false,AlternateKey:not null};
             if(path.Levels.Count==0||path.LogicalType is not("string" or "int64" or "int32")||
-                path.LogicalType=="int32"&&path.Levels[^1] is not {Int32Key:true,TextKey:false,AlternateKey:not null}||
-                !path.Levels.Any(level=>level.RequiresCurrentScope))throw new InvalidOperationException("冗余父范围缺少已发布的当前读取条件。");
+                path.LogicalType=="int32"&&!int32BusinessKey||
+                !int32BusinessKey&&!path.Levels.Any(level=>level.RequiresCurrentScope))throw new InvalidOperationException("冗余父范围缺少已发布的当前读取条件。");
             string Alias(int index)=>"rp"+index.ToString(CultureInfo.InvariantCulture);
             string Field(int index,string column)=>Alias(index)+"."+provider.QuoteIdentifier(column);
             string EqualKey(string left,string right,bool textKey)=>textKey?"BINARY "+left+"=BINARY "+right:

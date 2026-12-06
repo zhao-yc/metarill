@@ -224,7 +224,7 @@ internal static class RelationCompilation
                     fixedParent=controlParent.Scope;
                     controlParentPageId=controlParent.Page.Id;
                 }
-                else if(!target.IsGlobal&&fixedParent is (null or {Global:false,Logical:false})&&
+                else if(!target.IsGlobal&&fixedParent is (null or {Global:false,Logical:false,StoredCrossInt32Key:null})&&
                     scopes.Any(scope=>scope.Source=="parent"))
                     fixedParent=FunctionTableSelectionCompilation.ProjectListParent(model,target,targetPage,scopes);
             }
@@ -415,13 +415,13 @@ internal static class RelationCompilation
             var mixedStoredTextParent=sharedTextParent is not null&&owner.Source.IsRongyu==0&&target.Source.IsRongyu==1;
             ColumnModel? functionParentBusinessKey = null;
             if (functionForm && source.Source.ControlKind == "List" && targetParents is [var functionParent] &&
-                fixedParent is { Logical: true } &&
-                fixedParent.LogicalAlternateKey(model.Catalog, target.Source) is {} publishedKey)
+                fixedParent is { } functionScope &&
+                (functionScope.StoredCrossInt32Key ?? functionScope.LogicalAlternateKey(model.Catalog, target.Source)) is { } publishedKey)
             {
-                // 单个表单值只能绑定同一个发布键，不能同时代入主键和业务键的范围。
-                if (!fixedParent.HasSameLogicalKey(model.Catalog, target.Source) ||
+                // 单个表单值只能绑定同一个发布键，物理副本和稀疏层位均须逐一核对。
+                if (functionScope.Logical && !functionScope.HasSameLogicalKey(model.Catalog, target.Source) ||
                     targetPage.Scopes.Concat(scopes).Any(scope => scope.Source == "parent" &&
-                        !fixedParent.HasTarget(scope.Column.Source.Id, logicalOnly: true)))
+                        !functionScope.HasTarget(scope.Column.Source.Id, logicalOnly: functionScope.Logical)))
                     throw new InvalidOperationException("功能表 List 的父级范围必须共用同一个已发布业务键。");
                 functionParentBusinessKey = functionParent.Columns.Single(column => column.Source.Id == publishedKey.Id);
             }

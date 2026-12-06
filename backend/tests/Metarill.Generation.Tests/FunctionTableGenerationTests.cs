@@ -208,6 +208,76 @@ public sealed class FunctionTableGenerationTests : IDisposable
             businessParentType: int32Parent ? "int32" : textParent ? "string" : "int64", globalBusinessParent: globalParent);
     }
 
+    /// <summary>功能表下拉和复选共用同一个冗余字典实际发布的 INT 父键。</summary>
+    [Theory]
+    [InlineData("list", true)]
+    [InlineData("list", false)]
+    [InlineData("checkbox", true)]
+    [InlineData("checkbox", false)]
+    public async Task Function_options_use_published_stored_int32_parent(string control, bool exact)
+    {
+        var list = control == "list";
+        var catalog = list ? WithFunctionList(Catalog(), "logical") : WithScopedCheckbox(WithCascades(Catalog()), 0);
+        if (!list) ConfigureDerivedCheckboxScope(catalog, "multi");
+        ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
+        catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
+        var targetPage = catalog.ConfigPages.Single(page => page.Id == "103");
+        if (!exact) targetPage.Extra.Remove("exactDataManageMatchField");
+        // 普通场景验证仅有常量的祖先发布页，精确场景再叠加当前经销商约束。
+        var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
+        catalog.ConfigColumns.Add(new(){Id="409",ConfigTableId="4",ColumnName="status",LogicalType="int32"});
+        parentPage.WhereSql = string.IsNullOrWhiteSpace(parentPage.WhereSql) ? "status=1" : parentPage.WhereSql + " AND status=1";
+        if (exact)
+        {
+            const string dealerScope = "dealer_id=@current_dealer_id";
+            catalog.ConfigColumns.Add(new(){Id="407",ConfigTableId="4",ColumnName="dealer_id",LogicalType="int64"});
+            parentPage.WhereSql += " AND " + dealerScope;
+            // 冗余名称回填需要业务行和所有发布入口使用同一个物理经销商归属。
+            catalog.ConfigColumns.Add(new(){Id="119",ConfigTableId="1",ColumnName="dealer_id",LogicalType="int64"});
+            foreach (var customerPage in catalog.ConfigPages.Where(page => page.ConfigTableId == "1"))
+                customerPage.WhereSql = string.IsNullOrWhiteSpace(customerPage.WhereSql) ? dealerScope : customerPage.WhereSql + " AND " + dealerScope;
+        }
+        if (list)
+        {
+            catalog.ConfigColumns.RemoveAll(field => field.Id == "38");
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "38");
+        }
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/SummaryFormService.g.cs"));
+        var planField = list ? "OptionsAccountParentScope102_39" : "CheckboxStoredParentScope102_38";
+        Assert.Contains($"RequireParentAsync(session,{planField},", code);
+        Assert.Equal(exact, code.Contains("""ResolveExactDataManage("103", "list", "real_name")""", StringComparison.Ordinal));
+        await VerifyVueAsync(output, list ? "GeneratedFunctionListProbe.mjs" : "GeneratedFunctionFormProbe.mjs",
+            list ? "int32-form-parent" : "int32-parent");
+        await BuildFullAsync(output);
+
+        // 从整包装载实际候选父计划，确认项目、状态和当前经销商都进入同一个已发布祖先谓词。
+        var context = new AssemblyLoadContext("FunctionStoredOptions." + Guid.NewGuid().ToString("N"), isCollectible: true);
+        try
+        {
+            using var binary = File.OpenRead(Path.Combine(output,"backend/Application.Host/bin/Debug/net10.0/Application.Host.dll"));
+            var runtime = context.LoadFromStream(binary).GetType("Example.FunctionForm.Generated.Services.SummaryFormService", true)!;
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            var paths = Assert.IsType<RedundantSharedParentPlan[]>(runtime.GetField(planField, hidden)!.GetValue(null));
+            var level = Assert.Single(Assert.Single(paths).Levels);
+            Assert.Equal("business_key", level.KeyColumn);
+            Assert.Equal("301", level.PageId);
+            Assert.NotNull(level.ProjectType);
+            Assert.True(level.SoftDelete);
+            Assert.True(level.Int32Key);
+            Assert.Contains("status=1", level.ConditionDefinition);
+            Assert.Equal(exact, level.ConditionDefinition.Contains("dealer_id=@current_dealer_id", StringComparison.Ordinal));
+            if (exact)
+            {
+                var actor = new RuntimeActor(7, "测试账号", false, "100", "70") { DealerId = 7 };
+                Assert.NotNull(level.Condition!.BindAccount(actor));
+                Assert.Throws<UnauthorizedAccessException>(() => level.Condition.BindAccount(actor with { DealerId = null }));
+            }
+        }
+        finally { context.Unload(); }
+    }
+
     /// <summary>表单 INT 字段不能作为实际发布的 BIGINT 父业务键使用。</summary>
     [Fact]
     public void Function_checkbox_rejects_int32_field_for_bigint_business_parent()

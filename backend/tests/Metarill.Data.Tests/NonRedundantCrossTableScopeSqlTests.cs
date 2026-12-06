@@ -210,26 +210,33 @@ public sealed class NonRedundantCrossTableScopeSqlTests
     }
 
     /// <summary>INT 来源父键沿实际目标列和账号范围编译，超出位宽时先于连接失败。</summary>
-    [Fact]
-    public async Task Redundant_int32_parent_uses_the_proven_business_key_and_current_account()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redundant_int32_parent_uses_the_proven_business_key_and_current_account(bool account)
     {
         using var session=Session();
-        var condition=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile("dealer_id=@current_dealer_id",["dealer_id"]),
-            new Dictionary<string,string>{{"dealer_id","int64"}});
+        var definition = account ? "status=1 AND dealer_id=@current_dealer_id" : "status=1";
+        var condition=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile(definition,["status","dealer_id"]),
+            new Dictionary<string,string>{{"status","int32"},{"dealer_id","int64"}});
         var ancestor=new RedundantSharedParentLevel("area","area","3","area","301","32",null,"int64",true,"",null);
         var leaf=new RedundantSharedParentLevel("leaf","place","4","place","401","42","area_id","int64",true,
-            "dealer_id=@current_dealer_id",condition){AlternateKey="business_key",Int32Key=true};
+            definition,condition){AlternateKey="business_key",Int32Key=true};
         var plan=new RedundantSharedParentPlan("15","place_id","int32","15",[ancestor,leaf]);
         var actor=new Metarill.Core.Security.RuntimeActor(2,"测试",false,"12","3"){DealerId=9007199254740993L};
 
         var clause=Render(plan,actor);
         Assert.Contains("BINARY CAST(rp1.`business_key` AS CHAR)=BINARY CAST(`a`.`place_id` AS CHAR)",clause.Sql);
-        Assert.Contains("rp1.`dealer_id`=@scope_test_0_1_scope_",clause.Sql);
+        Assert.Contains("rp1.`status`=@scope_test_0_1_scope_",clause.Sql);
         Assert.Contains("rp1.`delete_no` IS NULL",clause.Sql);
         Assert.Contains("FOR UPDATE",clause.Sql);
-        Assert.Contains(9007199254740993L,clause.Parameters.Values);
+        Assert.Equal(account,clause.Sql.Contains("rp1.`dealer_id`=@scope_test_0_1_scope_",StringComparison.Ordinal));
         Assert.Throws<InvalidOperationException>(()=>Render(plan with{Levels=[ancestor,leaf with{Int32Key=false}]},actor));
-        Assert.Throws<UnauthorizedAccessException>(()=>Render(plan,actor with{DealerId=null}));
+        if(account)
+        {
+            Assert.Contains(9007199254740993L,clause.Parameters.Values);
+            Assert.Throws<UnauthorizedAccessException>(()=>Render(plan,actor with{DealerId=null}));
+        }
         await Assert.ThrowsAsync<ArgumentException>(()=>RedundantSharedParentScopeSql.RequireParentAsync(session,[plan],
             (long)int.MaxValue+1,actor,false,default));
 

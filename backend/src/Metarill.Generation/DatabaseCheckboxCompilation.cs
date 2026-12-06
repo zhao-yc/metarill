@@ -296,6 +296,9 @@ internal static class DatabaseCheckboxCompilation
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
+            var functionStoredParent = functionForm && namePage is not null
+                ? Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, namePage.Source)
+                : null;
             var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
                 NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
@@ -384,7 +387,7 @@ internal static class DatabaseCheckboxCompilation
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
                 namePage?.Scopes.Count(scope=>scope.Source=="parent")>1;
             // 固定联接条件和名称由同一候选计划计算，纯物理字典沿原物理页绑定账号。
-            var logicalPage=sharedSelfTreeParent||storedInt32Parent is not null?null:joinedLabelPage??(projectJoinedScope||
+            var logicalPage=sharedSelfTreeParent||storedInt32Parent is not null||functionStoredParent is not null?null:joinedLabelPage??(projectJoinedScope||
                 (sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
                 !(projectStoredScope&&target.Source.IsRongyu==0)&&
                 (compoundTargetParents||FixedPageConditionCompilation.HasMultiTargetScope(model,target,namePage,includeProjectFixedScope:false))&&
@@ -568,8 +571,10 @@ internal static class DatabaseCheckboxCompilation
             {
                 var targetParent=physicalParents[0].Column;
                 // 功能表只提供一个父值。多列须由同一实际发布页证明属于同一父记录。
-                MultiTargetParentScope? targetBinding=null;
-                if(namePage is {} parentPage&&physicalParents.All(scope=>parentPage.Scopes.Any(published=>
+                var targetBinding = functionStoredParent;
+                if (targetBinding is not null && physicalParents.Any(scope => !targetBinding.HasTarget(scope.Column.Source.Id)))
+                    return Gap("功能表复选的父字段必须使用字典页发布的同一个 INT 业务键。");
+                if(targetBinding is null&&namePage is {} parentPage&&physicalParents.All(scope=>parentPage.Scopes.Any(published=>
                     published.Source=="parent"&&published.Column.Source.Id==scope.Column.Source.Id)))
                 {
                     targetBinding=GlobalCrossTableTarget.DeclaresExactPage(target.Source,parentPage.Source)
@@ -589,7 +594,9 @@ internal static class DatabaseCheckboxCompilation
                 if(parent.Source.IsFunctionTable!=0||parent.Source.IsView!=0||Protected(parent))
                     return Gap("复选目标父必须是真实业务实体。");
                 // 先证明字典页的逻辑父键。仅真正发布了 INT 业务键的字典可绑定 INT 表单字段。
-                if (logicalPage is { } parentScope &&
+                if (targetBinding?.StoredCrossInt32Key is { } functionStoredKey)
+                    functionParentBusinessKey = parent.Columns.Single(column => column.Source.Id == functionStoredKey.Id);
+                else if (logicalPage is { } parentScope &&
                     NonRedundantCrossParentCompilation.Managed(model, target, parentScope, targetParent))
                 {
                     var path = NonRedundantCrossParentCompilation.Find(model, target, parentScope, targetParent)!.Value;

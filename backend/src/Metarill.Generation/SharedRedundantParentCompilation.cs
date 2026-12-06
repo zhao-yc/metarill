@@ -139,16 +139,18 @@ internal static class SharedRedundantParentCompilation
     /// <summary>公共元数据计划与生成器完整读取角色逐层一致，不能单独借用某个有效同伴。</summary>
     private static bool Matches(RedundantSharedParentPlan plan,SharedRedundantParentPath path)=>plan.Levels.Count==path.Index+1&&plan.Levels.Select((level,index)=>level.TableId==path.Read.Levels[index].Target.Source.Id&&level.PageId==path.Read.Levels[index].Page.Source.Id&&level.NameId==path.Read.Levels[index].Name.Source.Id&&level.Parent==path.Read.Levels[index].Parent?.Source.ColumnName&&level.KeyColumn==path.Read.Levels[index].KeyColumn&&level.TextKey==path.Read.Levels[index].TextKey&&level.Int32Key==path.Read.Levels[index].Int32Key).All(value=>value);
     /// <summary>账号、递归、文本业务键和物理下拉条件均进入当前父范围。</summary>
-    internal static IReadOnlyList<RedundantSharedParentPlan> AccountPlans(GenerationModel model,TableModel table,PageModel page)
+    internal static IReadOnlyList<RedundantSharedParentPlan> AccountPlans(GenerationModel model,TableModel table,PageModel page,
+        bool includeInt32Paths=false)
     {
         if(table.Source.IsRongyu!=1||!page.Scopes.Any(scope=>scope.Source=="parent")||
             !Enabled(model,table,page)||
-            !CrossTableReadCompilation.ForService(model,table,page).Any(read=>read.HasTextKeys)&&
+            !includeInt32Paths&&!CrossTableReadCompilation.ForService(model,table,page).Any(read=>read.HasTextKeys)&&
             !page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ControlKind=="List")&&
             !model.Tables.SelectMany(candidate=>candidate.Pages).Any(candidate=>
                 FixedPageConditionCompilation.HasAccountVariables(candidate)||FixedPageConditionCompilation.HasLogicalFields(candidate)))return [];
+        // 功能表仅传父键时也验证已发布祖先的常量、归属和软删除范围。
         return CompiledParents(model,table,page)
-            .Values.Where(path=>path.Levels.Any(level=>level.RequiresCurrentScope))
+            .Values.Where(path=>includeInt32Paths&&path.Levels[^1].Int32Key||path.Levels.Any(level=>level.RequiresCurrentScope))
             .OrderBy(path=>path.ColumnName,StringComparer.Ordinal).ToArray();
     }
 
@@ -159,9 +161,10 @@ internal static class SharedRedundantParentCompilation
         AccountPlans(model,table,page).Any(path=>path.Levels[^1].ListScope is not null);
 
     /// <summary>固定源码只携带物理路径和类型化原条件，运行时不重新解释页面元数据。</summary>
-    internal static string AccountDeclaration(GenerationModel model,TableModel table,PageModel page,string name)
+    internal static string AccountDeclaration(GenerationModel model,TableModel table,PageModel page,string name,
+        bool includeInt32Paths=false)
     {
-        var paths=AccountPlans(model,table,page);
+        var paths=AccountPlans(model,table,page,includeInt32Paths);
         if(paths.Count==0)return "";
         string Level(RedundantSharedParentLevel level)
         {
