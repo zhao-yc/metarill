@@ -2640,10 +2640,14 @@ public sealed class FileCommandFactoryTests
     [InlineData(true)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition(bool legacyPages, bool globalSource = false)
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition(bool legacyPages, bool globalSource = false,
+        bool independent = false)
     {
         const long id = 9007199254740993L, recordId = 71L, fileId = 81L, storeId = 9007199254740997L;
-        var catalog = globalSource ? FileGlobalSharedMixedParentScopeTests.Catalog("int64", "int64", false, noProject: true)
+        var sharedSource = globalSource && !independent;
+        var catalog = sharedSource ? FileGlobalSharedMixedParentScopeTests.Catalog("int64", "int64", false, noProject: true)
             : FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
         var source = catalog.ConfigTables.Single(table => table.Id == "1");
         if (globalSource)
@@ -2678,7 +2682,7 @@ public sealed class FileCommandFactoryTests
         var frozen = Assert.Single(registry.Catalogs);
         var scope = registry.PageScope(frozen, frozen.ConfigPages.Single(item => item.Id == page.Id));
         Assert.Equal(2, scope.Parents.Count);
-        Assert.Single(scope.Crosses);
+        Assert.Equal(sharedSource, Assert.Single(scope.Crosses).IsShared);
         var infrastructure = System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
             File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json")),
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;

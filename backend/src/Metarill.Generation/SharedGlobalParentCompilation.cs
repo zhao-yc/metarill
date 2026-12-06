@@ -40,16 +40,11 @@ internal static class SharedGlobalParentCompilation
             var single=RelationCompilation.GlobalTargetForPage(model,table,page,column,target);
             var control = CrossTableParentCondition.CompileListControl(model.Catalog, table.Source, page.Source,
                 column.Source, target.Source, single.Page);
+            // 全局来源和独立级联都须在本页绑定实际逻辑层，才能与物理下拉共用父身份。
             paths = paths.Where(path => path.Level.AlternateKey is null && path.Level.Page.Source.Id == single.Page.Id &&
-                path.Level.Name.Source.Id == single.Name.Id && SharesPageParent(path));
-
-            bool SharesPageParent(SharedGlobalParentPath path)
-            {
-                var declaredOnPage = page.Scopes.Any(scope => scope.Source == "parent" &&
-                    scope.Column.Source.ColumnName == path.Level.Prefix + "_id");
-                // 全局来源必须在本页实际绑定共同层，不能拿其它共享分支的候选资格代替来源父范围。
-                return table.IsGlobal ? path.Shared && declaredOnPage : path.Shared || declaredOnPage;
-            }
+                path.Level.Name.Source.Id == single.Name.Id && (path.Shared && !table.IsGlobal ||
+                    page.Scopes.Any(scope => scope.Source == "parent" &&
+                        scope.Column.Source.ColumnName == path.Level.Prefix + "_id")));
             if (control is { } filter)
             {
                 if (filter.UpperRecord is not null)

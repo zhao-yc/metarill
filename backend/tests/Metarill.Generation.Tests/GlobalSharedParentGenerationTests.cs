@@ -26,31 +26,49 @@ public sealed class GlobalSharedParentGenerationTests
     public Task Full_global_source_with_mixed_parent_builds_with_original_vue() =>
         BuildGlobalParentPackage("string", "int64", false, 1, true, false, globalSource: true);
 
+    [Fact]
+    public Task Full_global_source_with_independent_mixed_parent_builds_with_original_vue() =>
+        BuildGlobalParentPackage("string", "int64", false, 1, true, false, globalSource: true, independent: true);
+
     /// <summary>实际完整包保留原主子页、文件控件、partial及原parentId传输与共享清理。</summary>
     [Theory][InlineData("string","string",false,1,false,false)][InlineData("string","int64",true,2,true,true)][InlineData("int64","string",false,8,true,false)][InlineData("int64","int64",false,15,true,true)]
     public Task Full_global_parent_packages_build_with_original_vue(string type,string parent,bool shorter,int mask,bool noProject,bool physicalDelete) =>
         BuildGlobalParentPackage(type, parent, shorter, mask, noProject, physicalDelete);
 
     private static async Task BuildGlobalParentPackage(string type,string parent,bool shorter,int mask,bool noProject,bool physicalDelete,
-        bool globalSource = false)
+        bool globalSource = false, bool independent = false)
     {
         var c=Catalog("shared_parent",type,parent,shorter,mask,noProject,true,physicalDelete);
+        if (independent) UseIndependentCrossPath(c);
         if (globalSource)
             c.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-shared-parent");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");try
         {
             new ApplicationPackager().Create(c,output,"Example.GlobalParentFull",root);var hand=Path.Combine(output,"backend/generated/Services/SharedParentSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 全局共享主子父范围手写业务。\n");var bytes=await File.ReadAllBytesAsync(hand);var candidate=Path.Combine(directory,"candidate");new ApplicationPackager().Create(c,candidate,"Example.GlobalParentFull",root);var updater=new LocalGenerationUpdater();var operations=new[]{"generate-project-config","sync-runtime","generate-all-page"};var plan=updater.Preview(output,candidate,operations);Assert.True(plan.CanApply);updater.Apply(plan,plan.PlanSha256);Assert.Equal(bytes,await File.ReadAllBytesAsync(hand));var repeated=updater.Preview(output,candidate,operations);Assert.Equal("unchanged",updater.Apply(repeated,repeated.PlanSha256).Status);
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);foreach(var name in new[]{"yzp-cascade-tree","yzp-file-library"})Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/"+name+"/"+name+".vue")),File.ReadAllBytes(Path.Combine(output,"frontend/components/"+name+"/"+name+".vue")));
-            foreach(var script in new[]{"SharedCrossParentVueProbe.mjs","SharedCrossFilesVueProbe.mjs"}){var probe=NonRedundantApplicationFixture.Start("node",output);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),script));probe.ArgumentList.Add(Path.Combine(output,"frontend"));if(script=="SharedCrossParentVueProbe.mjs")probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);}
+            string[] probes = independent ? ["SharedCrossFilesVueProbe.mjs"] :
+                ["SharedCrossParentVueProbe.mjs", "SharedCrossFilesVueProbe.mjs"];
+            foreach (var script in probes)
+            {
+                var probe = NonRedundantApplicationFixture.Start("node", output);
+                probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(), script));
+                probe.ArgumentList.Add(Path.Combine(output, "frontend"));
+                if (script == "SharedCrossParentVueProbe.mjs") probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());
+                if (independent) probe.ArgumentList.Add("independent");
+                await NonRedundantApplicationFixture.RunAsync(probe);
+            }
         }finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>同项目发布的全局来源页以同一个实际父层限定逻辑字段及原全局下拉。</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Project_bound_global_source_shares_the_logical_parent_with_its_global_list(bool noProject)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Project_bound_global_source_shares_the_logical_parent_with_its_global_list(bool noProject, bool independent = false)
     {
         var catalog = Catalog("shared_parent", "string", "int64", false, 1, noProject, files: true);
+        if (independent) UseIndependentCrossPath(catalog);
         var source = catalog.ConfigTables.Single(table => table.Id == "2");
         source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         var model = GenerationModel.Create(catalog, "Example.GlobalSourceSharedParent");
@@ -61,7 +79,7 @@ public sealed class GlobalSharedParentGenerationTests
 
         var fromList = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, table, page, list));
         var fromPath = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, table, page, logical));
-        Assert.True(fromList.Shared);
+        Assert.Equal(!independent, fromList.Shared);
         Assert.Equal(fromPath.Level.Page.Source.Id, fromList.Level.Page.Source.Id);
         Assert.Equal(fromPath.Level.Name.Source.Id, fromList.Level.Name.Source.Id);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));

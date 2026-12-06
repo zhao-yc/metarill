@@ -280,8 +280,10 @@ internal static class FileReferenceScope
                         continue;
                     }
                 }
-                var canUseIndependent = !GlobalCrossTableTarget.Declared(table) &&
-                    candidate.Source.ControlKind is ("List" or "SelectPage");
+                // 独立路径同样取本页编译出的父层。全局来源还须明确发布实际行项目范围。
+                var canUseIndependent = candidate.Source.ControlKind is ("List" or "SelectPage") &&
+                    (!GlobalCrossTableTarget.Declared(table) ||
+                        GlobalCrossTableTarget.HasExplicitPageProjectScope(catalog, table, page));
                 var paths = crosses.Where(cross => cross.IsShared || canUseIndependent).ToArray();
                 if(table.IsRongyu!=0||paths.Length==0){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
                 CrossTableParentCondition.RequireListControlOverlay(catalog, page, candidate.Source);
