@@ -5,8 +5,9 @@ import { mountGenerated } from './GeneratedOriginalVueHarness.mjs'
 
 const [root, payload, type] = process.argv.slice(2)
 const data = JSON.parse(payload)
-const original = data.businessKey
-const saved = type === 'string' ? ' A-02+南&区 ' : '9007199254740999'
+const original = String(data.businessKey)
+const savedValue = type === 'int32' ? 2147483647 : type === 'string' ? ' A-02+南&区 ' : '9007199254740999'
+const saved = String(savedValue)
 const read = name => readFile(join(root, 'frontend/pages/yzp', name), 'utf8')
 const parent = mountGenerated(await read('crosschild_country-detail-301.vue'), {}, { id: data.id })
 let list
@@ -20,9 +21,9 @@ try {
   assert.equal(linked.parent_id, original)
   assert.notEqual(linked.parent_id, data.id)
 
-  parent.state.change('businessKey', saved)
+  parent.state.change('businessKey', savedValue)
   await parent.flush()
-  assert.equal(parent.state.entity.businessKey, saved)
+  assert.equal(parent.state.entity.businessKey, savedValue)
   assert.equal(linked.parent_id, original)
   const refreshParents = []
   linked.refreshData = () => refreshParents.push(linked.parent_id)
@@ -30,8 +31,8 @@ try {
   await parent.flush()
   const write = parent.writes().at(-1)
   assert(write)
-  assert.equal(write.options.data.businessKey, saved)
-  parent.respond(write, { ...data, businessKey: saved })
+  assert.equal(write.options.data.businessKey, savedValue)
+  parent.respond(write, { ...data, businessKey: savedValue })
   await parent.flush()
   assert.equal(linked.parent_id, saved)
   assert.deepEqual(refreshParents, [saved])

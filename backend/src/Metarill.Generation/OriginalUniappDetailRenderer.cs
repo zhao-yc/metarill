@@ -296,12 +296,18 @@ activeSonItem() {
             var fields=keys.Select(key=>
             {
                 var field=Js(key.JsonName);
-                var valid=key.Type=="string?" ? "value.trim().length>0" : "/^[1-9][0-9]*$/.test(value)";
-                return $"[{field},value=>typeof value==='string'&&{valid}]";
+                // VO 的 INT 是 JSON 数字，在子页路由之前转换。文本和 BIGINT 保留响应原文。
+                var read=key.Type switch
+                {
+                    "int?" => "Number.isInteger(value)&&value>0&&value<=2147483647?String(value):''",
+                    "string?" => "typeof value==='string'&&value.trim().length>0?value:''",
+                    _ => "typeof value==='string'&&/^[1-9][0-9]*$/.test(value)?value:''"
+                };
+                return $"[{field},value=>{read}]";
             });
             // 只在读/存回执确认记录 ID 后取值，正在编辑的表单不能切换子页范围。
             readKeys="this.originalChildParentKeys=this.recordReady?Object.fromEntries(["+
-                string.Join(",",fields)+"].map(([field,valid])=>[field,valid(this.entity[field])?this.entity[field]:''])):{};";
+                string.Join(",",fields)+"].map(([field,read])=>[field,read(this.entity[field])])):{};";
         }
         // 仅原详情读写回显需要读取 JSON 原文。常量字段的所有选项统一按文本匹配。
         var decimalFields = c.Page.Readable.Where(column => column.Type == "decimal?").ToDictionary(

@@ -141,6 +141,7 @@ public sealed class GeneratedChildrenTests
     /// <summary>真实父 VO 保留业务键，嵌入列表只消费已确认的回执，整数和文本均沿用原字符串协议。</summary>
     [Theory]
     [InlineData(0,"string")][InlineData(1,"string")][InlineData(0,"int64")][InlineData(1,"int64")]
+    [InlineData(0,"int32")][InlineData(1,"int32")]
     public async Task Cross_table_children_use_the_business_key_from_the_confirmed_parent(int redundant,string logicalType)
     {
         const string ns="Example.CrossChild";
@@ -156,14 +157,20 @@ public sealed class GeneratedChildrenTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(output);
             var entityType=assembly.GetType(ns+".Generated.Entities.CrosschildCountry",true)!;
             var entity=Activator.CreateInstance(entityType)!;
-            var expected=logicalType=="string"?" 001+甲&北%# ":"9007199254740997";
+            object value = logicalType switch
+            {
+                "int32" => int.MaxValue - 1,
+                "int64" => 9007199254740997L,
+                _ => " 001+甲&北%# "
+            };
             entityType.GetProperty("Id")!.SetValue(entity,101L);
-            entityType.GetProperty("BusinessKey")!.SetValue(entity,logicalType=="string"?expected:(object)9007199254740997L);
+            entityType.GetProperty("BusinessKey")!.SetValue(entity,value);
             var voType=assembly.GetType(ns+".Generated.VOs.CrosschildCountryPage301Vo",true)!;
             var vo=voType.GetMethod("FromEntity")!.Invoke(null,[entity]);
             var payload=JsonSerializer.SerializeToElement(vo,Metarill.Runtime.JsonDefaults.Options);
-            Assert.Equal(JsonValueKind.String,payload.GetProperty("businessKey").ValueKind);
-            Assert.Equal(expected,payload.GetProperty("businessKey").GetString());
+            var wireKey = payload.GetProperty("businessKey");
+            if (logicalType == "int32") Assert.Equal(int.MaxValue - 1, wireKey.GetInt32());
+            else Assert.Equal(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), wireKey.GetString());
             var probe=NonRedundantApplicationFixture.Start("node",output);
             probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"GeneratedBusinessKeyChildrenProbe.mjs"));
             probe.ArgumentList.Add(generated);
@@ -197,8 +204,10 @@ public sealed class GeneratedChildrenTests
             column.LogicalType=logicalType;
             if(logicalType=="string")column.ColumnLength="50";
         }
-        catalog.ConfigColumns.Add(new(){Id="282",ConfigTableId="2",ColumnName="country_id",LogicalType=logicalType,
-            LinkConfigTableId="3",ColumnLength=logicalType=="string"?"50":""});
+        // 来源槽沿现有级联存储合同用 BIGINT，目标字典仍按实际 INT 业务键读取。
+        var slotType = logicalType == "int32" ? "int64" : logicalType;
+        catalog.ConfigColumns.Add(new(){Id="282",ConfigTableId="2",ColumnName="country_id",LogicalType=slotType,
+            LinkConfigTableId="3",ColumnLength=slotType=="string"?"50":""});
         var child=catalog.ConfigPages.Single(page=>page.Id=="201");
         child.WhereSql+=" AND country_id=@parent_id";
         child.Extra.Remove("type");
