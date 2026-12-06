@@ -42,7 +42,7 @@ public sealed class SharedCrossTableSparseSelection
             for(var index=0;index<prefixes.Count;index++)
             {
                 var prefix=prefixes[index];var name=prefix+"_id";var column=all.SingleOrDefault(c=>c.ColumnName==name)??throw new InvalidOperationException("共享稀疏缺少真实ID位。");var type=column.LogicalType.ToLowerInvariant();
-                if(column.IsVirtualColumn!=0||Enabled(column,"isJoinColumn")||type is not("string" or "int64")||column.IsDbNotNull!=0||column.IsEmptyStringDefault!=0||!string.IsNullOrWhiteSpace(column.DefaultValue)||!CrossTableStorageColumns.IsScalarAuxiliary(column)&&!(column.ControlKind=="CascadeTree"&&members.Contains(column.Id)))throw new InvalidOperationException("共享稀疏ID须为可空、无默认值的物理标量，且使用可证明的标量输入或组内级联控件。");
+                if(column.IsVirtualColumn!=0||Enabled(column,"isJoinColumn")||type is not("string" or "int64")&&!(type=="int32"&&members.Contains(column.Id))||column.IsDbNotNull!=0||column.IsEmptyStringDefault!=0||!string.IsNullOrWhiteSpace(column.DefaultValue)||!CrossTableStorageColumns.IsScalarAuxiliary(column)&&!(column.ControlKind=="CascadeTree"&&members.Contains(column.Id)))throw new InvalidOperationException("共享稀疏ID须为可空、无默认值的物理标量，且使用可证明的标量输入或组内级联控件。");
                 var level=levels[index];var identity=JsonSerializer.Serialize(new[]{level.GetProperty("table").GetString(),Text(level,"nameField","name").ToLowerInvariant(),index==0?"":Text(level,"parentField","").ToLowerInvariant(),Text(level,"idField","id").ToLowerInvariant()});var previous=string.Join("\0",path);if(proofs.TryGetValue(name,out var proof)&&(proof.Identity!=identity||proof.Ancestors!=previous))throw new InvalidOperationException("共享稀疏槽的目标、节点键、名称、父键或祖先不一致。");proofs[name]=(identity,previous);path.Add(name+"|"+identity);slots.Add(new(column.Id,name,type));
             }
             branches.Add(new(control.Id,Array.AsReadOnly(slots.ToArray())));
@@ -86,7 +86,7 @@ public sealed class SharedCrossTableSparseSelection
         {
             var path=paths[branch.SourceColumnId];if(path is null||path.Count>branch.Slots.Count)throw new ArgumentException("共享已验证路径长度或ID无效。",nameof(paths));for(var index=0;index<path.Count;index++){var name=branch.Slots[index].ColumnName;if(!CrossTableReader.ValidKey(path[index],TextKeySlots.Contains(name)))throw new ArgumentException("共享已验证路径键无效。",nameof(paths));if(values.TryGetValue(name,out var id)&&id!=path[index])throw new InvalidOperationException("共享路径包含不同的共同祖先，未编码。");values[name]=path[index];}if(path.Count>0)selected.Add(branch.Slots[path.Count-1].ColumnName);
         }
-        var frontier=selected.Where(name=>!selected.Any(other=>other!=name&&ancestors[other].Contains(name))).ToHashSet(StringComparer.Ordinal);var result=Slots.ToDictionary(s=>s.ColumnName,s=>frontier.Contains(s.ColumnName)?s.LogicalType=="string"?(object?)values[s.ColumnName]:CrossTableReader.Long(values[s.ColumnName]):null,StringComparer.Ordinal);return new ReadOnlyDictionary<string,object?>(result);
+        var frontier=selected.Where(name=>!selected.Any(other=>other!=name&&ancestors[other].Contains(name))).ToHashSet(StringComparer.Ordinal);var result=Slots.ToDictionary(s=>s.ColumnName,s=>frontier.Contains(s.ColumnName)?s.Encode(values[s.ColumnName]):null,StringComparer.Ordinal);return new ReadOnlyDictionary<string,object?>(result);
     }
     /// <summary>恢复独立的已存节点；同一路径多层同时有值属于歧义历史数据，必须拒绝而不是静默去重。</summary>
     public IReadOnlyList<SharedCrossTableStoredNode> ReadStored(IReadOnlyDictionary<string,object?> values)
@@ -116,7 +116,7 @@ public sealed class SharedCrossTableSparseSelection
     internal string? ParseStoredKey(CrossTableSelectionSlot slot,object? value)
     {
         if(value is null||slot.LogicalType=="string"&&value is "")return null;
-        if(slot.LogicalType=="int64"&&value is long number&&number>0)return number.ToString(CultureInfo.InvariantCulture);
+        if(slot.ReadInteger(value) is { } numeric)return numeric;
         if(slot.LogicalType=="string"&&value is string text&&CrossTableReader.ValidKey(text,TextKeySlots.Contains(slot.ColumnName)))return text;
         throw new InvalidOperationException("共享稀疏主键类型或规范格式无效。");
     }

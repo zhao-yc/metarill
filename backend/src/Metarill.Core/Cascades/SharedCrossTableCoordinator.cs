@@ -31,7 +31,7 @@ public sealed class SharedCrossTableCoordinator
         foreach(var group in grouped)
         {
             var first=group.First();MetadataValidation.RequireIdentifier(first.IdColumn);MetadataValidation.RequireIdentifier(first.NameColumn);
-            if(first.LogicalType is not("string" or "int64")||first.TextKey&&first.LogicalType!="string"||string.IsNullOrWhiteSpace(first.ScopeKey)||!first.IdColumn.EndsWith("_id",StringComparison.Ordinal)||first.NameColumn!=first.IdColumn[..^3]+"_name"||group.Any(s=>s!=first))throw new ArgumentException("共享ID、名称、类型或读取范围不一致。",nameof(branches));all.Add(group.Key,first);
+            if(first.LogicalType is not("string" or "int64" or "int32")||first.TextKey&&first.LogicalType!="string"||string.IsNullOrWhiteSpace(first.ScopeKey)||!first.IdColumn.EndsWith("_id",StringComparison.Ordinal)||first.NameColumn!=first.IdColumn[..^3]+"_name"||group.Any(s=>s!=first))throw new ArgumentException("共享ID、名称、类型或读取范围不一致。",nameof(branches));all.Add(group.Key,first);
             var paths=copy.Where(b=>b.Levels.Any(s=>s.IdColumn==group.Key)).Select(b=>string.Join("\0",b.Levels.TakeWhile(s=>s.IdColumn!=group.Key).Select(s=>s.IdColumn+"|"+s.ScopeKey))).Distinct(StringComparer.Ordinal).ToArray();if(paths.Length!=1)throw new ArgumentException("共享层的祖先路径不一致。",nameof(branches));
         }
         foreach(var b in copy)if(b.Levels.Select(s=>s.IdColumn).Distinct(StringComparer.Ordinal).Count()!=b.Levels.Count)throw new ArgumentException("同一控件不能重复同一个存储槽。",nameof(branches));
@@ -93,6 +93,7 @@ public sealed class SharedCrossTableCoordinator
     {
         if(Empty(value))return null;
         if(slot.LogicalType=="int64"&&value is long number&&number>0)return number.ToString(CultureInfo.InvariantCulture);
+        if(slot.LogicalType=="int32"&&value is int narrow&&narrow>0)return narrow.ToString(CultureInfo.InvariantCulture);
         if(slot.LogicalType=="string"&&value is string text&&
             (slot.TextKey?!JavaWhitespace.IsBlank(text):long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var key)&&
                 key>0&&text==key.ToString(CultureInfo.InvariantCulture)))return text;

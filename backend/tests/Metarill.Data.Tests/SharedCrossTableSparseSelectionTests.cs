@@ -45,6 +45,26 @@ public sealed class SharedCrossTableSparseSelectionTests
         Assert.Throws<ArgumentException>(()=>plan.PackValidatedKeys(paths));
     }
 
+    /// <summary>共享稀疏存储各自保留真实位宽，两个叶子可同时保存且不重复写祖先。</summary>
+    [Fact]
+    public void Int32_leaf_and_bigint_sibling_keep_distinct_physical_widths()
+    {
+        var catalog=Catalog("int64");
+        catalog.ConfigColumns.Single(column=>column.Id=="31").LogicalType="int32";
+        var plan=Compile(catalog);
+        var packed=plan.PackValidatedPaths(Paths([Large,Large+1,int.MaxValue],[Large,Large+1,Large+2])).ToDictionary();
+        Assert.Null(packed["country_id"]);
+        Assert.Null(packed["area_id"]);
+        Assert.Equal(int.MaxValue,Assert.IsType<int>(packed["place_id"]));
+        Assert.Equal(Large+2,Assert.IsType<long>(packed["warehouse_id"]));
+        var leaves=plan.ReadBranchSelections(packed);
+        Assert.Equal(new CrossTableSelectedNode(2,int.MaxValue),leaves["31"]);
+        Assert.Equal(new CrossTableSelectedNode(2,Large+2),leaves["41"]);
+        Assert.Throws<OverflowException>(()=>plan.PackValidatedPaths(Paths([Large,Large+1,(long)int.MaxValue+1],[])));
+        packed["place_id"]=(long)int.MaxValue;
+        Assert.Throws<InvalidOperationException>(()=>plan.ReadStored(packed));
+    }
+
     /// <summary>短控件叶子与长控件父级共用；仓库本身即可恢复地区，不额外保存地区位。</summary>
     [Theory][InlineData("string")][InlineData("int64")]
     public void Shared_primary_leaf_is_not_stored_twice(string type)

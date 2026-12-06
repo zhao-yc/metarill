@@ -29,10 +29,25 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData("shared-r1",null,"edit")][InlineData("derived-global-r1",null,"edit")]
     [InlineData("shared-r1"," > ","edit",true)][InlineData("shared-r0",null,"edit",true)]
     [InlineData("shared-r1",null,"edit",false,true)][InlineData("shared-r0",null,"edit",false,true)]
+    [InlineData("shared-r1",null,null,false,false,true)][InlineData("shared-r0",null,null,false,false,true)]
+    [InlineData("short-r1",null,null,false,false,true)][InlineData("short-r0",null,null,false,false,true)]
     public async Task Shared_paths_compile_and_physical_R1_roundtrips_original_cells(string profile, string? displayJoiner = null,
-        string? exportMode = null,bool explicitAliases = false,bool pagePresentation = false)
+        string? exportMode = null,bool explicitAliases = false,bool pagePresentation = false,bool int32Leaf=false)
     {
         var definition=Definition(profile);var catalog=Catalog(profile);
+        if(int32Leaf)
+        {
+            var main=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            main.LogicalType="int32";
+            var leafLevel=definition.Shorter?1:2;
+            CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,main,onlyLevel:leafLevel);
+            if(definition.Shorter)
+            {
+                var peer=catalog.ConfigColumns.Single(column=>column.Id=="80");
+                CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,peer,onlyLevel:leafLevel);
+            }
+            catalog.ConfigColumns.Single(column=>column.ColumnName=="business_key").LogicalType="int32";
+        }
         if(exportMode is not null)
             catalog.ConfigPages.Single(page=>page.Id=="201").Extra["exportMethod"]=JsonSerializer.SerializeToElement(exportMode);
         if (displayJoiner is not null || explicitAliases || pagePresentation)
@@ -113,7 +128,16 @@ public sealed class CrossTableExcelSharedGenerationTests
                 Assert.Equal("string", namePlan.OutputTypes["name"]);
                 Assert.Contains("共享级联", catalog.ConfigMenus.First(menu => menu.ConfigPageId == "201").Name);
             }
-            if(definition.Redundant==1&&!definition.Derived)await Exercise(assembly,catalog,definition.Shorter,definition.Global,definition.NoProject,displayJoiner ?? "/");
+            if(definition.Redundant==1&&!definition.Derived)
+                await Exercise(assembly,catalog,definition.Shorter,definition.Global,definition.NoProject,displayJoiner ?? "/",int32Leaf);
+            if(int32Leaf)
+            {
+                var entity=assembly.GetType(Namespace+".Generated.Entities.SharedExcelSource",true)!;
+                Assert.Equal(typeof(int?),entity.GetProperty(definition.Shorter?"AreaId":"PlaceId")!.PropertyType);
+                var leaf=Assert.Single(group.Plans,plan=>plan.Read.Source.Source.Id=="25").Read.Levels[^1];
+                Assert.True(leaf.Int32Key);
+                Assert.Equal("business_key",leaf.KeyColumn);
+            }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
@@ -1770,7 +1794,8 @@ public sealed class CrossTableExcelSharedGenerationTests
         _=>throw new ArgumentOutOfRangeException(nameof(profile))
     };
     /// <summary>真实解析器处理两条共享路径，空单元格保留另一控件共享祖先，互斥选择整行拒绝。</summary>
-    private static async Task Exercise(Assembly assembly,MetadataCatalog catalog,bool shorter,bool global,bool noProject,string joiner)
+    private static async Task Exercise(Assembly assembly,MetadataCatalog catalog,bool shorter,bool global,bool noProject,string joiner,
+        bool int32Leaf=false)
     {
         using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource");
         var primary = shorter ? string.Join(joiner, "国甲", "区甲") : string.Join(joiner, "国甲", "区甲", "城甲");
@@ -1830,6 +1855,12 @@ public sealed class CrossTableExcelSharedGenerationTests
         {
             var fields=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",status}};
             if(!noProject)fields["YzProjectId"]=project;if(deleted)fields["DeleteNo"]=DateTime.UtcNow;if(parent is not null)fields[parent]=parentId;
+            if(int32Leaf&&suffix==(shorter?"Area":"Place"))
+            {
+                // 让真实主键与选值键不同，防止错误路径恰好用主键通过。
+                fields["Id"]=id+1000;
+                fields["BusinessKey"]=checked((int)id);
+            }
             runtime.Add("SharedExcel"+suffix,fields);
         }
         void Source(long id,string name,long? country,long? area,long? place,long? warehouse)

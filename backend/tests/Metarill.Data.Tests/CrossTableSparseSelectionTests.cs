@@ -43,6 +43,25 @@ public sealed class CrossTableSparseSelectionTests
         var wrong=plan.PackValidatedPath([10,20]).ToDictionary();wrong["area_id"]="20";Assert.Throws<InvalidOperationException>(()=>plan.ReadStored(wrong));
     }
 
+    /// <summary>末级使用物理 INT 时保留真实装箱类型，宽键只用于按原定义存储的祖先。</summary>
+    [Fact]
+    public void Int32_leaf_keeps_its_physical_width_without_narrowing_ancestors()
+    {
+        var catalog=Catalog("int64",true);
+        catalog.ConfigColumns.Single(column=>column.Id=="3").LogicalType="int32";
+        var plan=CrossTableSparseSelection.Compile(catalog.ConfigTables[0],"3",catalog.ConfigColumns);
+        const long ancestor=9007199254740993L;
+        Assert.Equal(ancestor,Assert.IsType<long>(plan.PackValidatedPath([ancestor])["country_id"]));
+        var packed=plan.PackValidatedPath([ancestor,ancestor+1,int.MaxValue]).ToDictionary();
+        Assert.Null(packed["country_id"]);
+        Assert.Null(packed["area_id"]);
+        Assert.Equal(int.MaxValue,Assert.IsType<int>(packed["place_id"]));
+        Assert.Equal(new CrossTableSelectedNode(2,int.MaxValue),plan.ReadStored(packed));
+        Assert.Throws<OverflowException>(()=>plan.PackValidatedPath([ancestor,ancestor+1,(long)int.MaxValue+1]));
+        packed["place_id"]=(long)int.MaxValue;
+        Assert.Throws<InvalidOperationException>(()=>plan.ReadStored(packed));
+    }
+
     /// <summary>文本层逐字存储，混合整数层仍必须规范，多位坏数据拒绝进入回显。</summary>
     [Fact]
     public void Text_business_keys_keep_their_bytes_in_mixed_sparse_storage()

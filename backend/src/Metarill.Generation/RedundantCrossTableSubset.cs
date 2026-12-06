@@ -66,7 +66,7 @@ internal static class RedundantCrossTableSubset
         var key=table.Columns.First(columns.Contains);
         if(key.IsJsonArray||key.IsManagedCascadeName||!NonRedundantReadCompilation.Physical(model,table,key))return false;
         if(NonRedundantCrossTableSubset.Declared(key))
-            return (key.Type is "long?" or "string?")&&plans.Any(plan=>plan.Read.Source.Source.Id==key.Source.Id&&plan.Levels[^1].Id.Source.Id==key.Source.Id);
+            return (key.Type is "long?" or "string?" or "int?")&&plans.Any(plan=>plan.Read.Source.Source.Id==key.Source.Id&&plan.Levels[^1].Id.Source.Id==key.Source.Id);
         return ImportRenderer.SupportsScalarOverwriteKey(model,table,page,key);
     }
 

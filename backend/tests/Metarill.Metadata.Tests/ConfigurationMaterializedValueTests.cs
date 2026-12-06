@@ -5407,7 +5407,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 1)]
-    public async Task Independent_self_tree_int32_leaf_can_be_saved_from_both_configuration_entries(bool mcp, int storage)
+    [InlineData(false, 1, true)]
+    [InlineData(true, 0, true)]
+    public async Task Independent_cascade_int32_leaf_can_be_saved_from_both_configuration_entries(bool mcp, int storage, bool crossTable=false)
     {
         using var f = new Fixture();
         AddCascadeRootDictionary(f);
@@ -5415,12 +5417,14 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
             ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"), ("is_db_not_null", 1)));
         f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
-            ("column_name", "upper_code"), ("name", "上级编码"), ("logical_type", "int32"), ("column_type", "int")));
+            ("column_name", "upper_code"), ("name", "上级编码"), ("logical_type", crossTable ? "int64" : "int32"), ("column_type", crossTable ? "bigint" : "int")));
         f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
             ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
         f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
             ("yz_project_id", 1L), ("sort_no", 10)));
-        const string detail = """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"upper_code"}}""";
+        var detail = crossTable
+            ? """{"sourceMode":"crossTable","levels":[{"table":"country","key":"root","columnPrefix":"root_country"},{"table":"country","key":"chosen","columnPrefix":"chosen_country","idField":"node_code","parentField":"upper_code"}]}"""
+            : """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"upper_code"}}""";
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var wide = detail.Replace("node_code", "id", StringComparison.Ordinal);
         var before = f.Snapshot();
@@ -5473,7 +5477,7 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var pageFieldId = SqlRowStore.Id(Assert.Single(f.Provider.Rows["config_page_column"], row =>
             SqlRowStore.Id(row, "config_column_id") == fieldId));
-        var overlay = detail.Replace("\"upper_code\"", "\"upper_code\",\"filterMatchMode\":\"exact\"");
+        var overlay = detail.Insert(1, "\"displayJoiner\":\" > \",");
         await SaveOverlay(overlay);
         Assert.Equal(overlay, f.Get("config_page_column", pageFieldId)["control_detail"]);
         var published = f.Snapshot();

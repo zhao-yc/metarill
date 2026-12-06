@@ -26,7 +26,7 @@ public static class CrossTableStorageColumns
     {
         var fields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var cascade in declared.Where(column => column.ControlKind == "CascadeTree" &&
-                     column.IsVirtualColumn == 0 && !Enabled(column, "isJoinColumn") && column.LogicalType is ("int64" or "string")))
+                     column.IsVirtualColumn == 0 && !Enabled(column, "isJoinColumn") && column.LogicalType is ("int64" or "int32" or "string")))
         foreach (var level in DictionaryLevels(cascade))
         {
             var id = level.Prefix + "_id";
@@ -405,14 +405,15 @@ public static class CrossTableStorageColumns
     internal static IReadOnlyList<ColumnMetadata> Expand(TableMetadata table,IReadOnlyList<ColumnMetadata> columns)
     {
         if(table.IsRongyu is not(0 or 1)||table.IsFunctionTable!=0||table.IsView!=0)return columns;var result=columns.ToList();
-        foreach(var source in columns.Where(column=>column.ControlKind=="CascadeTree"&&column.IsVirtualColumn==0&&!Enabled(column,"isJoinColumn")&&column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&(column.LogicalType.Equals("string",StringComparison.OrdinalIgnoreCase)||column.LogicalType.Equals("int64",StringComparison.OrdinalIgnoreCase))))
+        foreach(var source in columns.Where(column=>column.ControlKind=="CascadeTree"&&column.IsVirtualColumn==0&&!Enabled(column,"isJoinColumn")&&column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&column.LogicalType.ToLowerInvariant() is ("string" or "int64" or "int32")))
         {
             var prefixes=LevelPrefixes(source);if(prefixes.Count==0)continue;
             foreach(var prefix in prefixes)foreach(var suffix in new[]{"_id","_name"})
             {
                 var name=prefix+suffix;if(result.Any(column=>column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)))continue;
                 var id=ReservedIdPrefix+Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{table.Id,source.Id,source.ColumnName,name}))));if(result.Any(column=>column.Id==id))throw new InvalidOperationException("跨表派生字段标识冲突。");
-                var logical=suffix=="_id"?source.LogicalType.ToLowerInvariant():"string";var length=source.LogicalType.Equals("string",StringComparison.OrdinalIgnoreCase)&&!string.IsNullOrWhiteSpace(source.ColumnLength)?source.ColumnLength:"50";
+                // 末级 INT 只约束本身。未声明的祖先槽保持可容纳 BIGINT 的整数类型。
+                var logical=suffix=="_id"?(source.LogicalType.Equals("string",StringComparison.OrdinalIgnoreCase)?"string":"int64"):"string";var length=source.LogicalType.Equals("string",StringComparison.OrdinalIgnoreCase)&&!string.IsNullOrWhiteSpace(source.ColumnLength)?source.ColumnLength:"50";
                 result.Add(new(){Id=id,ConfigTableId=table.Id,YzProjectId=source.YzProjectId,ColumnName=name,Name=prefix+(suffix=="_id"?"ID":"名称"),LogicalType=logical,ColumnType=logical=="int64"?"bigint":"nvarchar",ColumnLength=logical=="string"?length:"",SortNo=source.SortNo,IsDbNotNull=0});
             }
         }

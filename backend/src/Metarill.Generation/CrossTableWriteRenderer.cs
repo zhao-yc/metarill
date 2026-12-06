@@ -121,7 +121,7 @@ internal static class CrossTableWriteRenderer
             if(canReadMissingOriginal)output.AppendLine("        if(deepest>=0&&path is null)return false;");
             for(var index=0;index<plan.Levels.Count;index++)
             {
-                var level=plan.Levels[index];var id=level.Id;var name=level.Name;var clear=id.Type=="string?"?$"entity.{id.Property} is null?null:\"\"":"null";var value=id.Type=="string?"?$"path!.Path[{index}].Id":$"long.Parse(path!.Path[{index}].Id,CultureInfo.InvariantCulture)";
+                var level=plan.Levels[index];var id=level.Id;var name=level.Name;var clear=id.Type=="string?"?$"entity.{id.Property} is null?null:\"\"":"null";var value=ReadKey(id,$"path!.Path[{index}].Id");
                 output.AppendLine($"        if(deepest>={index}){{entity.{id.Property}={value};entity.{name.Property}=path!.Path[{index}].Name;}}else{{entity.{id.Property}={clear};entity.{name.Property}={(id.Type=="string?"?$"entity.{id.Property} is null?null:\"\"":"null")};}}submitted.Add({Literal(id.Source.ColumnName)});submitted.Add({Literal(name.Source.ColumnName)});");
             }
             if(canReadMissingOriginal)output.AppendLine("        return true;");
@@ -199,6 +199,15 @@ internal static class CrossTableWriteRenderer
         var key=plan.Read.HasTextKeys?variable:"key"+index;
         return $"        var {variable}=Convert.ToString({row}.{level.Id.Property},CultureInfo.InvariantCulture);if(!{BlankCheck(level.Read.TextKey)}({variable})){{{check}deepest={index};selected={key};}}";
     }
+
+    /// <summary>路径原协议是字符串，回写实体或导入快照时按已验证的物理位宽解码。</summary>
+    internal static string ReadKey(ColumnModel column,string value,bool canonical=false) => column.Type switch
+    {
+        "string?" => value,
+        "int?" => $"int.Parse({value},NumberStyles.None,CultureInfo.InvariantCulture)",
+        _ when canonical => $"long.Parse({value},NumberStyles.None,CultureInfo.InvariantCulture)",
+        _ => $"long.Parse({value},CultureInfo.InvariantCulture)"
+    };
 
     /// <summary>元数据只作为C#字符串字面量。</summary>
     private static string Literal(string value)=>JsonSerializer.Serialize(value);

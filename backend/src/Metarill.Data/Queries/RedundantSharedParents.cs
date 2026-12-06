@@ -267,7 +267,7 @@ public static class RedundantSharedParents
     private static Branch CompileBranch(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control,
         IReadOnlyList<ColumnMetadata> sourceColumns,IReadOnlyList<ColumnMetadata> controls,bool allowDictionaryList=false)
     {
-        var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);if(control.IsVirtualColumn!=0||Join(control)||!sourceStorage.IsPhysical(control)||control.LogicalType is not("string" or "int64"))throw Unsupported();
+        var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);if(control.IsVirtualColumn!=0||Join(control)||!sourceStorage.IsPhysical(control)||control.LogicalType is not("string" or "int64" or "int32"))throw Unsupported();
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==page.Id&&f.ConfigColumnId==control.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
         if (!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail, overlay, allowPageRoleAliases:true)) throw Unsupported();
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw Unsupported();
@@ -323,8 +323,11 @@ public static class RedundantSharedParents
             var sharedList=allowDictionaryList&&alternate is null&&id.ControlKind=="List"&&
                 NonRedundantReads.MatchesCrossTableDictionaryList(catalog,source,id,target,chosen.Page,display);
             var plain=allowDictionaryList?CrossTableStorageColumns.IsPlainAuxiliary(id):id.ControlKind.Length==0;
-            if(id.LogicalType is not("string" or "int64")||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||
-                !plain&&!(id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id))&&!sharedList||
+            var controlSlot=id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id);
+            // INT 层只有在使用真实的同位宽业务键时才能参加现有名称和父范围证明。
+            var compatibleKey=id.LogicalType is "string" or "int64"||id.LogicalType=="int32"&&controlSlot&&alternate?.LogicalType=="int32";
+            if(!compatibleKey||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||
+                !plain&&!controlSlot&&!sharedList||
                 id.LinkConfigTableId.Length>0&&id.LinkConfigTableId!=target.Id||name.LogicalType!="string"||name.IsDbNotNull!=0||!sourceStorage.IsPhysical(name))throw Unsupported();
             if(textKey&&id.LogicalType!="string")throw Unsupported();
             // 是否声明全局与本页是否按项目读取是两种独立的元数据事实。

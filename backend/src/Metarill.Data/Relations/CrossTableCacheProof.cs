@@ -118,7 +118,7 @@ internal static class CrossTableCacheProof
     {
         if(definition.CrossTableColumnId is null&&definition.CrossTableLevelKey is null){if(definition.CrossTableScalarProjection||definition.CrossTablePageId is not null||definition.CrossTableGlobalPages is not null||definition.CrossTableAccountPageId is not null||definition.CrossTableRecursivePageId is not null)throw new InvalidOperationException("目标页不能脱离完整跨表控制列及层位。");return false;}
         if(definition.Multiple||string.IsNullOrWhiteSpace(definition.CrossTableColumnId)||JavaWhitespace.IsBlank(definition.CrossTableLevelKey))throw new InvalidOperationException("跨表名称缓存缺少完整控制列及层标识。");
-        var control=catalog.ConfigColumns.SingleOrDefault(x=>x.ConfigTableId==source.Id&&x.Id==definition.CrossTableColumnId);if(control is null||control.ControlKind!="CascadeTree"||control.IsVirtualColumn!=0||control.LogicalType is not("string" or "int64")||Enabled(control)||!MetadataStoragePolicy.ForTable(catalog,source).IsPhysical(control))throw new InvalidOperationException("跨表名称缓存控制列不是来源的真实级联ID。");
+        var control=catalog.ConfigColumns.SingleOrDefault(x=>x.ConfigTableId==source.Id&&x.Id==definition.CrossTableColumnId);if(control is null||control.ControlKind!="CascadeTree"||control.IsVirtualColumn!=0||control.LogicalType is not("string" or "int64" or "int32")||Enabled(control)||!MetadataStoragePolicy.ForTable(catalog,source).IsPhysical(control))throw new InvalidOperationException("跨表名称缓存控制列不是来源的真实级联ID。");
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw new InvalidOperationException("跨表名称缓存必须使用完整固定层级。");
         var globalKeys=new HashSet<string>(StringComparer.Ordinal);if(definition.CrossTableGlobalPages is{} declaredPages&&(declaredPages.Count==0||declaredPages.Any(pair=>JavaWhitespace.IsBlank(pair.Key)||string.IsNullOrWhiteSpace(pair.Value))))throw new InvalidOperationException("共享全局层页映射不能为空或含空标识。");
         var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var found=false;var last="";TableMetadata? previous=null;
@@ -208,6 +208,7 @@ internal static class CrossTableCacheProof
                     ?MatchesScalarProjection(catalog,cache,value,node,storage,prefix,definition)
                     :cache.ColumnName==prefix+"_name"&&value.Id==name.Id;
                 if(alternate?.LogicalType=="string"&&foreign.LogicalType!="string"||
+                    foreign.LogicalType=="int32"&&alternate?.LogicalType!="int32"||
                     foreign.Id!=control.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(foreign)&&!sharedList||
                     foreign.ColumnName!=prefix+"_id"||target.Id!=node.Id||!cacheMatches)
                     throw new InvalidOperationException("跨表名称缓存字段与固定层声明不一致。");
@@ -216,7 +217,7 @@ internal static class CrossTableCacheProof
             previous=node;previousKey=alternate;last=prefix;
         }
         if(definition.CrossTableGlobalPages is{} complete&&!globalKeys.SetEquals(complete.Keys))throw new InvalidOperationException("共享全局层页映射必须完整且仅含当前控制列的全局层。");
-        if(!found||control.ColumnName!=last+"_id")throw new InvalidOperationException("跨表名称缓存层位或末级列不匹配。");return true;
+        if(!found||control.ColumnName!=last+"_id"||control.LogicalType=="int32"&&previousKey?.LogicalType!="int32")throw new InvalidOperationException("跨表名称缓存层位或末级列不匹配。");return true;
     }
 
     /// <summary>物理副本的显式路径须和当前层位、字段类型一致，可以按范围变化清空。</summary>

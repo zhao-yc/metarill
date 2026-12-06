@@ -58,7 +58,7 @@ internal static class NonRedundantCrossTableCompilation
             .AppendLine("        {").AppendLine($"            var selected=CrossFilter{page.Source.Id}_{source.Source.Id}.Parse(crossValue{source.Source.Id});if(selected is not null)switch(selected.Level)").AppendLine("            {");
         for(var index=0;index<plan.Levels.Count;index++){var level=plan.Levels[index];
             var column=Literal(level.Id.Source.ColumnName);
-            var value=level.Id.Type=="string?"?"selected.Id":"long.Parse(selected.Id,NumberStyles.None,CultureInfo.InvariantCulture)";
+            var value=CrossTableWriteRenderer.ReadKey(level.Id,"selected.Id",canonical:true);
             var filter=level.Read.TextKey?$"FixedReadFilter.ForTextTree({column},[selected.Id])":$"new({column},FixedReadComparison.Equal,{value})";
             result.AppendLine($"                case {index}:result.Add({filter});break;");}
         return result.AppendLine("                default:throw new InvalidOperationException(\"跨表筛选层位无效。\");").AppendLine("            }").AppendLine("        }").ToString();
@@ -165,7 +165,7 @@ internal static class NonRedundantCrossTableCompilation
             .AppendLine($"        var reader=CrossReader{suffix}(actor,true,false);")
             .AppendLine("        var path=allowMissing?await reader.TryExistingPathByKeyAsync(selected.Level,selected.Id,cancellationToken):await reader.PathByKeyAsync(selected.Level,selected.Id,cancellationToken);")
             .AppendLine("        if(path is null)return false;");
-        for(var index=0;index<plan.Levels.Count;index++){var level=plan.Levels[index];var value=level.Id.Type=="string?"?$"path.Path[{index}].Id":$"long.Parse(path.Path[{index}].Id,CultureInfo.InvariantCulture)";result.AppendLine($"        entity.{level.Id.Property}=path.Path.Count>{index}?{value}:null;entity.{level.Name.Property}=path.Path.Count>{index}?path.Path[{index}].Name:null;");}
+        for(var index=0;index<plan.Levels.Count;index++){var level=plan.Levels[index];var value=CrossTableWriteRenderer.ReadKey(level.Id,$"path.Path[{index}].Id");result.AppendLine($"        entity.{level.Id.Property}=path.Path.Count>{index}?{value}:null;entity.{level.Name.Property}=path.Path.Count>{index}?path.Path[{index}].Name:null;");}
         return result.AppendLine("        return true;").AppendLine("    }").ToString();
     }
 

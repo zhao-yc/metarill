@@ -21,12 +21,16 @@ internal static partial class ConfigurationCascadeRules
         if (string.IsNullOrWhiteSpace(detail)) return;
         if (column.LogicalType == "int32" && owner.IsFunctionTable == 0)
         {
-            var node = await RequireInt32SelfTreeNodeAsync(store, owner, detail, token);
-            if (CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not { } baseline ||
-                node.Table != baseline.Table ||
-                !string.Equals(node.Key, baseline.Key, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(node.Parent, baseline.Parent, StringComparison.OrdinalIgnoreCase))
-                throw Error("INT 自树的页面设置必须沿用表级目标、节点键和父字段。");
+            var node = await RequireInt32CascadeNodeAsync(store, owner, column.ColumnName, detail, token);
+            if (CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is { } baseline)
+            {
+                if (node.Table != baseline.Table ||
+                    !string.Equals(node.Key, baseline.Key, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(node.Parent, baseline.Parent, StringComparison.OrdinalIgnoreCase))
+                    throw Error("INT 自树的页面设置必须沿用表级目标、节点键和父字段。");
+            }
+            else if (!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail, detail, allowPageRoleAliases: true))
+                throw Error("INT 跨表级联的页面设置必须沿用表级层位和节点键。");
         }
         ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);
     }
@@ -237,10 +241,10 @@ internal static partial class ConfigurationCascadeRules
         // 只保留现有逻辑类型，避免原界面回传的 int 把 BIGINT 外键静默缩窄。
         if (!IsInt32ParentCandidate(field)) return false;
         var catalog = await ReadConditionCatalogAsync(store, project, token);
-        // 只用本次已合并的自树声明更新已有 INT 字段的证明，普通 BIGINT 外键仍保留原位宽。
+        // 只用本次已合并的级联声明更新已有 INT 字段的证明，普通 BIGINT 外键仍保留原位宽。
         var owner = catalog.ConfigTables.SingleOrDefault(table => table.Id == field.ConfigTableId);
         if (owner is not null && field.ControlKind == "CascadeTree" &&
-            CascadeTreeStorageColumns.BusinessNodeReference(field.ControlDetail) is not null)
+            CascadeLeafNode(field.ControlDetail, field.ColumnName) is not null)
         {
             var index = catalog.ConfigColumns.FindIndex(column => column.Id == field.Id &&
                 column.ConfigTableId == owner.Id && column.LogicalType == "int32");
@@ -279,7 +283,7 @@ internal static partial class ConfigurationCascadeRules
         var pages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
         var overrides = catalog.ConfigPageColumns.ToLookup(column => column.ConfigColumnId, StringComparer.Ordinal);
         var activeTables = catalog.ConfigTables.Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
-        var referenced = field.ControlKind == "CascadeTree" && Int32SelfTreeNode(catalog, field.ControlDetail) is not null;
+        var referenced = field.ControlKind == "CascadeTree" && Int32CascadeNode(catalog, field.ControlDetail, field.ColumnName) is not null;
         foreach (var source in catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
         {
             if (!activeTables.Contains(source.ConfigTableId)) continue;
@@ -440,28 +444,35 @@ internal static partial class ConfigurationCascadeRules
         IEnumerable<ColumnMetadata> declaredColumns, SqlRowStore store, TableMetadata owner, bool persistLink, CancellationToken token)
     {
         if (logicalType == "int32" && owner.IsFunctionTable == 0)
-            await RequireInt32SelfTreeNodeAsync(store, owner, detail, token);
+            await RequireInt32CascadeNodeAsync(store, owner, columnName, detail, token);
         var slots = ManagedColumns(detail, columnName, logicalType, allowInt32: true);
         foreach (var column in declaredColumns)
             await ValidateManagedColumnAsync(column, slots, store, owner, persistLink, token);
     }
 
-    /// <summary>直接父列和独立业务叶列都只接受已发布、唯一且同位宽的自树节点键。</summary>
-    private static async Task<(string Table, string Parent, string Key)> RequireInt32SelfTreeNodeAsync(SqlRowStore store,
-        TableMetadata owner, string detail, CancellationToken token)
+    /// <summary>INT 选值列只接受已发布、唯一且同位宽的末级节点键。</summary>
+    private static async Task<(string Table, string Parent, string Key)> RequireInt32CascadeNodeAsync(SqlRowStore store,
+        TableMetadata owner, string columnName, string detail, CancellationToken token)
     {
         if (owner is { IsView: 0, IsFunctionTable: 0 })
         {
             var catalog = await ReadConditionCatalogAsync(store, long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture), token);
-            if (Int32SelfTreeNode(catalog, detail) is { } node)
+            if (Int32CascadeNode(catalog, detail, columnName) is { } node)
                 return node;
         }
-        throw Error("实体 INT 自树控件须引用非空且有合格唯一索引的 INT 节点键。");
+        throw Error("实体 INT 级联控件须引用非空且有合格唯一索引的 INT 末级节点键。");
     }
 
-    private static (string Table, string Parent, string Key)? Int32SelfTreeNode(MetadataCatalog catalog, string detail)
+    private static (string Table, string Parent, string Key)? CascadeLeafNode(string detail, string columnName)
     {
-        if (CascadeTreeStorageColumns.BusinessNodeReference(detail) is not { } node ||
+        if (CascadeTreeStorageColumns.BusinessNodeReference(detail) is { } tree) return tree;
+        var leaf = CrossTableStorageColumns.DictionaryLevels(new() { ColumnName = columnName, ControlDetail = detail }).LastOrDefault();
+        return leaf is { IdField: not "id" } ? (leaf.Table, leaf.ParentField, leaf.IdField) : null;
+    }
+
+    private static (string Table, string Parent, string Key)? Int32CascadeNode(MetadataCatalog catalog, string detail, string columnName)
+    {
+        if (CascadeLeafNode(detail, columnName) is not { } node ||
             catalog.ConfigTables.SingleOrDefault(table => table.TableName == node.Table) is not { IsView: 0, IsFunctionTable: 0 } target)
             return null;
         try
@@ -485,7 +496,7 @@ internal static partial class ConfigurationCascadeRules
             try
             {
                 foreach (var slot in ManagedColumns(source.ControlDetail, source.ColumnName, source.LogicalType,
-                    allowInt32: CascadeTreeStorageColumns.BusinessNodeReference(source.ControlDetail) is not null))
+                    allowInt32: CascadeLeafNode(source.ControlDetail, source.ColumnName) is not null))
                 {
                     if (!managed.TryAdd(slot.Key, slot.Value) && managed[slot.Key].Dictionary != slot.Value.Dictionary)
                         managed[slot.Key] = managed[slot.Key] with { Dictionary = null };
@@ -506,10 +517,10 @@ internal static partial class ConfigurationCascadeRules
         if (!slots.TryGetValue(column.ColumnName, out var slot)) return;
         var dictionaryList = slot.IsId && column.ControlKind == "List" && slot.Dictionary is not null &&
             (owner.IsRongyu != 0 || column.IsDbNotNull == 0 && string.IsNullOrWhiteSpace(column.DefaultValue));
-        var int32SelfTreeLeaf = slot.Dictionary is null && column.LogicalType == "int32" && column.ControlKind == "CascadeTree" &&
-            CascadeTreeStorageColumns.BusinessNodeReference(column.ControlDetail) is not null;
+        var int32CascadeLeaf = slot.Dictionary is null && column.LogicalType == "int32" && column.ControlKind == "CascadeTree" &&
+            CascadeLeafNode(column.ControlDetail, column.ColumnName) is not null;
         var incompatibleType = slot.IsId
-            ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") && !int32SelfTreeLeaf ||
+            ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") && !int32CascadeLeaf ||
                 !CrossTableStorageColumns.IsPlainAuxiliary(column) && column.ControlKind != "CascadeTree" && !dictionaryList
             : column.LogicalType != "string";
         if (column.ColumnName != slot.Name || column.IsVirtualColumn != 0 || incompatibleType ||

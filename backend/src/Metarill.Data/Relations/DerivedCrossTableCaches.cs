@@ -97,8 +97,8 @@ public static class DerivedCrossTableCaches
                 _=Metarill.Data.Queries.AccountScopedCrossCache.CompileForCrossLevel(catalog,source,target,page);
             }
             var self=SelfTreeCache.Require(catalog,source,foreign,target,value,cache,d,cross);
-            if(foreign.LogicalType=="int32"&&!self)
-                throw new InvalidOperationException("INT 缓存外键必须是已证明的自树选值列。");
+            if(foreign.LogicalType=="int32"&&!self&&!cross)
+                throw new InvalidOperationException("INT 缓存外键必须是已证明的级联选值列。");
             if(d.Multiple)DerivedMultipleCacheProof.Require(catalog,source,foreign,target,value,cache,d.CheckboxTargetPageId,d.CheckboxSourceParentId);
             else if(!cross&&!self)throw new InvalidOperationException("逻辑缓存缺少跨表层或固定自树证明。");
             // 附加表单范围和级联父都要验证完整刷新计划，目标页单独编译无法证明来源行。

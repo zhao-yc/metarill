@@ -299,10 +299,13 @@ public sealed class CrossTableExcelLosslessGenerationTests
     [InlineData(true, "int64", false)]
     [InlineData(false, "int32", false)]
     [InlineData(false, "int32", true)]
-    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase, string keyType, bool int32Parent)
+    [InlineData(false, "int32", true, true)]
+    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase, string keyType, bool int32Parent,
+        bool int32Leaf=false)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
         var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        if(int32Leaf)source.LogicalType="int32";
         AddBusinessKeys(catalog,source);
         foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         if(int32Parent)
@@ -359,10 +362,13 @@ public sealed class CrossTableExcelLosslessGenerationTests
     [InlineData(true, "int64", false)]
     [InlineData(false, "int32", false)]
     [InlineData(false, "int32", true)]
-    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase, string keyType, bool int32Parent)
+    [InlineData(false, "int32", true, true)]
+    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase, string keyType, bool int32Parent,
+        bool int32Leaf=false)
     {
         var catalog=CrossTableExcelPublicationTests.ParentScopedCatalog("country_id","OverWriteByFirstColumn","edit");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        if(int32Leaf)control.LogicalType="int32";
         AddBusinessKeys(catalog,control,primaryLevel:1);
         foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         if (legacyCase) UseMixedCaseTargetColumns(control);
@@ -494,12 +500,12 @@ public sealed class CrossTableExcelLosslessGenerationTests
     }
 
     /// <summary>逐层使用各自目标表的项目联合唯一键，编译时仍允许同路径混用主键。</summary>
-    internal static void AddBusinessKeys(MetadataCatalog catalog, ColumnMetadata control, int? primaryLevel=null)
+    internal static void AddBusinessKeys(MetadataCatalog catalog, ColumnMetadata control, int? primaryLevel=null, int? onlyLevel=null)
     {
         var detail=JsonNode.Parse(control.ControlDetail)!;
         foreach(var (level,position) in detail["levels"]!.AsArray().Select((item,index)=>(item!,index)))
         {
-            if(position==primaryLevel)continue;
+            if(position==primaryLevel||onlyLevel is int required&&position!=required)continue;
             level["idField"]="business_key";
             var target=catalog.ConfigTables.Single(table=>table.TableName==level["table"]!.GetValue<string>());
             var columnId="business_"+target.Id;

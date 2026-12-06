@@ -5,7 +5,24 @@ using Metarill.Core.Cascades;
 namespace Metarill.Core.Metadata;
 
 /// <summary>固定层级的独立存储位；仅持有冻结标量，不公开可变元数据对象。</summary>
-public sealed record CrossTableSelectionSlot(string ColumnId,string ColumnName,string LogicalType);
+public sealed record CrossTableSelectionSlot(string ColumnId,string ColumnName,string LogicalType)
+{
+    /// <summary>按固定槽位写入确切的 CLR 类型，避免 nullable INT 读写时拆箱成 BIGINT。</summary>
+    internal object Encode(string key) => LogicalType switch
+    {
+        "string" => key,
+        "int32" => checked((int)CrossTableReader.Long(key)),
+        _ => CrossTableReader.Long(key)
+    };
+
+    /// <summary>只有与实际物理位宽一致的正整数可以恢复为节点键。</summary>
+    internal string? ReadInteger(object value) => value switch
+    {
+        int number when LogicalType=="int32"&&number>0 => number.ToString(CultureInfo.InvariantCulture),
+        long number when LogicalType=="int64"&&number>0 => number.ToString(CultureInfo.InvariantCulture),
+        _ => null
+    };
+}
 /// <summary>同一数字ID在不同目标表中通过层号区分，不能仅靠ID推断所选层级。</summary>
 public sealed record CrossTableSelectedNode(int Level,long Id);
 /// <summary>按层保存规范整数文本或原始文本业务键。</summary>
@@ -52,7 +69,7 @@ public sealed class CrossTableSparseSelection
         {
             var column=columns.SingleOrDefault(column=>column.ColumnName==prefix+"_id")??throw new InvalidOperationException("稀疏级联缺少明确的层级ID位。");
             var type=column.LogicalType.ToLowerInvariant();
-            if(column.IsVirtualColumn!=0||Enabled(column,"isJoinColumn")||type is not("string" or "int64")||column.IsDbNotNull!=0||column.IsEmptyStringDefault!=0||!string.IsNullOrWhiteSpace(column.DefaultValue)||column.Id!=source.Id&&!CrossTableStorageColumns.IsScalarAuxiliary(column))throw new InvalidOperationException("稀疏级联各ID位须为可空、无默认值的字符串／int64物理列，且使用可证明的标量输入或级联控件。");
+            if(column.IsVirtualColumn!=0||Enabled(column,"isJoinColumn")||type is not("string" or "int64")&&!(column.Id==source.Id&&type=="int32")||column.IsDbNotNull!=0||column.IsEmptyStringDefault!=0||!string.IsNullOrWhiteSpace(column.DefaultValue)||column.Id!=source.Id&&!CrossTableStorageColumns.IsScalarAuxiliary(column))throw new InvalidOperationException("稀疏级联各ID位须为可空、无默认值的字符串或整数物理列，且使用可证明的标量输入或级联控件。");
             slots.Add(new(column.Id,column.ColumnName,type));
         }
         var names=slots.Select(slot=>slot.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -76,7 +93,7 @@ public sealed class CrossTableSparseSelection
         if(path.Count>Slots.Count||path.Where((id,index)=>!CrossTableReader.ValidKey(id,TextKeys[index])).Any())
             throw new ArgumentException("已验证级联路径长度或主键无效。",nameof(path));
         var values=new Dictionary<string,object?>(StringComparer.Ordinal);
-        for(var index=0;index<Slots.Count;index++)values.Add(Slots[index].ColumnName,index==path.Count-1?Slots[index].LogicalType=="string"?path[index]:(object)CrossTableReader.Long(path[index]):null);
+        for(var index=0;index<Slots.Count;index++)values.Add(Slots[index].ColumnName,index==path.Count-1?Slots[index].Encode(path[index]):null);
         return new ReadOnlyDictionary<string,object?>(values);
     }
 
@@ -114,9 +131,8 @@ public sealed class CrossTableSparseSelection
     /// <summary>目标键与实际槽位类型一致，文本键保留精确值，普通主键仍采用规范整数。</summary>
     private string? ValidSlotKey(int level,object? value)=>Slots[level].LogicalType switch
     {
-        "int64" when value is long number&&number>0=>number.ToString(CultureInfo.InvariantCulture),
         "string" when value is string text&&CrossTableReader.ValidKey(text,TextKeys[level])=>text,
-        _=>null
+        _=>Slots[level].ReadInteger(value)
     };
 
     private void RequireNumericPlan()

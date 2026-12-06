@@ -13,7 +13,7 @@ internal static class CrossTableFilterRenderer
         var output=new StringBuilder().AppendLine($"                    var selected=CrossFilter{page.Source.Id}_{plan.Read.Source.Source.Id}.Parse(filter.Value);if(selected is null)break;").AppendLine("                    switch(selected.Level)").AppendLine("                    {");
         for(var index=0;index<plan.Levels.Count;index++)
         {
-            var column=plan.Levels[index].Id;var value=column.Type=="string?"?"selected.Id":"long.Parse(selected.Id,NumberStyles.None,CultureInfo.InvariantCulture)";
+            var column=plan.Levels[index].Id;var value=CrossTableWriteRenderer.ReadKey(column,"selected.Id",canonical:true);
             var filter=plan.Levels[index].Read.TextKey?
                 CrossTableReadRenderer.TextMatch("query",column.Source.ColumnName,"mt_cross_filter_"+page.Source.Id+"_"+plan.Read.Source.Source.Id+"_"+index,"[value]"):
                 $"query.Where(entity=>entity.{column.Property}==value)";

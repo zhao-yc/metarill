@@ -158,7 +158,7 @@ internal static class CrossTableExcelRenderer
             .AppendLine($"        var path=await CrossExcelResolve{suffix}Async(cell.ValueKind==JsonValueKind.True?\"true\":cell.ValueKind==JsonValueKind.False?\"false\":cell.ToString(),true,actor,cancellationToken);");
         for(var index=0;index<plan.Levels.Count;index++)
         {
-            var level=plan.Levels[index];var value=level.Id.Type=="string?"?$"path.Path[{index}].Id":$"long.Parse(path.Path[{index}].Id,CultureInfo.InvariantCulture)";
+            var level=plan.Levels[index];var value=CrossTableWriteRenderer.ReadKey(level.Id,$"path.Path[{index}].Id");
             result.AppendLine($"        if(path.Path.Count>{index})values[{L(level.Id.JsonName)}]=JsonSerializer.SerializeToElement({value},JsonOptions);");
         }
         return result.AppendLine("        return values;").AppendLine("    }").ToString();
@@ -202,7 +202,7 @@ internal static class CrossTableExcelRenderer
         for(var depth=0;depth<=index;depth++)
         {
             var level=plan.Levels[depth];var resolved=$"path.Path[{depth}].Id";
-            var value=level.Id.Type=="string?"?resolved:$"long.Parse({resolved},CultureInfo.InvariantCulture)";
+            var value=CrossTableWriteRenderer.ReadKey(level.Id,resolved);
             result.AppendLine($"        values[{L(level.Id.JsonName)}]=JsonSerializer.SerializeToElement({value},JsonOptions);");
         }
         return result.AppendLine("        return values;").AppendLine("    }").ToString();
