@@ -148,6 +148,116 @@ public sealed class FileCommandFactoryTests
         }
     }
 
+    /// <summary>原文件和目录动作只确认已写入的变化，原值重试仍按幂等成功返回。</summary>
+    [Theory]
+    [InlineData("rename-file", false)]
+    [InlineData("move-file", false)]
+    [InlineData("rename-folder", false)]
+    [InlineData("move-folder", false)]
+    [InlineData("delete-folder", false)]
+    [InlineData("rename-file", true)]
+    [InlineData("move-file", true)]
+    [InlineData("rename-folder", true)]
+    [InlineData("move-folder", true)]
+    public async Task Original_file_management_confirms_changed_metadata_before_reporting_success(string operation, bool unchanged)
+    {
+        const long fileId = 43;
+        const long folderId = 41;
+        const long destinationId = 42;
+        const string original = "原名";
+        var requestedName = unchanged ? original : "新名";
+        long? requestedParent = unchanged ? null : destinationId;
+        var fileName = original;
+        var folderName = original;
+        long? fileParent = null;
+        long? folderParent = null;
+        var folderDeleted = false;
+        var reject = true;
+        var provider = new Provider { Read = Read, Write = Write };
+        var catalog = new MetadataCatalog { YzProjectId = "1" };
+        var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(source), JsonDefaults.Options)!;
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var authorization = new Authorization();
+        var metadata = new FileMetadataContext([catalog]);
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
+            metadata, new SnowflakeIdGenerator(29), authorization, new FileLibraryOptions());
+        var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, metadata, authorization));
+
+        if (!unchanged)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(Apply);
+            Assert.Equal("文件操作失败，请稍后重试", error.Message);
+            Assert.Equal(0, provider.Last!.Commits);
+            Assert.Equal(1, provider.Last.Rollbacks);
+            Assert.Equal((original, original, null, null, false), (fileName, folderName, fileParent, folderParent, folderDeleted));
+            reject = false;
+        }
+
+        var response = await Apply();
+        Assert.Equal(200, response.GetProperty("code").GetInt32());
+        Assert.Equal(1, provider.Last!.Commits);
+        Assert.Equal(0, provider.Last.Rollbacks);
+        var data = response.GetProperty("data");
+        switch (operation)
+        {
+            case "rename-file": Assert.Equal(requestedName, data.GetProperty("originalName").GetString()); break;
+            case "rename-folder": Assert.Equal(requestedName, data.GetProperty("name").GetString()); break;
+            case "move-file": Assert.Equal(requestedParent, fileParent); Assert.Equal("移动成功", data.GetString()); break;
+            case "move-folder": Assert.Equal(requestedParent, folderParent); break;
+            case "delete-folder": Assert.True(folderDeleted); Assert.Equal("删除成功", data.GetString()); break;
+        }
+
+        Task<JsonElement> Apply() => operation switch
+        {
+            "rename-file" => Reply(controller.Rename(fileId, new(requestedName), default)),
+            "move-file" => Reply(controller.Move(new(fileId, requestedParent?.ToString(CultureInfo.InvariantCulture)), default)),
+            "rename-folder" => Reply(controller.RenameFolder(folderId, new(requestedName), default)),
+            "move-folder" => Reply(controller.MoveFolder(folderId, new(requestedParent?.ToString(CultureInfo.InvariantCulture)), default)),
+            "delete-folder" => Reply(controller.DeleteFolder(folderId, default)),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+
+        static async Task<JsonElement> Reply<T>(Task<R<T>> receipt) => JsonSerializer.SerializeToElement(await receipt, JsonDefaults.Options);
+
+        DbDataReader Read(DbCommand command)
+        {
+            var rows = new DataTable();
+            rows.Columns.Add("id", typeof(long));
+            rows.Columns.Add("yz_project_id", typeof(long));
+            rows.Columns.Add("name", typeof(string));
+            rows.Columns.Add("parent_folder_id", typeof(long));
+            rows.Columns.Add("folder_id", typeof(long));
+            rows.Columns.Add("status", typeof(string));
+            rows.Columns.Add("access_mode", typeof(string));
+            if (!command.CommandText.Contains("`id`=@p0", StringComparison.Ordinal)) return rows.CreateDataReader();
+            var id = Convert.ToInt64(command.Parameters["p0"].Value, CultureInfo.InvariantCulture);
+            if (id == fileId)
+                rows.Rows.Add(fileId, 1L, fileName, DBNull.Value, fileParent is { } value ? value : DBNull.Value, "ready", "PUBLIC");
+            else if (id == folderId && !folderDeleted)
+                rows.Rows.Add(folderId, 1L, folderName, folderParent is { } parent ? parent : DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value);
+            else if (id == destinationId)
+                rows.Rows.Add(destinationId, 1L, "目标目录", DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value);
+            return rows.CreateDataReader();
+        }
+
+        int Write(DbCommand command)
+        {
+            Assert.NotNull(command.Transaction);
+            Assert.Equal(operation.EndsWith("-file", StringComparison.Ordinal) ? fileId : folderId, command.Parameters["record_id"].Value);
+            if (reject) return 0;
+            switch (operation)
+            {
+                case "rename-file": fileName = requestedName; break;
+                case "move-file": fileParent = requestedParent; break;
+                case "rename-folder": folderName = requestedName; break;
+                case "move-folder": folderParent = requestedParent; break;
+                case "delete-folder": folderDeleted = true; break;
+            }
+            return 1;
+        }
+    }
+
     /// <summary>原文件库的关键词拆分决定跨目录查询，真实 SQL 继续使用各片段的参数。</summary>
     [Theory]
     [InlineData(null, new string[] { })]

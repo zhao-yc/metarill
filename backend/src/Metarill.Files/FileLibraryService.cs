@@ -82,7 +82,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 var destination = FileValidation.StoragePath(Root, FileObjectStorage.ProviderCode(key) == "local" ? key : Guid.NewGuid().ToString("N") + ".blob");
                 temporary = destination + ".part." + Guid.NewGuid().ToString("N");
                 var expected = SqlRowStore.Id(row, "size");
-                RequireFileStateWrite(await store.UpdateAsync(Files, id,
+                RequireFileWrite(await store.UpdateAsync(Files, id,
                     new Dictionary<string, object?> { ["status"] = "uploading" }, cancellationToken), UploadFailureMessage);
                 long actual = 0;
                 using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -107,7 +107,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 // 数据库提交结果不明时保留随机对象供完成或重试核验，不能删除可能已提交的文件。
                 await Storage.CommitWithOwnershipAsync(key, temporary, Root, actual, hash, cancellationToken,
                     cleanOnRollback ? store.Session.AfterConfirmedRollback : null);
-                RequireFileStateWrite(await store.UpdateAsync(Files, id,
+                RequireFileWrite(await store.UpdateAsync(Files, id,
                     new Dictionary<string, object?> { ["status"] = "uploaded", ["sha256"] = hash, ["update_time"] = BusinessCalendar.Now },
                     cancellationToken), UploadFailureMessage);
                 row["status"] = "uploaded"; row["sha256"] = hash;
@@ -130,7 +130,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
             FileUploadLifetime.RequireActive(row, DateTimeOffset.UtcNow);
             var digest = await Storage.CompleteDirectAsync(key, Root, SqlRowStore.Id(row, "size"),
                 SqlRowStore.Text(row, "content_type"), SqlRowStore.Text(row, "sha256"), cancellationToken);
-            RequireFileStateWrite(await store.UpdateAsync(Files, id, new Dictionary<string, object?>
+            RequireFileWrite(await store.UpdateAsync(Files, id, new Dictionary<string, object?>
                 { ["status"] = "ready", ["sha256"] = digest, ["update_time"] = BusinessCalendar.Now }, cancellationToken), OperationFailureMessage);
             row["status"] = "ready"; row["sha256"] = digest;
             return Describe(row);
@@ -143,7 +143,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         var affected = await store.UpdateAsync(Files, id,
             new Dictionary<string, object?> { ["status"] = "ready", ["update_time"] = BusinessCalendar.Now }, cancellationToken);
         // 同一时间精度内重复确认可能没有任何变更。首次发布必须实际写入 ready。
-        if (status != "ready" || affected != 0) RequireFileStateWrite(affected, OperationFailureMessage);
+        RequireFileWrite(affected, OperationFailureMessage, unchanged: status == "ready");
         row["status"] = "ready";
         return Describe(row);
     }, cancellationToken);
@@ -195,7 +195,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
             Storage.ValidateKey(storageKey, Root);
             // 先确认墓碑实际写入，再在事务提交后清理对象。已提交的墓碑可继续重试清理。
             if (!isDeleted)
-                RequireFileStateWrite(await store.UpdateAsync(Files, id,
+                RequireFileWrite(await store.UpdateAsync(Files, id,
                     new Dictionary<string, object?> { ["status"] = "deleted", ["delete_no"] = BusinessCalendar.Now }, cancellationToken),
                     OperationFailureMessage);
             return storageKey;
@@ -203,11 +203,12 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         return new FileDeleteResult(id, await Storage.DeleteAsync(key, Root, cancellationToken));
     }
 
-    /// <summary>状态变更必须命中唯一文件行，零行沿用原操作提示，异常计数视为内部错误。</summary>
-    private static void RequireFileStateWrite(int affected, string failureMessage)
+    /// <summary>实际变更必须命中唯一记录，只有锁读已确认原值相同才允许零行。</summary>
+    private static void RequireFileWrite(int affected, string failureMessage, bool unchanged = false)
     {
+        if (affected == 1 || affected == 0 && unchanged) return;
         if (affected == 0) throw new BusinessRuleException(failureMessage);
-        if (affected != 1) throw new InvalidOperationException($"文件状态变更预期写入一行，实际影响 {affected} 行。");
+        throw new InvalidOperationException($"文件或目录变更预期写入一行，实际影响 {affected} 行。");
     }
 
     /// <summary>Service兼容入口也按真实读取过滤；原HTTP入口另复核控件访问级别。</summary>
@@ -241,33 +242,49 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
             throw new BusinessRuleException("文件夹下存在子文件夹，不能删除");
         if ((await store.ReadForUpdateAsync(Files, new Dictionary<string, object?> { ["folder_id"] = id,["yz_project_id"]=Project(actor) }, cancellationToken)).Any(row=>SqlRowStore.Text(row,"status")!="deleted"))
             throw new BusinessRuleException("文件夹下存在文件，不能删除");
-        await store.UpdateAsync(Folders, id, new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, cancellationToken);
+        RequireFileWrite(await store.UpdateAsync(Folders, id,
+            new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, cancellationToken), OperationFailureMessage);
         return true;
     }, cancellationToken);
 
     /// <summary>按原读取权修改展示名，存储键、已验证MIME、内容及历史引用均不改变。</summary>
     public Task RenameAsync(long id,string? name,CancellationToken token=default)=>store.Session.InTransactionAsync(async()=>
     {
-        name=DisplayName(name,"文件",255);
-        var actor=authorization.RequireActor();var row=await RequiredAsync(Files,id,true,token);await RequireReadableAsync(row,actor,token);
-        await store.UpdateAsync(Files,id,new Dictionary<string,object?>{{"name",name},{"update_time",BusinessCalendar.Now}},token);return true;
+        name = DisplayName(name, "文件", 255);
+        var actor = authorization.RequireActor();
+        var row = await RequiredAsync(Files, id, true, token);
+        await RequireReadableAsync(row, actor, token);
+        var affected = await store.UpdateAsync(Files, id,
+            new Dictionary<string, object?> { ["name"] = name, ["update_time"] = BusinessCalendar.Now }, token);
+        RequireFileWrite(affected, OperationFailureMessage, unchanged: SqlRowStore.Text(row, "name") == name);
+        return true;
     },token);
 
     /// <summary>移动文件先锁定目标目录，和空目录删除共用同一行锁。</summary>
     public Task MoveAsync(long id,long? targetFolderId,CancellationToken token=default)=>store.Session.InTransactionAsync(async()=>
     {
-        var actor=authorization.RequireActor();
-        if(targetFolderId is{} folder)RequireProject(await RequiredAsync(Folders,folder,true,token),actor);
-        await RequireReadableAsync(await RequiredAsync(Files,id,true,token),actor,token);
-        await store.UpdateAsync(Files,id,new Dictionary<string,object?>{{"folder_id",targetFolderId},{"update_time",BusinessCalendar.Now}},token);return true;
+        var actor = authorization.RequireActor();
+        if (targetFolderId is { } folder) RequireProject(await RequiredAsync(Folders, folder, true, token), actor);
+        var row = await RequiredAsync(Files, id, true, token);
+        await RequireReadableAsync(row, actor, token);
+        var affected = await store.UpdateAsync(Files, id,
+            new Dictionary<string, object?> { ["folder_id"] = targetFolderId, ["update_time"] = BusinessCalendar.Now }, token);
+        RequireFileWrite(affected, OperationFailureMessage, unchanged: NullableId(row, "folder_id") == targetFolderId);
+        return true;
     },token);
 
     /// <summary>目录更名只修改显示字段，保留原有项目及所有者。</summary>
     public Task RenameFolderAsync(long id,string? name,CancellationToken token=default)=>store.Session.InTransactionAsync(async()=>
     {
-        name=DisplayName(name,"文件夹",100);var actor=authorization.RequireActor();await LockFolderScopeAsync(actor,token);
-        var row=await RequiredAsync(Folders,id,true,token);RequireProject(row,actor);await RequireSiblingNameAsync(actor,NullableId(row,"parent_folder_id"),name,id,token);
-        await store.UpdateAsync(Folders,id,new Dictionary<string,object?>{{"name",name}},token);return true;
+        name = DisplayName(name, "文件夹", 100);
+        var actor = authorization.RequireActor();
+        await LockFolderScopeAsync(actor, token);
+        var row = await RequiredAsync(Folders, id, true, token);
+        RequireProject(row, actor);
+        await RequireSiblingNameAsync(actor, NullableId(row, "parent_folder_id"), name, id, token);
+        var affected = await store.UpdateAsync(Folders, id, new Dictionary<string, object?> { ["name"] = name }, token);
+        RequireFileWrite(affected, OperationFailureMessage, unchanged: SqlRowStore.Text(row, "name") == name);
+        return true;
     },token);
 
     /// <summary>项目共享目录移动按固定范围锁检查父链及同级重名；跨项目或循环始终拒绝。</summary>
@@ -286,7 +303,9 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
             var ancestor=await RequiredAsync(Folders,parent,true,token);RequireProject(ancestor,actor);current=NullableId(ancestor,"parent_folder_id");
         }
         await RequireSiblingNameAsync(actor,parentId,SqlRowStore.Text(source,"name"),id,token);
-        await store.UpdateAsync(Folders,id,new Dictionary<string,object?>{{"parent_folder_id",parentId}},token);return true;
+        RequireFileWrite(await store.UpdateAsync(Folders, id,
+            new Dictionary<string, object?> { ["parent_folder_id"] = parentId }, token), OperationFailureMessage);
+        return true;
     },token);
 
     /// <summary>按固定顺序锁定当前项目目录；仅依赖文件基础表，跨连接移动仍不能产生环。</summary>
