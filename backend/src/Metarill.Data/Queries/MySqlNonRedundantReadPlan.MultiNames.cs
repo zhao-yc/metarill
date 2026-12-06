@@ -363,7 +363,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 pageParent is {Logical:true,Global:false}&&
                 sourceBinding is {LogicalPages.Count:0}&&UsesSharedSparseBusinessParent(target,selectedScope,pageParent,table,sourceBinding);
             var storedTextPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null
-                ?StoredTextCacheParent(table,sourceBinding,target,selectedScope,pageParent):null;
+                ?StoredBusinessCacheParent(table,sourceBinding,target,selectedScope,pageParent):null;
             if(pageParent is {Global:true,SelfTreeBusinessParent:false}&&sourceBinding is {AdditionalColumns.Count:>0}&&!sharedStoredTextParent)
                 RequireCompoundGlobalSourceParent(catalog,target.Id,selectedScope!.Id,sourceBinding);
             var sourceParentSql=sourceBinding is {LogicalPages.Count:>0} or {AdditionalColumns.Count:>0}

@@ -980,11 +980,11 @@ public static partial class MySqlNonRedundantReadCompiler
             if(MultiParentOwner is {} role&&SelectedMultiPage is {} selected)
             {
                 var sourceParent=new MultiSourceParent(role.Column,[]){AdditionalColumns=role.Additional};
-                var path=StoredMultiTextPath??StoredTextCacheParent(role.Owner.Table,sourceParent,root,selected,parent);
+                var path=StoredMultiTextPath??StoredBusinessCacheParent(role.Owner.Table,sourceParent,root,selected,parent);
                 if(path is not null)
                 {
                     cascadeCacheOwnerFields.Add(role.Column.ColumnName);
-                    return StoredTextCacheVisibility(role.Owner.Table,role.Owner.Alias,sourceParent,root,rootAlias,
+                    return StoredBusinessCacheVisibility(role.Owner.Table,role.Owner.Alias,sourceParent,root,rootAlias,
                         path,cascadeCacheOwner??role.Owner);
                 }
             }
@@ -1989,20 +1989,22 @@ public static partial class MySqlNonRedundantReadCompiler
             singleCachePages[alias]=page;
             if(GlobalCrossTableTarget.Declared(target))publishedTreeIntermediatePages[alias]=page;
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,foreign.ControlKind);
-            var textPath=parent is {Logical:false}?StoredTextCacheParent(table,binding!,target,page,parent):null;
-            // 共用冗余文本父路径已独立验证，页面条件按同一物理副本重算可见性。
-            var visible=textPath is not null
+            var storedPath=parent is {Logical:false}?StoredBusinessCacheParent(table,binding!,target,page,parent,allowInt32:true):null;
+            // 共用冗余业务父路径已独立验证，页面固定条件与全部父列分别约束可见性。
+            var visible=storedPath is not null
                 ?PhysicalAccountCacheCondition(target,alias,page,cacheOwner,parent!.Target,allowFixedOnly:true,
-                    separateExactScope:physicalExact,allowStoredPageCaches:true)
+                    separateExactScope:physicalExact,allowStoredPageCaches:true,
+                    additionalParents:parent.AdditionalTargets.Count==0?null:
+                        parent.AdditionalTargets.Select(scope=>scope.Target.ColumnName).ToHashSet(StringComparer.Ordinal))
                 :PublishedSingleCondition(target,alias,page,cacheOwner,parent?.Target,parent?.Logical==true?sourceParent:null,
                     allowFixedOnly:true,additionalScopes:parent?.AdditionalTargets,storedPhysicalExact:physicalExact);
             if(parent is {Logical:false})
             {
-                sharedTextParent=textPath is not null;
-                visible+=(visible.Length==0?"":" AND ")+(textPath is null?
+                sharedTextParent=storedPath?.Levels[^1].TextKey==true;
+                visible+=(visible.Length==0?"":" AND ")+(storedPath is null?
                     SinglePhysicalParentCondition(table,owner,alias,parent,binding!.Column,cacheOwner,sourceParent,sourceFrom,
                         cacheSourcePages:binding.SourcePages):
-                    StoredTextCacheVisibility(table,owner,binding!,target,alias,textPath,cacheOwner));
+                    StoredBusinessCacheVisibility(table,owner,binding!,target,alias,storedPath,cacheOwner,parent.AdditionalTargets));
             }
             if(control is {Terms.Count:>0})
             {
@@ -2036,28 +2038,41 @@ public static partial class MySqlNonRedundantReadCompiler
         private static string SameSingleParent(string target,string source)=>
             "BINARY CAST("+target+" AS CHAR)=BINARY CAST("+source+" AS CHAR)";
 
-        /// <summary>缓存只接受两端发布页中完全相同的物理文本父路径。</summary>
-        private RedundantSharedParentPlan? StoredTextCacheParent(TableMetadata source,MultiSourceParent binding,
-            TableMetadata target,PageMetadata page,MultiTargetParentScope parent)
+        /// <summary>缓存要求来源和字典的全部已发布物理父列使用同一业务祖先。</summary>
+        private RedundantSharedParentPlan? StoredBusinessCacheParent(TableMetadata source,MultiSourceParent binding,
+            TableMetadata target,PageMetadata page,MultiTargetParentScope parent,bool allowInt32=false)
         {
             if(source.IsRongyu!=1||target.IsRongyu!=1||parent.Logical||parent.Global||
-                GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
-                !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,source,binding.Column)&&
-                !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target))
-                return null;
-            var path=RedundantSharedParents.Compile(catalog,target.Id,page.Id).GetValueOrDefault(parent.Target.Id);
+                GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target))return null;
+            var sourceFields=binding.AdditionalColumns.Prepend(binding.Column).ToArray();
+            var targetFields=parent.AdditionalTargets.Select(scope=>scope.Target).Prepend(parent.Target).ToArray();
+            var int32Key=allowInt32&&(parent.StoredCrossInt32Key is not null||
+                sourceFields.Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,source,field)));
+            if(!int32Key&&!CrossTableStorageColumns.DeclaresStoredTextKey(catalog,source,binding.Column)&&
+                !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target))return null;
+            var targetPlans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
+            var path=targetPlans.GetValueOrDefault(parent.Target.Id);
             var sourcePages=catalog.ConfigPages.Where(candidate=>candidate.ConfigTableId==source.Id).ToArray();
-            if(path is null||!path.Levels[^1].TextKey||sourcePages.Length==0||binding.AdditionalColumns.Count>0||
-                parent.AdditionalTargets.Count>0||sourcePages.Any(candidate=>
-                    !RedundantSharedParents.Compile(catalog,source.Id,candidate.Id).TryGetValue(binding.Column.Id,out var sourcePath)||
-                    RedundantSharedParents.Identity(sourcePath)!=RedundantSharedParents.Identity(path)))
-                throw new InvalidOperationException("冗余来源与目标必须使用相同发布文本父路径。");
+            var identity=path is null?null:RedundantSharedParents.Identity(path);
+            bool Matches(IReadOnlyDictionary<string,RedundantSharedParentPlan> plans,ColumnMetadata field)=>
+                plans.TryGetValue(field.Id,out var plan)&&(int32Key?plan.Levels[^1].Int32Key:plan.Levels[^1].TextKey)&&
+                RedundantSharedParents.Identity(plan)==identity;
+            if(sourcePages.Length==0||!int32Key&&(sourceFields.Length>1||targetFields.Length>1)||
+                !targetFields.All(field=>Matches(targetPlans,field))||
+                sourcePages.Any(candidate=>
+                {
+                    var plans=RedundantSharedParents.Compile(catalog,source.Id,candidate.Id);
+                    return !sourceFields.All(field=>Matches(plans,field));
+                }))
+                throw new InvalidOperationException(int32Key?"冗余来源与目标必须使用相同发布 INT 父路径。":
+                    "冗余来源与目标必须使用相同发布文本父路径。");
             return path;
         }
 
-        /// <summary>名称可见性比较真实文本父，祖先联接按业务键登记当前及历史事件反查。</summary>
-        private string StoredTextCacheVisibility(TableMetadata source,string owner,MultiSourceParent binding,
-            TableMetadata target,string targetAlias,RedundantSharedParentPlan path,CascadeCacheOwner cacheOwner)
+        /// <summary>名称可见性比较实际持久父键，祖先联接登记当前及历史业务键用于反查。</summary>
+        private string StoredBusinessCacheVisibility(TableMetadata source,string owner,MultiSourceParent binding,
+            TableMetadata target,string targetAlias,RedundantSharedParentPlan path,CascadeCacheOwner cacheOwner,
+            IReadOnlyList<MultiTargetParentScope>? additionalTargets=null)
         {
             var sourceValue=SingleSourceParentValue(source,owner,binding,cacheOwner);
             var targetColumn=Column(target,path.ColumnName);
@@ -2065,6 +2080,14 @@ public static partial class MySqlNonRedundantReadCompiler
             Touch(targetAlias,path.ColumnName);
             var value=targetAlias+"."+Q(path.ColumnName);
             var predicates=new List<string>{SameSingleParent(value,sourceValue)};
+            foreach(var scope in additionalTargets??[])
+            {
+                Use(target,scope.Target);
+                Touch(targetAlias,scope.Target.ColumnName);
+                predicates.Add(SameSingleParent(targetAlias+"."+Q(scope.Target.ColumnName),sourceValue));
+            }
+            var int32Path=path.Levels[^1].Int32Key;
+            var valueType=int32Path?targetColumn.LogicalType:"string";
             // 反查前缀只联接下级实体，父已删除或业务键变更时仍可定位原消费者。
             for(var index=path.Levels.Count-1;index>=0;index--)
             {
@@ -2078,7 +2101,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     aliases.Add(role,alias);
                     if(trackReverse)RegisterReverse(alias,table," FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins),
-                        value,"string",level.AlternateKey is null?null:key);
+                        value,valueType,level.AlternateKey is null?null:key);
                 }
                 Use(table,key);Touch(alias,key.ColumnName);
                 Use(table,Column(table,"id"));Touch(alias,"id");
@@ -2097,8 +2120,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 predicates.Add(alias+".`id` IS NOT NULL"+(scope.Length==0?"":" AND ("+scope+")"));
                 if(level.Parent is {} parentColumn)
                 {
-                    Use(table,Column(table,parentColumn));Touch(alias,parentColumn);
+                    var field=Column(table,parentColumn);
+                    Use(table,field);Touch(alias,parentColumn);
                     value=alias+"."+Q(parentColumn);
+                    if(int32Path)valueType=field.LogicalType;
                 }
             }
             return string.Join(" AND ",predicates);

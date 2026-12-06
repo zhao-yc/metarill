@@ -341,6 +341,8 @@ public sealed class TextCascadeParentRelationTests
     [InlineData("OverWriteByFirstColumn", "edit", 1, true)]
     [InlineData("OnlyNew", "list", 0, false, 1)]
     [InlineData("OverWriteByFirstColumn", "edit", 0, false, 1, true)]
+    [InlineData("OnlyNew", "list", 1, false, 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", 1, true, 1, true)]
     public async Task Published_int32_cross_parent_scopes_original_single_choices(string import, string export, int sourceStorage,
         bool compound = false, int targetStorage = 0, bool compoundTarget = false)
     {
@@ -384,7 +386,7 @@ public sealed class TextCascadeParentRelationTests
                 session.Select<ScopeRow>(), session, plan, "same_int_parent", catalog.YzProjectId, false, "2147483648"));
         }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
-        if (targetStorage == 1)
+        if (targetStorage == 1 && sourceStorage == 0)
         {
             string[] fields = ["listitem_name", "singleitem_name"];
             var targets = NonRedundantReadCompilation.ProjectSingleTargets(model, source, page, fields);
@@ -421,12 +423,18 @@ public sealed class TextCascadeParentRelationTests
             var cachePlan = plans["2"]!;
             Assert.Null(cachePlan.GetType().GetProperty("Error")!.GetValue(cachePlan));
             var read = cachePlan.GetType().GetProperty("Read")!.GetValue(cachePlan)!;
+            if (targetStorage == 1)
+            {
+                var from = Assert.IsType<string>(read.GetType().GetProperty("From", flags)!.GetValue(read));
+                Assert.Matches(@"JOIN \x60textrel_country\x60 \w+ ON BINARY CAST\(\w+\.\x60business_key\x60 AS CHAR\)", from);
+            }
             foreach (var field in new[] { "listitem_name", "singleitem_name" })
             {
                 var expression = Assert.IsType<string>(read.GetType().GetMethod("Expression", flags)!.Invoke(read, [field]));
                 Assert.Contains("b.`country_id`", expression);
-                Assert.Contains("`business_key`", expression);
+                if (targetStorage == 0) Assert.Contains("`business_key`", expression);
                 if (compound) Assert.Contains("b.`other_country_id`", expression);
+                if (compoundTarget) Assert.Matches(@"BINARY CAST\((?!b\.)\w+\.\x60other_country_id\x60 AS CHAR\)", expression);
             }
         }
 
@@ -459,6 +467,7 @@ public sealed class TextCascadeParentRelationTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(0, 1)]
+    [InlineData(1, 1)]
     public void Int32_relation_does_not_reuse_alternate_parent_as_primary_key(int sourceStorage, int targetStorage = 0)
     {
         var catalog = Int32SingleChoiceCatalog("OnlyNew", "list", sourceStorage, targetStorage);
@@ -469,7 +478,7 @@ public sealed class TextCascadeParentRelationTests
         var page = Assert.Single(model.Tables.Single(table => table.Source.Id == "2").Pages);
         Assert.Contains("同一发布的跨表 INT 父键",
             Assert.Throws<NotSupportedException>(() => RelationCompilation.ForPage(model, page)).Message);
-        if (targetStorage == 1)
+        if (targetStorage == 1 && sourceStorage == 0)
         {
             // 独立加载名称读取计划也须拒绝将相同父表的主键用作 INT 业务键。
             var source = model.Tables.Single(table => table.Source.Id == "2");

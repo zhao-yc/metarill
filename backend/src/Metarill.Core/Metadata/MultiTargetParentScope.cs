@@ -18,6 +18,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public bool Global=>GlobalCrossTableTarget.Declared(Parent);
     /// <summary>实际父键为独立自树业务键。即使树全局发布，也按节点及祖先范围校验。</summary>
     public bool SelfTreeBusinessParent { get; init; }
+    /// <summary>数据适配器从实际冗余字典页确认的跨表 INT 键，供来源页选择物理槽。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ColumnMetadata? StoredCrossInt32Key { get; init; }
     public IReadOnlyList<MultiTargetParentScope> AdditionalTargets { get; init; } = [];
 
     /// <summary>按稳定字段 ID 检查目标范围，稀疏逻辑位须使用其真实路径。</summary>
@@ -469,8 +472,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var projectSource=!Global&&source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&targetTable is not null&&!globalDictionary;
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
-        var storedCrossParent=projectSingleSource&&source.IsRongyu==1&&Logical&&targetTable is {IsRongyu:0}&&
-            LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate?alternate:null;
+        var storedCrossParent=projectSingleSource&&source.IsRongyu==1
+            ?StoredCrossInt32Key??(Logical&&targetTable is {IsRongyu:0}&&
+                LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate?alternate:null)
+            :null;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
             (sourcePageId is null||page.Id==sourcePageId)).ToArray();
         var selected=sourcePages.Select(page=>

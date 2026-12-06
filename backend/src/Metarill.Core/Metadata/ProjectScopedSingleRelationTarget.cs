@@ -262,6 +262,7 @@ public static class ProjectScopedSingleRelationTarget
         var storedList=target.IsRongyu==1&&foreign.ControlKind=="List"&&(fixedList||
             catalog.ConfigPages.Any(page=>page.Id==linkedPage&&
                 (CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page)||
+                    CrossTableStorageColumns.DeclaresStoredInt32Parent(catalog,target,page)||
                     MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,page) is not null)));
         var storedSelection=target.IsRongyu==1&&foreign.ControlKind=="SelectPage";
         if(owner.IsRongyu!=1||!IsProjectRole(owner,foreign,target,allowStoredTarget:storedList||storedSelection))return null;
@@ -323,7 +324,8 @@ public static class ProjectScopedSingleRelationTarget
         if(storedList&&!fixedList&&!managedCache)return null;
         if(storedSelection&&!projectOnlySelection&&!matches.Any(match=>match.Page is {} page&&
             (PhysicalSelectionParent(catalog,target,page) is not null||
-                managedCache&&HasScopedUnparentedSelection(catalog,target,page,columns,names))))
+                managedCache&&(CrossTableStorageColumns.DeclaresStoredInt32Parent(catalog,target,page)||
+                    HasScopedUnparentedSelection(catalog,target,page,columns,names)))))
             return null;
         var controlScope=nameCache is not null?ControlScope(catalog,owner,foreign,target):null;
         // 仅含项目范围的级联下拉也须保存实际路径，否则回填无法重证名称的发布范围。

@@ -490,17 +490,24 @@ public static class CrossTableStorageColumns
     }
 
     /// <summary>只识别实际发布页用作父参数的文本级联层位，路径由数据层完整复核。</summary>
-    public static bool DeclaresStoredTextParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    public static bool DeclaresStoredTextParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        DeclaresStoredParent(catalog,table,page,int32Key:false);
+
+    /// <summary>原下拉和选档可声明物理 INT 业务父槽，读取及维护编译时再检查完整路径。</summary>
+    public static bool DeclaresStoredInt32Parent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        DeclaresStoredParent(catalog,table,page,int32Key:true);
+
+    private static bool DeclaresStoredParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool int32Key)
     {
         if(table.IsRongyu!=1||page.ConfigTableId!=table.Id)return false;
         var declared=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         if(!declared.Any(column=>column.ControlKind=="CascadeTree"))return false;
         var columns=RelationStorageColumns.Expand(table,declared);
-        var textKeys=columns.Where(column=>DeclaresStoredTextKey(catalog,table,column))
-            .Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
-        if(textKeys.Count==0)return false;
+        var keys=columns.Where(column=>int32Key?DeclaresStoredInt32Key(catalog,table,column):
+            DeclaresStoredTextKey(catalog,table,column)).Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
+        if(keys.Count==0)return false;
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
-        return condition.Terms.Any(term=>textKeys.Contains(term.Field)&&term.Values.Any(value=>
+        return condition.Terms.Any(term=>keys.Contains(term.Field)&&term.Values.Any(value=>
             value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text)));
     }
 

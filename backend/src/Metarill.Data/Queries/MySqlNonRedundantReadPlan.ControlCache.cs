@@ -13,13 +13,11 @@ public static partial class MySqlNonRedundantReadCompiler
             FixedConditionPlan control,PageMetadata? sourcePage=null)
         {
             MultiTargetParentScope? parent;
-            if(target.IsRongyu==1&&foreign.ControlKind=="List"&&!GlobalCrossTableTarget.Declared(target))
+            if(target.IsRongyu==1&&foreign.ControlKind is ("List" or "SelectPage")&&!GlobalCrossTableTarget.Declared(target))
             {
                 var condition=FixedConditionPlan.Compile(page.WhereSql,columns[target.Id].Keys);
                 parent=ProjectStoredListParent(table,foreign,target,page,condition,control,allowStoredGlobalParent:false);
             }
-            else if(target.IsRongyu==1&&foreign.ControlKind=="SelectPage"&&!GlobalCrossTableTarget.Declared(target))
-                parent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,page);
             else
             {
                 var pageParent=ProjectScopedSingleRelationTarget.PageParent(catalog,target,page)??MultiParent(catalog,page);
@@ -274,8 +272,8 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             if(MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,page) is {Global:true} tree)
                 return SingleParentWithControl(target,relation,page,tree,control);
-            if(source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)&&
-                StoredCrossDictionaryParent(target,page,pageCondition,control) is {} crossParent)
+            if(source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&
+                StoredCrossDictionaryParent(target,page,pageCondition,control,allowTextKey:source.IsRongyu==0) is {} crossParent)
                 return crossParent;
             var storedGlobalParent=allowStoredGlobalParent&&source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
                 ?MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,pageCondition):null;
@@ -287,7 +285,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
         private MultiTargetParentScope? StoredCrossDictionaryParent(TableMetadata target,PageMetadata page,
-            FixedConditionPlan condition,FixedConditionPlan control)
+            FixedConditionPlan condition,FixedConditionPlan control,bool allowTextKey)
         {
             if(target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target))return null;
             static bool ParentTerm(FixedConditionTerm term)=>term.Values.Any(value=>
@@ -295,7 +293,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var terms=condition.Terms.Where(ParentTerm).ToArray();
             var fields=terms.Select(term=>Column(target,term.Field)).OrderBy(field=>field.Id,StringComparer.Ordinal).ToArray();
             var int32Key=fields.Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,field));
-            if(!int32Key&&!fields.Any(field=>CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,field)))return null;
+            if(!int32Key&&(!allowTextKey||
+                !fields.Any(field=>CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,field))))return null;
             var plans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
             var paths=fields.Select(field=>plans.GetValueOrDefault(field.Id)).ToArray();
             // 原全局文本祖先沿全局字典的专用发布和授权计划执行。
@@ -309,8 +308,13 @@ public static partial class MySqlNonRedundantReadCompiler
             var parent=tables[paths[0]!.Levels[^1].TableId];
             if(GlobalCrossTableTarget.Declared(parent))
                 throw new InvalidOperationException("项目内 INT 字典的父范围需要实际项目归属。");
+            var key=int32Key?Column(parent,paths[0]!.Levels[^1].KeyColumn):null;
             return new(parent,fields[0],false)
-                {AdditionalTargets=fields.Skip(1).Select(field=>new MultiTargetParentScope(parent,field,false)).ToArray()};
+            {
+                StoredCrossInt32Key=key,
+                AdditionalTargets=fields.Skip(1).Select(field=>new MultiTargetParentScope(parent,field,false)
+                    {StoredCrossInt32Key=key}).ToArray()
+            };
         }
 
         /// <summary>从实际发布元数据复核两端路径，只有相同业务键可直接比较。</summary>
