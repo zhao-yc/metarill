@@ -3155,6 +3155,86 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>保留父参数时，已被功能表引用的 INT 字典必须仍能证明实际父字段。</summary>
+    [Theory]
+    [InlineData("List", 0, false, true)]
+    [InlineData("SelectPage", 1, false, true)]
+    [InlineData("MultiSelectPage", 2, true, true)]
+    [InlineData("MultiCheckBoxDatabase", 2, true, true)]
+    [InlineData("SelectPage", 1, true, false)]
+    public async Task Function_dictionary_page_scope_preserves_published_int_parent(string kind, int pageType,
+        bool overlay, bool visible)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType, redundant: 1, crossTable: true);
+        PublishStoredGlobalCascadeDictionary(f);
+        const string scoped = "yz_project_id=@current_yz_project_id AND country_id=@parentId";
+        f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("type", pageType), ("yz_admin_type_id", 90L), ("where_sql", scoped), ("exact_data_manage_match_field", "")));
+        f.Get("config_page", 32)["exact_data_manage_match_field"] = "";
+        var source = f.Get("config_column", 20);
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        source["control_kind"] = kind;
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["column_type"] = multiple ? "nvarchar" : "bigint";
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["link_config_table_id"] = 11L;
+        source["control_detail"] = overlay ? """{"tableId":"11","pageId":"37"}""" : """{"tableId":"11","pageId":"32"}""";
+        var mapping = f.Get("config_page_column", 40);
+        mapping["is_in_edit"] = visible ? 1 : 0;
+        if (overlay) mapping["control_detail"] = """{"pageId":"32","nameField":"office_name"}""";
+        f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "country_id"), ("logical_type", "int32"), ("column_type", "int"), ("link_config_table_id", 13L)));
+        f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 22L), ("is_in_edit", 1)));
+        await VerifyStoredGlobalCascadeDictionaryAsync(f);
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var editor = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6191173858623488").Id;
+        const long pageId = 32L;
+        const string invalidParent = "yz_project_id=@current_yz_project_id AND rank_no=@parentId";
+        f.Add("config_column", Row(("id", 88L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "rank_no"), ("logical_type", "int32"), ("column_type", "int")));
+        var compatible = scoped + " AND name='启用'";
+        Assert.True(await Save(compatible));
+        await VerifyStoredGlobalCascadeDictionaryAsync(f);
+
+        var before = f.Snapshot();
+        if (visible)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalidParent));
+            Assert.Contains("父", error.Message);
+            Assert.Contains("32", error.Message);
+            Assert.Contains((string)source["column_name"]!, error.Message);
+            Assert.Equal(before, f.Snapshot());
+            await VerifyStoredGlobalCascadeDictionaryAsync(f);
+        }
+        else
+        {
+            Assert.True(await Save(invalidParent));
+            Assert.Equal(invalidParent, f.Get("config_page", pageId)["where_sql"]);
+            var changed = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+            Assert.Null(NonRedundantReads.CompileFunctionStoredInt32Parent(changed,
+                changed.ConfigTables.Single(table => table.Id == "11"), changed.ConfigPages.Single(item => item.Id == "32")));
+        }
+
+        Task<bool> Save(string where) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = f.Get("config_page", pageId);
+            var patch = Row(("where_sql", where));
+            var updated = new Dictionary<string, object?>(original) { ["where_sql"] = where };
+            await guard.BeforeWriteAsync(new(editor, "config_page", RecordMutationOperation.Update, pageId,
+                f.Authorization.RequireAdministrator(), original, updated, patch.Keys.ToHashSet(StringComparer.Ordinal),
+                f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", pageId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", pageId, patch));
+            return true;
+        });
+    }
+
     /// <summary>使用真实物理项目列、INT 祖先键、唯一索引和实际字典层。</summary>
     private static void PublishStoredGlobalCascadeDictionary(Fixture f)
     {

@@ -36,13 +36,17 @@ internal static partial class ConfigurationCascadeRules
         var checkCache = changesProjectScope || beforeVariables.Any(AccountConditionVariables.IsSupported) ||
             afterVariables.Any(AccountConditionVariables.IsSupported);
         var checkDerivedCondition = isDictionary && !string.IsNullOrWhiteSpace(after);
-        if (checkList || checkCache || checkDerivedCondition)
-            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkCache, checkDerivedCondition, changesProjectScope, token);
+        // 父变量仍在时，改列也可能使已在用的实际 INT 父路径失效。
+        var checkStoredParent = parent is true && HasParentScope(original) is true;
+        if (checkList || checkCache || checkDerivedCondition || checkStoredParent)
+            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkCache, checkDerivedCondition,
+                changesProjectScope, checkStoredParent, token);
     }
 
     /// <summary>在配置写入前用同一锁读目录比较新旧发布证明。</summary>
     private static async Task RequirePublishedConditionsAsync(SqlRowStore store, long project, long pageId,
-        string condition, bool checkList, bool checkCache, bool checkDerivedCondition, bool changesProjectScope, CancellationToken token)
+        string condition, bool checkList, bool checkCache, bool checkDerivedCondition, bool changesProjectScope,
+        bool checkStoredParent, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var row = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
@@ -56,7 +60,14 @@ internal static partial class ConfigurationCascadeRules
         // 外层常量比较也可能启用内层账号筛选，先用当前表字段确认实际引用了派生条件。
         if (!checkCache && checkDerivedCondition)
             checkCache = await UsesDerivedDictionaryConditionAsync(store, project, targetId, condition, token);
-        if (lists.Count == 0 && !checkCache) return;
+        if (lists.Count == 0 && !checkCache)
+        {
+            if (!checkStoredParent) return;
+            var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>(scope)
+                { ["id"] = targetId }, token)).SingleOrDefault();
+            if (owner is null || MetadataRepository.DecodeRow<TableMetadata>(owner) is not { IsRongyu: 1 } table ||
+                !GlobalCrossTableTarget.Declared(table)) return;
+        }
 
         var previous = await ReadConditionCatalogAsync(store, project, token);
         var changedPage = MetadataRepository.DecodeRow<PageMetadata>(row);
@@ -68,6 +79,11 @@ internal static partial class ConfigurationCascadeRules
         {
             var dependentPage = changedPage.ConfigTableId != issue.Cascade.ConfigTableId && changedPage.Id != issue.Dictionary.Id ? changedPage.Id : null;
             throw CacheOwnershipError(issue.Cascade, issue.Dictionary, issue.CrossTable, changesProjectScope, dependentPage);
+        }
+        if (checkStoredParent && target.IsRongyu == 1 && GlobalCrossTableTarget.Declared(target))
+        {
+            var originalPage = previous.ConfigPages.Single(page => page.Id == changedPage.Id);
+            RequireStoredFunctionDictionaryParent(previous, updated, target, originalPage, changedPage);
         }
         if (lists.Count > 0)
             await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
