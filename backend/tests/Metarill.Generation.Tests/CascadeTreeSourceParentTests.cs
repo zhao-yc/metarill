@@ -337,8 +337,24 @@ public sealed class CascadeTreeSourceParentTests
     public Task Project_bound_global_checkbox_dictionary_uses_the_same_tree_parent(int storage, string keyType, bool accountScoped) =>
         VerifyCheckbox(storage, keyType, true, 0, "shared", accountScoped:accountScoped, globalDictionary:true);
 
+    /// <summary>来源和字典分别发布为全局时，按同一个项目、业务树父键和可选账号范围处理多值记录。</summary>
+    [Theory]
+    [InlineData(true, 0, "int32", false)]
+    [InlineData(true, 1, "string", false)]
+    [InlineData(true, 0, "string", true)]
+    [InlineData(true, 1, "int32", true)]
+    [InlineData(false, 0, "int32", false)]
+    [InlineData(false, 1, "string", false)]
+    [InlineData(false, 0, "string", true)]
+    [InlineData(false, 1, "int32", true)]
+    public Task Global_business_source_uses_project_bound_multi_dictionary_with_same_parent(
+        bool checkbox, int storage, string keyType, bool accountScoped) =>
+        checkbox
+            ? VerifyCheckbox(storage, keyType, true, 0, "shared", accountScoped:accountScoped, globalDictionary:true, globalSource:true)
+            : VerifyMultiSelect(storage, 0, keyType, "shared", accountScoped:accountScoped, globalDictionary:true, globalSource:true);
+
     private static async Task VerifyCheckbox(int storage,string keyType,bool scopedDictionary,int dictionaryStorage,string treeScope,
-        bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false)
+        bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false)
     {
         const string ns="Example.CheckboxTreeParent";
         var sharedTreeWithoutProject=treeScope=="shared"&&storage==1&&dictionaryStorage==1;
@@ -347,7 +363,9 @@ public sealed class CascadeTreeSourceParentTests
         object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
         var leafId=Convert.ToString(leaf,CultureInfo.InvariantCulture)!;
         var catalog=NonRedundantSelfTreeTests.Catalog("checkbox_tree_parent",keyType,text?"string":"int64");
-        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=storage;
+        var sourceTable=catalog.ConfigTables.Single(item=>item.Id=="2");
+        sourceTable.IsRongyu=storage;
+        if(globalSource)ConfigureGlobalMultiSource(catalog,sourceTable);
         var page=catalog.ConfigPages.Single(item=>item.Id=="201");
         page.WhereSql+=" AND tree_id=@parent_id";
         page.Extra.Remove("type");
@@ -442,6 +460,7 @@ public sealed class CascadeTreeSourceParentTests
             }
 
             var service=runtime.GeneratedService;
+            if(globalSource&&storage==0)AssertGlobalMultiSourceReadScope(service,actor,leafId,text);
             var method=service.GetType().GetMethod("CheckboxOptions201_28Async")!;
             Assert.Equal("71",Assert.Single(await Read(leafId)).Id);
             Assert.Equal("71",Assert.Single(await Read(leafId,scopedDictionary?[71,72,73,74]:[71,72,73])).Id);
@@ -483,7 +502,7 @@ public sealed class CascadeTreeSourceParentTests
             if(storage==1)
             {
                 Assert.Equal("标签甲",ReadExportedItem(Assert.IsType<string>(entityType.GetProperty("TagNames")!.GetValue(entity))));
-                SeedMultiSource(runtime,catalog,leaf,"标签甲",accountScoped);
+                SeedMultiSource(runtime,catalog,leaf,"标签甲",accountScoped,globalSource);
                 var exported=await runtime.Export(new PageRequest{ParentId=leafId});
                 var column=Assert.Single(Enumerable.Range(0,exported.Headers.Count),index=>exported.Headers[index]=="标签");
                 Assert.Equal("71",ReadExportedItem(Assert.IsType<string>(Assert.Single(exported.Rows)[column])));
@@ -537,6 +556,22 @@ public sealed class CascadeTreeSourceParentTests
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>全局来源的固定读取用实际项目和树父业务键，字典候选范围独立处理。</summary>
+    private static void AssertGlobalMultiSourceReadScope(object service,RuntimeActor actor,string parentId,bool textKey)
+    {
+        const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+        var read=service.GetType().GetMethod("ReadFilters201",hidden)!;
+        var filters=Assert.IsAssignableFrom<IReadOnlyList<FixedReadFilter>>(
+            read.Invoke(null,[new PageRequest{ParentId=parentId},actor]));
+        var project=Assert.Single(filters,filter=>filter.Field=="yz_project_id");
+        Assert.Equal(FixedReadComparison.Equal,project.Comparison);
+        Assert.Equal(long.Parse(actor.ProjectId,CultureInfo.InvariantCulture),Assert.IsType<long>(project.Value));
+        var parent=Assert.Single(filters,filter=>filter.Field=="tree_id");
+        Assert.Equal(textKey?FixedReadComparison.In:FixedReadComparison.Equal,parent.Comparison);
+        if(textKey)Assert.Equal(parentId,Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<string>>(parent.Value)));
+        else Assert.Equal(parentId,Convert.ToString(parent.Value,CultureInfo.InvariantCulture));
     }
 
     /// <summary>兼容读与冻结维护目录均比较实际父列，祖先变化进入名称副本的反查。</summary>
@@ -764,7 +799,7 @@ public sealed class CascadeTreeSourceParentTests
         VerifyMultiSelect(sourceStorage, 0, keyType, "shared", accountScoped:accountScoped, globalDictionary:true);
 
     private static async Task VerifyMultiSelect(int sourceStorage,int targetStorage,string keyType,string treeScope,
-        bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false)
+        bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false)
     {
         const string ns="Example.PopupTreeParent";
         var sharedTreeWithoutProject=treeScope=="shared"&&sourceStorage==1&&targetStorage==1;
@@ -773,7 +808,9 @@ public sealed class CascadeTreeSourceParentTests
         object leaf=text?" 001-A & ":keyType=="int32"?int.MaxValue:long.MaxValue;
         var parentId=Convert.ToString(leaf,CultureInfo.InvariantCulture)!;
         var catalog=NonRedundantSelfTreeTests.Catalog("checkbox_tree_parent",keyType,text?"string":"int64");
-        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=sourceStorage;
+        var sourceTable=catalog.ConfigTables.Single(item=>item.Id=="2");
+        sourceTable.IsRongyu=sourceStorage;
+        if(globalSource)ConfigureGlobalMultiSource(catalog,sourceTable);
         var page=catalog.ConfigPages.Single(item=>item.Id=="201");
         page.WhereSql+=" AND tree_id=@parent_id";
         page.Extra.Remove("type");
@@ -904,6 +941,7 @@ public sealed class CascadeTreeSourceParentTests
             var imported=await runtime.Parse(new(){["标签"]=new[]{"同名标签"}},parentId);
             Assert.Equal("71",Assert.Single(imported["tagIds"].EnumerateArray()).GetString());
             var service=runtime.GeneratedService;
+            if(globalSource&&sourceStorage==0)AssertGlobalMultiSourceReadScope(service,actor,parentId,text);
             var type=assembly.GetType(ns+".Generated.Entities.CheckboxTreeParentSource",true)!;
             var entity=Activator.CreateInstance(type)!;
             var parent=type.GetProperty("TreeId")!;
@@ -922,7 +960,7 @@ public sealed class CascadeTreeSourceParentTests
                 actor:accountScoped?actor:null,exactDictionary:exactScope,storedFilter:storedFilter,globalDictionary:globalDictionary);
             if((treeScope!="ordinary"||accountScoped)&&sourceStorage==1)
             {
-                SeedMultiSource(runtime,catalog,leaf,"同名标签",accountScoped);
+                SeedMultiSource(runtime,catalog,leaf,"同名标签",accountScoped,globalSource);
                 var exported=await runtime.Export(new PageRequest{ParentId=parentId});
                 var column=Assert.Single(Enumerable.Range(0,exported.Headers.Count),index=>exported.Headers[index]=="标签");
                 var cell=Assert.IsType<string>(Assert.Single(exported.Rows)[column]);
@@ -1392,7 +1430,20 @@ public sealed class CascadeTreeSourceParentTests
         };
     }
 
-    private static void SeedMultiSource(SharedExcelReadTransport runtime,MetadataCatalog catalog,object leaf,string label,bool accountScoped)
+    /// <summary>全局冗余来源沿用显式物理名称副本，非冗余来源继续由控件生成实时名称。</summary>
+    private static void ConfigureGlobalMultiSource(MetadataCatalog catalog,TableMetadata source)
+    {
+        source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(source.IsRongyu!=1)return;
+        catalog.ConfigColumns.Add(new(){Id="29",ConfigTableId=source.Id,ColumnName="tag_names",Name="标签名称",
+            LogicalType="string",ColumnLength="max",Extra=new(){
+                ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
+                ["columnFullName"]=JsonSerializer.SerializeToElement("tag.name")}});
+        catalog.ConfigPageColumns.Add(new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",IsShow=1});
+    }
+
+    private static void SeedMultiSource(SharedExcelReadTransport runtime,MetadataCatalog catalog,object leaf,string label,bool accountScoped,
+        bool includeForeignProject=false)
     {
         var fields=new Dictionary<string,object?>{
             ["Id"]=101L,["Name"]="有效来源",["TreeId"]=leaf,["TreeName"]="叶节点",["TagIds"]="[\"71\"]",
@@ -1403,6 +1454,13 @@ public sealed class CascadeTreeSourceParentTests
         {
             fields["Id"]=102L;
             fields["StoreId"]=TreeStore+1;
+            runtime.Add("CheckboxTreeParentSource",fields);
+        }
+        if(includeForeignProject)
+        {
+            fields["Id"]=103L;
+            fields["YzProjectId"]="8";
+            if(accountScoped)fields["StoreId"]=TreeStore;
             runtime.Add("CheckboxTreeParentSource",fields);
         }
     }
