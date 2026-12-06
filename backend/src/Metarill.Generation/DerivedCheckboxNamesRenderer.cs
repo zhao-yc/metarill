@@ -15,12 +15,14 @@ internal static class DerivedCheckboxNamesRenderer
             Literal(label.Source.ColumnName)+")"));
         // 发布的全局文本父值按原字节匹配，所有候选及名称入口共用。
         var scopes = def.Scopes.Select(scope => scope.Source == "parent" &&
-            (def.UsesFunctionTextParent||def.GlobalParent&&def.SharedTextParent is not null)
+            (def.UsesFunctionTextParent||def.SharedSelfTreeParent is {TextKey:true}||
+                def.GlobalParent&&def.SharedTextParent is not null)
             ? $"        filters.Add(FixedReadFilter.ForTextParent({Literal(scope.Column.Source.ColumnName)},parentId!,businessKey:true));"
             : "        filters.Add(new(" + Literal(scope.Column.Source.ColumnName) + ",FixedReadComparison.Equal," +
                 Value(scope.Column, scope.Source == "project" ? "actor.ProjectId" : "parentId!") + "));");
         var variables=def.Conditions is{} condition?RelationConditionsCompilation.Variables(condition,"parentId"):"";
-        var pageCondition=!def.GlobalRealtimeNameOverride&&!def.SharedDerivedPageScope&&!DerivedCheckboxNamesCompilation.UsesGlobalExactPage(def)&&
+        var pageCondition=def.SharedSelfTreeParent is null&&!def.GlobalRealtimeNameOverride&&
+            !def.SharedDerivedPageScope&&!DerivedCheckboxNamesCompilation.UsesGlobalExactPage(def)&&
             !DerivedCheckboxNamesCompilation.UsesPublishedGlobalScope(def)&&
             (def.PhysicalTargetPage??DerivedCheckboxNamesCompilation.ExactMembershipPage(model,def)) is {Condition:not null} filterPage?
             "        var publishedCondition="+FixedPageConditionCompilation.Bound(filterPage,"CheckboxTargetCondition"+suffix)+

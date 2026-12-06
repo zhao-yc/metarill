@@ -138,7 +138,7 @@ internal static class MultiSelectCompilation
             var derived=DerivedMultiNamesCompilation.Declared(model,target,name);
             // 功能表确认直接使用目标页的查询范围；业务表的写入和导入也需要同一精确范围。
             var exactTarget=functionForm?null:ExactDataManageCompilation.Resolve(model,target,targetPage);
-            var sharedSelfTreeParent=!functionForm&&!derived&&pageId==root.PageId&&
+            var sharedSelfTreeParent=!functionForm&&pageId==root.PageId&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
             var scoped=sharedSelfTreeParent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&

@@ -17,8 +17,11 @@ internal static class MultiSelectFieldRenderer
         {
             var suffix = page.Source.Id + "_" + def.Source.Source.Id;
             var caches=MultiNameWriteCompilation.ForSource(model,table,def);
-            var scoped=def.SharedSelfTreeParent is null&&(def.SharedTextParent is null||def.Target.Source.IsRongyu==0)&&
-                (def.UsesGlobalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,def.Target,def.TargetPage));
+            // 同父自树的物理名称无需联接；派生名称和已选 ID 必须在同一固定查询中校验。
+            var scoped=def.SharedSelfTreeParent is not null
+                ?DerivedMultiNamesCompilation.Declared(model,def.Target,def.Name)
+                :(def.SharedTextParent is null||def.Target.Source.IsRongyu==0)&&
+                    (def.UsesGlobalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,def.Target,def.TargetPage));
             result.Append(scoped?"":FixedPageConditionCompilation.Declaration(def.TargetPage,"MultiPageCondition"+suffix))
                 .Append(SharedRedundantParentCompilation.AccountDeclaration(model,def.Target,def.TargetPage,"MultiAccountParentScope"+suffix))
                 .Append(DerivedMultiNamesCompilation.Declaration(model,page,def));
@@ -176,7 +179,8 @@ internal static class MultiSelectFieldRenderer
 
     /// <summary>保存和名称导入按同一个发布范围比较全局文本父键，保留原字节。</summary>
     internal static string FixedScopeFilter(MultiSelectModel def,ColumnModel column,string source)=>
-        source=="parent"&&def.GlobalParent&&def.SharedTextParent is not null
+        source=="parent"&&(def.SharedSelfTreeParent is {TextKey:true}||
+            def.GlobalParent&&def.SharedTextParent is not null)
             ?$"FixedReadFilter.ForTextParent({Literal(column.Source.ColumnName)},targetParentId!,businessKey:true)"
             :"new("+Literal(column.Source.ColumnName)+",FixedReadComparison.Equal,"+
                 Scope(column,source=="project"?"actor.ProjectId":"targetParentId!")+")";

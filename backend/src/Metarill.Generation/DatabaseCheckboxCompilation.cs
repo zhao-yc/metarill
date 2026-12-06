@@ -278,8 +278,7 @@ internal static class DatabaseCheckboxCompilation
                 Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
             // 两端的固定父列都必须使用同一个已发布自树节点键，而不仅是引用同一张父表。
             var sourceTree=!functionForm&&explicitPage==fixedPage&&namePage is not null&&
-                (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)&&
-                    NonRedundantReadCompilation.Physical(model,target,name))
+                (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage):null;
             var sharedSelfTreeParent=sourceTree is not null;
             var targetTreeFields=namePage?.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray()??[];
@@ -792,7 +791,7 @@ internal static class DatabaseCheckboxCompilation
                 (definition.SourceScopeColumns.Count==1||definition.FormParentField is not null);
         // 普通表单范围已有派生名称读写证明。只在实际物理字典页及原父键一致时共享副本。
         if (definition.DerivedName && !definition.SharedDerivedPageScope && !definition.HasStoredExactScope && !definition.HasProjectJoinedScope &&
-            !definition.HasNonRedundantGlobalFixedScope &&
+            !definition.HasNonRedundantGlobalFixedScope && definition.SharedSelfTreeParent is null &&
             definition is not { ProjectFormScope: true, PhysicalTargetPage: not null }) return false;
         // 账号字典的全称和简称可共享控件显式声明的项目等值；各页的完整条件已与表级核对。
         return definition.Target.IsGlobal

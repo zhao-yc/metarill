@@ -26,7 +26,9 @@ internal static class DerivedMultiNamesImportRenderer
         var readMatches=$"await new NonRedundantReader(session).PageAsync({readPlan}.BindAccount(actor),filters,[new(\"id\")],1,2,cancellationToken,projectId:actor.ProjectId{(condition is null?"":",condition:"+condition)},currentRead:true)";
         var retry=typed?"":
             $"            if(matches.Records.Count==0){{filters[0]=new({nameColumn},FixedReadComparison.Equal,item.ToString());matches={readMatches};}}\n";
-        var validateParent=multi.SharedTextParent is not null
+        var validateParent=multi.SharedSelfTreeParent is not null
+            ?$"        var targetParentId=parentId;await ValidateParents{page.Source.Id}Async(targetParentId,actor,cancellationToken);"
+            :multi.SharedTextParent is not null
             ?multi.LogicalSourceParent?NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"parentId"):
                 SharedRedundantParentCompilation.ValidateTextParent(model,table,page,"parentId")
             :multi.TargetParents.Count==0?"":"        var targetParentId="+(parent is null?"parentId":"parentValue.ToString()")+";if(!long.TryParse(targetParentId,NumberStyles.None,CultureInfo.InvariantCulture,out var parentKey)||parentKey<=0"+canonicalParent+")throw PageImportException.Input(PageImportError.Relation);";

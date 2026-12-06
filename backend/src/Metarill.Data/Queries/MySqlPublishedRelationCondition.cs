@@ -79,14 +79,15 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label)||PublishedCrossName(label));
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
-        // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
-        var exactPhysical=(global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}||
-            sourceParentId is not null&&MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is not null)&&
+        // 自树固定字典的显示名由下方发布字段证明；角色值只参与请求，不参与名称维护。
+        var exactTree=sourceParentId is not null&&
+            MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,target,page) is not null;
+        var exactPhysical=global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}&&
             storage.IsPhysical(original)&&storage.IsPhysical(value);
         if(relation.ControlKind!="MultiCheckBoxDatabase"||page.Id!=pageId||
             !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalConditions is null&&
                 (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!CoveredByPublished(baseline))||
-            page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
+            page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant&&!exactTree||
             !MultiNameStorageColumns.IsPrimaryKeyLabel(storage,original)&&!PublishedLabel(original)||!PublishedLabel(value))
             throw new InvalidOperationException("复选名称副本必须使用固定目标页已证明的显示字段。");
         if(sourceParentId is null&&(!storage.IsPhysical(original)||!storage.IsPhysical(value)))

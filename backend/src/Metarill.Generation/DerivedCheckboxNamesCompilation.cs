@@ -40,11 +40,12 @@ internal static class DerivedCheckboxNamesCompilation
             var cache=new Metarill.Data.Relations.RelationCacheDefinition(owner.Source.Id,def.Source.Source.Id,
                 def.Target.Source.Id,def.Name.Source.Id,nameCache.Source.Id,true)
             {
-                CheckboxTargetPageId=def.SharedLogicalParentScope||def.SharedDerivedPageScope||def.ProjectFormScope||def.HasProjectJoinedScope||
+                CheckboxTargetPageId=def.SharedSelfTreeParent is not null||def.SharedLogicalParentScope||
+                    def.SharedDerivedPageScope||def.ProjectFormScope||def.HasProjectJoinedScope||
                     (def.HasStoredGlobalParentScope||def.HasStoredExactScope||def.HasNonRedundantGlobalPhysicalParentScope||
                      def.HasNonRedundantGlobalFixedScope)&&
                     def.UsesNameOverride?ScopedCheckboxPage(def).Source.Id:null,
-                CheckboxSourceParentId=def.SharedDerivedPageScope||def.ProjectFormScope||def.HasProjectJoinedScope
+                CheckboxSourceParentId=def.SharedSelfTreeParent is not null||def.SharedDerivedPageScope||def.ProjectFormScope||def.HasProjectJoinedScope
                     ?DatabaseCheckboxCompilation.FixedCacheParent(def):null
             };
             // 固定全局字典的简称与联接名称共用维护计划，物理简称也沿用实际发布范围。
@@ -155,7 +156,7 @@ internal static class DerivedCheckboxNamesCompilation
 
     /// <summary>文本父键与精确权限共用目标候选计划，由同一查询核对父键与当前角色匹配值。</summary>
     internal static bool UsesScopedCheckboxLabel(GenerationModel model,DatabaseCheckboxModel def)=>
-        def.HasStoredGlobalParentScope||def.HasProjectJoinedScope||
+        def.HasStoredGlobalParentScope||def.HasProjectJoinedScope||def.SharedSelfTreeParent is not null||
         !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||
             def.NameTargetPage is {} published&&NonRedundantReadCompilation.PublishedGlobalMultiCrossName(
                 model,def.Target,published,def.Name.Source.ColumnName)||
