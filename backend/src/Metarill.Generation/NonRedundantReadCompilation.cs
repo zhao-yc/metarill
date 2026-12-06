@@ -481,7 +481,7 @@ internal static partial class NonRedundantReadCompilation
             if(parent is null||(!Physical(model,table,parent)&&
                 !(relation.LogicalSourceParent&&NonRedundantCrossParentCompilation.Managed(model,table,page,parent)))||
                 parent.Type is not("string?" or "long?" or "long")&&
-                !(parent.Type=="int?"&&relation.SharedSelfTreeParent is not null))
+                !(parent.Type=="int?"&&(relation.SharedSelfTreeParent is not null||relation.SharedInt32CrossParent)))
                 throw new NotSupportedException("项目内实时名称缺少当前页已证明的来源父键。");
         }
         return new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id,parent?.Source.Id)

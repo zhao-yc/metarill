@@ -34,6 +34,7 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
         (ControlParentPageId is not null||parent.AdditionalTargets.Count>0||!parent.Global&&parent.Target.LogicalType=="string");
     internal bool ExcelTargetExact { get; init; }
     internal ColumnModel? SharedTextParent { get; init; }
+    internal bool SharedInt32CrossParent { get; init; }
     internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     /// <summary>文本存储按实际业务键比较，整数业务键的字符串存储仍使用规范数值。</summary>
     internal bool UsesSharedTreeStringParent(ColumnModel column)=>SharedSelfTreeParent is not null&&column.Type=="string?"&&
@@ -360,6 +361,15 @@ internal static class RelationCompilation
                 (selectionParent is not null||scopedStoredList||source.Source.ControlKind=="List"&&target.Source.IsRongyu==0);
             var sameParentTable=sourceParents is [var sourceParent]&&targetParents is [var targetParent]&&
                 sourceParent.Source.Id==targetParent.Source.Id;
+            // 替代业务键不能仅凭父表相同就沿用同一个父参数。
+            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu==0&&target.Source.IsRongyu==0&&
+                !owner.IsGlobal&&!target.IsGlobal&&
+                (NonRedundantCrossParentCompilation.UsesInt32Parent(model,owner,page)||
+                    NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
+            if(sharedInt32CrossParent&&(binding.Declared||fixedParent is not {Logical:true,Global:false}||
+                scopes.Any(scope=>scope.Source=="parent"&&!fixedParent.HasTarget(scope.Column.Source.Id,logicalOnly:true))||
+                !NonRedundantCrossParentCompilation.SharesInt32Parent(model,owner,page,target,targetPage)))
+                throw new NotSupportedException("原单值关联的来源和目标必须共用同一发布的跨表 INT 父键。");
             var compoundSource=projectParentScope&&sameParentTable&&sourceKeys.Length>1&&
                 sourceKeys.All(column=>NonRedundantReadCompilation.Physical(model,owner,column));
             var targetKeys=targetPage.Scopes.Concat(scopes).Where(scope=>scope.Source=="parent")
@@ -423,6 +433,7 @@ internal static class RelationCompilation
                 ScopedStoredSingle = sharedTextParent is null&&(scopedStoredList||scopedStoredSelection||
                     sharedTree is not null&&target.Source.IsRongyu==1),
                 SharedTextParent = sharedTextParent,
+                SharedInt32CrossParent = sharedInt32CrossParent,
                 SharedSelfTreeParent = sharedTree,
                 FixedGlobalSelection = globalFixedSelection,
                 CompoundProjectSource = compoundProjectSource is not null,

@@ -333,6 +333,100 @@ public sealed class TextCascadeParentRelationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
+    /// <summary>原下拉和选档把同一发布的 INT 跨表业务键用于候选、保存和原工作簿。</summary>
+    [Theory]
+    [InlineData("OnlyNew", "list")]
+    [InlineData("OverWriteByFirstColumn", "edit")]
+    public async Task Published_int32_cross_parent_scopes_original_single_choices(string import, string export)
+    {
+        var catalog = Int32SingleChoiceCatalog(import, export);
+        const string ns = "Example.Int32CrossSingleChoices";
+        var model = GenerationModel.Create(catalog, ns);
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = Assert.Single(source.Pages);
+        var relations = RelationCompilation.ForPage(model, page, true, forExcel: true);
+        Assert.Equal(2, relations.Count);
+        using var session = new Metarill.Data.DatabaseSession(new()
+        {
+            ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused"
+        });
+        foreach (var relation in relations)
+        {
+            var ui = ControlRenderer.RelationContext(page, relation, false);
+            Assert.True(ui.SameParent);
+            Assert.False(ui.UnresolvedTarget);
+            Assert.True(relation.SharedInt32CrossParent);
+            Assert.True(relation.LogicalSourceParent);
+
+            var plan = Metarill.Data.Queries.NonRedundantReads.CompileCrossPageCandidate(
+                catalog, relation.Target.Source.Id, relation.TargetPage.Source.Id, ["id"], []);
+            var sql = Metarill.Data.Queries.NonRedundantCrossTableScopeSql.ApplyCandidate(
+                session.Select<ScopeRow>(), session, plan, "same_int_parent", catalog.YzProjectId, false, "2147483647").ToSql();
+            Assert.Contains(".`business_key`", sql);
+            Assert.Contains("=@same_int_parent_parent", sql);
+            Assert.Throws<ArgumentException>(() => Metarill.Data.Queries.NonRedundantCrossTableScopeSql.ApplyCandidate(
+                session.Select<ScopeRow>(), session, plan, "same_int_parent", catalog.YzProjectId, false, "2147483648"));
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-int32-cross-single-choices");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/TextrelSourceService.g.cs"));
+            foreach (var id in new[] { "700", "702" })
+            {
+                Assert.Contains($"OptionsMembership201_{id}.BindAccount(actor)", service);
+                Assert.Contains($"OptionsScope201_{id}Async(logicalRelationParentId, null, actor, cancellationToken, true, false", service);
+                Assert.Contains($"ImportRelation201_{id}Async", service);
+            }
+            Assert.DoesNotContain("var targetParent0 = session.Select<TextrelCountry>", service);
+            Assert.Contains("Export201Async", service);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>字典改用真实主键父范围时，来源的 INT 业务键不能被透传过去。</summary>
+    [Fact]
+    public void Int32_relation_does_not_reuse_alternate_parent_as_primary_key()
+    {
+        var catalog = Int32SingleChoiceCatalog("OnlyNew", "list");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "8106");
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "8106");
+        catalog.ConfigColumns.Single(column => column.Id == "8104").LogicalType = "int64";
+        var model = GenerationModel.Create(catalog, "Example.Int32ParentMismatch");
+        var page = Assert.Single(model.Tables.Single(table => table.Source.Id == "2").Pages);
+        Assert.Contains("同一发布的跨表 INT 父键",
+            Assert.Throws<NotSupportedException>(() => RelationCompilation.ForPage(model, page)).Message);
+    }
+
+    /// <summary>为原下拉与单选发布使用同一项目内 INT 祖先的独立字典。</summary>
+    private static MetadataCatalog Int32SingleChoiceCatalog(string import, string export)
+    {
+        var catalog = Catalog(0, import, export);
+        // 单值关系使用独立字典，避免其他控件的父范围影响本用例。
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" &&
+            field.ConfigColumnId is "704" or "705" or "706" or "707");
+        catalog.ConfigColumns.RemoveAll(column => column.Id is "704" or "705" or "706" or "707");
+        foreach (var id in new[] { "81", "82" })
+        {
+            ScopeTarget(catalog, id);
+            catalog.ConfigTables.Single(table => table.Id == id).IsRongyu = 0;
+        }
+        catalog.ConfigColumns.Single(column => column.Id == "700").Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("810");
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "business_3" or "45" or "282" or "8104" or "8204"))
+        {
+            column.LogicalType = "int32";
+            column.ColumnLength = "";
+        }
+
+        return catalog;
+    }
+
     /// <summary>同表父主键与文本业务键有不同语义，目标加入该父范围时不能隐式沿用。</summary>
     [Fact]
     public void Relation_does_not_reuse_text_parent_as_primary_key()

@@ -1433,10 +1433,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 relation.CanonicalFunctionParent||relation.ControlParentPageId is not null||relation.FunctionParentBusinessKey is {Type:"int?" or "long?"}||
                 relation.ScopedStoredSingle&&!relation.Target.IsGlobal&&targetParentScopes.Length>1||
                 relation.FixedGlobalSelection&&targetParentScopes.Any(scope=>scope.Column.Type=="string?");
-            if(relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null)
+            if(relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null||relation.SharedInt32CrossParent)
             {
-                // 来源已经验证完整树路径。目标复用同一节点键，显式参数只能确认该键。
-                var conflict=relation.SharedSelfTreeParent is null?"关联目标父必须与来源文本业务键一致。":"关联目标父必须与来源自树业务键一致。";
+                // 来源已经验证完整路径。目标复用同一节点键，显式参数只能确认该键。
+                var conflict=relation.SharedInt32CrossParent?"关联目标父必须与来源跨表 INT 业务键一致。":
+                    relation.SharedSelfTreeParent is null?"关联目标父必须与来源文本业务键一致。":"关联目标父必须与来源自树业务键一致。";
                 result.AppendLine($"        if(targetParentId is not null&&!string.Equals(targetParentId,parentId,StringComparison.Ordinal))throw new ArgumentException({Literal(conflict)});")
                     .AppendLine("        targetParentId=parentId;");
             }

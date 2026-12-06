@@ -556,7 +556,7 @@ public sealed partial class {{page.Name}}ImportRequest
             return SingleSelectionExcelRenderer.Import(model, relation, page, dependency);
         var suffix = page.Source.Id + "_" + relation.SourceColumn.Source.Id;
         var textName = relation.NameColumn.Type == "string?";
-        var locking = relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null;
+        var locking = relation.SharedTextParent is not null||relation.SharedSelfTreeParent is not null||relation.SharedInt32CrossParent;
         var result = new StringBuilder().AppendLine("    /// <summary>Excel 关系名称必须唯一落在已授权候选范围，数字 ID 也核对归属。</summary>")
             .AppendLine($"    private async Task<JsonElement> ImportRelation{suffix}Async(JsonElement cell, string? parentId, RuntimeActor actor{(dependency.Contextual?", IReadOnlyDictionary<string, JsonElement> relationContext":"")}, CancellationToken cancellationToken)")
             .AppendLine("    {").AppendLine($"        if (cell.ValueKind == JsonValueKind.Null || {SingleSelectionExcelRenderer.BlankImportCell(textName)}) return JsonSerializer.SerializeToElement<object?>(null);");

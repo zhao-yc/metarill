@@ -27,6 +27,33 @@ internal static class NonRedundantCrossParentCompilation
     internal static bool IsText(GenerationModel model,TableModel table,PageModel page,ColumnModel column)=>
         Managed(model,table,page,column)&&Find(model,table,page,column) is {} path&&path.Read.Levels[path.Index].TextKey;
 
+    /// <summary>确定来源的页面参数是否使用跨表 INT 业务键，即使实体列的存储类型较宽。</summary>
+    internal static bool UsesInt32Parent(GenerationModel model,TableModel table,PageModel page)=>
+        page.Scopes.Any(scope=>scope.Source=="parent"&&Find(model,table,page,scope.Column) is {} path&&
+            path.Read.Levels[path.Index].Int32Key);
+
+    /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
+    internal static bool SharesInt32Parent(GenerationModel model,TableModel source,PageModel sourcePage,
+        TableModel target,PageModel targetPage)
+    {
+        var sourceIdentity=Identity(source,sourcePage);
+        return sourceIdentity is not null&&sourceIdentity==Identity(target,targetPage);
+
+        string? Identity(TableModel table,PageModel page)
+        {
+            if(table.Source.IsRongyu!=0||table.IsGlobal||table.Source.YzProjectId!=model.Catalog.YzProjectId||
+                page.Source.YzProjectId!=model.Catalog.YzProjectId)return null;
+            var fields=page.Scopes.Where(scope=>scope.Source=="parent")
+                .Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id);
+            var paths=fields.Select(column=>Find(model,table,page,column)).ToArray();
+            if(paths.Length==0||paths.Any(path=>path is null||!path.Value.Read.Levels[path.Value.Index].Int32Key))
+                return null;
+            var identities=paths.Select(path=>SharedRedundantParentCompilation.Identity(
+                new SharedRedundantParentPath(path!.Value.Read,path.Value.Index))).Distinct(StringComparer.Ordinal).ToArray();
+            return identities is [var identity]?identity:null;
+        }
+    }
+
     /// <summary>验证稀疏来源与目标共用同一发布祖先路径及文本键，目标可以物理保存父键。</summary>
     internal static ColumnModel? CommonTextParent(GenerationModel model,TableModel source,PageModel sourcePage,
         TableModel target,PageModel targetPage,bool allowStoredTarget=false,bool allowGlobalSparseTarget=false,
