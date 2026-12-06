@@ -18,6 +18,12 @@ export function isTextParentKey(value) {
 	return typeof value === 'string' && !/^[\u0009-\u000d\u001c-\u0020\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*$/.test(value)
 }
 
+/** INT 业务父键沿用规范正整数字符串，避免空白、前导零及超出位宽的值改变范围。 */
+export function isInt32ParentKey(value) {
+	const number = Number(value)
+	return Number.isInteger(number) && number > 0 && number <= 2147483647 && String(number) === value
+}
+
 /** 读取服务端页数和条数，缺省或非法数字按零展示。 */
 function count(value) {
 	const number = Number(value)

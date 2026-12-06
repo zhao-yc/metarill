@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const directory = process.argv[2]
-const { isTextParentKey } = await import(pathToFileURL(join(directory, 'common/yzp_runtime/listPageRuntime.js')))
+const { isInt32ParentKey, isTextParentKey } = await import(pathToFileURL(join(directory, 'common/yzp_runtime/listPageRuntime.js')))
 const runtime = await readFile(join(directory, 'common/yzp_runtime/multiSelectFieldMixin.js'), 'utf8')
 const detail = await readFile(join(directory, 'pages/yzp/textrel_source-detail-201.vue'), 'utf8')
 const call = detail.match(/createMultiSelectFieldMixin\(\[[^\n]+?\]\s*,\s*\["multiitemIds"\]\)/)?.[0]
@@ -12,7 +12,7 @@ assert.ok(call, '生成页必须显式声明使用文本父键的字段')
 
 const messages = []
 const uni = { showModal: ({content}) => messages.push(content) }
-const mixin = new Function('uni', 'isTextParentKey', `${runtime.replace(/^import .*$/m, '').replace('export function', 'function')}\nreturn ${call}`)(uni, isTextParentKey)
+const mixin = new Function('uni', 'isTextParentKey', 'isInt32ParentKey', `${runtime.replace(/^import .*$/m, '').replace('export function', 'function')}\nreturn ${call}`)(uni, isTextParentKey, isInt32ParentKey)
 const selectedId = '9007199254740997'
 let opened = 0
 const view = Object.assign(mixin.data(), mixin.methods, {

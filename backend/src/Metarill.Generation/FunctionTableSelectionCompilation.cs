@@ -4,7 +4,7 @@ using Metarill.Data.Queries;
 namespace Metarill.Generation;
 
 internal sealed record FunctionTableSelectionModel(TableModel Target,PageModel Page,ColumnModel Name,
-    SelectionControlDefinition Definition,ColumnModel? Parent,bool TextParent);
+    SelectionControlDefinition Definition,ColumnModel? Parent,bool TextParent,bool Int32Parent);
 
 /// <summary>无记录功能表的单选复用实际目标页，表单外键只承接原确认和业务参数。</summary>
 internal static class FunctionTableSelectionCompilation
@@ -29,7 +29,9 @@ internal static class FunctionTableSelectionCompilation
         var parent = PublishedParent(model, target, targetPage);
         // 与目标页的查询计划共用文本业务键证明，普通物理字符串外键仍使用父记录主键。
         var textParent = CrossTableReadCompilation.TextSourceParent(model, target, targetPage) is not null;
-        return new(target, targetPage, name, definition, parent is null ? null : ResolveParentField(page, source, parent.Parent), textParent);
+        var int32Parent = parent is not null && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage);
+        var fieldParent = parent is null ? null : ResolveParentField(page, source, parent.Parent, allowInt32: int32Parent);
+        return new(target, targetPage, name, definition, fieldParent, textParent, int32Parent);
     }
 
     /// <summary>功能表候选从实际目标页恢复物理或逻辑父键。</summary>
@@ -74,10 +76,10 @@ internal static class FunctionTableSelectionCompilation
     }
 
     /// <summary>功能表没有来源记录，父值只能来自原页面已开放且关联同一父表的字段。</summary>
-    internal static ColumnModel ResolveParentField(PageModel page, ColumnModel source, TableMetadata parent)
+    internal static ColumnModel ResolveParentField(PageModel page, ColumnModel source, TableMetadata parent, bool allowInt32 = false)
     {
         var fields = page.Readable.Where(column => column.Source.Id != source.Source.Id && !column.IsJsonArray &&
-            column.Type is "long?" or "string?" &&
+            (column.Type is "long?" or "string?" || allowInt32 && column.Type == "int?") &&
             (column.Source.LinkConfigTableId == parent.Id || column.Source.LinkConfigTableId.Length == 0 &&
                 column.Source.ColumnName == parent.TableName + "_id")).Take(2).ToArray();
         return fields.Length == 1 ? fields[0]

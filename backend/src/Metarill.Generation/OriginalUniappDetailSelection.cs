@@ -27,7 +27,7 @@ internal static class OriginalUniappDetailSelection
             {
                 c.Imports.AppendLine("import { createMultiSelectFieldMixin } from '@/common/yzp_runtime/multiSelectFieldMixin';");
                 var all=MultiSelectCompilation.ForPage(c.Model,c.Table,c.Page);
-                c.Mixins.Add("createMultiSelectFieldMixin("+Js(all.Select(item=>new {tableId=c.Table.Source.Id,columnId=item.Source.Source.Id,field=item.Source.JsonName,namesField=item.Names?.JsonName,nameField=item.Name.JsonName,int32Name=item.IntegerLabel&&item.Name.Type=="int?",sameParent=item.SameParent,targetParentField=item.TargetParentField,requiresTargetParent=item.TargetParents.Count>0,redundant=c.Table.Source.IsRongyu==1,writable=c.Page.Writable.Any(column=>column.Source.Id==item.Source.Source.Id),@ref="selectPageDialog"+item.Source.Source.Id}))+MultiSelectUiRenderer.TextParentArgument(all)+")");
+                c.Mixins.Add("createMultiSelectFieldMixin("+Js(all.Select(item=>new {tableId=c.Table.Source.Id,columnId=item.Source.Source.Id,field=item.Source.JsonName,namesField=item.Names?.JsonName,nameField=item.Name.JsonName,int32Name=item.IntegerLabel&&item.Name.Type=="int?",sameParent=item.SameParent,targetParentField=item.TargetParentField,requiresTargetParent=item.TargetParents.Count>0,redundant=c.Table.Source.IsRongyu==1,writable=c.Page.Writable.Any(column=>column.Source.Id==item.Source.Source.Id),@ref="selectPageDialog"+item.Source.Source.Id}))+MultiSelectUiRenderer.ParentArguments(all)+")");
             }
             display=known.Names?.JsonName??field;
             c.Methods.AppendLine($"openSelect{id}() {{ this.openMultiSelection({Js(field)}); }}, onPopClose{id}() {{ this.closeMultiSelection({Js(field)}); }}, onPopSelect{id}(rows) {{ this.permissionVersion++;if(!this.multiSelectionCurrent({Js(field)}))return;this.receiveMultiSelection({Js(field)},rows);if(!this.multiSelectionError)this.closeMultiSelection({Js(field)}); }},");
@@ -55,8 +55,10 @@ internal static class OriginalUniappDetailSelection
                 popupReadOnly+=$" || !selectionCurrent{id}()";
                 // 功能表用实际发布页的父键协议。文本只检查判空，保留原值给目标页。
                 var textParent = functionSelection?.TextParent == true;
+                var int32Parent = functionSelection?.Int32Parent == true;
                 c.UsesTextParentKeyCheck |= textParent;
-                var invalidParent = textParent ? "!isTextParentKey(parent)" :
+                c.UsesInt32ParentKeyCheck |= int32Parent;
+                var invalidParent = textParent ? "!isTextParentKey(parent)" : int32Parent ? "!isInt32ParentKey(parent)" :
                     "!/^[1-9][0-9]{0,18}$/.test(parent)||parent.length===19&&parent>'9223372036854775807'";
                 var validateParent = functionSelection is null ? "" :
                     $"if({invalidParent}){{uni.showModal({{showCancel:false,content:'目标父范围尚未明确，请先选择或保存父记录。'}});return;}}";

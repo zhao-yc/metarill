@@ -1,4 +1,4 @@
-import { isTextParentKey } from './listPageRuntime.js';
+import { isInt32ParentKey, isTextParentKey } from './listPageRuntime.js';
 
 /** 原字段值是HTTP数组或旧JSON文本；显示和计数不能改写实体或丢失字符串ID。 */
 function arrayValue(value) {
@@ -16,9 +16,10 @@ function isSelectionName(row, def) {
 }
 
 /** 元数据编译的字段只承接原弹层props/events，不提供动态目标或SQL入口。 */
-export function createMultiSelectFieldMixin(definitions, textParentFields = []) {
+export function createMultiSelectFieldMixin(definitions, textParentFields = [], int32ParentFields = []) {
  const fields = new Map(definitions.map(def => [def.field, Object.freeze({ ...def })]))
  const textParents = new Set(textParentFields)
+ const int32Parents = new Set(int32ParentFields)
  return {
   data() { return { multiSelectionField: '', multiSelectionVersion: 0, multiSelectionError: '' } },
   methods: {
@@ -52,9 +53,11 @@ export function createMultiSelectFieldMixin(definitions, textParentFields = []) 
     const def = fields.get(field); if (!this._alive || this.readOnlyCondition || !def?.writable) return
     try {
      const ids = arrayValue(this.entity[field]); if (ids.length > 200 || ids.some(id => typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id) || id.length === 19 && id > '9223372036854775807') || new Set(ids).size !== ids.length) throw new Error('已选值必须为最多200个不重复的完整字符串ID。')
-     // 文本只核对非空，原字符串随弹层传输，实际范围仍由后端验证。
+     // 随弹层传输原父值，文本及 INT 各自遵循实际字典页的输入规则。
      const targetParent = this.multiTargetParent(field)
-     const validParent = textParents.has(field) ? isTextParentKey(targetParent) : /^[1-9][0-9]{0,18}$/.test(targetParent) && (targetParent.length < 19 || targetParent <= '9223372036854775807')
+     const validParent = textParents.has(field) ? isTextParentKey(targetParent)
+      : int32Parents.has(field) ? isInt32ParentKey(targetParent)
+      : /^[1-9][0-9]{0,18}$/.test(targetParent) && (targetParent.length < 19 || targetParent <= '9223372036854775807')
      if (def.requiresTargetParent && !validParent) throw new Error('目标父范围尚未明确，请先选择或保存父记录。')
      this.closeMultiSelection(this.multiSelectionField); this.multiSelectionField = field; this.multiSelectionVersion++; this.multiSelectionError = ''
      this._multiSelectionSnapshot = { field, id: this.id, parentId: this.parentId, targetParent, identity: this.currentIdentity() }

@@ -11,6 +11,7 @@ internal sealed record MultiSelectModel(ColumnModel Source, TableModel Target, P
     internal bool SharedInt32CrossParent { get; init; }
     internal CascadeTreeReadModel? SharedSelfTreeParent { get; init; }
     internal bool FunctionTextParent { get; init; }
+    internal bool FunctionInt32Parent { get; init; }
     internal ColumnModel? LogicalParentBusinessKey { get; init; }
     internal IReadOnlyList<ColumnModel> CompoundSourceDependencies { get; init; } = [];
     internal bool PublishedPhysicalSource { get; init; }
@@ -242,11 +243,15 @@ internal static class MultiSelectCompilation
                 (CrossTableReadCompilation.TextSourceParent(model,table,page) is not null||
                  sourceScopes.Any(column=>CascadeTreeReadCompilation.SourceParent(model,table,page,column) is not null)))
                 return Gap("多选目标父尚未证明使用与来源相同的业务键。");
+            // 功能表的 INT 父字段只绑定实际目标页发布的 INT 业务键，不能凭字段类型推断。
+            var functionInt32Parent = functionForm && targetAlternateKey?.LogicalType == "int32";
             string? targetField = null;
             if (targetParents.Length > 1) return Gap("多个目标父定义未形成唯一合同。");
             if (targetParents.Length == 1 && !same)
             {
-                var fields = table.Columns.Where(column => column.Source.Id != source.Source.Id && column.Source.LinkConfigTableId == targetParents[0].Source.Id && !column.IsJsonArray && column.Type is "string?" or "long?").Take(2).ToArray();
+                var fields = table.Columns.Where(column => column.Source.Id != source.Source.Id &&
+                    column.Source.LinkConfigTableId == targetParents[0].Source.Id && !column.IsJsonArray &&
+                    (column.Type is "string?" or "long?" || functionInt32Parent && column.Type == "int?")).Take(2).ToArray();
                 if (fields.Length != 1) return Gap("目标父缺少唯一可读的声明外键。");
                 targetField = fields[0].JsonName;
                 if (!forService && !page.Readable.Any(column => column.Source.Id == fields[0].Source.Id)) return Gap("来源页未开放目标父字段，前端不能猜测隐藏父值。");
@@ -287,7 +292,7 @@ internal static class MultiSelectCompilation
                 var textParent = CrossTableReadCompilation.TextSourceParent(model, target, targetPage) is not null;
                 return new(new(source, target, targetPage, name, name.IsId ? null : SelectionDisplayFieldCompilation.FunctionFormNames(table, source, name), same,
                     targetField, targetParents, effective.ButtonText)
-                    { GlobalParent = scopedParent?.Global == true, FunctionTextParent = textParent }, null);
+                    { GlobalParent = scopedParent?.Global == true, FunctionTextParent = textParent, FunctionInt32Parent = functionInt32Parent }, null);
             }
 
             ColumnModel? names = null;

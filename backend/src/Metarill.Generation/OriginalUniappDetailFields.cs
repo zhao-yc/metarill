@@ -223,12 +223,12 @@ internal static class OriginalUniappDetailFields
 this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._originalOptions=this._originalOptions||{};const sequence=(this._originalOptions[{{{key}}}]||0)+1;this._originalOptions[{{{key}}}]=sequence;const current=this.originalContext(),parent=this.entity.{{{targetField}}};this.$nextTick(()=>{if(current()&&parent===this.entity.{{{targetField}}}&&sequence===this._originalOptions[{{{key}}}])this.{{{method}}}();});},{flush:'sync'});
 """);
             var textParent = checkboxModel?.UsesFunctionTextParent == true;
+            var int32Parent = checkboxModel?.UsesFunctionInt32Parent == true;
             c.UsesTextParentKeyCheck |= textParent;
+            c.UsesInt32ParentKeyCheck |= int32Parent;
             // 只按目标发布键的位宽检查请求，表单值保留原类型供业务按钮使用。
-            var invalidParent = textParent ? "!isTextParentKey(optionParent)" :
-                checkboxModel?.UsesFunctionInt32Parent == true
-                    ? "!/^[1-9][0-9]{0,9}$/.test(optionParent)||optionParent.length===10&&optionParent>'2147483647'"
-                    : "!/^[1-9][0-9]{0,18}$/.test(optionParent)||optionParent.length===19&&optionParent>'9223372036854775807'";
+            var invalidParent = textParent ? "!isTextParentKey(optionParent)" : int32Parent ? "!isInt32ParentKey(optionParent)" :
+                "!/^[1-9][0-9]{0,18}$/.test(optionParent)||optionParent.length===19&&optionParent>'9223372036854775807'";
             var guard = $"if(!that._alive||!that.permissionsReady||that.id&&!that.recordReady||{invalidParent})return;";
             load=load.Replace(";that.originalRequest({", ";"+guard+"that.originalRequest({",StringComparison.Ordinal);
         }

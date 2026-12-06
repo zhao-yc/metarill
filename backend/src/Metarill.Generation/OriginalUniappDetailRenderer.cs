@@ -110,6 +110,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             CrossTableReadCompilation.IsTextParent(model,table,page,scope.Column));
         if (c.UsesTextParentKeyCheck || textParent || children.Any(child => child.ParentBusinessKey?.Type == "string?"))
             c.Imports.AppendLine("import { isTextParentKey } from '@/common/yzp_runtime/listPageRuntime';");
+        if (c.UsesInt32ParentKeyCheck)
+            c.Imports.AppendLine("import { isInt32ParentKey } from '@/common/yzp_runtime/listPageRuntime';");
         var childMarkup=Children(c);var values=new Dictionary<string,string>
         {
             ["##mobile_nav_bar##"]=$"<view v-if=\"!is_props\"><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-if='!readOnlyCondition' :border=\"false\" title=\"{Html(page.Source.Name)}\" @clickRight=\"showCustomerButtons\" :rightIcon=\"hasVisibleCustomerButtons ? 'more-filled' : ''\"></uni-nav-bar><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-else :border=\"false\" title=\"{Html(page.Source.Name)}\"></uni-nav-bar></view>",

@@ -161,10 +161,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
     {
         var catalog = WithScopedCheckbox(WithCascades(Catalog()), 0);
         ConfigureDerivedCheckboxScope(catalog, "multi");
-        ConfigureBusinessSelectionParent(catalog, textParent);
-        if (int32Parent)
-            foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "94" or "506" or "business_4"))
-                column.LogicalType = "int32";
+        ConfigureBusinessSelectionParent(catalog, textParent, int32Parent);
         if (globalParent) PublishGlobalBusinessSelectionParent(catalog);
         if (!exact)
             catalog.ConfigPages.Single(page => page.Id == "103").Extra.Remove("exactDataManageMatchField");
@@ -446,14 +443,17 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("logical")]
     [InlineData("logicalText")]
     [InlineData("logicalTextOrdinary")]
+    [InlineData("logicalInt32")]
+    [InlineData("logicalInt32Ordinary")]
     public async Task Function_multiselect_uses_the_published_parent_and_exact_scope(string scenario)
     {
         var textParent = scenario.StartsWith("logicalText", StringComparison.Ordinal);
-        var exact = scenario != "logicalTextOrdinary";
+        var int32Parent = scenario.StartsWith("logicalInt32", StringComparison.Ordinal);
+        var exact = !scenario.EndsWith("Ordinary", StringComparison.Ordinal);
         var catalog=WithScopedCheckbox(WithCascades(Catalog()),scenario=="physical"?1:0);
         var target=catalog.ConfigPages.Single(page=>page.Id=="103");
         var name="name";
-        if (scenario == "logical" || textParent) ConfigureDerivedCheckboxScope(catalog, "multi");
+        if (scenario == "logical" || textParent || int32Parent) ConfigureDerivedCheckboxScope(catalog, "multi");
         else if(scenario=="nested")
         {
             ConfigureDerivedCheckboxScope(catalog,"derived");
@@ -464,7 +464,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
             catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND store_id=@current_store_id";
             catalog.ConfigPageColumns.Add(new(){Id="10319",ConfigPageId="103",ConfigColumnId="19",IsShow=1});
         }
-        if (textParent) ConfigureBusinessSelectionParent(catalog, textParent: true);
+        if (textParent || int32Parent) ConfigureBusinessSelectionParent(catalog, textParent, int32Parent);
         if (!exact) target.Extra.Remove("exactDataManageMatchField");
         target.Extra["type"]=JsonSerializer.SerializeToElement(2);
         catalog.ConfigColumns.Add(new(){Id="39",ConfigTableId="2",ColumnName="review_ids",LogicalType="string",
@@ -498,7 +498,12 @@ public sealed class FunctionTableGenerationTests : IDisposable
             Assert.Contains("PathByKeyAsync(0,LogicalParentId103(parentId),cancellationToken)", code);
             Assert.Contains("""FixedReadFilter.ForTextTree("country_id",[request.ParentId!])""", code);
         }
-        await VerifyVueAsync(output, "GeneratedFunctionScopedMultiProbe.mjs", textParent ? "text-parent" : null);
+        if (int32Parent)
+        {
+            Assert.Contains("!int.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture", code);
+            Assert.Contains("_=LogicalParentId103(parentId);await CrossReader103_", code);
+        }
+        await VerifyVueAsync(output, "GeneratedFunctionScopedMultiProbe.mjs", int32Parent ? "int32-parent" : textParent ? "text-parent" : null);
         await BuildFullAsync(output);
         if(scenario!="nested")return;
         var context=new AssemblyLoadContext("ScopedFunctionMulti."+Guid.NewGuid().ToString("N"),isCollectible:true);
@@ -800,6 +805,8 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("logical")]
     [InlineData("logicalText")]
     [InlineData("logicalTextOrdinary")]
+    [InlineData("logicalInt32")]
+    [InlineData("logicalInt32Ordinary")]
     [InlineData("global")]
     [InlineData("projectExactCompound")]
     [InlineData("projectStoredExactCompound")]
@@ -824,9 +831,10 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var ordinary=scenario.EndsWith("Ordinary",StringComparison.Ordinal);
         if(ordinary)scenario=scenario[..^8];
         var textParent = scenario == "logicalText";
-        if (textParent) scenario = "logical";
+        var int32Parent = scenario == "logicalInt32";
+        if (textParent || int32Parent) scenario = "logical";
         var catalog=WithSingleSelection(Catalog(),scenario);
-        if (textParent) ConfigureBusinessSelectionParent(catalog, textParent: true);
+        if (textParent || int32Parent) ConfigureBusinessSelectionParent(catalog, textParent, int32Parent);
         if(localParent)
         {
             // 让两个物理字段共享项目内主键，并开启实际用到同一数据范围的统计和导出。
@@ -899,7 +907,9 @@ public sealed class FunctionTableGenerationTests : IDisposable
             Assert.Contains("private static string LogicalParentId103", service);
             Assert.Contains("""FixedReadFilter.ForTextTree("country_id",[request.ParentId!])""", service);
         }
-        await VerifyVueAsync(output,"GeneratedFunctionSingleProbe.mjs",textParent ? "text-parent" : null);
+        if (int32Parent)
+            Assert.Contains("!int.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture", service);
+        await VerifyVueAsync(output,"GeneratedFunctionSingleProbe.mjs",int32Parent ? "int32-parent" : textParent ? "text-parent" : null);
         await BuildFullAsync(output);
         var context=new AssemblyLoadContext("FunctionSingleSelection."+Guid.NewGuid().ToString("N"),isCollectible:true);
         try
@@ -912,7 +922,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
     }
 
     /// <summary>原选择控件共用已发布的同一个唯一业务键，保留各自的目标页权限。</summary>
-    private static void ConfigureBusinessSelectionParent(MetadataCatalog catalog, bool textParent)
+    private static void ConfigureBusinessSelectionParent(MetadataCatalog catalog, bool textParent, bool int32Parent = false)
     {
         catalog.ConfigColumns.Add(new()
         {
@@ -935,6 +945,9 @@ public sealed class FunctionTableGenerationTests : IDisposable
                 column.LogicalType = "string";
                 column.ColumnLength = "50";
             }
+        if (int32Parent)
+            foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "94" or "506" or "business_4"))
+                column.LogicalType = "int32";
     }
 
     /// <summary>用原级联第一层发布全局字典，业务键使用实际单列唯一约束。</summary>

@@ -15,7 +15,8 @@ const form=mountGenerated(detail,{},{},{runtimeDirectory})
 const nameRule=process.argv[3]==='name-rule'
 if (nameRule) useOriginalVisibility(form, runtimeDirectory)
 const textParent=process.argv[3]==='text-parent'
-const parentA=textParent?'\u00a0':'9007199254742000',parentB=textParent?'\u202f':'9007199254742001'
+const int32Parent=process.argv[3]==='int32-parent'
+const [parentA,parentB]=int32Parent?[2147483646,2147483647]:textParent?['\u00a0','\u202f']:['9007199254742000','9007199254742001']
 const value='9007199254740997'
 let target
 try {
@@ -24,17 +25,20 @@ try {
  await form.flush()
  assert.equal(form.targets.length,0)
  assert.match(form.dialogs.at(-1).content,/先选择或保存父记录/)
- form.state.entity.reviewCountryId=textParent?'\u001c ':'0007'
- form.state.openSelect39()
- await form.flush()
- assert.equal(form.targets.length,0)
- assert.match(form.dialogs.at(-1).content,/先选择或保存父记录/)
+ // INT 父值按实际位宽检查，并且不接收会被宽松数值解析改变的值。
+ for (const invalid of int32Parent?[2147483648,'0007','42\n']:textParent?['\u001c ']:['0007']) {
+  form.state.entity.reviewCountryId=invalid
+  form.state.openSelect39()
+  await form.flush()
+  assert.equal(form.targets.length,0)
+  assert.match(form.dialogs.at(-1).content,/先选择或保存父记录/)
+ }
  form.state.entity.reviewCountryId=parentA
  form.state.openSelect39()
  await form.flush()
  const earlier=form.targets.at(-1)
  assert.ok(earlier,'有效父键应打开原单选列表')
- assert.equal(earlier.parent_id,parentA)
+ assert.equal(earlier.parent_id,String(parentA))
  form.state.entity.reviewCountryId=parentB
  await form.flush()
  earlier.confirm({id:'9',name:'旧父级',countryLabel:'旧父级'})
@@ -44,12 +48,12 @@ try {
  form.state.openSelect39()
  await form.flush()
  const current=form.targets.at(-1)
- assert.equal(current.parent_id,parentB)
+ assert.equal(current.parent_id,String(parentB))
  const { parent_id,selectedNameField }=current.$props
  target=mountGenerated(listing,{parent_id},{},{runtimeDirectory})
  await target.flush()
  const page=target.pages().at(-1)
- assert.equal(page.options.data.parentId,parentB)
+ assert.equal(page.options.data.parentId,String(parentB))
  const chosen={id:value,[selectedNameField]:'当前候选'}
  target.respond(page,{records:[chosen],total:1,pages:1})
  await target.flush()
