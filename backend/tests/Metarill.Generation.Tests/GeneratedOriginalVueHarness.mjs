@@ -46,7 +46,7 @@ export function mountGenerated(source,props={},route,{components={},runtimeDirec
   {request:yzp.request,getIdentity:detailIdentity,showModal:uni.showModal,hasPagePermission:yzp.hasPagePermission})
  const {createListPageMixin,isTextParentKey,isInt32ParentKey}=exported('listPageRuntime.js','{createListPageMixin,isTextParentKey,isInt32ParentKey}',{uni})
  const createOriginalListOptionsMixin=exported('originalListOptionsMixin.js','createOriginalListOptionsMixin',{uni,yzp,isTextParentKey})
- const createRemoteRelationOptions=exported('remoteRelationOptions.js','createRemoteRelationOptions',{isTextParentKey})
+ const createRemoteRelationOptions=exported('remoteRelationOptions.js','createRemoteRelationOptions',{isTextParentKey,isInt32ParentKey})
  const createOriginalRemoteOptionsMixin=exported('originalRemoteOptionsMixin.js','createOriginalRemoteOptionsMixin',{uni,yzp,createRemoteRelationOptions})
  const createSelectionPageMixin=exported('selectionPageMixin.js','createSelectionPageMixin',{uni,yzp})
  const createOriginalSelectionPageMixin=exported('originalSelectionPageMixin.js','createOriginalSelectionPageMixin',{uni,createSelectionPageMixin})

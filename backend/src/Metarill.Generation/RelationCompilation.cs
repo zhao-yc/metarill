@@ -28,6 +28,7 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
     internal bool FunctionForm { get; init; }
     internal ColumnModel? FunctionParentBusinessKey { get; init; }
     internal bool UsesFunctionTextParent => FunctionParentBusinessKey is { Type: "string?" };
+    internal bool UsesFunctionInt32Parent => FunctionParentBusinessKey is { Type: "int?" };
     internal string? ControlParentPageId { get; init; }
     /// <summary>功能表的物理父字段共用规范主键，文本键按精确值比较。</summary>
     internal bool CanonicalFunctionParent=>FunctionForm&&FixedParent is {Logical:false} parent&&
@@ -412,10 +413,6 @@ internal static class RelationCompilation
             if (functionForm && targetParents.Length > 1)
                 throw new InvalidOperationException("功能表下拉必须绑定唯一目标父范围。");
             var mixedStoredTextParent=sharedTextParent is not null&&owner.Source.IsRongyu==0&&target.Source.IsRongyu==1;
-            var fixedSourceParent = functionForm && targetParents.Length == 1
-                ? FunctionTableSelectionCompilation.ResolveParentField(page, source, targetParents[0].Source)
-                : mixedStoredTextParent||storedInt32Parent ? sourceKeys.MinBy(column=>column.Source.Id,StringComparer.Ordinal)
-                : sourceBinding is null ? null : owner.Columns.Single(column => column.Source.Id == sourceBinding.Column.Id);
             ColumnModel? functionParentBusinessKey = null;
             if (functionForm && source.Source.ControlKind == "List" && targetParents is [var functionParent] &&
                 fixedParent is { Logical: true } &&
@@ -428,6 +425,12 @@ internal static class RelationCompilation
                     throw new InvalidOperationException("功能表 List 的父级范围必须共用同一个已发布业务键。");
                 functionParentBusinessKey = functionParent.Columns.Single(column => column.Source.Id == publishedKey.Id);
             }
+            // 仅目标实际发布 INT 业务键时，允许原功能表使用 INT 表单字段作为父值。
+            var fixedSourceParent = functionForm && targetParents.Length == 1
+                ? FunctionTableSelectionCompilation.ResolveParentField(page, source, targetParents[0].Source,
+                    allowInt32: functionParentBusinessKey is { Type: "int?" })
+                : mixedStoredTextParent||storedInt32Parent ? sourceKeys.MinBy(column=>column.Source.Id,StringComparer.Ordinal)
+                : sourceBinding is null ? null : owner.Columns.Single(column => column.Source.Id == sourceBinding.Column.Id);
             var relation=new RelationModel(source,target,targetPage,name,"findNameId"+target.Name+source.Source.Id,scopes,sourceParents,targetParents,binding,ordering,conditions,
                 fixedSourceParent,fixedParent,mixedStoredTextParent||storedInt32Parent&&owner.Source.IsRongyu==0||sourceBinding?.LogicalPages.Count>0)
             {

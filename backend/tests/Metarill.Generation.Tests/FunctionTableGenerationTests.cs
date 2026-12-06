@@ -1147,7 +1147,11 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("logicalGlobalIntegerBusiness")]
     [InlineData("logicalGlobalIntegerBusiness", true)]
     [InlineData("logicalGlobalIntegerBusinessPlain")]
-    public async Task Function_original_list_uses_one_candidate_scope(string scenario, bool int32Parent = false)
+    [InlineData("logicalIntegerBusiness", true, true)]
+    [InlineData("logicalIntegerBusinessPlain", true, true)]
+    [InlineData("logicalGlobalIntegerBusiness", true, true)]
+    [InlineData("logicalGlobalIntegerBusinessPlain", true, true)]
+    public async Task Function_original_list_uses_one_candidate_scope(string scenario, bool int32Parent = false, bool int32FormParent = false)
     {
         var localParent=scenario.StartsWith("local_",StringComparison.Ordinal);
         if(localParent)scenario=scenario[6..];
@@ -1168,8 +1172,9 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var businessParent=globalBusinessParent||variant is "logicalText" or "logicalIntegerBusiness";
         var businessText=variant is "logicalText" or "logicalGlobalText";
         var catalog = WithFunctionList(Catalog(), businessParent||variant=="treeExact"?"logical":variant);
-        if(businessParent)ConfigureBusinessSelectionParent(catalog,businessText);
-        if(int32Parent)catalog.ConfigColumns.Single(column=>column.Id=="business_4").LogicalType="int32";
+        if (businessParent) ConfigureBusinessSelectionParent(catalog, businessText, int32FormParent);
+        if (int32Parent && !int32FormParent)
+            catalog.ConfigColumns.Single(column=>column.Id=="business_4").LogicalType="int32";
         if(globalBusinessParent)PublishGlobalBusinessSelectionParent(catalog);
         if(localParent)
         {
@@ -1309,7 +1314,13 @@ public sealed class FunctionTableGenerationTests : IDisposable
             Assert.Contains("CompileGlobalCandidate",service);
             Assert.Contains("DerivedOptionsPlan102_39.BindAccount(actor)",service);
         }
-        await VerifyVueAsync(output, "GeneratedFunctionListProbe.mjs", int32Parent?"logicalGlobalInt32Business":compound?"global":scenario);
+        var probe = int32FormParent ? "int32-form-parent" : int32Parent ? "logicalGlobalInt32Business" : compound ? "global" : scenario;
+        await VerifyVueAsync(output, "GeneratedFunctionListProbe.mjs", probe);
+        if (int32Parent)
+        {
+            Assert.Contains("!int.TryParse(targetParentId, NumberStyles.None, CultureInfo.InvariantCulture", service);
+            Assert.Contains("targetParentId!=targetParentKey.ToString(CultureInfo.InvariantCulture)", service);
+        }
         if(globalBusinessParent)
         {
             Assert.Contains("""CompileMultiGlobalParent("1","103")""",service);
@@ -1317,10 +1328,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
             Assert.Contains(".BusinessKeyRowsAsync(OptionsGlobalParent102_39.BindAccount(actor)",service);
             Assert.Contains(businessText
                 ?"""FixedReadFilter.ForTextParent("business_key",targetParentId!,businessKey:true)"""
-                :int32Parent
-                    ?"""new FixedReadFilter("business_key",FixedReadComparison.Equal,(int)(targetParentKey))"""
-                    :"""new FixedReadFilter("business_key",FixedReadComparison.Equal,targetParentKey)""",service);
-            if(int32Parent)Assert.Contains("(targetParentKey) is <1 or >int.MaxValue",service);
+                :"""new FixedReadFilter("business_key",FixedReadComparison.Equal,targetParentKey)""",service);
         }
         else if(businessParent)
         {

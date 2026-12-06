@@ -1455,7 +1455,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                     result.AppendLine("        if (global::Metarill.Core.Metadata.JavaWhitespace.IsBlank(targetParentId)) throw new ArgumentException(\"关联目标范围要求非空文本业务键。\");");
                 else
                 {
-                    result.AppendLine($"        if (!long.TryParse(targetParentId, NumberStyles.None, CultureInfo.InvariantCulture, out var targetParentKey) || targetParentKey <= 0) throw new ArgumentException({Literal("关联目标范围要求有效 targetParentId，请使用 " + relation.Endpoint + "/page 分页合同。")});");
+                    // 同一个窄键同时用于父记录校验和候选，溢出在访问数据库前拒绝。
+                    var targetParentType = relation.UsesFunctionInt32Parent ? "int" : "long";
+                    result.AppendLine($"        if (!{targetParentType}.TryParse(targetParentId, NumberStyles.None, CultureInfo.InvariantCulture, out var targetParentKey) || targetParentKey <= 0) throw new ArgumentException({Literal("关联目标范围要求有效 targetParentId，请使用 " + relation.Endpoint + "/page 分页合同。")});");
                     if(canonicalParent)
                         result.AppendLine("        if(targetParentId!=targetParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"关联目标范围要求规范正整数 targetParentId。\");");
                 }
@@ -1473,7 +1475,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                         {
                             if (relation.FunctionParentBusinessKey is {} businessKey)
                                 result.AppendLine(MultiGlobalParentCompilation.CheckBusinessKey(targetParentPlan,businessKey,
-                                    relation.UsesFunctionTextParent?"targetParentId!":"targetParentKey","locking"));
+                                    relation.UsesFunctionTextParent?"targetParentId!":"targetParentKey","locking",
+                                    valueIsInt32: relation.UsesFunctionInt32Parent));
                             else
                                 result.AppendLine("        if (targetParentId!=targetParentKey.ToString(CultureInfo.InvariantCulture)) throw new ArgumentException(\"关联目标范围要求规范正整数 targetParentId。\");")
                                     .AppendLine(MultiGlobalParentCompilation.Check(targetParentPlan,"targetParentKey","locking"));

@@ -1,5 +1,5 @@
 /** ID 全程按文本比较，零/无效值保留显示但不作为数据库标识发送。 */
-import { isTextParentKey } from './listPageRuntime.js';
+import { isInt32ParentKey, isTextParentKey } from './listPageRuntime.js';
 
 const keyOf = value => value === null || value === undefined || value === '' ? '' : String(value)
 const validId = id => typeof id === 'string' && /^[0-9]{1,19}$/.test(id) && id !== '0' && (id.length < 19 || id <= '9223372036854775807')
@@ -35,6 +35,7 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
    requireTargetParent: !!c.requireTargetParent,
    textParent: !!c.textParent,
    textTargetParent: !!c.textTargetParent,
+   int32TargetParent: !!c.int32TargetParent,
    sameParent: !!c.sameParent,
    readonly: !!c.readonly
   }
@@ -48,7 +49,9 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
   if (c.requireParent && !validParent(c.parentId, c.textParent)) return { c, error: '请先保存或选择来源父记录，当前关联保留原值。' }
   if (c.requireTargetParent) {
    if (c.targetParentId === null && c.sameParent) c.targetParentId = c.parentId
-   if (!validParent(c.targetParentId, c.textTargetParent)) return { c, error: '缺少明确的目标父记录，当前关联只读并保留原值。' }
+   // 目标发布 INT 业务键时，前端与分页、已选接口使用相同位宽和规范值。
+   const validTarget = c.int32TargetParent ? isInt32ParentKey(c.targetParentId) : validParent(c.targetParentId, c.textTargetParent)
+   if (!validTarget) return { c, error: '缺少明确的目标父记录，当前关联只读并保留原值。' }
   }
   return { c, error: '' }
  }

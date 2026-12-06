@@ -40,6 +40,8 @@ internal static class OriginalRemoteOptionsCompilation
             definition["textParent"] = true;
         if (relation.UsesFunctionTextParent || context.SameParent && (relation.SharedTextParent is not null||relation.SharedSelfTreeParent is {TextKey:true}))
             definition["textTargetParent"] = true;
+        if (relation.UsesFunctionInt32Parent)
+            definition["int32TargetParent"] = true;
         // 来源父字段已由候选端点从实际路由绑定，不参与当前表单的自动回传判断。
         var forms = relation.Conditions?.Forms
             .Where(binding => !RelationConditionsCompilation.UsesRouteParent(page, relation, binding)).ToArray();
