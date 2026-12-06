@@ -202,7 +202,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     {
         var singlePage=page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1";
         return ProjectCheckboxPhysicalConditions(catalog,table,page,
-            allowAccount:singlePage,allowExactPhysical:singlePage) is {} syntax
+            allowAccount:singlePage,allowExactPhysical:singlePage,allowJoinedTree:singlePage) is {} syntax
             ?CompileProjectSelfTreeParent(catalog,table,syntax,page,allowGlobalTree:true):null;
     }
 
