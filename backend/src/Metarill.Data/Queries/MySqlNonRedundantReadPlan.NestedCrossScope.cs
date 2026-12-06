@@ -964,7 +964,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 // 候选、名称读取及重算沿完整发布路径，刷新计划同时登记叶和祖先依赖。
                 var publishedGlobalDictionary=GlobalCrossTableTarget.Declared(root)&&MultiCandidateProjectScoped&&
-                    parent.SelfTreeBusinessParent&&MultiCandidatePage is not null;
+                    parent.SelfTreeBusinessParent;
                 var visible=SelfTreeLabelExpression(root,rootAlias,parent.Target,null,conditionOwner:MultiParentOwner?.Owner,
                     globalTreeJoin:publishedGlobalDictionary);
                 var scope="("+visible+") IS NOT NULL";

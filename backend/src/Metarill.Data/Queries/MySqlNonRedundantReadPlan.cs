@@ -759,7 +759,11 @@ public static partial class MySqlNonRedundantReadCompiler
                          SelectedMultiPage is not null&&(field==cascadeLabelField||AdditionalCheckboxLabels.Contains(field)||
                          IsSelectedLogicalParent(field))&&
                          CrossTableStorageColumns.IsLogicalPathField(root,columns[root.Id].Values.ToArray(),field));
-                    if(!logical&&!PublishedGlobalSelfTreeField(column)&&!PublishedGlobalValue(column))
+                    // 原父键只作为范围依赖使用，不能由此加入候选的通用输出。
+                    var scopeTreeKey = !outputs.Contains(field,StringComparer.OrdinalIgnoreCase) &&
+                        HasPublishedTreeRowProject(root,SelectedMultiPage??MultiCandidatePage) &&
+                        MultiCandidateParent is {SelfTreeBusinessParent:true} treeParent && treeParent.HasTarget(column.Id);
+                    if(!logical&&!PublishedGlobalSelfTreeField(column,scopeTreeKey)&&!PublishedGlobalValue(column))
                         throw new NotSupportedException($"全局R0读取字段 {field} 缺少已发布的物理、关联或级联证明。");
                 }
             }

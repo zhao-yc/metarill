@@ -280,7 +280,7 @@ internal static class DatabaseCheckboxCompilation
             var sourceTree=!functionForm&&namePage is not null&&
                 (explicitPage==fixedPage||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
-                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage):null;
+                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage,allowGlobalCheckbox:true):null;
             var sharedSelfTreeParent=sourceTree is not null;
             // 原候选与当前读需要同一联接条件，即使显示名本身是物理字段。
             var selfTreeJoinedScope=sharedSelfTreeParent&&FixedPageConditionCompilation.HasJoinedFields(namePage!);
@@ -439,7 +439,7 @@ internal static class DatabaseCheckboxCompilation
             var controlRead=realtimeRead&&(conditions is not null||
                 scopes.Any(scope=>scope.Source=="parent"||target.IsGlobal&&scope.Source=="project"));
             // 固定页的项目条件进入候选、写和 Excel，实时名称已从实际发布页读取该条件。
-            if(storedIdentityPage)
+            if(storedIdentityPage||sharedSelfTreeParent&&target.IsGlobal)
                 scopes=scopes.Concat(publishedGlobalPage!.Scopes)
                     .DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
             // 旧复选允许只绑定表。具有物理行项目归属的全局目录仍按真实身份限定。

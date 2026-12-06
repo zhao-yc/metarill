@@ -422,20 +422,20 @@ public static partial class MySqlNonRedundantReadCompiler
             (SelectedMultiPage??MultiCandidatePage)?.Id==page.Id;
 
         /// <summary>只开放实际发布树的选择键和逻辑叶名。全局共享行不能依赖调用方的项目私有树。</summary>
-        private bool PublishedGlobalSelfTreeField(ColumnMetadata column)
+        private bool PublishedGlobalSelfTreeField(ColumnMetadata column,bool scopeTreeKey)
         {
             var rootStorage=storage[root.Id];
             // 多值反查仅验证实际发布页声明的显示名，继续要求整条树路径可见。
             var scopedLabel=SelectedMultiPage is not null&&(column.ColumnName==cascadeLabelField||
                 MultiImportFields.Contains(column.ColumnName))&&column.ControlKind!="CascadeTree";
-            if(matching&&!scopedLabel)return false;
-            if(!deferCascadeNames&&!scopedLabel)
+            if(matching&&!scopedLabel&&!scopeTreeKey)return false;
+            if(!deferCascadeNames&&!scopedLabel&&!scopeTreeKey)
                 return IsSelfTreeParent(root,rootStorage,column)&&SelfTreeLabel(catalog,column).Target.Id==root.Id;
             var control=column.ControlKind=="CascadeTree"?column:
                 column.ColumnName.EndsWith("_name",StringComparison.Ordinal)?
                     columns[root.Id].GetValueOrDefault(column.ColumnName[..^5]+"_id"):null;
             // 普通回显已按来源行项目查询；仍须用实际发布页证明独立 INT 树业务键。
-            var publishedTreeParent=control is not null&&(MultiCandidateProjectScoped&&MultiCandidatePage is not null&&
+            var publishedTreeParent=control is not null&&(MultiCandidateProjectScoped&&(SelectedMultiPage??MultiCandidatePage) is not null&&
                 MultiCandidateParent is {SelfTreeBusinessParent:true} parent&&parent.HasTarget(control.Id)||
                 !GlobalCrossCandidate&&HasGlobalRowProject(root)&&catalog.ConfigPages.Where(page=>page.ConfigTableId==root.Id)
                     .Any(page=>MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,root,page)?.HasTarget(control.Id)==true));

@@ -306,6 +306,7 @@ public static class GlobalMultipleRelationTarget
         var exactRealtime=exactPage&&!cached&&(target.IsRongyu==0||!checkbox&&target.IsRongyu==1);
         // 普通与全局业务来源共用真实同父证明；固定字典可以只声明父范围和字面条件。
         var projectParentPage=IsProjectParentPage(target,page,condition,checkbox,allowExact:exactPage);
+        var selfTreeParent=checkbox?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,page):null;
         var staticParentPage=GlobalCrossTableTarget.UsesOnlyParentVariables(condition);
         // 精确字典可由物理门店或商户限定，普通业务来源仍需证明同一持久父键。
         var exactAccountParentPage=exactPage&&UsesAccountAndParent(condition);
@@ -325,7 +326,7 @@ public static class GlobalMultipleRelationTarget
         if((GlobalCrossTableTarget.Declared(owner)||projectParentPage||staticParentPage||exactAccountParentPage)&&
             (checkbox||pageId.Length>0)&&target.IsRongyu==0&&!scoped&&IsPublishedMultiPage(target,page,checkbox,allowExact:exactPage)&&
             (projectParentPage||staticParentPage||condition.Variables.Any(AccountConditionVariables.IsSupported))&&
-            MultiTargetParentScope.CompileGlobalPage(catalog,target,condition,checkbox) is {Logical:false} parent&&
+            (selfTreeParent??MultiTargetParentScope.CompileGlobalPage(catalog,target,condition,checkbox)) is {Logical:false} parent&&
             parent.AdditionalTargets.All(scope=>!scope.Logical))
         {
             var sourceParent=checkbox
@@ -407,7 +408,9 @@ public static class GlobalMultipleRelationTarget
             (Published(field,"isInGrid",field.IsShow)||Published(field,"isInEdit",field.IsEdit))))
             throw new NotSupportedException("全局多选页级名称未在实际字典页发布。");
         var key=columns.SingleOrDefault(column=>column.ColumnName=="id");if(key is null||key.LogicalType!="int64"||key.IsDbNotNull!=1||!Scalar(key))throw new InvalidOperationException("全局多值目标必须使用非空int64物理主键。");
-        if(!scoped&&condition.Fields.Any(field=>!joinedFields.Contains(field)&&!Scalar(columns.Single(column=>column.ColumnName==field))))
+        // 全局自树复选只开放实际发布的物理父条件，其他树选择列仍不能充当普通标量。
+        if(!scoped&&condition.Fields.Where(field=>!joinedFields.Contains(field)).Select(field=>
+            columns.Single(column=>column.ColumnName==field)).Any(column=>!Scalar(column)&&selfTreeParent?.HasTarget(column.Id)!=true))
             throw new NotSupportedException("全局多值目标页条件必须为非凭据物理标量。");
         var nonRedundantExactCheckbox=checkbox&&(exactRealtime||
             cachedNonRedundantExact&&(storedStatic||projectPage||nonRedundantAccountPage||physicalParentPage||logicalProjectParentPage));

@@ -575,7 +575,8 @@ public static partial class MySqlNonRedundantReadCompiler
             AdditionalCheckboxLabels=additionalCheckboxLabels,
             ScopedRootControls=crossBindings.Select(binding=>binding.SourceColumnId).ToHashSet(StringComparer.Ordinal),
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
-            GlobalCrossCandidate=globalDictionary
+            GlobalCrossCandidate=globalDictionary,
+            PublishedSelfTreeProjectScope=globalDictionary&&parent is { SelfTreeBusinessParent:true }
         }.Compile(outputs,dependencies.Concat(extraFields).Concat(pageJoins).Concat(parent is null?[]:
                 parent.AdditionalTargets.Select(item=>item.Target.ColumnName).Prepend(parent.Target.ColumnName))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
@@ -621,7 +622,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         if(GlobalCrossTableTarget.Declared(table))
-            return GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,checkbox,allowExact:true)??
+            return (checkbox ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,table,page) : null) ??
+                GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,checkbox,allowExact:true)??
                 MultiTargetParentScope.CompileGlobalPage(catalog,table,syntax,checkbox);
         var selection=page.Extra.GetValueOrDefault("type").ToString()=="2";
         if((checkbox||selection)&&MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,table,page) is {} treeParent)

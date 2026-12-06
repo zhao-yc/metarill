@@ -86,10 +86,10 @@ internal static class CascadeTreeReadCompilation
 
     /// <summary>共用父参数的原关系控件要求两端物理范围绑定同一发布树、节点键及祖先路径。</summary>
     internal static CascadeTreeReadModel? CommonFixedSourceParent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage,bool singleChoice=false)
+        TableModel target,PageModel targetPage,bool singleChoice=false,bool allowGlobalCheckbox=false)
     {
         // 全局来源与字典分别用实际发布页核对项目和树父；来源证明由 SourceParent 逐字段完成。
-        if(source.IsGlobal&&!target.IsGlobal||target.IsGlobal&&!singleChoice)return null;
+        if(source.IsGlobal&&!target.IsGlobal||target.IsGlobal&&!singleChoice&&!allowGlobalCheckbox)return null;
         var parent=target.IsGlobal?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source):
             singleChoice?MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source):
             MultiTargetParentScope.CompileProjectSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source);
