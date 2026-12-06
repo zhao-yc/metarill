@@ -73,9 +73,18 @@ public static class GenerationMetadataPublisher
             exactListParents.Keys.Concat(exactListParents.Values).ToHashSet(StringComparer.Ordinal);
         var exactListAdmins=published.ConfigPages.Where(page=>exactListParents?.Values.Contains(page.Id)==true)
             .Select(page=>page.YzAdminTypeId).ToHashSet(StringComparer.Ordinal);
+        var globalStored = published.ConfigTables.Where(table => table.IsRongyu == 1 && GlobalCrossTableTarget.Declared(table))
+            .Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
+        var globalLists = published.ConfigColumns.Where(column => column.ControlKind == "List" && globalStored.Contains(column.ConfigTableId)).ToArray();
+        var globalListTables = globalLists.Select(column => column.ConfigTableId).ToHashSet(StringComparer.Ordinal);
+        var globalListFields = globalLists.Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
+        // 维护宿主重新编译名称副本时，需要保留总览的只读事实和实际声明的下拉覆盖。
+        var readOnlyListPages = published.ConfigPages.Where(page => globalListTables.Contains(page.ConfigTableId) &&
+            !ReadOnlyViewPagePolicy.HasWriteActions(page)).Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
         // 业务键传播需要在宿主重启后重新证明实际名称页与固定范围。
         // 名称缓存保留证明所需的来源覆盖及目标字段。
-        bool KeepsCacheProof(PageColumnMetadata field)=>cacheProofFields?.Contains((field.ConfigPageId,field.ConfigColumnId))==true;
+        bool KeepsCacheProof(PageColumnMetadata field) => cacheProofFields?.Contains((field.ConfigPageId, field.ConfigColumnId)) == true ||
+            readOnlyListPages.Contains(field.ConfigPageId) && globalListFields.Contains(field.ConfigColumnId);
         // 精确业务的宿主查询重新证明筛选字段，保留该页原开关及独立的列表、详情可见性。
         bool KeepsFilterProof(PageColumnMetadata field)=>businessFilterPages?.Contains(field.ConfigPageId)==true&&field.IsListFilterEnabled();
         bool KeepsVisibility(PageColumnMetadata field)=>labelPages.Contains(field.ConfigPageId)||nestedPages.Contains(field.ConfigPageId)||businessPages.Contains(field.ConfigPageId)||exactListPages.Contains(field.ConfigPageId)||KeepsCacheProof(field)||KeepsFilterProof(field);
@@ -100,7 +109,20 @@ public static class GenerationMetadataPublisher
         var globalR0Pages=published.ConfigPages.Where(page=>published.ConfigTables.Any(table=>table.Id==page.ConfigTableId&&table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))).Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         // 只有实际参与传播或维护的级联目标页才下发其常量条件。
         var globalRowProjects=published.ConfigColumns.Where(column=>column.ColumnName=="yz_project_id").Select(column=>column.ConfigTableId).ToHashSet(StringComparer.Ordinal);
-        published.ConfigPages=published.ConfigPages.Select(page=>new PageMetadata{WhereSql=(globalR0Pages.Contains(page.Id)&&globalRowProjects.Contains(page.ConfigTableId)||cascadePages?.Contains(page.Id)==true||labelPages.Contains(page.Id)||labelOwnershipPages.Contains(page.Id)||nestedPages.Contains(page.Id)||businessPages.Contains(page.Id)||exactListPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)?page.WhereSql:"",Id=page.Id,ConfigTableId=page.ConfigTableId,YzProjectId=page.YzProjectId,YzAdminTypeId=page.YzAdminTypeId,Extra=ExecutionPageFlags(page)}).ToList();
+        published.ConfigPages = published.ConfigPages.Select(page =>
+        {
+            var readOnlyList = readOnlyListPages.Contains(page.Id);
+            var keepsCondition = globalR0Pages.Contains(page.Id) && globalRowProjects.Contains(page.ConfigTableId) ||
+                cascadePages?.Contains(page.Id) == true || labelPages.Contains(page.Id) || labelOwnershipPages.Contains(page.Id) ||
+                nestedPages.Contains(page.Id) || businessPages.Contains(page.Id) || exactListPages.Contains(page.Id) ||
+                rootListPages?.Contains(page.Id) == true;
+            return new PageMetadata
+            {
+                Id = page.Id, ConfigTableId = page.ConfigTableId, YzProjectId = page.YzProjectId, YzAdminTypeId = page.YzAdminTypeId,
+                WhereSql = keepsCondition ? page.WhereSql : "", Extra = ExecutionPageFlags(page),
+                IsNew = readOnlyList ? 0 : 1, IsSave = readOnlyList ? 0 : 1, IsDelete = readOnlyList ? 0 : 1
+            };
+        }).ToList();
         // 精简目录保留会影响候选资格的原页面属性，避免多个页面在发布后意外变成同一候选。
         Dictionary<string,JsonElement> ExecutionPageFlags(PageMetadata page)
         {

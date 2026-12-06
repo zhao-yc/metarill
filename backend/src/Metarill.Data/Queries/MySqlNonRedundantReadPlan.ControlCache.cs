@@ -99,8 +99,8 @@ public static partial class MySqlNonRedundantReadCompiler
         private MultiSourceParent? StoredListUpperCacheBinding(TableMetadata table, ColumnMetadata foreign,
             PageMetadata targetPage, MultiTargetParentScope parent, PageMetadata? sourcePage)
         {
-            var pages = sourcePage is null ? catalog.ConfigPages.Where(page => page.ConfigTableId == table.Id).ToArray() : [sourcePage];
-            var bindings = new List<MultiSourceParent>(pages.Length);
+            var pages = sourcePage is null ? ProjectScopedSingleRelationTarget.CachedListSourcePages(catalog, table, foreign) : [sourcePage];
+            var bindings = new List<MultiSourceParent>(pages.Count);
             foreach (var page in pages)
             {
                 var proof = RedundantSharedParents.Compile(catalog, table.Id, page.Id).GetValueOrDefault(foreign.Id);

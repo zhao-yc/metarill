@@ -542,7 +542,7 @@ public static class ProjectScopedSingleRelationTarget
         if(foreign.ControlKind!="List")return FixedConditionPlan.Compile(null,members);
         using var definition=Definition(foreign);
         var fixedQuery=UsesFixedListCandidates(catalog);
-        var pages=sourcePage is null?catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id).ToArray():[sourcePage];
+        var pages=sourcePage is null?CachedListSourcePages(catalog,owner,foreign):[sourcePage];
         var definitions=pages.Select(page=>
         {
             using var overlay=PageDetail(catalog,page,foreign);
@@ -561,6 +561,20 @@ public static class ProjectScopedSingleRelationTarget
         string Normalize(string text)=>string.Join(" AND ",FixedConditionPlan.Compile(text,members).Terms
             .Where(term=>GlobalCrossTableTarget.Declared(target)||!ProjectTerm(term))
             .Select(term=>term.ToDefinition()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>全局冗余下拉的名称副本由实际关系入口决定。只读总览仅消费存储结果。</summary>
+    public static IReadOnlyList<PageMetadata> CachedListSourcePages(MetadataCatalog catalog, TableMetadata owner,
+        ColumnMetadata foreign)
+    {
+        var pages = catalog.ConfigPages.Where(page => page.ConfigTableId == owner.Id).ToArray();
+        if (owner.IsRongyu != 1 || !GlobalCrossTableTarget.Declared(owner)) return pages;
+
+        var mapped = catalog.ConfigPageColumns.Where(field => field.ConfigColumnId == foreign.Id)
+            .Select(field => field.ConfigPageId).ToHashSet(StringComparer.Ordinal);
+        var sources = pages.Where(page => mapped.Contains(page.Id) || ReadOnlyViewPagePolicy.HasWriteActions(page)).ToArray();
+        // 没有实际关系入口时保留原表级定义，避免丢失已声明的条件。
+        return sources.Length > 0 ? sources : pages;
     }
 
     /// <summary>无父字典认领物理常量和原账号等值；维护编译再证明所有来源页使用同一持久归属列。</summary>

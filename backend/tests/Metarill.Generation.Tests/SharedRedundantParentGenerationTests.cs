@@ -1,4 +1,5 @@
 using System.Reflection;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
@@ -211,11 +212,12 @@ public sealed class SharedRedundantParentGenerationTests
 
     /// <summary>按实际项目发布的冗余来源和字典共用原父级，页级下拉条件与物理缓存各沿自己的范围。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Global_redundant_mixed_parent_preserves_the_published_list(bool sourceForm, bool controlUpper)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task Global_redundant_mixed_parent_preserves_the_published_list(bool sourceForm, bool controlUpper, bool includeSummary)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject: false, files: true);
         var source = catalog.ConfigTables.Single(table => table.Id == "2");
@@ -239,6 +241,24 @@ public sealed class SharedRedundantParentGenerationTests
             AddCache("3911", "entry_division");
         }
         if (sourceForm) GlobalSharedParentGenerationTests.AddMixedParentForm(catalog);
+        if (includeSummary)
+        {
+            // 总览读取已存的名称副本，既不开放关联控件，也不建立可写业务入口。
+            const string summaryId = "208";
+            var summary = new PageMetadata { Id = summaryId, ConfigTableId = source.Id, YzProjectId = catalog.YzProjectId,
+                YzAdminTypeId = dictionary.YzAdminTypeId, WhereSql = "yz_project_id=@current_yz_project_id",
+                IsNew = 0, IsSave = 0, IsDelete = 0, IsCopy = 0, IsImport = 0 };
+            catalog.ConfigPages.Add(summary);
+            catalog.ConfigPageColumns.Add(new() { Id = "2083910", ConfigPageId = summaryId, ConfigColumnId = "3910",
+                YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 0 });
+            // 开放写入后，仍须核对该入口和原业务页是否共用等价缓存条件。
+            summary.IsSave = 1;
+            var error = Assert.Throws<InvalidOperationException>(() => ProjectScopedSingleRelationTarget.ControlScope(
+                catalog, source, catalog.ConfigColumns.Single(column => column.Id == "91"),
+                catalog.ConfigTables.Single(candidate => candidate.Id == dictionary.ConfigTableId)));
+            Assert.Contains("来源页附加条件必须一致", error.Message);
+            summary.IsSave = 0;
+        }
         var model = GenerationModel.Create(catalog, "Example.GlobalR1MixedParent");
         var table = model.Tables.Single(candidate => candidate.Source.Id == source.Id);
         var page = table.Pages.Single(candidate => candidate.Source.Id == "206");
@@ -254,6 +274,12 @@ public sealed class SharedRedundantParentGenerationTests
         Assert.Contains(RelationPropagationCompilation.DerivedBindings(model), binding =>
             binding.Cache.Source.ColumnName == "owner_country_name" && binding.ScopedSinglePageId == dictionary.Id);
         Assert.Contains("owner_country_name", MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns[table.Source.TableName]);
+        if (includeSummary)
+        {
+            var summary = table.Pages.Single(candidate => candidate.Source.Id == "208");
+            Assert.Contains(summary.Readable, column => column.Source.ColumnName == "owner_country_name");
+            Assert.DoesNotContain(RelationCompilation.ForPage(model, summary), candidate => candidate.SourceColumn == list);
+        }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
         Assert.Single(new Metarill.Runtime.Files.FileMetadataContext([catalog]).Catalogs);
@@ -270,6 +296,11 @@ public sealed class SharedRedundantParentGenerationTests
             Assert.Contains("OptionsGlobalParent206_91", service);
             Assert.Contains("[\"formParameters.entryZone\"] = entity.EntryZone", service);
             Assert.Contains("entity.EntryDivisionId", service);
+            if (includeSummary)
+            {
+                Assert.DoesNotContain("Update208Async(", service);
+                Assert.DoesNotContain("OptionsGlobalParent208_91", service);
+            }
             foreach (var operation in new[] { "restore", "build" })
                 await NonRedundantApplicationFixture.BuildAsync(output, operation);
             var probe = NonRedundantApplicationFixture.Start("node", output);
