@@ -48,11 +48,13 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     /// <summary>原列表勾选的加载和冗余数组匹配共用同一候选范围证明。</summary>
     internal bool SupportsRedundantArrayFilter =>
         FormParentField is not null || SharedLogicalParentScope || HasStoredIdentityScope || HasStoredStaticScope ||
-        HasProjectStoredScope || HasStoredGlobalParentScope || HasNonRedundantGlobalPhysicalParentScope || ProjectFormScope || SharedTextParent is not null;
+        HasProjectStoredScope || HasStoredGlobalParentScope || HasNonRedundantGlobalPhysicalParentScope || ProjectFormScope ||
+        SharedTextParent is not null || IndependentSelfTreeSource;
     internal ExactDataManageModel? ExactTarget { get; init; }
     internal IReadOnlyList<(CrossTableReadModel Read,int Index)> LogicalSourcePaths { get; init; } = [];
     internal bool LogicalSourceParent => LogicalSourcePaths.Count>0;
     internal bool IndependentSourceParent { get; init; }
+    internal bool IndependentSelfTreeSource { get; init; }
     internal IReadOnlyList<SharedRedundantParentPath> IndependentStoredSourcePaths { get; init; } = [];
     internal ColumnModel? SharedTextParent { get; init; }
     internal ColumnModel? LogicalParentBusinessKey { get; init; }
@@ -457,9 +459,14 @@ internal static class DatabaseCheckboxCompilation
             if(scopes.Any(scope=>scope.Column.Type is not("long?" or "int?" or "string?")||!NonRedundantReadCompilation.Physical(model,target,scope.Column)&&!PublishedLogicalParent(scope.Column)||scope.Column.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,scope.Column)))return Gap("身份／父范围必须绑定真实物理ID标量或已发布的逻辑父级。");
             TableModel Parent(ColumnModel column)=>model.Tables.SingleOrDefault(parent=>column.Source.LinkConfigTableId.Length>0?parent.Source.Id==column.Source.LinkConfigTableId:parent.Source.TableName+"_id"==column.Source.ColumnName)??throw new InvalidOperationException("复选父范围缺少明确真实父表。");
             var textSource=CrossTableReadCompilation.TextSourceParent(model,table,page);
-            if(sourceScopeColumns.Any(column=>(column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,column)&&
-                !(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,column)))||column.IsJsonArray||
-                column.Type is not("long?" or "string?")))return Gap("来源父必须为固定标量ID。");
+            var sourceBindings=sourceScopeColumns.Select(column=>(Column:column,
+                Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
+                Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
+            if(sourceBindings.Any(binding=>(binding.Column!=textSource&&!NonRedundantReadCompilation.Physical(model,table,binding.Column)&&
+                !(sharedTextParent is not null&&NonRedundantCrossParentCompilation.IsText(model,table,page,binding.Column)))||
+                binding.Column.IsJsonArray||
+                binding.Column.Type is not("long?" or "string?")&&!(binding.Column.Type=="int?"&&binding.Tree is not null)))
+                return Gap("来源父必须为固定标量ID。");
             var physicalParents=scopes.Where(scope=>scope.Source=="parent").ToArray();
             var pageHasParent=logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true;
             var independentDictionary=physicalParents.Length==0&&!pageHasParent&&
@@ -470,15 +477,19 @@ internal static class DatabaseCheckboxCompilation
                 foreach(var column in sourceScopeColumns)
                     if(SharedRedundantParentCompilation.ForColumn(model,table,page,column).SingleOrDefault() is {} path)
                         storedPaths.Add(column.Source.Id,path);
-            var sourceBindings=sourceScopeColumns.Select(column=>(Column:column,Path:NonRedundantCrossParentCompilation.Find(model,table,page,column))).ToArray();
-            // 物理和稀疏来源均不可把同一父参数同时解释为主键和业务键。
-            if(independentDictionary&&sourceBindings.Select(binding=>(
-                    binding.Path is {} path?path.Read.Levels[path.Index]:storedPaths.GetValueOrDefault(binding.Column.Source.Id)?.Level)
-                ?.AlternateKey?.Source.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
+            var independentSelfTreeSource=independentDictionary&&sourceBindings.Any(binding=>binding.Tree is not null);
+            // 目标有自身父条件时，两端仍需先证明使用同一个实际业务键。
+            if(!independentDictionary&&sourceBindings.Any(binding=>binding.Tree is {Key.IsId:false}))
+                return Gap("复选目标父尚未证明使用与来源自树相同的业务键。");
+            // 一个父参数只能对应同一个已发布键；独立字典不会用该参数过滤自身。
+            CrossTableLevelModel? CrossLevel(ColumnModel column,(CrossTableReadModel Read,int Index)? path)=>
+                path is {} current?current.Read.Levels[current.Index]:storedPaths.GetValueOrDefault(column.Source.Id)?.Level;
+            if(independentDictionary&&sourceBindings.Select(binding=>binding.Tree is {} tree
+                    ?tree.Key.IsId?null:tree.Key.Source.Id
+                    :CrossLevel(binding.Column,binding.Path)?.AlternateKey?.Source.Id)
+                .Distinct(StringComparer.Ordinal).Skip(1).Any())
                 return Gap("独立复选字典的多个来源父范围须使用同一个已发布父键。");
-            var parents=sourceBindings.Select(binding=>binding.Path is {} path?path.Read.Levels[path.Index].Target:
-                    storedPaths.GetValueOrDefault(binding.Column.Source.Id)?.Level.Target??
-                    (binding.Column==textSource?SharedRedundantParentCompilation.ForColumn(model,table,page,binding.Column).Single().Level.Target:Parent(binding.Column)))
+            var parents=sourceBindings.Select(binding=>binding.Tree?.Target??CrossLevel(binding.Column,binding.Path)?.Target??Parent(binding.Column))
                 .DistinctBy(parent=>parent.Source.Id).ToArray();
             if(parents.Length>1)return Gap("多个来源范围必须绑定同一真实父表。");
             // 目标只有一个 parentId；用可还原的逻辑键作为来源代表，其他同父范围仍逐条验证。
@@ -499,7 +510,7 @@ internal static class DatabaseCheckboxCompilation
                     Metarill.Data.Queries.NonRedundantReads.RequireCompoundGlobalSourceParent(model.Catalog,target.Source.Id,namePage!.Source.Id,owner);
                 sourceParent=sourceScopeColumns.Single(column=>column.Source.Id==owner.Column.Id);
             }
-            var independentSourceParent=independentDictionary&&(logicalSource||textSource is not null||storedPaths.Count>0);
+            var independentSourceParent=independentSelfTreeSource||independentDictionary&&(logicalSource||textSource is not null||storedPaths.Count>0);
             if(textSource is not null&&!independentSourceParent&&sharedTextParent is null)
                 return Gap("复选目标父尚未证明使用与来源相同的文本业务键。");
             if(logicalSource&&!independentSourceParent&&physicalParents.Length==0&&!pageHasParent)
@@ -704,8 +715,8 @@ internal static class DatabaseCheckboxCompilation
                 HasProjectStoredScope=projectStoredScope,
                 HasJoinedLabelScope=joinedLabelPage is not null,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
-                    (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1)&&
-                    sourceScopeColumns.Length>1,
+                    (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1||
+                     independentSelfTreeSource&&!logicalSource)&&sourceScopeColumns.Length>1,
                 ProjectFormScope=projectForm is not null,
                 GlobalRealtimeNameOverride=globalRealtimeNameOverride,
                 GlobalPageOverride=globalPageOverride,
@@ -713,6 +724,7 @@ internal static class DatabaseCheckboxCompilation
                     logicalPage.Scopes.Any(scope=>scope.Source=="parent"&&NonRedundantCrossParentCompilation.Managed(model,target,logicalPage,scope.Column)),
                 ExactTarget=exactTarget,
                 IndependentSourceParent=independentSourceParent,
+                IndependentSelfTreeSource=independentSelfTreeSource,
                 IndependentStoredSourcePaths=storedPaths.Values.DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray(),
                 SharedTextParent=sharedTextParent,
                 LogicalParentBusinessKey=logicalParentBusinessKey,

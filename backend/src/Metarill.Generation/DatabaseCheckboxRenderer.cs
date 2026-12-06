@@ -52,6 +52,11 @@ internal static class DatabaseCheckboxRenderer
                 .AppendLine("        ValidateActor(actor);if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException(\"数据库复选要求真实当前身份。\");")
                 .AppendLine("        if(locking&&session.CurrentTransaction is null)throw new InvalidOperationException(\"复选最终校验必须加入实际写事务。\");");
             if(def.SourceParent is null)result.AppendLine("        if(!string.IsNullOrWhiteSpace(parentId))throw new ArgumentException(\"当前复选来源未声明父范围。\");");
+            else if(def.IndependentSelfTreeSource)
+            {
+                // 自树父参数是来源页实际发布的节点键，沿原页面访问范围核验并锁定祖先。
+                result.AppendLine($"        await ValidateParents{page.Source.Id}Async(parentId,actor,cancellationToken,locking:locking);");
+            }
             else if(def.LogicalSourceParent)
             {
                 result.AppendLine($"        var parentKey=LogicalParentId{page.Source.Id}(parentId);");
@@ -240,7 +245,7 @@ internal static class DatabaseCheckboxRenderer
     private static string ParentValue(ColumnModel? field,string entity)=>field is null?"null":field.Type=="string?"
         ?entity+"."+field.Property:entity+"."+field.Property+"?.ToString(CultureInfo.InvariantCulture)";
 
-    /// <summary>逐一核对来源页的同父物理字段，保存及名称导出共用精确十进制字符串。</summary>
+    /// <summary>用序数比较核对同父物理字段，保留业务文本及规范数字的原值。</summary>
     internal static string RequireMatchingParents(DatabaseCheckboxModel def,string entity,string indent)
     {
         if(!def.CompoundPhysicalSource)return "";
