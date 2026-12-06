@@ -133,7 +133,7 @@ public sealed class IndexWorkbenchIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.Business().SaveAsync(IndexWorkbenchFixture.Payload(current, f.Index("yzp_idx_valid"), f.Index(id: foreign.Id))));
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.Business().SaveAsync(IndexWorkbenchFixture.Payload(current, f.Index(columnId: f.Metadata.OtherColumnId.ToString()))));
         Assert.Equal(current.Revision, (await f.Snapshot()).Revision);
-        var two = await f.Business().SaveAsync(IndexWorkbenchFixture.Payload(current, f.Index("yzp_idx_first"), f.Index("yzp_idx_second")));
+        var two = await f.Business().SaveAsync(IndexWorkbenchFixture.Payload(current, f.Index("yzp_idx_first"), f.Index("yzp_idx_second", direction: "DESC")));
         await Assert.ThrowsAsync<InvalidOperationException>(() => f.Business().SaveAsync(IndexWorkbenchFixture.Payload(two, f.Index("yzp_idx_first", two.Indexes[0].Id, childId: two.Indexes[1].Columns[0].Id), two.Indexes[1])));
         Assert.Equal(two.Revision, (await f.Snapshot()).Revision);
     }

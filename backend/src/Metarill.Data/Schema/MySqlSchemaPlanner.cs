@@ -117,6 +117,12 @@ public static class MySqlSchemaPlanner
             if (actual is null)
             {
                 RequireFreshTableIndexKeyLengths(expectedTable);
+                var freshIndexes = new List<IndexSchema>();
+                foreach (var index in expectedTable.Indexes ?? [])
+                {
+                    RequireDistinctIndex(expectedTable.Name, index, freshIndexes);
+                    freshIndexes.Add(index);
+                }
                 changes.Add(new SchemaChange("createTable", expectedTable.Name, null,
                     $"CREATE TABLE {Quote(expectedTable.Name)} ({string.Join(", ", expectedTable.Columns.Select(column => Definition(column)).Concat((expectedTable.Indexes ?? []).Select(IndexDefinition)))}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"));
                 continue;
@@ -142,20 +148,31 @@ public static class MySqlSchemaPlanner
                     changes.Add(new SchemaChange("widenColumn", actual.Name, found.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {definition}"));
                 }
             }
+            var indexes = (actual.Indexes ?? []).ToList();
             foreach (var index in expectedTable.Indexes ?? [])
             {
-                var foundIndex = actual.Indexes?.SingleOrDefault(x => x.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase));
+                var foundIndex = indexes.SingleOrDefault(item => item.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase));
                 if (foundIndex is null)
+                {
+                    RequireDistinctIndex(actual.Name, index, indexes);
                     changes.Add(new SchemaChange("addIndex", actual.Name, null, $"ALTER TABLE {Quote(actual.Name)} ADD {IndexDefinition(index)}"));
+                    indexes.Add(index);
+                }
                 // 元数据声明的普通索引要求覆盖完整列，且能被查询优化器使用。
-                else if (foundIndex.HasUnsupportedPhysicalFeatures || foundIndex.Unique != index.Unique ||
-                    !foundIndex.Columns.SequenceEqual(index.Columns, StringComparer.OrdinalIgnoreCase) ||
-                    !IndexDirectionRules.Read(foundIndex).SequenceEqual(IndexDirectionRules.Read(index), StringComparer.Ordinal))
+                else if (foundIndex.HasUnsupportedPhysicalFeatures || !foundIndex.HasSameDefinition(index))
                     throw new InvalidOperationException($"索引 {actual.Name}.{index.Name} 已存在但结构不同，请单独制定迁移方案。");
             }
             // 未声明列不自动删除：元数据可能仅管辖一部分列，显式删除需后续独立方案。
         }
         return changes.AsReadOnly();
+    }
+
+    /// <summary>只拦截新建的等价普通全列索引，已有定义和特殊物理索引可继续反查。</summary>
+    private static void RequireDistinctIndex(string table, IndexSchema index, IEnumerable<IndexSchema> existing)
+    {
+        var duplicate = existing.FirstOrDefault(item => !item.HasUnsupportedPhysicalFeatures && index.HasSameDefinition(item));
+        if (duplicate is not null)
+            throw new InvalidOperationException($"表 {table} 的索引 {index.Name} 与 {duplicate.Name} 定义重复。");
     }
 
     /// <summary>新表固定使用 utf8mb4。只拦截字符和二进制列本身就超过 InnoDB 键长上限的配置。</summary>

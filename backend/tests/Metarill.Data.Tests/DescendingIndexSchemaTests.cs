@@ -46,6 +46,27 @@ public sealed partial class DescendingIndexSchemaTests
         provider.Directions=["A","A"];await Assert.ThrowsAsync<InvalidOperationException>(()=>service.PreviewAsync(Catalog()));Assert.Equal(0,provider.Ddl);
         provider.Directions=["?","A"];await Assert.ThrowsAsync<NotSupportedException>(()=>service.InspectAsync(Catalog()));Assert.Equal(0,provider.Ddl);Assert.True(provider.FactoryCommands>0);Assert.Equal(provider.CreatedCommands,provider.FactoryCommands);
     }
+    /// <summary>已存在的物理索引换名后仍是等价定义，原结构服务在预览阶段拒绝追加。</summary>
+    [Fact]
+    public async Task Preview_rejects_duplicate_definition_from_physical_snapshot()
+    {
+        var provider = new RecordingProvider { TableExists = true, Directions = ["D", "A"] };
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog();
+        Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+        catalog.ConfigIndexes[0] = JsonSerializer.SerializeToElement(new
+        {
+            id = "index", configTableId = "table", indexName = "yzp_idx_new_name", isUnique = 0
+        });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+        Assert.Contains("yzp_idx_new_name", error.Message);
+        Assert.Contains("yzp_idx_value", error.Message);
+        Assert.Empty(service.History);
+        Assert.Equal(0, provider.Ddl);
+    }
+
     /// <summary>同名索引只有物理语义一致时才允许零差异，未声明索引继续由数据库管理员维护。</summary>
     [Theory]
     [InlineData(10, "BTREE", "YES")]

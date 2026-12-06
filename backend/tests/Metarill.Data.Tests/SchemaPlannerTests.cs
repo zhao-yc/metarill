@@ -121,6 +121,58 @@ public sealed class SchemaPlannerTests
         Assert.DoesNotContain("DROP", change.Sql);
     }
 
+    /// <summary>按唯一性、实际列顺序和排序方向识别完整重复索引，预览在生成 DDL 前拒绝。</summary>
+    [Theory]
+    [InlineData("fresh")]
+    [InlineData("scoped")]
+    [InlineData("add")]
+    [InlineData("renamed")]
+    public void Preview_rejects_an_exact_duplicate_secondary_index(string entry)
+    {
+        var columns = new[] { new ColumnSchema("id", "bigint", false, true),
+            new ColumnSchema("title", "varchar(64)", true), new ColumnSchema("category_id", "bigint", true) };
+        var original = new IndexSchema("unmanaged_title", false, ["Title", "category_id"]);
+        var duplicate = new IndexSchema("yzp_idx_copy", false, ["title", "category_id"]) { Directions = ["asc", "ASC"] };
+        var current = new DatabaseSchema("test_db", entry is "fresh" or "scoped" ? [] :
+            [new("test_record", columns, Indexes: [original])]);
+        var desired = new DatabaseSchema("test_db", [new("test_record", columns,
+            Indexes: entry == "renamed" ? [duplicate] : [original, duplicate])]);
+
+        var failure = Assert.ThrowsAny<InvalidOperationException>(() =>
+            entry == "scoped" ? SchemaService.CompareOperation(SchemaOperationKind.CreateTable, current, desired) :
+                MySqlSchemaPlanner.Compare(current, desired));
+        Assert.Contains(original.Name, failure.Message);
+        Assert.Contains(duplicate.Name, failure.Message);
+    }
+
+    /// <summary>支持已有重复结构的零差异核对，方向、顺序和唯一性变化仍可生成。</summary>
+    [Fact]
+    public void Preview_preserves_existing_same_shape_names_and_distinguishes_other_indexes()
+    {
+        var columns = new[] { new ColumnSchema("id", "bigint", false, true),
+            new ColumnSchema("title", "varchar(64)", true), new ColumnSchema("category_id", "bigint", true) };
+        var first = new IndexSchema("yzp_idx_existing", false, ["title", "category_id"]);
+        var second = first with { Name = "legacy_same_shape" };
+        var snapshot = new DatabaseSchema("test_db", [new("test_record", columns, Indexes: [first, second])]);
+        Assert.Empty(MySqlSchemaPlanner.Compare(snapshot, snapshot));
+
+        var additions = new[]
+        {
+            first with { Name = "yzp_uk_title", Unique = true },
+            first with { Name = "yzp_idx_reverse_order", Columns = ["category_id", "title"] },
+            first with { Name = "yzp_idx_title_desc", Directions = ["DESC", "ASC"] },
+            first with { Name = "yzp_idx_prefix_columns", Columns = ["title"] }
+        };
+        var desired = snapshot with { Tables = [snapshot.Tables[0] with { Indexes = [first, second, .. additions] }] };
+        Assert.Equal(additions.Length, MySqlSchemaPlanner.Compare(snapshot, desired).Count);
+
+        // 反查出的前缀、表达式等与普通全列 BTREE 不是同一定义。
+        var unsupported = snapshot with { Tables = [snapshot.Tables[0] with
+            { Indexes = [second with { HasUnsupportedPhysicalFeatures = true }] }] };
+        Assert.Equal("addIndex", Assert.Single(MySqlSchemaPlanner.Compare(unsupported,
+            snapshot with { Tables = [snapshot.Tables[0] with { Indexes = [first] }] })).Kind);
+    }
+
     /// <summary>同一份元数据的整库和定向建表预览遵守已知的 InnoDB 键长上限。</summary>
     [Theory]
     [InlineData(769, 0, false)]

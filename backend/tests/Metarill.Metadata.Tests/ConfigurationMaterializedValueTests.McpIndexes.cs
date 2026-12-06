@@ -113,6 +113,53 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before, f.Snapshot());
     }
 
+    /// <summary>两个写入入口都先核对最终索引集合。已有重复项允许关闭或保留，不能再启用等价项。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Index_write_rejects_new_exact_duplicate_and_allows_disabling_legacy_one(bool mcp)
+    {
+        using var f = new Fixture();
+        f.Add("config_index", IndexRow(61, 1, 10, "external_title"));
+        f.Add("config_index", IndexRow(62, 1, 10, "yzp_idx_legacy"));
+        f.Add("config_index_column", IndexChild(63, 61));
+        f.Add("config_index_column", IndexChild(64, 62));
+        var reader = new ConfigurationMetadataReader(f.Store, f.Authorization);
+        var writer = new IndexWorkbenchBusiness(f.Store, f.Authorization, f.Ids);
+        var table = JsonSerializer.SerializeToElement(new { configTableId = "10" });
+        var original = await writer.SnapshotAsync(table);
+        var before = f.Snapshot();
+        object Index(string name, int enabled = 1, string? id = null, string? child = null, string direction = "ASC") =>
+            new { id = id ?? "", indexName = name, indexType = "NORMAL", isEnabled = enabled,
+                columns = new[] { new { id = child ?? "", configColumnId = "20", columnName = "SOURCE_COLUMN",
+                    sortNo = 100, sortDirection = direction } } };
+        JsonElement Request(string revision, params object[] indexes) =>
+            JsonSerializer.SerializeToElement(new { configTableId = "10", revision, indexes });
+        Task<IndexWorkbenchSnapshot> Save(params object[] indexes) => writer.SaveAsync(Request(original.Revision, indexes));
+
+        var error = mcp
+            ? (InvalidOperationException)await Assert.ThrowsAsync<BusinessRuleException>(() => writer.SaveMcpAsync(
+                "10", "yzp_idx_copy", "NORMAL", [new(ConfigColumnId: "20")], null, null, reader, default))
+            : await Assert.ThrowsAsync<InvalidOperationException>(() => Save(Index("yzp_idx_legacy", id: "62", child: "64"), Index("yzp_idx_copy")));
+        Assert.Contains("yzp_idx_copy", error.Message);
+        Assert.Contains("external_title", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var retained = await Save(Index("yzp_idx_legacy", id: "62", child: "64"));
+        Assert.Equal(1, Assert.Single(retained.Indexes).IsEnabled);
+        var repaired = await writer.SaveAsync(Request(retained.Revision,
+            Index("yzp_idx_legacy", enabled: 0, id: "62", child: "64"), Index("yzp_idx_desc", direction: "DESC")));
+        Assert.Equal(0, Assert.Single(repaired.Indexes, index => index.Id == "62").IsEnabled);
+        var distinct = Assert.Single(repaired.Indexes, index => index.IndexName == "yzp_idx_desc");
+        var member = Assert.Single(distinct.Columns);
+        Assert.Equal("DESC", member.SortDirection);
+        var afterRepair = f.Snapshot();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.SaveAsync(Request(repaired.Revision,
+            Index("yzp_idx_legacy", id: "62", child: "64"),
+            Index(distinct.IndexName, id: distinct.Id, child: member.Id, direction: "DESC"))));
+        Assert.Equal(afterRepair, f.Snapshot());
+    }
+
     /// <summary>原索引入口保护树节点键最后一个有效索引，同次提交可用另一组唯一字段承接。</summary>
     [Theory]
     [InlineData("workbench", true, false)]

@@ -18,6 +18,11 @@ public sealed record IndexSchema(string Name, bool Unique, IReadOnlyList<string>
     public IReadOnlyList<string>? Directions { get; init; }
     // 仅用于物理比较，旧反查 JSON 保持原形状。完整物理定义仍由表的 SHOW CREATE 记录。
     internal bool HasUnsupportedPhysicalFeatures { get; init; }
+
+    /// <summary>比较普通索引定义。索引名称单独处理，字段顺序和方向共同决定定义。</summary>
+    public bool HasSameDefinition(IndexSchema other) =>
+        Unique == other.Unique && Columns.SequenceEqual(other.Columns, StringComparer.OrdinalIgnoreCase) &&
+        IndexDirectionRules.Read(this).SequenceEqual(IndexDirectionRules.Read(other), StringComparer.Ordinal);
 }
 public sealed record TableSchema(string Name, IReadOnlyList<ColumnSchema> Columns, string? SnapshotDefinition = null, IReadOnlyList<IndexSchema>? Indexes = null);
 public sealed record DatabaseSchema(string Database, IReadOnlyList<TableSchema> Tables)

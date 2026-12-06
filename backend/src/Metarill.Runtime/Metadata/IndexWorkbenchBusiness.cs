@@ -109,6 +109,7 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
         var childRows = scope.IndexColumns.ToDictionary(row => SqlRowStore.Id(row));
         var usedIndexes = new HashSet<long>(); var usedChildren = new HashSet<long>();
         var normalized = new List<(IndexWorkbenchRules.Index Index, List<(IndexWorkbenchRules.Column Input, Dictionary<string, object?> Physical)> Columns)>();
+        var proposed = new List<(long? Id, IndexSchema Definition)>();
         foreach (var index in indexes)
         {
             if (!names.Add(index.Name)) throw Reject("同一表内索引名不能重复（不区分大小写）。");
@@ -132,7 +133,18 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
                 currentColumns.Add((column, physical!));
             }
             normalized.Add((index, currentColumns));
+            if (index.Enabled == 1)
+            {
+                proposed.Add((index.Id, new IndexSchema(index.Name, index.Type == "UNIQUE",
+                    currentColumns.Select(part => SqlRowStore.Text(part.Item2, "column_name")).ToArray())
+                {
+                    Directions = index.Columns.Select(column => column.Direction).ToArray()
+                }));
+            }
         }
+        if (FindNewDuplicate(scope, columns, proposed, usedIndexes, replaceAll) is { } conflict)
+            throw Reject($"启用索引 {conflict.Proposed} 与 {conflict.Existing} 定义重复。");
+
         var savedIds = new List<long>(normalized.Count);
         foreach (var (index, references) in normalized)
         {
@@ -167,6 +179,44 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
 
         InvalidOperationException Reject(string message) =>
             replaceAll ? new InvalidOperationException(message) : new BusinessRuleException(message);
+    }
+
+    /// <summary>在项目锁内比较最终启用的物理定义，允许保留同一条历史定义及关闭重复项。</summary>
+    private static (string Proposed, string Existing)? FindNewDuplicate(Scope scope,
+        IReadOnlyDictionary<long, Dictionary<string, object?>> columns, IReadOnlyList<(long? Id, IndexSchema Definition)> proposed,
+        IReadOnlySet<long> supplied, bool replaceAll)
+    {
+        if (proposed.Count == 0) return null;
+        var parts = scope.IndexColumns.ToLookup(row => SqlRowStore.Id(row, "config_index_id"));
+        var previous = new Dictionary<long, IndexSchema>();
+        var retained = new List<IndexSchema>();
+        foreach (var row in scope.Indexes.Where(row => Flag(row, "is_enabled")))
+        {
+            var id = SqlRowStore.Id(row);
+            var members = parts[id].OrderBy(part => SqlRowStore.Id(part, "sort_no")).ToArray();
+            var fields = members.Select(member => columns.GetValueOrDefault(SqlRowStore.Id(member, "config_column_id"))).ToArray();
+            var directions = members.Select(member =>
+            {
+                var direction = SqlRowStore.Text(member, "sort_direction");
+                return direction.Length == 0 ? "ASC" : direction.ToUpperInvariant();
+            }).ToArray();
+            // 遗留未能还原的定义留给原字段校验及修复入口。
+            if (members.Length == 0 || fields.Any(field => field is null) ||
+                directions.Any(direction => direction is not ("ASC" or "DESC"))) continue;
+            var definition = new IndexSchema(SqlRowStore.Text(row, "index_name"), Flag(row, "is_unique"),
+                fields.Select(field => SqlRowStore.Text(field!, "column_name")).ToArray()) { Directions = directions };
+            previous.Add(id, definition);
+            if (!IsManaged(row) || !replaceAll && !supplied.Contains(id)) retained.Add(definition);
+        }
+
+        var final = retained.Concat(proposed.Select(item => item.Definition)).OrderBy(item => item.Name, StringComparer.Ordinal).ToArray();
+        foreach (var (id, definition) in proposed)
+        {
+            if (id is { } oldId && previous.TryGetValue(oldId, out var old) && definition.HasSameDefinition(old)) continue;
+            var duplicate = final.FirstOrDefault(item => !ReferenceEquals(item, definition) && definition.HasSameDefinition(item));
+            if (duplicate is not null) return (definition.Name, duplicate.Name);
+        }
+        return null;
     }
 
     /// <summary>逻辑删除必须命中当前锁定记录，避免字段与定义只提交了一部分。</summary>
