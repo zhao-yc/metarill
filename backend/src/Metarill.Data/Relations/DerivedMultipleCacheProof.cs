@@ -147,6 +147,8 @@ internal static class DerivedMultipleCacheProof
         }
         var typed=displayPage is not null&&storage.IsPhysical(value)
             ?MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,storage,publishedGlobalCheckbox:true)||
+                foreign.ControlKind=="MultiCheckBoxDatabase"&&Metarill.Core.Contracts.MultiValueLabel.IsTyped(value.LogicalType)&&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,displayPage,value)||
                 foreign.ControlKind=="MultiSelectPage"&&
                 GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,displayPage)
             :MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage);

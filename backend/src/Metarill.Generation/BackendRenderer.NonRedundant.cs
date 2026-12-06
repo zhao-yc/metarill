@@ -104,7 +104,7 @@ internal static partial class BackendRenderer
         var scopedCheckboxes=model.Tables.Where(table=>table.Source.IsFunctionTable==0)
             .SelectMany(table=>table.Pages.SelectMany(page=>DatabaseCheckboxCompilation.ForService(model,table,page)))
             .Where(checkbox=>checkbox.ExactTarget is not null||checkbox.SharedSelfTreeParent is not null||
-                checkbox.SharedLogicalParentScope||checkbox.SharedDerivedPageScope||
+                checkbox.SharedLogicalParentScope||checkbox.SharedDerivedPageScope||checkbox.HasProjectStoredScalarLabel||
                 checkbox.DerivedName&&DerivedCheckboxNamesCompilation.UsesScopedCheckboxLabel(model,checkbox)).ToArray();
         var realtimeCheckboxes=model.Tables.Where(table=>table.Source.IsRongyu==0&&table.Source.IsFunctionTable==0)
             .SelectMany(table=>table.Pages.SelectMany(page=>DatabaseCheckboxCompilation.ForService(model,table,page)))
@@ -251,6 +251,9 @@ internal static partial class BackendRenderer
             .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
         cascadeNamePages.UnionWith(scopedCheckboxes.Select(checkbox=>checkbox.SharedSelfTreeParent)
             .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
+        // 仅按当前项目筛选的复选字典也需要发布实际名称列，独立宿主启动时重新核对物理副本。
+        cascadeNamePages.UnionWith(scopedCheckboxes.Where(checkbox=>checkbox.HasProjectStoredScalarLabel)
+            .Select(checkbox=>checkbox.NameTargetPage!.Source.Id));
         cascadeNamePages.UnionWith(multiSelections.Where(selection=>selection.SharedSelfTreeParent is not null)
             .SelectMany(selection=>new[]{selection.TargetPage.Source.Id,selection.SharedSelfTreeParent!.TargetPage.Source.Id}));
         // 级联使用已存的名称或筛选副本时，精简目录仍须保留该层真实字典页。

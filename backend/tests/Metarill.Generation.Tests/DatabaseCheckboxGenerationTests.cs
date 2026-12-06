@@ -1083,7 +1083,16 @@ public sealed class DatabaseCheckboxGenerationTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Project_checkbox_reads_the_dictionary_published_stored_join_label(bool nonRedundant)
+    [InlineData(true, "int32")]
+    [InlineData(false, "int64")]
+    [InlineData(true, "decimal", true)]
+    [InlineData(false, "double", true)]
+    [InlineData(true, "bool")]
+    [InlineData(false, "date")]
+    [InlineData(true, "datetime")]
+    [InlineData(false, "time")]
+    public async Task Project_checkbox_reads_the_dictionary_published_stored_join_label(
+        bool nonRedundant, string labelType = "string", bool fixedCondition = false)
     {
         const string ns = "Example.ProjectStoredCheckbox";
         var catalog = Published(Catalog(nonRedundant));
@@ -1092,6 +1101,12 @@ public sealed class DatabaseCheckboxGenerationTests
         var sourcePage = catalog.ConfigPages.Single(page => page.Id == "201");
         var dictionaryPage = catalog.ConfigPages.Single(page => page.Id == "301");
         sourcePage.WhereSql = dictionaryPage.WhereSql = "yz_project_id=@current_yz_project_id";
+        if (fixedCondition)
+        {
+            catalog.ConfigColumns.Add(new() { Id = "398", ConfigTableId = dictionary.Id, YzProjectId = catalog.YzProjectId,
+                ColumnName = "available_flag", LogicalType = "int32" });
+            dictionaryPage.WhereSql += " AND available_flag=1";
+        }
         sourcePage.IsImport = sourcePage.IsExport = 1;
         var source = catalog.ConfigColumns.Single(column => column.Id == "25");
         source.ControlDetail = """{"tableId":"3","pageId":"301","nameField":"name"}""";
@@ -1102,8 +1117,12 @@ public sealed class DatabaseCheckboxGenerationTests
         parent.ControlKind = "List";
         parent.ControlDetail = """{"tableId":"1","pageId":"101","nameField":"name"}""";
         var label = catalog.ConfigColumns.Single(column => column.Id == "32");
+        label.LogicalType = labelType;
+        if (labelType != "string")
+            catalog.ConfigColumns.Add(new() { Id = "125", ConfigTableId = "1", YzProjectId = catalog.YzProjectId,
+                ColumnName = "label_value", LogicalType = labelType });
         label.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
-        label.Extra["columnFullName"] = JsonSerializer.SerializeToElement("parent.name");
+        label.Extra["columnFullName"] = JsonSerializer.SerializeToElement(labelType == "string" ? "parent.name" : "parent.label_value");
 
         Assert.True(ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog, dictionary, label));
         var model = GenerationModel.Create(catalog, ns);
@@ -1126,7 +1145,7 @@ public sealed class DatabaseCheckboxGenerationTests
             var generated = await File.ReadAllTextAsync(Path.Combine(output, "Services/RelationSourceService.g.cs"));
             Assert.Contains("Name=row.Name", generated);
             Assert.Contains(nonRedundant
-                ? "legacyScope.Where(row=>row.Name==name)"
+                ? (labelType == "string" ? "legacyScope.Where(row=>row.Name==name)" : "currentScope.Where(row=>row.Name==name)")
                 : "DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))", generated);
             var service = assembly.GetType(ns + ".Generated.Services.RelationSourceService", true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
@@ -1140,7 +1159,9 @@ public sealed class DatabaseCheckboxGenerationTests
                 var read = plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
                 var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(read.GetType()
                     .GetProperty("ArrayNamePredicates", hidden)!.GetValue(read));
-                Assert.Contains("multi_value.`name`", Assert.Single(predicates).Value);
+                var predicate = Assert.Single(predicates).Value;
+                Assert.Contains("multi_value.`name`", predicate);
+                if (fixedCondition) Assert.Contains("multi_value.`available_flag`", predicate);
             }
             else AssertTargetNameMaintenance(assembly);
 

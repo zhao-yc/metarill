@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -263,6 +264,15 @@ public static partial class MySqlNonRedundantReadCompiler
             (item.Id==pageId||global&&pageId.Length==0)).Take(2).ToArray();
         if(candidates.Length!=1)return null;
         var page=candidates[0];
+        if (checkbox && table.IsRongyu == 1 && !global)
+        {
+            // 带物理联接名称的项目内字典即使只限定项目，仍须在回显时重证实际发布页。
+            var columns = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id).ToArray();
+            var selection = DatabaseCheckboxDefinition.Parse(relation.ControlDetail).BindName(columns.Select(column => column.ColumnName));
+            var label = columns.SingleOrDefault(column => column.ColumnName == selection.NameField);
+            if (label is not null && MultiValueLabel.IsTyped(label.LogicalType) &&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog, table, page, label)) return page;
+        }
         return table.IsRongyu==0||
             stored&&(checkbox||pageId.Length>0)&&(StoredIdentityMultiPage(catalog,table,page,checkbox)||
                 checkbox&&GlobalCrossTableTarget.DeclaresExactPage(table,page)&&IsStoredStaticMultiPage(catalog,table,page,checkbox:true)||

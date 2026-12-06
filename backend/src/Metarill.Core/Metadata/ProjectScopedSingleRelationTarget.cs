@@ -217,6 +217,13 @@ public static class ProjectScopedSingleRelationTarget
         (label.LogicalType=="string"||MultiValueLabel.IsTyped(label.LogicalType))&&
         IsStoredConditionCache(catalog,target,label)&&MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(label);
 
+    /// <summary>复选的物理名称副本须由实际字典页发布，生成、实时读取和回填使用同一证明。</summary>
+    public static bool PublishesStoredLabel(MetadataCatalog catalog, TableMetadata target, PageMetadata page, ColumnMetadata label) =>
+        page.ConfigTableId == target.Id && (page.YzProjectId.Length == 0 || page.YzProjectId == catalog.YzProjectId) &&
+        IsStoredProjectLabel(catalog, target, label) &&
+        catalog.ConfigPageColumns.Any(field => field.ConfigPageId == page.Id && field.ConfigColumnId == label.Id &&
+            (field.IsVisibleInGrid() || field.IsVisibleInEdit()));
+
     /// <summary>原冗余字典条件读取持久副本。沿声明的单值路径证明终点，避免凭据被联接别名掩盖。</summary>
     public static bool IsStoredConditionCache(MetadataCatalog catalog,TableMetadata target,ColumnMetadata column)
     {

@@ -695,6 +695,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     MultiCandidateParent.HasTarget(column.Id)&&
                     rootStorage.IsPhysical(column);
                 return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) || publishedParentKey ||
+                    scopedPhysicalCandidate && multiLabel && field == cascadeLabelField && SelectedMultiPage is {} projectDictionary &&
+                    MultiValueLabel.IsTyped(column.LogicalType) &&
+                    ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,root,projectDictionary,column) ||
                     scopedPhysicalCandidate && rootStorage.IsPhysical(column) &&
                     (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
                         (candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||
@@ -1211,7 +1214,10 @@ public static partial class MySqlNonRedundantReadCompiler
             if(control is not null||selectedScope is not null||!storage[target.Id].IsPhysical(value))
                 return DerivedMultiDisplay(table,owner,relation,target,value,publishedPage,selectedScope,namePage,sourcePage,control,
                     sharedCheckbox:checkboxPageId is not null);
-            var scalarLabel=typedCache||publishedMultiScalar||MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id]);
+            var scalarLabel=typedCache||publishedMultiScalar||
+                MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id])||
+                checkbox&&!global&&namePage is not null&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,namePage,value);
             if(value.LogicalType!="string"&&!scalarLabel)throw new NotSupportedException("多值物理名称类型未支持。");
             Use(table,relation);
             if(scalarLabel||global&&checkboxPageId is not null)Use(target,value);

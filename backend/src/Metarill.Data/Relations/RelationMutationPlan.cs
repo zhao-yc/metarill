@@ -119,7 +119,10 @@ public sealed class RelationMutationPlan
             var storage=MetadataStoragePolicy.ForTable(catalog,source);var targetStorage=MetadataStoragePolicy.ForTable(catalog,target);
             if(!storage.IsPhysical(foreign)||Enabled(foreign)||!storage.IsPhysical(cache)||cache.IsVirtualColumn!=0||!targetStorage.IsPhysical(value)||value.IsVirtualColumn!=0)throw new InvalidOperationException("传播只写已声明物理缓存，关系ID与目标值不能虚构。");
             var typedCache=definition.Multiple&&GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,targetStorage,target,value);
-            var scalarLabel=definition.Multiple&&(typedCache||MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,targetStorage)||
+            var projectStoredLabel=definition.Multiple&&foreign.ControlKind=="MultiCheckBoxDatabase"&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                definition.CheckboxTargetPageId is {} storedPage&&catalog.ConfigPages.SingleOrDefault(page=>page.Id==storedPage) is {} storedDictionary&&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,storedDictionary,value);
+            var scalarLabel=definition.Multiple&&(typedCache||projectStoredLabel||MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,targetStorage)||
                 foreign.ControlKind=="MultiSelectPage"&&GlobalCrossTableTarget.Declared(target)&&MultiValueLabel.IsTyped(value.LogicalType)&&
                 GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,
                     GlobalMultipleRelationTarget.RequireCachedName(catalog,source,foreign,target,value).Page));

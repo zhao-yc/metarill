@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
 
@@ -41,6 +42,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool HasNonRedundantGlobalFixedScope =>
         Target.IsGlobal&&Target.Source.IsRongyu==0&&(HasStoredStaticScope||HasStoredIdentityScope);
     internal bool HasProjectStoredScope { get; init; }
+    internal bool HasProjectStoredScalarLabel { get; init; }
     internal bool HasProjectJoinedScope => HasProjectStoredScope&&Target.Source.IsRongyu==0&&LogicalTargetPage is not null;
     internal bool HasJoinedLabelScope { get; init; }
     internal bool CompoundPhysicalSource { get; init; }
@@ -223,9 +225,7 @@ internal static class DatabaseCheckboxCompilation
             var idLabel=name is not null&&name.IsId&&name.Type=="long"&&NonRedundantReadCompilation.Physical(model,target,name);
             // 主键页继续校验实际字典范围，展示采用原选择值，不参加名称副本的共享证明。
             var usesNameOverride=(!idLabel||functionForm)&&definition.NameField!=baseline.NameField;
-            var scalarLabel=name is not null&&MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,name,
-                publishedGlobalCheckbox:publishedGlobalPage is not null);
-            if(name is null||!idLabel&&name.Type!="string?"&&!scalarLabel||name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name))
+            if(name is null||name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name))
                 return Gap("名称必须为已声明的非凭据且已证明的标量。");
             var derived = !NonRedundantReadCompilation.Physical(model, target, name);
             if(!target.IsGlobal&&!HasIdentity(model,target))return Gap("目标缺少真实项目归属。");
@@ -233,17 +233,23 @@ internal static class DatabaseCheckboxCompilation
             if(linkedPage.Length==0&&publishedGlobalPage is not null)linkedPage=publishedGlobalPage.Source.Id;
             var explicitPage=definition.PageId.Length>0?definition.PageId:linkedPage;
             var namePage=target.Pages.SingleOrDefault(candidate=>candidate.Source.Id==explicitPage);
+            bool PublishesProjectLabel(ColumnModel label, PageModel? dictionary) => dictionary is not null &&
+                ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, dictionary.Source, label.Source);
+            var publishedProjectLabel = PublishesProjectLabel(name, namePage);
             if (!derived && GenerationModel.Enabled(name.Source.Extra, "isJoinColumn"))
             {
                 // 项目内字典的已存联接名称必须由实际候选页明确开放，路径仍按同一项目证明。
                 var stored = target.IsGlobal
                     ? GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,
                         MetadataStoragePolicy.ForTable(model.Catalog, target.Source), target.Source, name.Source)
-                    : namePage is not null && ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog, target.Source, name.Source) &&
-                        model.Catalog.ConfigPageColumns.Any(field => field.ConfigPageId == namePage.Source.Id &&
-                            field.ConfigColumnId == name.Source.Id && (field.IsVisibleInGrid() || field.IsVisibleInEdit()));
+                    : publishedProjectLabel;
                 if (!stored) return Gap("物理联接名称必须由实际字典页发布，并有已存副本证明。");
             }
+            var projectStoredScalarLabel = publishedProjectLabel && MultiValueLabel.IsTyped(name.Source.LogicalType);
+            var scalarLabel = projectStoredScalarLabel || MultiSelectCompilation.SupportsTypedLabel(model, table, source, target, name,
+                publishedGlobalCheckbox: publishedGlobalPage is not null);
+            if (!idLabel && name.Type != "string?" && !scalarLabel)
+                return Gap("名称必须为已声明的非凭据且已证明的标量。");
             if(functionForm&&explicitPage.Length>0&&namePage is null)return Gap("功能表复选的显式目标页未在实际目标表发布。");
             var exactTarget=namePage is null?null:ExactDataManageCompilation.Resolve(model,target,namePage);
             var nonRedundantGlobalPhysicalParent=scopedGlobalParentPage&&target.Source.IsRongyu==0;
@@ -374,6 +380,7 @@ internal static class DatabaseCheckboxCompilation
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(model.Catalog,target.Source,label.Source,labelPage?.Source,
                         allowTyped:publishedGlobalScalarNames&&namePage?.Source.Id==fixedPage)
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
+                        labelPage?.Source.Id==fixedPage&&PublishesProjectLabel(label,labelPage)||
                         publishedGlobalScalarNames&&labelPage?.Source.Id==fixedPage&&
                         GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(model.Catalog,target.Source,label.Source,labelPage.Source)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
@@ -775,6 +782,7 @@ internal static class DatabaseCheckboxCompilation
                 HasPublishedGlobalScalarNames=publishedGlobalScalarNames,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredScope=projectStoredScope,
+                HasProjectStoredScalarLabel=projectStoredScalarLabel,
                 HasJoinedLabelScope=joinedLabelPage is not null,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
                     (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1||
@@ -831,7 +839,7 @@ internal static class DatabaseCheckboxCompilation
         var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope||
             definition.Target is {IsGlobal:true,Source.IsRongyu:1}&&definition.SharedSelfTreeParent is not null;
         // 固定项目内字典的标量和文本显示可共用实际发布页与来源条件。
-        var fixedProjectScalar=(definition.HasProjectJoinedScope||
+        var fixedProjectScalar=definition.HasProjectStoredScalarLabel||(definition.HasProjectJoinedScope||
             definition.HasProjectStoredScope&&definition.Target.Source.IsRongyu==1)&&definition.TypedLabel&&!definition.Name.IsId;
         var fixedGlobalScalar=definition.HasPublishedGlobalScalarNames&&definition.TypedLabel;
         if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalScalar||definition.ExactTarget is not null&&
@@ -878,7 +886,7 @@ internal static class DatabaseCheckboxCompilation
 
     /// <summary>全局固定目录及含物理条件的普通发布页随名称缓存下发。</summary>
     private static string? FixedCachePage(DatabaseCheckboxModel definition) => definition.Target.IsGlobal||
-        definition.SharedLogicalParentScope||definition.SharedDerivedPageScope||definition.HasProjectJoinedScope
+        definition.SharedLogicalParentScope||definition.SharedDerivedPageScope||definition.HasProjectJoinedScope||definition.HasProjectStoredScalarLabel
         ? definition.NameTargetPage?.Source.Id
         : definition.PhysicalTargetPage is {} page&&(page.Condition is not null||definition.ProjectFormScope||FixedCacheParent(definition) is not null)?page.Source.Id:null;
 
@@ -902,7 +910,7 @@ internal static class DatabaseCheckboxCompilation
             }
             var actual=named.Select(item=>item.Definition).ToList();
             var alternate=named.FirstOrDefault(item=>item.Definition.UsesNameOverride);
-            if(alternate.Definition is null)alternate=named.FirstOrDefault(item=>item.Definition.ProjectFormScope||
+            if(alternate.Definition is null)alternate=named.FirstOrDefault(item=>item.Definition.ProjectFormScope||item.Definition.HasProjectStoredScalarLabel||
                 item.Definition.HasProjectJoinedScope||item.Definition.SharedSelfTreeParent is not null);
             string? fixedPage=null;
             string? fixedParent=null;

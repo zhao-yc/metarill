@@ -1,3 +1,4 @@
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 namespace Metarill.Data.Queries;
@@ -315,6 +316,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var scalarLabel=storage[target.Id].IsPhysical(value)
                 ?MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id],
                     publishedGlobalCheckbox:dictionaryPage is not null)||
+                    checkbox&&!global&&dictionaryPage is not null&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                    ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,dictionaryPage,value)||
                     global&&!checkbox&&dictionaryPage is not null&&
                     GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,dictionaryPage)||
                     global&&GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage[target.Id],target,value)

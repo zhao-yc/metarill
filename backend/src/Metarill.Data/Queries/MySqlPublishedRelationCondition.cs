@@ -64,7 +64,9 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
         // 固定项目内字典允许相同范围的两份显示副本。候选和回填继续核对每列的真实类型。
         var projectJoinedScope=projectFixedScope&&projectJoins?.Count>0;
-        bool ProjectScalarLabel(ColumnMetadata label)=>(projectJoinedScope||projectFixedScope&&target.IsRongyu==1)&&
+        bool ProjectScalarLabel(ColumnMetadata label)=>global is null&&Metarill.Core.Contracts.MultiValueLabel.IsTyped(label.LogicalType)&&
+            ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,page,label)||
+            (projectJoinedScope||projectFixedScope&&target.IsRongyu==1)&&
             (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,label,storage)||
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,label,storage));
         // 普通项目的字典页可以通过可见级联控件发布没有独立映射的名称。
