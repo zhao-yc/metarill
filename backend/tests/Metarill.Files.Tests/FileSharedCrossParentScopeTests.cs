@@ -19,6 +19,32 @@ public sealed class FileSharedCrossParentScopeTests
         foreach(var id in new[]{"101","102","103","104","105"}){var scope=context.PageScope(frozen,frozen.ConfigPages.Single(p=>p.Id==id));var cross=Assert.Single(scope.Crosses);Assert.Equal("15",cross.SourceId);Assert.Equal(shorter?3:4,cross.StorageNames.Count);if(id=="105")Assert.Single(scope.Parents);else Assert.Empty(scope.Parents);}
         c.ConfigColumns.Single(x=>x.Id=="16").ControlDetail="{}";Assert.Equal(shorter?3:4,Assert.Single(context.PageScope(frozen,frozen.ConfigPages.Single(p=>p.Id=="101")).Crosses).StorageNames.Count);
     }
+    /// <summary>已发布的全局共享业务页必须声明真实的行项目等值。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_shared_file_parent_requires_a_published_row_project(bool projectColumn)
+    {
+        var catalog = Catalog("string", "int64");
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        catalog.YzAdminTypes.Add(new() { Id = "9", YzProjectId = catalog.YzProjectId });
+        foreach (var page in catalog.ConfigPages.Where(page => page.ConfigTableId == source.Id))
+        {
+            page.YzAdminTypeId = "9";
+            page.WhereSql = page.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ", "", StringComparison.Ordinal);
+            if (page.WhereSql == "yz_project_id=@current_yz_project_id") page.WhereSql = "";
+        }
+        var published = catalog.ConfigPages.Single(page => page.Id == "102");
+        if (!projectColumn)
+        {
+            catalog.ConfigColumns.RemoveAll(column => column.Id == "13");
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "13");
+        }
+
+        Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, published));
+    }
+
     /// <summary>普通物理列或共享逻辑列和父范围共存，非法精确字段不能放宽文件来源。</summary>
     [Theory]
     [InlineData("name", true, false)]

@@ -46,7 +46,7 @@ public static class GlobalCrossTableTarget
         DeclaresExactPage(table,page)&&HasExplicitPageProjectScope(catalog,table,page);
 
     /// <summary>仅实际物理项目列与认证项目的等值可作为共享的行项目证明。</summary>
-    internal static bool HasExplicitPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    public static bool HasExplicitPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {
         if(page.ConfigTableId!=table.Id)return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);

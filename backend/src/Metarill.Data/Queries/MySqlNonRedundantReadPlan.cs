@@ -1013,8 +1013,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     var target=Target(inferred.Foreign);
                     var projectTreeDisplay=alias==rootAlias&&IsGlobalBusinessJoinRead()&&
                         IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display);
+                    var projectListDisplay=IsProjectBusinessListDisplay(table,alias,inferred.Foreign,target,inferred.Display);
                     var joined=JoinSinglePath(table,alias,inferred.Foreign,target,singleCacheOwner,
-                        globalTreeJoin:projectTreeDisplay,treeIntermediate:projectTreeDisplay);
+                        globalTreeJoin:projectTreeDisplay,treeIntermediate:projectTreeDisplay||projectListDisplay);
                     if(projectTreeDisplay)RequirePublishedTreeIntermediate(target,joined.Alias,Column(target,inferred.Display),provedGlobalSource:true);
                     var value=Resolve(target,joined.Alias,inferred.Display,joined.CacheOwner);
                     // 页级标量映射到原文本名称属性，字典列和 Excel 匹配仍保持实际类型。

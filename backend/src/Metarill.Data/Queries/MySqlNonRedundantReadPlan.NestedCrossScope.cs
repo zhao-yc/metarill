@@ -1750,10 +1750,20 @@ public static partial class MySqlNonRedundantReadCompiler
             var target=Target(inferred.Foreign);
             if(IsGlobalBusinessJoinRead()&&IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display))return;
             var sourcePage=SingleSourcePage(rootAlias,table,inferred.Foreign);
+            if(IsProjectBusinessListDisplay(table,rootAlias,inferred.Foreign,target,inferred.Display))return;
             var proof=sourcePage is null?GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target):
                 GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target,sourcePage);
             if(proof.Name.ColumnName!=inferred.Display)
                 throw new NotSupportedException("全局R0的自动名称必须使用已发布的单值显示字段。");
+        }
+
+        /// <summary>只在已冻结的根业务页使用项目字典，候选及其它角色不能借用该名称。</summary>
+        private bool IsProjectBusinessListDisplay(TableMetadata table,string alias,ColumnMetadata foreign,TableMetadata target,string display)
+        {
+            if(alias!=rootAlias||!IsGlobalBusinessJoinRead()||ExplicitSingleBinding(alias,foreign) is not {} binding||
+                SingleSourcePage(alias,table,foreign) is not {} sourcePage)return false;
+            return ProjectScopedSingleRelationTarget.GlobalBusinessListDisplayPage(catalog,table,sourcePage,
+                foreign,target,display)?.Id==binding.PageId;
         }
 
         /// <summary>原下拉支持普通业务页和单选页，复选页保留各自的发布约束。</summary>

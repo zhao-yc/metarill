@@ -384,11 +384,13 @@ internal static partial class NonRedundantReadCompilation
     {
         if(table.IsGlobal&&!relation.Target.IsGlobal)
         {
-            var middle=NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog,table.Source,page.Source,
-                relation.SourceColumn.Source,relation.Target.Source);
-            return middle?.Id==relation.TargetPage.Source.Id
-                ?ProjectTarget(model,table,page,relation) with {SourcePageId=page.Source.Id,ControlSourcePageId=page.Source.Id}
-                :null;
+            var published = NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog, table.Source,
+                page.Source, relation.SourceColumn.Source, relation.Target.Source) ??
+                ProjectScopedSingleRelationTarget.GlobalBusinessListDisplayPage(model.Catalog, table.Source, page.Source,
+                    relation.SourceColumn.Source, relation.Target.Source, relation.NameColumn.Source.ColumnName);
+            return published?.Id == relation.TargetPage.Source.Id
+                ? ProjectTarget(model, table, page, relation) with { SourcePageId = page.Source.Id, ControlSourcePageId = page.Source.Id }
+                : null;
         }
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);

@@ -480,6 +480,27 @@ public static class ProjectScopedSingleRelationTarget
         return owner.IsRongyu==0?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget):null;
     }
 
+    /// <summary>带行项目归属的全局业务页可显示实际项目字典页公开的物理名称。</summary>
+    public static PageMetadata? GlobalBusinessListDisplayPage(MetadataCatalog catalog, TableMetadata source,
+        PageMetadata sourcePage, ColumnMetadata foreign, TableMetadata target, string display)
+    {
+        if (!GlobalCrossTableTarget.Declared(source) || source.IsRongyu != 0 || foreign.ControlKind != "List" ||
+            sourcePage.Extra.GetValueOrDefault("type").ToString() is not ("" or "0") ||
+            GlobalCrossTableTarget.Declared(target) || target.IsRongyu != 1 ||
+            ResolveNestedPage(catalog, source, sourcePage, foreign, target, allowStoredTarget: true,
+                allowGlobalSource: true) is not { } selection ||
+            !string.IsNullOrWhiteSpace(selection.Page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()))
+            return null;
+
+        var storage = MetadataStoragePolicy.ForTable(catalog, target);
+        var name = storage.PhysicalColumns.SingleOrDefault(column => column.ColumnName == display);
+        if (name is not { LogicalType: "string" } || !GlobalPhysicalRelationValue.IsScalar(storage, target, name))
+            return null;
+        return catalog.ConfigPageColumns.Any(field => field.ConfigPageId == selection.Page.Id &&
+            field.ConfigColumnId == name.Id && (field.IsVisibleInGrid() || field.IsVisibleInEdit()))
+            ? selection.Page : null;
+    }
+
     /// <summary>树联接沿实际单值控件验证项目内中间页。全局来源页须显式限定真实行项目。</summary>
     public static PageMetadata? TreeIntermediatePage(MetadataCatalog catalog,TableMetadata owner,
         PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,bool allowGlobalSource=false)=>

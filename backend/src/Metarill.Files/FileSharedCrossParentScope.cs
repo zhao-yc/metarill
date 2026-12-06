@@ -22,7 +22,15 @@ internal sealed class FileSharedCrossParentScope
     /// <summary>收齐每个同伴的目标页和固定条件后执行数据层完整证明；坏同伴使整个共享父范围拒绝。</summary>
     internal static FileCrossParentScope Compile(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata column,SharedCrossTableSparseSelection selection)
     {
-        if(GlobalCrossTableTarget.Declared(table))throw new NotSupportedException("共享文件父范围要求普通项目来源。");var branches=new Dictionary<string,FileCrossParentScope>(StringComparer.Ordinal);var scopes=new List<NonRedundantCrossTableScope>();
+        if (GlobalCrossTableTarget.Declared(table))
+        {
+            // 全局来源必须按本页实际物理项目列隔离，祖先证明不能代替来源行归属。
+            GlobalDerivedRelationSource.RequireTable(catalog, table);
+            if (!GlobalCrossTableTarget.HasExplicitPageProjectScope(catalog, table, page))
+                throw new NotSupportedException("全局共享文件父范围须按当前项目限定实际来源行。");
+        }
+        var branches = new Dictionary<string, FileCrossParentScope>(StringComparer.Ordinal);
+        var scopes = new List<NonRedundantCrossTableScope>();
         var allowExact=AllowsExactSource(catalog,table,page);
         var textKeys=new HashSet<string>(StringComparer.Ordinal);
         foreach(var branch in selection.Branches)

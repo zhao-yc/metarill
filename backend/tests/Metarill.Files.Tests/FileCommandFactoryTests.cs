@@ -4019,28 +4019,40 @@ public sealed class FileCommandFactoryTests
         }
     }
 
-    /// <summary>全局冗余来源仍按实际行项目读取，混合父范围用同一个已存父键。</summary>
+    /// <summary>全局业务来源仍按实际行项目读取，共享父与物理父范围使用同一个业务父键。</summary>
     [Theory]
-    [InlineData("string")]
-    [InlineData("int64")]
-    public async Task Global_redundant_shared_file_source_requires_the_current_row_project(string projectType)
+    [InlineData("string", true)]
+    [InlineData("int64", true)]
+    [InlineData("string", false)]
+    [InlineData("int64", false)]
+    public async Task Global_shared_file_source_requires_the_current_row_project(string projectType, bool redundant)
     {
         const long recordId=71;
         const long fileId=81;
         const long countryId=9007199254740993L;
         const string country="9007199254740993";
-        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var catalog=redundant?FileRedundantSharedParentScopeTests.Catalog("string","int64"):
+            FileSharedCrossParentScopeTests.Catalog("string","int64");
         var source=catalog.ConfigTables.Single(table=>table.Id=="1");
         source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
         catalog.ConfigColumns.Single(column=>column.Id=="13").LogicalType=projectType;
         var page=catalog.ConfigPages.Single(item=>item.Id=="105");
+        if(!redundant)
+        {
+            catalog.YzAdminTypes.Add(new(){Id="9",YzProjectId=catalog.YzProjectId});
+            foreach(var sourcePage in catalog.ConfigPages.Where(item=>item.ConfigTableId==source.Id))
+                sourcePage.YzAdminTypeId="9";
+        }
         page.IsSave=1;
         var file=catalog.ConfigColumns.Single(column=>column.Id=="17");
         file.ControlDetail="""{"accessMode":"PROTECTED","maxCount":2,"extensions":[".txt"]}""";
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
         var scope=registry.PageScope(frozen,frozen.ConfigPages.Single(item=>item.Id==page.Id));
-        Assert.Equal("country_id",Assert.Single(Assert.Single(scope.Crosses).StorageNames));
+        var cross=Assert.Single(scope.Crosses);
+        Assert.Equal(!redundant,cross.IsShared);
+        Assert.Equal(redundant?["country_id"]:new[]{"area_id","country_id","place_id","warehouse_id"},
+            cross.StorageNames.Order(StringComparer.Ordinal));
         Assert.Equal("owner_country_id",Assert.Single(scope.Parents).Source.ColumnName);
 
         var actor=new RuntimeActor(12,"项目附件",false,"1","9");
@@ -4069,7 +4081,8 @@ public sealed class FileCommandFactoryTests
                 Assert.Equal(projectValue,command.Parameters[projectParameter].Value);
                 Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
                 return rowInProject?Row(("id",recordId),("yz_project_id",projectValue),("attachments","[\"81\"]"),
-                    ("country_id",country),("owner_country_id",country)):new DataTable().CreateDataReader();
+                    ("country_id",country),("owner_country_id",country),("area_id",null),("place_id",null),
+                    ("warehouse_id",null)):new DataTable().CreateDataReader();
             }
             if(sql.Contains("FROM `file_shared_country`",StringComparison.Ordinal))
             {

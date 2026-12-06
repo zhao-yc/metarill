@@ -352,10 +352,33 @@ public sealed class SharedCrossFilesGenerationTests
 
 
     /// <summary>普通、短主叶和派生目标三种Full实际更新、保护手写partial并核对原文件上下文／挂载级联组件。</summary>
+    [Fact]
+    public Task Full_global_shared_file_package_builds_with_original_controls() =>
+        Full_shared_file_packages_build_update_and_keep_original_controls(false, false, false, globalSource: true);
+
     [Theory][InlineData(false,false,false)][InlineData(true,false,true)][InlineData(false,true,false)]
-    public async Task Full_shared_file_packages_build_update_and_keep_original_controls(bool shorter,bool derived,bool physicalDelete)
+    public async Task Full_shared_file_packages_build_update_and_keep_original_controls(bool shorter,bool derived,bool physicalDelete,
+        bool globalSource=false)
     {
-        var c=Catalog("shared_parent","string","int64",shorter,derived,physicalDelete);var root=NonRedundantApplicationFixture.Root();var context=new FileMetadataContext([c]);Assert.Single(context.Catalogs);var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-files-full");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");
+        var c=Catalog("shared_parent","string","int64",shorter,derived,physicalDelete);
+        if(globalSource)
+        {
+            var source=c.ConfigTables.Single(table=>table.Id=="2");
+            source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            var context=new FileMetadataContext([c]);
+            var frozen=Assert.Single(context.Catalogs);
+            var page=frozen.ConfigPages.Single(item=>item.Id=="203");
+            var scope=typeof(FileMetadataContext).GetMethod("PageScope",BindingFlags.Instance|BindingFlags.NonPublic);
+            Assert.NotNull(scope);
+            Assert.NotNull(scope.Invoke(context,[frozen,page]));
+            var model=GenerationModel.Create(c,"Example.SharedFileFull");
+            var entity=model.Tables.Single(table=>table.Source.Id==source.Id);
+            foreach(var published in entity.Pages) _=NonRedundantReadCompilation.ForPage(model,entity,published);
+        }
+        var root=NonRedundantApplicationFixture.Root();
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-files-full");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        var output=Path.Combine(directory,"app");
         try{new ApplicationPackager().Create(c,output,"Example.SharedFileFull",root);var hand=Path.Combine(output,"backend/generated/Services/SharedParentSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 共享父范围文件手写业务保留。\n");var bytes=await File.ReadAllBytesAsync(hand);var candidate=Path.Combine(directory,"candidate");new ApplicationPackager().Create(c,candidate,"Example.SharedFileFull",root);var updater=new LocalGenerationUpdater();var actions=new[]{"generate-project-config","sync-runtime","generate-all-page"};var plan=updater.Preview(output,candidate,actions);Assert.True(plan.CanApply);updater.Apply(plan,plan.PlanSha256);Assert.Equal(bytes,await File.ReadAllBytesAsync(hand));var repeated=updater.Preview(output,candidate,actions);Assert.Equal("unchanged",updater.Apply(repeated,repeated.PlanSha256).Status);foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);foreach(var name in new[]{"yzp-cascade-tree","yzp-file-library"})Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/"+name+"/"+name+".vue")),File.ReadAllBytes(Path.Combine(output,"frontend/components/"+name+"/"+name+".vue")));var probe=NonRedundantApplicationFixture.Start("node",output);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"SharedCrossParentVueProbe.mjs"));probe.ArgumentList.Add(Path.Combine(output,"frontend"));probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);var fileProbe=NonRedundantApplicationFixture.Start("node",output);fileProbe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"SharedCrossFilesVueProbe.mjs"));fileProbe.ArgumentList.Add(Path.Combine(output,"frontend"));await NonRedundantApplicationFixture.RunAsync(fileProbe);}finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 }
