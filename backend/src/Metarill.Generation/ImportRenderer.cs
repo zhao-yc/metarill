@@ -643,6 +643,8 @@ public sealed partial class {{page.Name}}ImportRequest
                 };
                 return $"{Literal(pair.label)} => JsonSerializer.SerializeToElement({value})";
             }).ToList();
+            // 原表格可包含空白标签或文本编码。先匹配已声明选项，未命中的空白才表示空值。
+            arms.Add("_ when string.IsNullOrWhiteSpace(cell.Value.ToString()) => JsonSerializer.SerializeToElement<object?>(null)");
             const string rejected = "_ => throw PageImportException.Input(PageImportError.Constant)";
             if (column.Type == "double?")
             {
@@ -653,7 +655,7 @@ public sealed partial class {{page.Name}}ImportRequest
                     string.Join(", ", numericArms) + " }");
             }
             arms.Add(rejected);
-            return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : "
+            return "cell.Value.ValueKind == JsonValueKind.Null ? JsonSerializer.SerializeToElement<object?>(null) : "
                 + key + " switch { " + string.Join(", ", arms) + " }";
         }
         if(column.Type=="byte[]?")return "cell.Value.Clone()";

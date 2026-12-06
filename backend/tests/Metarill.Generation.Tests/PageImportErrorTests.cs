@@ -71,7 +71,7 @@ public partial class CustomerService
 }
 """);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            var probe = new OfflineOrm(); using var session = new DatabaseSession(new(), probe.Orm, probe);
+            var probe = new OfflineOrm(readInsertedDecimal: true); using var session = new DatabaseSession(new(), probe.Orm, probe);
             var serviceType = assembly.GetType("Example.ImportErrors.Generated.Services.CustomerService", true)!;
             var mapper = Activator.CreateInstance(assembly.GetType("Example.ImportErrors.Generated.Mappers.CustomerMapper", true)!, session);
             var service = Activator.CreateInstance(serviceType, session, mapper, new SnowflakeIdGenerator(866), Array.Empty<IRecordMutationObserver>(), Array.Empty<IRecordMutationGuard>())!;
@@ -574,8 +574,11 @@ public partial class CustomerService
     }
 
     /// <summary>只返回固定写入计数，不执行SQL；事务/命令计数明确区分模拟与真实数据库行为。</summary>
-    private sealed class OfflineOrm : IDatabaseProvider
+    private sealed class OfflineOrm(bool readInsertedDecimal = false) : IDatabaseProvider
     {
+        // 导入名称精确查询使用真实方言格式，连接和执行仍由离线夹具拦截。
+        private readonly MySqlDatabaseProvider? importDialect = readInsertedDecimal ? new() : null;
+        private object? lastInsertedRow;
         internal int Inserts, Updates, Deletes, Commits, Rollbacks, Commands, Matches, LockedReads;
         internal int AffectedRows = 1;
         internal bool FoundRecord;
@@ -594,13 +597,25 @@ public partial class CustomerService
         {
             object? query = null;
             var locking=false;
+            var insertReadFilters = new List<Delegate>();
             query = ProxyFor(type, (method, arguments) =>
             {
+                if (readInsertedDecimal && method.Name == "Where" &&
+                    arguments?.OfType<LambdaExpression>().SingleOrDefault() is { } filter)
+                    insertReadFilters.Add(filter.Compile());
                 if(method.Name=="ForUpdate")locking=true;
                 if(method.Name=="FirstAsync")
                 {
-                    if(ReadFailure is not null)throw ReadFailure;
                     if(locking)LockedReads++;
+                    // 普通冗余页在插入后按实际主键回读 decimal，只执行生成查询的谓词和投影。
+                    if (readInsertedDecimal && arguments?.OfType<LambdaExpression>().SingleOrDefault() is { } projection)
+                    {
+                        var projected = lastInsertedRow is { } inserted && inserted.GetType() == entity &&
+                            insertReadFilters.Count > 0 && insertReadFilters.All(filter => filter.DynamicInvoke(inserted) is true)
+                            ? projection.Compile().DynamicInvoke(inserted) : null;
+                        return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(projection.ReturnType).Invoke(null, [projected]);
+                    }
+                    if(ReadFailure is not null)throw ReadFailure;
                     var row = FoundRecord ? Activator.CreateInstance(entity) : null;
                     if (row is not null)
                     {
@@ -633,8 +648,11 @@ public partial class CustomerService
         private object Write(Type type, RecordMutationOperation operation)
         {
             object? command = null;
-            command = ProxyFor(type, (method, _) =>
+            object? inserted = null;
+            command = ProxyFor(type, (method, arguments) =>
             {
+                if (readInsertedDecimal && operation == RecordMutationOperation.Create && method.Name == "AppendData")
+                    inserted = arguments!.Single();
                 if (method.Name != "ExecuteAffrowsAsync") return command;
                 switch (operation)
                 {
@@ -643,13 +661,18 @@ public partial class CustomerService
                     case RecordMutationOperation.Delete: Deletes++; break;
                 }
                 if (WriteFailure is not null) throw WriteFailure;
-                return Task.FromResult(operation == RecordMutationOperation.Create && InsertAffectedRows.TryDequeue(out var rows) ? rows : AffectedRows);
+                var affected = operation == RecordMutationOperation.Create && InsertAffectedRows.TryDequeue(out var rows) ? rows : AffectedRows;
+                if (readInsertedDecimal && operation == RecordMutationOperation.Create && affected == 1)
+                    lastInsertedRow = inserted;
+                return Task.FromResult(affected);
             });
             return command;
         }
-        public string Name => "offline"; public DatabaseCapabilities Capabilities => new("offline", false, false); public void Validate(DatabaseOptions _) { }
+        public string Name => importDialect?.Name ?? "offline";
+        public DatabaseCapabilities Capabilities => new("offline", false, false); public void Validate(DatabaseOptions _) { }
         public IFreeSql CreateOrm(DatabaseOptions _) => throw new NotSupportedException(); public DbConnection CreateConnection(DatabaseOptions _) => new Connection(this);
-        public string QuoteIdentifier(string _) => throw new NotSupportedException(); public string ParameterPlaceholder(string _) => throw new NotSupportedException();
+        public string QuoteIdentifier(string identifier) => importDialect?.QuoteIdentifier(identifier) ?? throw new NotSupportedException();
+        public string ParameterPlaceholder(string name) => importDialect?.ParameterPlaceholder(name) ?? throw new NotSupportedException();
         private static T ProxyFor<T>(Func<MethodInfo, object?[]?, object?> action) where T : class => (T)ProxyFor(typeof(T), action);
         private static object ProxyFor(Type type, Func<MethodInfo, object?[]?, object?> action) { var proxy = DispatchProxy.Create(type, typeof(CallProxy)); ((CallProxy)proxy).Action = action; return proxy; }
         private sealed class Connection(OfflineOrm owner) : DbConnection

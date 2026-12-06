@@ -25,13 +25,15 @@ public sealed class ConstantExcelGenerationTests
         page.IsImport = 1;
         catalog.ConfigPageColumns.RemoveAll(item => item.ConfigPageId == page.Id &&
             catalog.ConfigColumns.Single(column => column.Id == item.ConfigColumnId).ColumnName is not ("name" or "id"));
-        Add("71", "priority", "int32", "优先级", "ConstList", "高|02,低|1");
-        Add("72", "fee", "decimal", "手续费", "ConstDownList", "标准|1.500");
+        Add("71", "priority", "int32", "优先级", "ConstList", "高|02,低|1,\u00a0|3");
+        Add("72", "fee", "decimal", "手续费", "ConstDownList", "标准|1.500,\u2007|2.50");
         Add("73", "rank", "int64", "等级", "ConstList", "大整数|09007199254740993");
         Add("74", "serial_code", "int64", "序列码", "ConstDownList", "保留原编码|09007199254740994");
         Add("75", "active_flag", "bool", "启用状态", "ConstList", "启用|1,停用|false", "0");
         Add("76", "verified_flag", "bool", "审核状态", "ConstDownList", "通过|true,驳回|0", "false");
         Add("77", "floating_code", "double", "双精度值", "ConstDownList", "常规|1.250e-12,最大|1.7976931348623157e308", "1.250e-12");
+
+        Add("78", "category_code", "string", "业务分类", "ConstList", "标准|STD,\u202f|SP,保留| \u00a0 ");
 
         var model = GenerationModel.Create(catalog, "Example.ConstantExcel");
         var entity = model.Tables.Single(item => item.Source.Id == table.Id);
@@ -46,6 +48,9 @@ public sealed class ConstantExcelGenerationTests
             Assert.Contains("entity.Rank switch", export);
             Assert.Contains($"2 => {JsonSerializer.Serialize("高")}", export);
             Assert.Contains($"1.5M => {JsonSerializer.Serialize("标准")}", export);
+            Assert.Contains($"3 => {JsonSerializer.Serialize("\u00a0")}", export);
+            Assert.Contains($"2.5M => {JsonSerializer.Serialize("\u2007")}", export);
+            Assert.Contains($"{JsonSerializer.Serialize("SP")} => {JsonSerializer.Serialize("\u202f")}", export);
             Assert.Contains($"9007199254740993L => {JsonSerializer.Serialize("大整数")}", export);
             Assert.Contains("entity.SerialCode?.ToString(CultureInfo.InvariantCulture)", export);
             Assert.Contains($"true => {JsonSerializer.Serialize("启用")}", export);
@@ -125,6 +130,22 @@ public sealed class ConstantExcelGenerationTests
                 Assert.True(values["verifiedFlag"].GetBoolean());
                 Assert.Equal(1.25e-12d, values["floatingCode"].GetDouble());
             }
+
+            // 常量名称和代码与工作簿原文比较，即使其所有字符都被 .NET 认作空白。
+            var configured = await Parse(new() { ["优先级"] = "\u00a0", ["手续费"] = "\u2007", ["业务分类"] = "\u202f" });
+            Assert.Equal(3, configured["priority"].GetInt32());
+            Assert.Equal(2.5m, configured["fee"].GetDecimal());
+            Assert.Equal("SP", configured["categoryCode"].GetString());
+            var raw = await Parse(new() { ["业务分类"] = " \u00a0 ", ["手续费"] = null });
+            Assert.Equal(" \u00a0 ", raw["categoryCode"].GetString());
+            Assert.Equal(JsonValueKind.Null, raw["fee"].ValueKind);
+            var blank = await Parse(new() { ["优先级"] = " \t" });
+            Assert.Equal(JsonValueKind.Null, blank["priority"].ValueKind);
+            Assert.False(blank.ContainsKey("categoryCode"));
+
+            Task<Dictionary<string, JsonElement>> Parse(Dictionary<string, object?> row) =>
+                (Task<Dictionary<string, JsonElement>>)method.Invoke(instance,
+                    [JsonSerializer.SerializeToElement(row), "1", actor, CancellationToken.None])!;
 
             var unmatched = JsonSerializer.SerializeToElement(new Dictionary<string, double> { ["双精度值"] = 1.25e-11 });
             var error = await Assert.ThrowsAsync<PageImportException>(() =>
