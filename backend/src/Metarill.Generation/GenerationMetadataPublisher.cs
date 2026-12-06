@@ -43,9 +43,10 @@ public static class GenerationMetadataPublisher
         try { published=Publish(catalog).Metadata; }
         catch (ArgumentException error) { throw new InvalidOperationException("关系元数据含重复或无效的JSON属性。", error); }
         published.YzProjectName="Metarill";published.PrimaryColor="#0ab3ad";
-        // R1派生多选的固定页／名称是传播证明的一部分，仅保留所需声明，不携带界面配置或配置口令。
+        // 只有持久记录的 R1 多选需要发布名称传播证明，功能表选项由实际目标页直接读取。
         var multiProof=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
-        foreach(var field in published.ConfigColumns.Where(c=>c.ControlKind=="MultiSelectPage"&&published.ConfigTables.Any(t=>t.Id==c.ConfigTableId&&t.IsRongyu==1)))
+        foreach(var field in published.ConfigColumns.Where(c=>c.ControlKind=="MultiSelectPage"&&
+            published.ConfigTables.Any(t=>t.Id==c.ConfigTableId&&t.IsRongyu==1&&t.IsFunctionTable==0)))
         {
             var linkedPage=field.Extra.GetValueOrDefault("linkConfigPageId").ToString();
             var definition=SelectionControlDetail.Resolve(field.ControlDetail,null,linkedPage);

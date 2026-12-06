@@ -445,10 +445,13 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("logicalTextOrdinary")]
     [InlineData("logicalInt32")]
     [InlineData("logicalInt32Ordinary")]
+    [InlineData("logicalInt32Global")]
+    [InlineData("logicalInt32GlobalOrdinary")]
     public async Task Function_multiselect_uses_the_published_parent_and_exact_scope(string scenario)
     {
         var textParent = scenario.StartsWith("logicalText", StringComparison.Ordinal);
         var int32Parent = scenario.StartsWith("logicalInt32", StringComparison.Ordinal);
+        var globalParent = scenario.StartsWith("logicalInt32Global", StringComparison.Ordinal);
         var exact = !scenario.EndsWith("Ordinary", StringComparison.Ordinal);
         var catalog=WithScopedCheckbox(WithCascades(Catalog()),scenario=="physical"?1:0);
         var target=catalog.ConfigPages.Single(page=>page.Id=="103");
@@ -465,6 +468,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
             catalog.ConfigPageColumns.Add(new(){Id="10319",ConfigPageId="103",ConfigColumnId="19",IsShow=1});
         }
         if (textParent || int32Parent) ConfigureBusinessSelectionParent(catalog, textParent, int32Parent);
+        if (globalParent) PublishGlobalBusinessSelectionParent(catalog);
         if (!exact) target.Extra.Remove("exactDataManageMatchField");
         target.Extra["type"]=JsonSerializer.SerializeToElement(2);
         catalog.ConfigColumns.Add(new(){Id="39",ConfigTableId="2",ColumnName="review_ids",LogicalType="string",
@@ -501,11 +505,11 @@ public sealed class FunctionTableGenerationTests : IDisposable
         if (int32Parent)
         {
             Assert.Contains("!int.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture", code);
-            Assert.Contains("_=LogicalParentId103(parentId);await CrossReader103_", code);
+            if (!globalParent) Assert.Contains("_=LogicalParentId103(parentId);await CrossReader103_", code);
         }
         await VerifyVueAsync(output, "GeneratedFunctionScopedMultiProbe.mjs", int32Parent ? "int32-parent" : textParent ? "text-parent" : null);
         await BuildFullAsync(output);
-        if(scenario!="nested")return;
+        if (scenario != "nested" && !globalParent) return;
         var context=new AssemblyLoadContext("ScopedFunctionMulti."+Guid.NewGuid().ToString("N"),isCollectible:true);
         try
         {
@@ -807,6 +811,8 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("logicalTextOrdinary")]
     [InlineData("logicalInt32")]
     [InlineData("logicalInt32Ordinary")]
+    [InlineData("logicalInt32Global")]
+    [InlineData("logicalInt32GlobalOrdinary")]
     [InlineData("global")]
     [InlineData("projectExactCompound")]
     [InlineData("projectStoredExactCompound")]
@@ -831,10 +837,12 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var ordinary=scenario.EndsWith("Ordinary",StringComparison.Ordinal);
         if(ordinary)scenario=scenario[..^8];
         var textParent = scenario == "logicalText";
-        var int32Parent = scenario == "logicalInt32";
+        var globalParent = scenario == "logicalInt32Global";
+        var int32Parent = scenario is "logicalInt32" or "logicalInt32Global";
         if (textParent || int32Parent) scenario = "logical";
         var catalog=WithSingleSelection(Catalog(),scenario);
         if (textParent || int32Parent) ConfigureBusinessSelectionParent(catalog, textParent, int32Parent);
+        if (globalParent) PublishGlobalBusinessSelectionParent(catalog);
         if(localParent)
         {
             // 让两个物理字段共享项目内主键，并开启实际用到同一数据范围的统计和导出。
@@ -919,6 +927,61 @@ public sealed class FunctionTableGenerationTests : IDisposable
             RuntimeHelpers.RunClassConstructor(runtime.TypeHandle);
         }
         finally {context.Unload();}
+    }
+
+    /// <summary>原功能表单选与多选直接使用冗余字典页实际发布的 INT 祖先键。</summary>
+    [Theory]
+    [InlineData("single", true)]
+    [InlineData("single", false)]
+    [InlineData("multi", true)]
+    [InlineData("multi", false)]
+    public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact)
+    {
+        var catalog = WithSingleSelection(Catalog(), "logical");
+        ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
+        catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
+        // 本用例只验证原弹层，功能表上的另一个数据库复选字段独立覆盖。
+        catalog.ConfigColumns.RemoveAll(field => field.Id == "38");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "38");
+        var targetPage = catalog.ConfigPages.Single(page => page.Id == "103");
+        if (!exact)
+            targetPage.Extra.Remove("exactDataManageMatchField");
+        var multi = mode == "multi";
+        if (multi)
+        {
+            var field = catalog.ConfigColumns.Single(column => column.Id == "39");
+            field.ColumnName = "review_ids";
+            field.ControlKind = "MultiSelectPage";
+            field.LogicalType = "string";
+            field.ControlDetail = """{"pageId":"103","nameField":"name"}""";
+            catalog.ConfigColumns.RemoveAll(column => column.Id == "397");
+            targetPage.Extra["type"] = JsonSerializer.SerializeToElement(2);
+        }
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/CustomerService.g.cs"));
+        Assert.Contains("!int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture", code);
+        Assert.Equal(exact, code.Contains("""ResolveExactDataManage("103", authorizationOperation, "real_name")""", StringComparison.Ordinal));
+        if (multi)
+        {
+            var validation = code.IndexOf("private async Task ValidateSelectionParents103Async(", StringComparison.Ordinal);
+            var selected = code.IndexOf(" SelectionSelected103Async(", StringComparison.Ordinal);
+            Assert.True(validation >= 0 && selected > validation);
+            Assert.Contains("await CrossReader103_120(actor,false,false).PathAsync(0,SharedR1ParentKey103(parentId)", code[validation..selected]);
+            Assert.Contains("await ValidateSelectionParents103Async(request.ParentId", code[selected..]);
+        }
+        await VerifyVueAsync(output, multi ? "GeneratedFunctionScopedMultiProbe.mjs" : "GeneratedFunctionSingleProbe.mjs", "int32-parent");
+        await BuildFullAsync(output);
+
+        // 发布目录须能在新宿主重新装载，避免功能表误用名称维护计划。
+        var context = new AssemblyLoadContext("FunctionStoredPopup." + Guid.NewGuid().ToString("N"), isCollectible: true);
+        try
+        {
+            using var binary = File.OpenRead(Path.Combine(output, "backend/Application.Host/bin/Debug/net10.0/Application.Host.dll"));
+            var assembly = context.LoadFromStream(binary);
+            RuntimeHelpers.RunClassConstructor(assembly.GetType("Example.FunctionForm.Generated.Services.CustomerService", true)!.TypeHandle);
+        }
+        finally { context.Unload(); }
     }
 
     /// <summary>原选择控件共用已发布的同一个唯一业务键，保留各自的目标页权限。</summary>

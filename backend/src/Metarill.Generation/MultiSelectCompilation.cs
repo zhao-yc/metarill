@@ -132,7 +132,7 @@ internal static class MultiSelectCompilation
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal
+            var storedInt32Parent=target.Source.IsRongyu==1&&!table.IsGlobal
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,targetPage.Source):null;
             var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
@@ -159,7 +159,7 @@ internal static class MultiSelectCompilation
             var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
             if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
-            if(storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
+            if(!functionForm&&storedInt32Parent is not null&&(pageOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余 INT 字典需沿用表级发布的物理字段和已证明的候选条件。");
             // 实时名称绑定实际候选页。普通备用页仍须证明同项目，但无需套用默认字典的固定条件。
@@ -230,10 +230,11 @@ internal static class MultiSelectCompilation
             var logicalParentBusinessKey=targetAlternateKey is {LogicalType:"int32" or "int64"} key
                 ?targetParents.Single().Columns.Single(column=>column.Source.Id==key.Id):null;
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
-            var sharedInt32CrossParent=storedInt32Parent is not null||same&&!functionForm&&
-                !table.IsGlobal&&!target.IsGlobal&&
+            // 无记录的功能表可直接传入目标发布键，只有业务记录页需要证明两端共用祖先。
+            var sharedInt32CrossParent=!functionForm&&(storedInt32Parent is not null||
+                same&&!table.IsGlobal&&!target.IsGlobal&&
                 (NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
-                    target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
+                    target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage)));
             if(sharedInt32CrossParent&&(!same||targetAlternateKey?.LogicalType!="int32"||
                 !NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,targetPage)))
                 return Gap("原多选必须使用来源和字典共同发布的跨表 INT 父键。");
