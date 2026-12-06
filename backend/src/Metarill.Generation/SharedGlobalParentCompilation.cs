@@ -19,7 +19,7 @@ internal static class SharedGlobalParentCompilation
     {
         if(table.Source.IsRongyu!=0||!page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id))return [];
         // 独立自树已绑定实际业务节点，其父范围无需借用跨表路径或下拉控件。
-        if(CascadeTreeReadCompilation.Int32SourceParent(model,table,page,column) is not null)return [];
+        if(CascadeTreeReadCompilation.NumericSourceParent(model,table,page,column) is not null)return [];
         var reads=CrossTableReadCompilation.ForService(model,table,page);var logical=reads.SelectMany(read=>read.Levels.Select((level,index)=>(read,level,index))).Where(item=>item.level.Prefix+"_id"==column.Source.ColumnName).ToArray();
         // 旧下拉可只声明实际字典页。物理全局父仍要求明确的发布关系。
         var declared=logical.Length==0?MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,column.Source):null;

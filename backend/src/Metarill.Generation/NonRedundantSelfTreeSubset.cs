@@ -48,7 +48,7 @@ internal static class NonRedundantSelfTreeSubset
         foreach(var scope in page.Scopes.Where(scope=>scope.Source=="parent"))
         {
             var column=scope.Column;
-            if(CascadeTreeReadCompilation.Int32SourceParent(model,table,page,column) is {} tree)
+            if(CascadeTreeReadCompilation.NumericSourceParent(model,table,page,column) is {} tree)
             {
                 parents.Add(tree.Target);
                 continue;

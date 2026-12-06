@@ -7,23 +7,24 @@ using Metarill.Data.Relations;
 
 namespace Metarill.Data.Queries;
 
-/// <summary>独立自树的 INT 业务节点及固定可见范围，用于实际来源父级。</summary>
-public sealed record Int32SelfTreeParentPlan(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Parent,
+/// <summary>独立自树的整数业务节点及固定可见范围，用于实际来源父级。</summary>
+public record NumericSelfTreeParentPlan(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Parent,
     NonRedundantReadPlan Read,FixedConditionSqlPlan? Condition)
 {
     /// <summary>页面保持字符串父参数，在读取前拒绝非规范键和越界值。</summary>
-    public static int ParseKey(string? value)
+    public static long ParseKey(string? value,bool narrow)
     {
-        if(!int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||
-            value!=id.ToString(CultureInfo.InvariantCulture))
-            throw new ArgumentException("自树父范围要求规范的 INT 父标识。",nameof(value));
+        if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||
+            narrow&&id>int.MaxValue||value!=id.ToString(CultureInfo.InvariantCulture))
+            throw new ArgumentException("自树父范围要求符合节点位宽的规范正整数。",nameof(value));
         return id;
     }
 
     /// <summary>附件按实际已存节点逐层读取，在调用方的快照或写事务内复核范围。</summary>
     public async Task<bool> ExistsAsync(DatabaseSession session,long id,RuntimeActor actor,bool locking,CancellationToken token)
     {
-        if(id is <1 or >int.MaxValue)return false;
+        var narrow=Key.LogicalType=="int32";
+        if(id<1||narrow&&id>int.MaxValue)return false;
         var plan=Read.BindAccount(actor);
         var condition=Condition?.BindAccount(actor);
         var reader=new NonRedundantReader(session);
@@ -32,15 +33,24 @@ public sealed record Int32SelfTreeParentPlan(TableMetadata Target,ColumnMetadata
 
         async Task<CascadeTreeNode?> FindAsync(long node,CancellationToken cancellation)
         {
-            if(node>int.MaxValue)return null;
-            FixedReadFilter[] filters=[new(Key.ColumnName,FixedReadComparison.Equal,(int)node)];
+            if(narrow&&node>int.MaxValue)return null;
+            object key=narrow?(object)(int)node:node;
+            FixedReadFilter[] filters=[new(Key.ColumnName,FixedReadComparison.Equal,key)];
             var rows=locking
                 ?await reader.CurrentRowsAsync(plan,filters,[],2,cancellation,actor.ProjectId,condition)
                 :await reader.RowsAsync(plan,filters,[],2,cancellation,actor.ProjectId,condition);
-            return rows.Count==1?new(NonRedundantReads.Value<int>(rows[0],Key.ColumnName),null,
+            return rows.Count==1?new(NonRedundantReads.Value<long>(rows[0],Key.ColumnName),null,
                 Convert.ToString(rows[0][Parent.ColumnName],CultureInfo.InvariantCulture)):null;
         }
     }
+}
+
+/// <summary>保留旧生成服务使用的 INT 父键入口。</summary>
+public sealed record Int32SelfTreeParentPlan(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Parent,
+    NonRedundantReadPlan Read,FixedConditionSqlPlan? Condition):NumericSelfTreeParentPlan(Target,Key,Parent,Read,Condition)
+{
+    /// <summary>旧版生成服务继续以 32 位规范整数解析父键。</summary>
+    public static int ParseKey(string? value)=>(int)NumericSelfTreeParentPlan.ParseKey(value,narrow:true);
 }
 
 public static partial class MySqlNonRedundantReadCompiler
@@ -48,21 +58,38 @@ public static partial class MySqlNonRedundantReadCompiler
     private sealed record SelfTreeLabelProof(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Name,ColumnMetadata Parent,
         PageMetadata Page,FixedConditionSqlPlan? Condition,bool Scoped,bool SelfTreeScoped,bool GlobalProjectScope);
 
-    /// <summary>为文件等运行时复用已发布的独立 INT 自树父角色，普通列沿原父范围编译。</summary>
+    /// <summary>保留旧版文件运行时的 INT 编译入口。</summary>
     public static Int32SelfTreeParentPlan? CompileInt32SelfTreeParent(MetadataCatalog catalog,TableMetadata source,
+        PageMetadata page,ColumnMetadata control)=>
+        control.LogicalType=="int32"&&CompileNumericSelfTreeParent(catalog,source,page,control) is {} plan
+            ?new(plan.Target,plan.Key,plan.Parent,plan.Read,plan.Condition):null;
+
+    /// <summary>文件父范围选择实际发布的业务节点，只承接独立树的整数业务键。</summary>
+    public static NumericSelfTreeParentPlan? CompileNumericSelfTreeParent(MetadataCatalog catalog,TableMetadata source,
         PageMetadata page,ColumnMetadata control)
     {
-        if(control.LogicalType!="int32"||!IsSelfTreeControl(control))return null;
+        if(control.LogicalType is not("int32" or "int64" or "string")||!IsSelfTreeControl(control))return null;
+        if(control.LogicalType!="int32")
+        {
+            if(GlobalCrossTableTarget.Declared(source)||
+                CascadeTreeStorageColumns.BusinessNodeReference(control.ControlDetail) is not {} node||node.Table==source.TableName)
+                return null;
+            var target=catalog.ConfigTables.SingleOrDefault(table=>table.TableName==node.Table);
+            if(target is null||!catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&
+                string.Equals(column.ColumnName,node.Key,StringComparison.OrdinalIgnoreCase)&&column.LogicalType is "int32" or "int64"))
+                return null;
+        }
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==control.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
         if(source.IsRongyu is not(0 or 1)||source.IsView!=0||source.IsFunctionTable!=0||
             page.ConfigTableId!=source.Id||GlobalCrossTableTarget.Declared(source)||
             !IsPhysicalTreeKey(source,MetadataStoragePolicy.ForTable(catalog,source),control,allowIndependentInt32:true)||
             !CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay))
-            throw new NotSupportedException("独立 INT 自树父范围缺少正式的物理选值列或固定拓扑。");
+            throw new NotSupportedException("独立整数自树父范围缺少正式的物理选值列或固定拓扑。");
         var tree=SelfTreeLabel(catalog,control);
-        if(tree.Key.LogicalType!="int32"||tree.Target.Id==source.Id)
-            throw new NotSupportedException("独立 INT 自树父范围须引用实际发布的同位宽节点。");
+        if(tree.Key.LogicalType is not("int32" or "int64")||control.LogicalType=="int32"&&tree.Key.LogicalType!="int32"||
+            tree.Target.Id==source.Id)
+            throw new NotSupportedException("独立自树父范围须引用物理类型匹配的已发布业务节点。");
         // 项目内字典继续使用真实行项目。全局字典由实际发布页决定是否限制项目。
         string[] outputs=["id",tree.Key.ColumnName,tree.Parent.ColumnName];
         if(tree.Scoped)

@@ -19,7 +19,12 @@ internal static partial class BackendRenderer
                 result.AppendLine($"        if ({request}.{column.Property}.IsSpecified) mutationScopeValues[{Literal(column.Source.ColumnName)}] = {request}.{column.Property}.Value;");
         foreach (var (column, source) in SafeGuardScopes(model, page))
         {
-            if (source == "parent") result.AppendLine($"        if ({parentId} is not null) mutationScopeValues[{Literal(column.Source.ColumnName)}] = {ScopeValue(column, parentId)};");
+            if (source == "parent")
+            {
+                var tree = CascadeTreeReadCompilation.NumericSourceParent(model, table, page, column);
+                var value = tree?.ParseNumericParent(parentId) ?? ScopeValue(column, parentId);
+                result.AppendLine($"        if ({parentId} is not null) mutationScopeValues[{Literal(column.Source.ColumnName)}] = {value};");
+            }
             else if (source == "project") result.AppendLine($"        mutationScopeValues[{Literal(column.Source.ColumnName)}] = {ScopeValue(column, "actor.ProjectId")};");
         }
         return result.AppendLine($"        await PrepareMutationAsync({Literal(page.Source.Id)}, RecordMutationOperation.{operation}, actor, cancellationToken, {targetId}, mutationScopeValues{(businessButton is null?"":", "+businessButton)});").ToString();

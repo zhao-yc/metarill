@@ -43,7 +43,7 @@ public sealed class CascadeTreeSourceParentTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
-    /// <summary>独立树的 INT 业务节点同时作为来源固定父级时，必须读取真实业务键及其祖先。</summary>
+    /// <summary>独立树的整数业务节点同时作为来源固定父级时，必须读取真实业务键及其祖先。</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -51,13 +51,21 @@ public sealed class CascadeTreeSourceParentTests
     [InlineData(1,"shared")]
     [InlineData(0,"project")]
     [InlineData(1,"project")]
-    public async Task Independent_int32_tree_choice_drives_the_original_source_parent(int storage,string targetScope="ordinary")
+    [InlineData(0,"ordinary","int64")]
+    [InlineData(1,"ordinary","string")]
+    [InlineData(0,"project","string")]
+    [InlineData(1,"shared","int64")]
+    public async Task Independent_numeric_tree_choice_drives_the_original_source_parent(int storage,string targetScope="ordinary",string sourceType="int32")
     {
         const string ns="Example.FixedTreeParent";
-        var catalog=RedundantMultiNameCacheTests.Published(NonRedundantSelfTreeTests.Catalog("fixed_tree_parent","int32","int64"));
+        var narrow=sourceType=="int32";
+        var max=narrow?int.MaxValue:long.MaxValue;
+        var maxText=max.ToString(CultureInfo.InvariantCulture);
+        var overflow=narrow?"2147483648":"9223372036854775808";
+        var catalog=RedundantMultiNameCacheTests.Published(NonRedundantSelfTreeTests.Catalog("fixed_tree_parent",sourceType,"int64"));
         var table=catalog.ConfigTables.Single(item=>item.Id=="2");
         table.IsRongyu=storage;
-        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","int32");
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25",narrow?"int32":"int64");
         var targetPage=catalog.ConfigPages.Single(item=>item.Id=="301");
         if(targetScope!="ordinary")
             catalog.ConfigTables.Single(item=>item.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
@@ -79,24 +87,25 @@ public sealed class CascadeTreeSourceParentTests
             var actor=new RuntimeActor(901,"自树来源父级",false,catalog.YzProjectId,"5");
             using var runtime=new SharedExcelReadTransport(assembly,ns,"FixedTreeParentSource",actor:actor);
             Add(51,11,null);
-            Add(52,int.MaxValue,11);
-            Add(53,int.MaxValue-1,12);
+            Add(52,max,11);
+            Add(53,max-1,12);
             Add(54,13,null,"8");
             Add(55,14,13);
             var method=runtime.GeneratedService.GetType().GetMethod("ValidateParents201Async",
                 System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
-            await Read("2147483647",false);
+            await Read(maxText,false);
             Assert.Equal(2,runtime.ReadCalls.Count(call=>call.Entity=="FixedTreeParentTree"));
             var reads=runtime.ReadCalls.Count;
-            await Assert.ThrowsAsync<ArgumentException>(()=>Read("2147483648",false));
-            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Import([new(){{"名称","越界"}}],"2147483648"));
-            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Export(new PageRequest{ParentId="2147483648"}));
+            await Assert.ThrowsAsync<ArgumentException>(()=>Read("0"+maxText,false));
+            await Assert.ThrowsAsync<ArgumentException>(()=>Read(overflow,false));
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Import([new(){{"名称","越界"}}],overflow));
+            await Assert.ThrowsAsync<ArgumentException>(()=>runtime.Export(new PageRequest{ParentId=overflow}));
             Assert.Equal(reads,runtime.ReadCalls.Count);
             await Assert.ThrowsAsync<RecordParentScopeException>(()=>Read("52",false));
-            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Read("2147483646",false));
+            await Assert.ThrowsAsync<RecordParentScopeException>(()=>Read((max-1).ToString(CultureInfo.InvariantCulture),false));
             await runtime.Session.InTransactionAsync(async()=>
             {
-                await Read("2147483647",true);
+                await Read(maxText,true);
                 return true;
             });
             Assert.Equal(2,runtime.Reads.Count(read=>read=="lock:FixedTreeParentTree"));
@@ -105,7 +114,7 @@ public sealed class CascadeTreeSourceParentTests
 
             async Task Read(string parent,bool locking)=>
                 await (Task)method.Invoke(runtime.GeneratedService,[parent,actor,CancellationToken.None,locking])!;
-            void Add(long row,int key,long? parent,string? project=null)
+            void Add(long row,long key,long? parent,string? project=null)
             {
                 runtime.Add("FixedTreeParentTree",new Dictionary<string,object?>{
                     ["Id"]=row,["NodeBusinessKey"]=key,["Name"]="树节点"+key,["Status"]=1,

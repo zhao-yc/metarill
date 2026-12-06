@@ -14,6 +14,10 @@ internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target
     internal bool TextKey=>Key.Source.LogicalType=="string";
     internal bool Int32Key=>Key.Type=="int?";
 
+    /// <summary>写前准备和实际父校验都按发布节点位宽解析原字符串参数。</summary>
+    internal string ParseNumericParent(string value)=>
+        $"global::Metarill.Data.Queries.NumericSelfTreeParentPlan.ParseKey({value},{(Int32Key?"true":"false")})";
+
     /// <summary>来源仍用长整数协议，实际节点列以物理类型绑定。调用处先检查取值范围。</summary>
     internal string BindNumericKey(string value)=>Int32Key?$"(int){value}":value;
 
@@ -56,16 +60,20 @@ internal static class CascadeTreeReadCompilation
         model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&
             field.ConfigColumnId==source.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
 
-    /// <summary>使用独立 INT 自树选值作为父范围时，沿用实际树节点键和已发布的目标页。</summary>
-    internal static CascadeTreeReadModel? Int32SourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
+    /// <summary>独立整数自树选值担任父范围，沿用实际业务节点键和已发布的目标页。</summary>
+    internal static CascadeTreeReadModel? NumericSourceParent(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
     {
-        if(column.Type!="int?"||column.Source.ControlKind!="CascadeTree"||
+        if(column.Type is not("int?" or "long?" or "string?")||column.Source.ControlKind!="CascadeTree"||
             NonRedundantCrossTableSubset.Declared(column)||table.IsGlobal||table.Source.IsView!=0||
-            table.Source.IsFunctionTable!=0||!KeepsStoredTree(model,page,column))
+            table.Source.IsFunctionTable!=0||!NonRedundantReadCompilation.Physical(model,table,column)||
+            GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")||
+            CascadeTreeStorageColumns.BusinessNodeReference(column.Source.ControlDetail) is not {} binding||
+            binding.Table==table.Source.TableName||!KeepsStoredTree(model,page,column))
             return null;
         var tree=Resolve(model,table,page,column).Definition;
         // Resolve 已按全局字典的真实发布页校验共享或项目范围，父校验继续复用该读取计划。
-        return tree is {Int32Key:true}&&tree.Target.Source.Id!=table.Source.Id?tree:null;
+        return tree is {Key.Type:"int?" or "long?"}&&(column.Type!="int?"||tree.Int32Key)&&
+            (column.Source.LinkConfigTableId.Length==0||column.Source.LinkConfigTableId==tree.Target.Source.Id)?tree:null;
     }
 
     /// <summary>目标页必须唯一且明确可读；模糊范围不能退化为表级宽查询。</summary>

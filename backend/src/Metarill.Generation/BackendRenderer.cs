@@ -344,7 +344,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     {
         var sharedRedundant=SharedRedundantParentCompilation.Enabled(model,table,page);
         var selfTreeParents=page.Scopes.Where(scope=>scope.Source=="parent")
-            .Select(scope=>CascadeTreeReadCompilation.Int32SourceParent(model,table,page,scope.Column))
+            .Select(scope=>CascadeTreeReadCompilation.NumericSourceParent(model,table,page,scope.Column))
             .OfType<CascadeTreeReadModel>().ToDictionary(plan=>plan.Source.Source.Id,StringComparer.Ordinal);
         // 已发布的级联父在下方逐条验证，避免额外生成按表主键解释的全局父计划。
         var allParentsUseTextCascades=sharedRedundant&&page.Scopes.Where(scope=>scope.Source=="parent")
@@ -397,7 +397,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             {
                 var suffix=page.Source.Id+"_"+tree.Source.Source.Id;
                 var failure=ParentScopeFailure("\"自树父记录不存在、已删除或不在当前发布范围。\"",locking);
-                result.AppendLine($"        if(await CascadeReader{suffix}(actor,{locking},false,false).TryExistingPathAsync(global::Metarill.Data.Queries.Int32SelfTreeParentPlan.ParseKey(parentId),cancellationToken) is null)throw {failure};");
+                var key=tree.ParseNumericParent("parentId");
+                result.AppendLine($"        if(await CascadeReader{suffix}(actor,{locking},false,false).TryExistingPathAsync({key},cancellationToken) is null)throw {failure};");
                 continue;
             }
             var redundantParents=SharedRedundantParentCompilation.ForColumn(model,table,page,column);if(redundantParents.Count>0){foreach(var redundantParent in redundantParents)result.Append(SharedRedundantParentCompilation.Call(redundantParent,page,locking));continue;}
@@ -481,7 +482,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     /// <summary>已发布的文本父键按规范 ID 二进制比较。</summary>
     private static bool UsesFixedTextParent(GenerationModel model,TableModel table,PageModel page)=>
         page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Type=="string?")&&
-        (Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,table.Source,page.Source)||
+        (page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Type=="string?"&&
+                CascadeTreeReadCompilation.NumericSourceParent(model,table,page,scope.Column) is not null)||
+            Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,table.Source,page.Source)||
             FixedPageConditionCompilation.HasStoredGlobalMultiParentScope(table,page)||
             UsesPublishedPhysicalMultiSource(model,table,page)||UsesPublishedPhysicalSingleSource(model,table,page)||
             UsesPublishedPhysicalCheckboxSource(model,table,page)||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
@@ -489,7 +492,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
 
     /// <summary>物理父页的列表、计数及汇总使用同一已发布父范围。</summary>
     internal static bool HasPublishedPhysicalReadParent(GenerationModel model,TableModel table,PageModel page)=>
-        page.Scopes.Any(scope=>scope.Source=="parent"&&CascadeTreeReadCompilation.Int32SourceParent(model,table,page,scope.Column) is not null)||
+        page.Scopes.Any(scope=>scope.Source=="parent"&&CascadeTreeReadCompilation.NumericSourceParent(model,table,page,scope.Column) is not null)||
         MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
         ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source) is not null||
         FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
