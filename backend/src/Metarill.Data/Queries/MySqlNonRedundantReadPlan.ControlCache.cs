@@ -151,7 +151,9 @@ public static partial class MySqlNonRedundantReadCompiler
             MultiTargetParentScope? parent;
             if(global)
             {
-                var pageParent=MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,page)??
+                var pageParent=(GlobalCrossTableTarget.DeclaresExactSingle(target,page)
+                    ?GlobalCrossTableTarget.ExactSingleParent(catalog,target,page)
+                    :MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,page))??
                     MultiTargetParentScope.Compile(catalog,target,pageCondition);
                 if(pageParent is {SelfTreeBusinessParent:true})
                     parent=SingleParentWithControl(target,relation,page,pageParent,control);
@@ -169,7 +171,8 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
-                global&&relation.ControlKind=="List"&&GlobalCrossTableTarget.DeclaresExactSingle(target,page)&&
+                global&&GlobalCrossTableTarget.DeclaresExactSingle(target,page)&&
+                (relation.ControlKind=="List"||parent is {SelfTreeBusinessParent:true})&&
                 GlobalSingleRelationTarget.Require(catalog,source,relation,target,sourcePage).Page.Id==page.Id;
             if (parent is {Logical:true} || (parent is null)!=(sourceParentId is null) ||
                 !physicalExact&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0)

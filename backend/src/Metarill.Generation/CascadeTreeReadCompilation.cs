@@ -94,7 +94,9 @@ internal static class CascadeTreeReadCompilation
         if(source.IsGlobal&&!target.IsGlobal)return null;
         var parent = target.IsGlobal
             ? singleChoice
-                ? MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source)
+                ? GlobalCrossTableTarget.DeclaresExactSingle(target.Source,targetPage.Source)
+                    ? GlobalCrossTableTarget.ExactSingleParent(model.Catalog,target.Source,targetPage.Source)
+                    : MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(model.Catalog,target.Source,targetPage.Source)
                 : MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(model.Catalog,target.Source,targetPage.Source,checkbox,allowExact:true)
             : singleChoice
                 ? MultiTargetParentScope.CompileProjectSelfTreeSinglePage(model.Catalog,target.Source,targetPage.Source)

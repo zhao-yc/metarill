@@ -1927,8 +1927,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new InvalidOperationException("单值名称缓存的目标范围与发布证明不一致。");
             // 中间页即使没有自树父条件，也仍属于此处验证过的同父名称路径。
             var treeParent=IsSingleDictionaryPage(proof.Page)
-                ?MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,proof.Page)??
+                ?(GlobalCrossTableTarget.DeclaresExactSingle(target,proof.Page)
+                    ?GlobalCrossTableTarget.ExactSingleParent(catalog,target,proof.Page)
+                    :MultiTargetParentScope.CompileProjectBoundGlobalSelfTreePage(catalog,target,proof.Page))??
                     MultiTargetParentScope.CompileProjectSelfTreeSinglePage(catalog,target,proof.Page):null;
+            if(treeParent is not {SelfTreeBusinessParent:true})treeParent=null;
             if(treeParent is not null)cacheOwner=cacheOwner with{SingleTreeParent=true};
             if(proof.Control is {} control&&(!GlobalCrossTableTarget.Declared(target)||control.Terms.Count>0))
             {

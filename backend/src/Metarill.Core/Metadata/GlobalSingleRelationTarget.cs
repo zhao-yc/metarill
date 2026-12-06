@@ -497,10 +497,13 @@ public static class GlobalSingleRelationTarget
         }
         var fixedParent=exactSingle?GlobalCrossTableTarget.ExactSingleParent(catalog,target,page,resolving):
             allowsLogical?GlobalCrossTableTarget.SingleParent(catalog,target,page,joinedFields):null;
+        // 精确页的实际树父证明同时固定字典项目，角色值仍由各请求按实际页面取得。
+        var exactTreeProject=exactSingle&&fixedParent is {SelfTreeBusinessParent:true};
+        usesListPageScope|=exactTreeProject&&foreign.ControlKind=="List";
         var sourceParent=sourcePage is not null&&usesListPageScope
             ?fixedParent?.SingleSource(catalog,owner,foreign,sourcePage)
             :fixedParent?.SingleSource(catalog,owner,foreign);
-        var projectSelectionPage=projectListPage||foreign.ControlKind=="SelectPage"&&pageId.Length>0&&
+        var projectSelectionPage=exactTreeProject||projectListPage||foreign.ControlKind=="SelectPage"&&pageId.Length>0&&
             (GlobalCrossTableTarget.IsProjectSinglePage(target,page,condition)||
                 target.IsRongyu==1&&fixedParent is {SelfTreeBusinessParent:true});
         if(projectParent)RequireProjectParentPage(catalog,target,page);

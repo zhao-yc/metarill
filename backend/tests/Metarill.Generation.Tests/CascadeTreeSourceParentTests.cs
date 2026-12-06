@@ -1668,6 +1668,17 @@ public sealed class CascadeTreeSourceParentTests
         int sourceStorage,string keyType,string control,bool accountScoped,bool globalSource)=>
         VerifySingleChoice(sourceStorage,1,keyType,control,accountScoped,"shared",globalDictionary:true,globalSource:globalSource);
 
+    /// <summary>原单值字典同时使用真实项目、自树业务父键及实际角色允许值。</summary>
+    [Theory]
+    [InlineData(0,0,"int32","List",false)]
+    [InlineData(1,1,"string","SelectPage",false)]
+    [InlineData(0,1,"string","List",true)]
+    [InlineData(1,0,"int32","SelectPage",true)]
+    public Task Original_single_choice_combines_global_exact_dictionary_and_self_tree_parent(
+        int sourceStorage,int targetStorage,string keyType,string control,bool globalSource)=>
+        VerifySingleChoice(sourceStorage,targetStorage,keyType,control,false,"shared",exactScope:true,
+            globalDictionary:true,globalSource:globalSource);
+
     private static async Task VerifySingleChoice(
         int sourceStorage,int targetStorage,string keyType,string control,bool accountScoped,string treeScope,bool exactScope=false,
         bool joinedLabel=false,bool nestedLabel=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false,
@@ -1748,7 +1759,7 @@ public sealed class CascadeTreeSourceParentTests
         Assert.NotNull(relation.SharedSelfTreeParent);
         Assert.Equal("401",relation.TargetPage.Source.Id);
         Assert.True(ControlRenderer.RelationContext(sourcePage,relation,false).SameParent);
-        if(exactScope&&targetStorage==1)
+        if(exactScope&&targetStorage==1&&!globalDictionary)
             Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompilePhysicalSingleTreeRelation(
                 catalog,"4","401",["id","tree_id"],["store_id"]));
         if(storedFilter)
@@ -1801,14 +1812,15 @@ public sealed class CascadeTreeSourceParentTests
             }
             if(control=="SelectPage")
             {
-                using var target=new SharedExcelReadTransport(assembly,ns,"SingleTreeParentTag",pageId:"401",actor:actor);
+                using var target=new SharedExcelReadTransport(assembly,ns,"SingleTreeParentTag",pageId:"401",actor:actor,
+                    authorization:exactScope?authorization:null);
                 SeedTree(target);
                 if(globalDictionary&&targetStorage==1)
                 {
                     SeedTag(71L,leaf,store,fixture:target);
                     SeedTag(72L,root,store,fixture:target);
                     SeedTag(74L,leaf,store,otherProject,target);
-                    if(accountScoped)SeedTag(73L,leaf,store+1,fixture:target);
+                    if(accountScoped||exactScope)SeedTag(73L,leaf,store+1,fixture:target);
                 }
                 const System.Reflection.BindingFlags targetMethods=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
                 var verify=target.GeneratedService.GetType().GetMethod("ValidateParents401Async",targetMethods)!;
@@ -1819,13 +1831,19 @@ public sealed class CascadeTreeSourceParentTests
                     (Task)verify.Invoke(target.GeneratedService,[foreignKey,actor,CancellationToken.None,false])!);
                 if(joinedFilter||globalDictionary)
                 {
-                    BindSingleTreeDictionary(target,parentId,text,globalDictionary?treeScope:null,false,false,false,false,
+                    BindSingleTreeDictionary(target,parentId,text,globalDictionary?treeScope:null,exactScope,false,false,false,
                         joinedFilter:joinedFilter,popupPage:true,dictionaryProject:globalDictionary?catalog.YzProjectId:null,
                         accountStore:accountScoped?store:null);
                     var count=target.GeneratedService.GetType().GetMethod("Count401Async")!;
                     Task<long> Count(string key)=>(Task<long>)count.Invoke(target.GeneratedService,
                         [new PageRequest{ParentId=key},actor,CancellationToken.None])!;
                     Assert.Equal(1L,await Count(parentId));
+                    if(globalDictionary&&exactScope)
+                    {
+                        authorization.AllowExactMatches=false;
+                        Assert.Equal(0L,await Count(parentId));
+                        authorization.AllowExactMatches=true;
+                    }
                     await Assert.ThrowsAsync<RecordParentScopeException>(()=>Count("52"));
                 }
             }

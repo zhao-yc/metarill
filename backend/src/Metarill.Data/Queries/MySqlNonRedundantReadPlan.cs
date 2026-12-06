@@ -592,6 +592,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         // 实际父级由发布页证明，角色匹配仍由入口使用当前授权值。
                         MultiCandidateParent=exactParent;
                         MultiCandidatePage=candidatePage;
+                        MultiCandidateProjectScoped=exactParent.SelfTreeBusinessParent;
                         LockPublishedJoinScopes=true;
                         this.accountPhysicalCandidate=true;
                         explicitProjectCandidate=FixedConditionPlan.Compile(candidatePage.WhereSql,
