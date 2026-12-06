@@ -160,9 +160,12 @@ internal static class MultiSelectCompilation
             if (storedDictionaryOverride && (changedName ||
                 !EquivalentStoredDictionary(model, target, targetPage, name, root, effective)))
                 return Gap("已存联接名称的冗余多选要求备用字典发布同一名称及相同范围。");
-            // 同范围备用页也须独立证明共用的树节点键和祖先，名称回填仍使用表级字典。
+            var liveProjectStoredDictionary = table.Source.IsRongyu == 0 && target.Source.IsRongyu == 1 &&
+                !table.IsGlobal && !target.IsGlobal &&
+                NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog, target.Source, targetPage.Source);
+            // 备用页仍须独立证明共用的树节点键和祖先，非冗余来源按实际字典条件读取。
             var sharedSelfTreeParent=!functionForm&&
-                (!pageOverride||storedDictionaryOverride||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
+                (!pageOverride||storedDictionaryOverride||liveProjectStoredDictionary||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
             var scoped=sharedSelfTreeParent is null&&storedInt32Parent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
@@ -184,8 +187,7 @@ internal static class MultiSelectCompilation
             // 非冗余来源的备用全局字典页使用自己的查询和范围，持久名称副本仍使用表级页。
             var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
-                (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||
-                    Metarill.Data.Queries.NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog,target.Source,targetPage.Source));
+                (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||liveProjectStoredDictionary);
             if(!functionForm&&pageOverride&&!pageRead&&!storedDictionaryOverride&&
                 (scoped||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate))))
                 return Gap("限定范围的目标页必须与表级读取和缓存绑定一致。");

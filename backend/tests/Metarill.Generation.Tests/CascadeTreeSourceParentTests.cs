@@ -613,7 +613,8 @@ public sealed class CascadeTreeSourceParentTests
     /// <summary>兼容读与冻结维护目录均比较实际父列，祖先变化进入名称副本的反查。</summary>
     private static void AssertSharedNamePlan(System.Reflection.Assembly assembly,Type service,int storage,bool checkExport=false,
         string treeScope="ordinary",RuntimeActor? actor=null,bool exactDictionary=false,bool joinedDictionary=false,
-        bool alternateDictionary=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false)
+        bool alternateDictionary=false,bool storedFilter=false,bool joinedFilter=false,bool globalDictionary=false,
+        bool alternateLiveScope=false)
     {
         const System.Reflection.BindingFlags instancePlan=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
         const System.Reflection.BindingFlags staticPlan=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
@@ -715,6 +716,14 @@ public sealed class CascadeTreeSourceParentTests
                     plan.GetType().GetProperty("Constants",instancePlan)!.GetValue(plan));
                 Assert.Contains(constants.Values,value=>Equals(value,93)||Equals(value,93L));
                 Assert.DoesNotContain(constants.Values,value=>Equals(value,47)||Equals(value,47L));
+            }
+            if(alternateLiveScope)
+            {
+                var stage=System.Text.RegularExpressions.Regex.Match(sql,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+                Assert.True(stage.Success,sql);
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                    plan.GetType().GetProperty("Constants",instancePlan)!.GetValue(plan));
+                Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value],CultureInfo.InvariantCulture));
             }
         }
     }
@@ -842,11 +851,20 @@ public sealed class CascadeTreeSourceParentTests
     public Task Stored_multiselect_alternate_dictionary_keeps_the_same_tree_parent(string keyType) =>
         VerifyMultiSelect(1, 1, keyType, "ordinary", alternateStoredDictionary:true);
 
+    /// <summary>非冗余业务页实时读取实际备用字典的自树键及其独立固定条件。</summary>
+    [Theory]
+    [InlineData("string")]
+    [InlineData("int32")]
+    [InlineData("int64")]
+    public Task Live_multiselect_alternate_stored_dictionary_uses_its_own_tree_scope(string keyType) =>
+        VerifyMultiSelect(0, 1, keyType, "ordinary", alternateStoredDictionary:true);
+
     private static async Task VerifyMultiSelect(int sourceStorage,int targetStorage,string keyType,string treeScope,
         bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false,
         bool alternateStoredDictionary=false)
     {
         const string ns="Example.PopupTreeParent";
+        var alternateLiveScope=alternateStoredDictionary&&sourceStorage==0;
         var sharedTreeWithoutProject=!globalDictionary&&treeScope=="shared"&&sourceStorage==1&&targetStorage==1;
         var text=keyType=="string";
         object root=text?"00-root":11L;
@@ -896,6 +914,14 @@ public sealed class CascadeTreeSourceParentTests
             catalog.ConfigPageColumns.Add(new(){Id="40242",ConfigPageId=targetPage.Id,ConfigColumnId="42",IsShow=1,IsEdit=1});
             catalog.ConfigPageColumns.Single(field=>field.Id=="20128").Extra["controlDetail"]=
                 JsonSerializer.SerializeToElement("""{"pageId":"402"}""");
+            if(alternateLiveScope)
+            {
+                // 同父记录分别归默认和备用字典，Excel 的同名反查必须按本页区分。
+                catalog.ConfigColumns.Add(new(){Id="49",ConfigTableId="4",ColumnName="option_stage",LogicalType="int32"});
+                catalog.ConfigPages.Single(item=>item.Id=="401").WhereSql+=" AND option_stage=1";
+                targetPage.WhereSql+=" AND option_stage=2";
+                if(keyType=="int64")page.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
+            }
         }
         RedundantMultiNameCacheTests.Published(catalog);
         if(exactScope)catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
@@ -945,6 +971,18 @@ public sealed class CascadeTreeSourceParentTests
                 if(accountScoped||exactScope||storedFilter)BindMultiStoreFixture(fixture,storedFilter);
                 if(accountScoped||exactScope)SeedTag(fixture,76,leaf,TreeStore+1);
                 if(storedFilter)SeedTag(fixture,77,leaf);
+                if(alternateLiveScope)
+                {
+                    SeedTag(fixture,79,leaf);
+                    fixture.AdditionalFixedPredicate=(type,sql,values)=>
+                    {
+                        if(!sql.Contains("`option_stage`",StringComparison.Ordinal))return null;
+                        Assert.Equal("CheckboxTreeParentTag",type.Name);
+                        var stage=Convert.ToInt32(Assert.Single(values).Value,CultureInfo.InvariantCulture);
+                        Assert.Equal(2,stage);
+                        return row=>Equals(stage,type.GetProperty("OptionStage")!.GetValue(row));
+                    };
+                }
                 if(globalDictionary)SeedTag(fixture,78,leaf,project:"8");
             }
             var targetType=target.GeneratedService.GetType();
@@ -969,14 +1007,16 @@ public sealed class CascadeTreeSourceParentTests
                 Assert.Single((await Selected("71")).Cast<object>());
                 await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("72"));
                 if(globalDictionary)
-                {
                     await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("78"));
-                    var count=await (Task<long>)targetType.GetMethod("Count401Async")!.Invoke(target.GeneratedService,
+                if(globalDictionary||alternateLiveScope)
+                {
+                    var count=await (Task<long>)targetType.GetMethod($"Count{targetPage.Id}Async")!.Invoke(target.GeneratedService,
                         [new PageRequest{ParentId=parentId},actor,CancellationToken.None])!;
                     Assert.Equal(1L,count);
                 }
                 if(accountScoped||exactScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("76"));
                 if(storedFilter)await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("77"));
+                if(alternateLiveScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>Selected("79"));
             }
             else
             {
@@ -1019,7 +1059,7 @@ public sealed class CascadeTreeSourceParentTests
             var idsProperty=type.GetProperty("TagIds")!;
             var validate=service.GetType().GetMethod("ValidateMulti201_28Async",hidden)!;
             await Validate("[\"71\"]");
-            if(alternateStoredDictionary)
+            if(alternateStoredDictionary&&sourceStorage==1)
             {
                 var names=Assert.IsType<string>(type.GetProperty("TagNames")!.GetValue(entity));
                 Assert.Equal("同名标签",Assert.Single(JsonSerializer.Deserialize<string[]>(names)!));
@@ -1028,10 +1068,12 @@ public sealed class CascadeTreeSourceParentTests
             if(globalDictionary)await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"78\"]"));
             if(accountScoped||exactScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"76\"]"));
             if(storedFilter)await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"77\"]"));
+            if(alternateLiveScope)await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"79\"]"));
             Assert.Contains("lock:CheckboxTreeParentTree",runtime.Reads);
             Assert.Contains("lock:CheckboxTreeParentTag",runtime.Reads);
             AssertSharedNamePlan(assembly,service.GetType(),sourceStorage,checkExport:true,treeScope:treeScope,
-                actor:accountScoped?actor:null,exactDictionary:exactScope,storedFilter:storedFilter,globalDictionary:globalDictionary);
+                actor:accountScoped?actor:null,exactDictionary:exactScope,storedFilter:storedFilter,globalDictionary:globalDictionary,
+                alternateLiveScope:alternateLiveScope);
             if((treeScope!="ordinary"||accountScoped||alternateStoredDictionary)&&sourceStorage==1)
             {
                 SeedMultiSource(runtime,catalog,leaf,"同名标签",accountScoped,globalSource);
@@ -1072,6 +1114,7 @@ public sealed class CascadeTreeSourceParentTests
                     ["Id"]=id,["TreeId"]=treeKey,["Name"]="同名标签",["YzProjectId"]=project??catalog.YzProjectId};
                 if(accountScoped||exactScope)fields["StoreId"]=store;
                 if(storedFilter)fields["LabelRecordTitle"]=id==77?"隐藏字典":"有效字典";
+                if(alternateLiveScope)fields["OptionStage"]=id==79?1:2;
                 fixture.Add("CheckboxTreeParentTag",fields);
             }
         }
