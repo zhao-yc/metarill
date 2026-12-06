@@ -9,6 +9,8 @@ public sealed record ColumnSchema(string Name, string StoreType, bool Nullable, 
     public uint? SpatialReferenceId { get; init; }
     // 受管改列继续使用原物理属性，公开快照仍由 SHOW CREATE 展示这些属性。
     internal MySqlColumnAttributes? MySqlAttributes { get; init; }
+    // 仅供规划。字符集名和排序规则继续由公开物理快照记录。
+    internal int? MySqlCharacterWidth { get; init; }
 }
 internal sealed record MySqlColumnAttributes(string? CharacterSet, string? Collation, string Comment);
 /// <summary>索引方向逐列绑定；null沿用全ASC，旧快照JSON及摘要不因新增能力改变。</summary>
@@ -24,7 +26,19 @@ public sealed record IndexSchema(string Name, bool Unique, IReadOnlyList<string>
         Unique == other.Unique && Columns.SequenceEqual(other.Columns, StringComparer.OrdinalIgnoreCase) &&
         IndexDirectionRules.Read(this).SequenceEqual(IndexDirectionRules.Read(other), StringComparer.Ordinal);
 }
-public sealed record TableSchema(string Name, IReadOnlyList<ColumnSchema> Columns, string? SnapshotDefinition = null, IReadOnlyList<IndexSchema>? Indexes = null);
+public sealed record TableSchema(string Name, IReadOnlyList<ColumnSchema> Columns, string? SnapshotDefinition = null, IReadOnlyList<IndexSchema>? Indexes = null)
+{
+    internal MySqlIndexLayout? MySqlIndexLayout { get; init; }
+}
+
+/// <summary>页大小限定整个索引键；旧行格式还对单个索引字段施加长度上限。</summary>
+internal sealed record MySqlIndexLayout(int? DefaultCharacterWidth, int PageSize, string RowFormat)
+{
+    internal const int MaximumKeyBytes = 3072;
+    internal int KeyLimit => PageSize switch { 4096 => 768, 8192 => 1536, _ => MaximumKeyBytes };
+    internal int KeyPartLimit => RowFormat.Equals("Compact", StringComparison.OrdinalIgnoreCase) ||
+        RowFormat.Equals("Redundant", StringComparison.OrdinalIgnoreCase) ? 767 : KeyLimit;
+}
 public sealed record DatabaseSchema(string Database, IReadOnlyList<TableSchema> Tables)
 {
     internal bool NoBackslashEscapes { get; init; }

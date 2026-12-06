@@ -83,6 +83,10 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             var names = pending.Desired.Tables.Select(t => t.Name).ToArray();
             var snapshot = await ReadSchemaAsync(connection, names, cancellationToken);
             if (MySqlSchemaPlanner.Fingerprint(snapshot) != pending.Plan.BeforeFingerprint) throw new InvalidOperationException("结构在预览后发生变化，必须重新预览。");
+            var isDrop = pending.Operation is { Kind: SchemaOperationKind.DropTable or SchemaOperationKind.DropColumn };
+            // 索引布局用于 DDL 预检，公开快照格式保持兼容。执行前另行核对该证据。
+            if (!isDrop && plan.Changes.Count > 0 && !SameIndexSizing(pending.Before, snapshot))
+                throw new InvalidOperationException("索引键长相关的物理结构在预览后发生变化，必须重新预览。");
             // 在执行连接核对已审核 SQL 的注释转义，避免连接间 SQL 模式变化改变其含义。
             if (pending.Before.NoBackslashEscapes != snapshot.NoBackslashEscapes)
             {
@@ -92,7 +96,6 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 if (!currentChanges.Select(change => change.Sql).SequenceEqual(plan.Changes.Select(change => change.Sql), StringComparer.Ordinal))
                     throw new InvalidOperationException("当前 MySQL 会话转义模式与预览不一致，请重新预览。");
             }
-            var isDrop = pending.Operation is { Kind: SchemaOperationKind.DropTable or SchemaOperationKind.DropColumn };
             if (isDrop)
                 await ValidateDropAsync(connection, pending.Identity, pending.Operation!.Kind, pending.Desired.Tables.Single(),
                     plan.Changes.SingleOrDefault(), cancellationToken);
@@ -184,13 +187,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         foreach (var name in managedTables.OrderBy(n => n, StringComparer.Ordinal))
         {
             MetadataValidation.RequireIdentifier(name);
-            var tableKind = Convert.ToString(await ScalarInTransactionAsync(connection, transaction,
-                "SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @table", token, ("@table", name)), CultureInfo.InvariantCulture);
-            if (string.IsNullOrEmpty(tableKind)) continue;
-            if (tableKind != "BASE TABLE") throw new InvalidOperationException("实体表名称被视图占用，禁止覆盖。");
-            var engine = Convert.ToString(await ScalarInTransactionAsync(connection, transaction,
-                "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @table", token, ("@table", name)), CultureInfo.InvariantCulture);
-            if (!string.Equals(engine, "InnoDB", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("受管辖表必须使用 InnoDB，以保证业务事务。");
+            var layout = await ReadTableIndexLayoutAsync(connection, transaction, name, token);
+            if (layout is null) continue;
             var columns = new List<ColumnSchema>();
             var binaryDefaults = new HashSet<string>(StringComparer.Ordinal);
             var hasAutoIncrement = false;
@@ -199,7 +197,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             {
                 command.Transaction = transaction;
                 command.CommandText = "SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_KEY,COLUMN_DEFAULT,EXTRA,DATA_TYPE," +
-                    "CHARACTER_SET_NAME,COLLATION_NAME,COLUMN_COMMENT FROM information_schema.COLUMNS " +
+                    "c.CHARACTER_SET_NAME,COLLATION_NAME,COLUMN_COMMENT,cs.MAXLEN FROM information_schema.COLUMNS c " +
+                    "LEFT JOIN information_schema.CHARACTER_SETS cs ON cs.CHARACTER_SET_NAME=c.CHARACTER_SET_NAME " +
                     "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table ORDER BY ORDINAL_POSITION";
                 AddParameters(command, [("@table", name)]);
                 await using var reader = await command.ExecuteReaderAsync(token);
@@ -232,7 +231,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     columns.Add(new ColumnSchema(columnName, type, reader.GetString(2) == "YES", reader.GetString(3) == "PRI", defaultSql,generated)
                     {
                         MySqlAttributes = characterSet is null && collation is null && comment.Length == 0
-                            ? null : new(characterSet, collation, comment)
+                            ? null : new(characterSet, collation, comment),
+                        MySqlCharacterWidth = reader.IsDBNull(10) ? null : Convert.ToInt32(reader.GetValue(10), CultureInfo.InvariantCulture)
                     });
                 }
             }
@@ -268,13 +268,40 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     ? column with { DefaultSql = binaryDefault, Generated = false }
                     : column with { Generated = true };
             }
-            tables.Add(new TableSchema(name, columns, ddl, indexes));
+            tables.Add(new TableSchema(name, columns, ddl, indexes) { MySqlIndexLayout = layout });
         }
         return new DatabaseSchema(session.Options.ExpectedDatabase, tables)
         {
             NoBackslashEscapes = MySqlTableDefinition.NoBackslashEscapes(sqlMode)
         };
     }
+
+    /// <summary>在同一反查连接读取表归属、默认字符集宽度以及决定键长的 InnoDB 参数。</summary>
+    private async Task<MySqlIndexLayout?> ReadTableIndexLayoutAsync(DbConnection connection, DbTransaction? transaction,
+        string table, CancellationToken token)
+    {
+        await using var command = session.Provider.CreateCommand(connection);
+        command.Transaction = transaction;
+        command.CommandText = "SELECT t.TABLE_TYPE,t.ENGINE,t.ROW_FORMAT,cs.MAXLEN,@@innodb_page_size " +
+            "FROM information_schema.TABLES t " +
+            "LEFT JOIN information_schema.COLLATIONS co ON co.COLLATION_NAME=t.TABLE_COLLATION " +
+            "LEFT JOIN information_schema.CHARACTER_SETS cs ON cs.CHARACTER_SET_NAME=co.CHARACTER_SET_NAME " +
+            "WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME=@table";
+        AddParameters(command, [("@table", table)]);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token)) return null;
+        if (reader.GetString(0) != "BASE TABLE") throw new InvalidOperationException("实体表名称被视图占用，禁止覆盖。");
+        if (reader.IsDBNull(1) || !string.Equals(reader.GetString(1), "InnoDB", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("受管辖表必须使用 InnoDB，以保证业务事务。");
+        return new(reader.IsDBNull(3) ? null : Convert.ToInt32(reader.GetValue(3), CultureInfo.InvariantCulture),
+            Convert.ToInt32(reader.GetValue(4), CultureInfo.InvariantCulture), reader.IsDBNull(2) ? "" : reader.GetString(2));
+    }
+
+    /// <summary>公开结构指纹之外，执行者还须使用预览时确认的私有索引字节信息。</summary>
+    private static bool SameIndexSizing(DatabaseSchema before, DatabaseSchema after) =>
+        before.Tables.Select(table => table.MySqlIndexLayout).SequenceEqual(after.Tables.Select(table => table.MySqlIndexLayout)) &&
+        before.Tables.SelectMany(table => table.Columns.Select(column => column.MySqlCharacterWidth))
+            .SequenceEqual(after.Tables.SelectMany(table => table.Columns.Select(column => column.MySqlCharacterWidth)));
 
     /// <summary>改列后重新读取原物理属性，防止类型核验通过却丢失列注释或排序语义。</summary>
     private static void VerifyRetainedColumnAttributes(DatabaseSchema before, DatabaseSchema after)

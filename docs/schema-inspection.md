@@ -115,3 +115,11 @@ Server-200 的独占 MySQL 8.4.11 核验了混合大小写主键、普通字段�
 整库和定向建表预览共用检查。对已有表，新增索引同反查出的完整 BTREE 索引及本次待新增项比较。同名且定义相符的已有索引仍为零差异。前缀、函数及不可见索引继续按各自物理属性处理，读取既有结构时保留原信息。物理索引清理由独立结构变更处理。 [MySQL CREATE INDEX](https://dev.mysql.com/doc/refman/8.4/en/create-index.html)
 
 数据层 149 项、索引元数据 70 项及 API 5 项通过。API 回归包含平台和示例随包模型的空库预览。10 项实库条件跳过，API 与 CLI 严格构建均为零警告、零错误。正式浏览器与 MySQL 验收留到后续阶段。
+
+## A56 已有表的索引键长预检
+
+整库同步和定向结构预览在已有表追加普通全列索引或扩宽已有索引字段时，按变更后的列定义预检索引键长。字符列使用各自字符集的最大字节数，同批新增列使用表默认字符集；二进制列和支持的定长类型分别按声明长度与存储字节计入。按反查到的 InnoDB 页大小计算总键长，`COMPACT` 和 `REDUNDANT` 同时检查单列上限。超限时指出表和索引，单列超限也会指出字段。 [MySQL InnoDB 键长限制](https://dev.mysql.com/doc/refman/8.4/en/innodb-limits.html) · [MySQL 字符集元数据](https://dev.mysql.com/doc/refman/8.4/en/information-schema-character-sets-table.html) · [MySQL 数据类型字节数](https://dev.mysql.com/doc/refman/8.4/en/storage-requirements.html)
+
+公开快照和原接口格式沿用，执行前重新确认参与预检的物理属性。前缀、函数及不可见索引继续按现有结构策略读取。无法确定的物理类型只计已知下界，最终 DDL 由 MySQL 校验。新表使用声明的 `utf8mb4` 和 3072 字节上限进行预检，更小的实例限制留给 MySQL 校验。
+
+基线 `c327725f` 缺少新增超长索引及扩宽现有索引字段的拦截。修复后 219 项数据层定向回归通过，覆盖整库和定向扩宽、物理列与表默认字符集、8 KiB 页和旧行格式、布局漂移后执行前拒绝；5 项 API 回归通过，包含平台和示例随包预览。两组均无跳过，API、CLI 严格构建均为零警告、零错误。正式 MySQL 和浏览器验收留到后续阶段。

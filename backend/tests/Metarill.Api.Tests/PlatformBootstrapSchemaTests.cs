@@ -165,16 +165,20 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
         public override void Cancel() { }
         public override void Prepare() { }
         public override int ExecuteNonQuery() => throw new NotSupportedException();
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new NotSupportedException();
-
-        /// <summary>只允许连接身份和预览实际表名的查询，全部返回空库结果。</summary>
-        public override object? ExecuteScalar()
+        /// <summary>记录自举预览实际读取的表，空库没有 InnoDB 布局记录。</summary>
+        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
         {
-            if (CommandText == "SELECT DATABASE()") return DbConnection!.Database;
-            if (CommandText == "SELECT @@server_uuid") return "offline-schema-test";
-            Assert.Equal("SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @table", CommandText);
+            Assert.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE,t.ROW_FORMAT", CommandText);
             tables.Add(Assert.IsType<string>(parameters.Parameters["@table"].Value));
-            return null;
+            return new DataTable().CreateDataReader();
         }
+
+        /// <summary>只允许固定预览对实际连接核对数据库和实例。</summary>
+        public override object? ExecuteScalar() => CommandText switch
+        {
+            "SELECT DATABASE()" => DbConnection!.Database,
+            "SELECT @@server_uuid" => "offline-schema-test",
+            _ => throw new NotSupportedException()
+        };
     }
 }

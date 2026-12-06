@@ -116,10 +116,13 @@ public static class MySqlSchemaPlanner
             var actual = current.Tables.SingleOrDefault(t => t.Name == expectedTable.Name);
             if (actual is null)
             {
-                RequireFreshTableIndexKeyLengths(expectedTable);
+                // 新表的 DDL 显式声明 utf8mb4，空库快照中尚无实际表选项。
+                var freshColumns = expectedTable.Columns.ToDictionary(column => column.Name,
+                    column => column with { MySqlCharacterWidth = 4 }, StringComparer.OrdinalIgnoreCase);
                 var freshIndexes = new List<IndexSchema>();
                 foreach (var index in expectedTable.Indexes ?? [])
                 {
+                    RequireIndexKeyLengths(expectedTable.Name, index, freshColumns, null);
                     RequireDistinctIndex(expectedTable.Name, index, freshIndexes);
                     freshIndexes.Add(index);
                 }
@@ -127,16 +130,19 @@ public static class MySqlSchemaPlanner
                     $"CREATE TABLE {Quote(expectedTable.Name)} ({string.Join(", ", expectedTable.Columns.Select(column => Definition(column)).Concat((expectedTable.Indexes ?? []).Select(IndexDefinition)))}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"));
                 continue;
             }
+            var columns = actual.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
+            var resizedColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var column in expectedTable.Columns)
             {
                 // MySQL 的列名不区分大小写。修改列时沿用数据库返回的实际拼写。
-                var found = actual.Columns.SingleOrDefault(c => c.Name.Equals(column.Name, StringComparison.OrdinalIgnoreCase));
+                var found = columns.GetValueOrDefault(column.Name);
                 if (found is null)
                 {
                     // 给已存在的行补必填值需要业务回填方案，首期不允许 MySQL 静默填零。
                     if (!column.Nullable && column.DefaultSql is null) throw new InvalidOperationException($"新增必填字段 {actual.Name}.{column.Name} 需要先制定回填方案。");
                     if (column.PrimaryKey) throw new InvalidOperationException("已有表缺少主键，必须单独处理。");
                     changes.Add(new SchemaChange("addColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} ADD COLUMN {Definition(column)}"));
+                    columns.Add(column.Name, column with { MySqlCharacterWidth = actual.MySqlIndexLayout?.DefaultCharacterWidth });
                 }
                 else if (!Equivalent(found, column))
                 {
@@ -146,15 +152,21 @@ public static class MySqlSchemaPlanner
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 涉及不支持或可能破坏数据的结构变化。");
                     var definition = Definition(column with { Name = found.Name }, found.MySqlAttributes, current.NoBackslashEscapes);
                     changes.Add(new SchemaChange("widenColumn", actual.Name, found.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {definition}"));
+                    columns[found.Name] = found with { StoreType = column.StoreType };
+                    if (found.StoreType != column.StoreType) resizedColumns.Add(found.Name);
                 }
             }
             var indexes = (actual.Indexes ?? []).ToList();
+            // 即使定向改列未提交索引元数据，也要核对物理表中受此次扩宽影响的完整索引。
+            foreach (var index in indexes.Where(index => !index.HasUnsupportedPhysicalFeatures && index.Columns.Any(resizedColumns.Contains)))
+                RequireIndexKeyLengths(actual.Name, index, columns, actual.MySqlIndexLayout);
             foreach (var index in expectedTable.Indexes ?? [])
             {
                 var foundIndex = indexes.SingleOrDefault(item => item.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase));
                 if (foundIndex is null)
                 {
                     RequireDistinctIndex(actual.Name, index, indexes);
+                    RequireIndexKeyLengths(actual.Name, index, columns, actual.MySqlIndexLayout);
                     changes.Add(new SchemaChange("addIndex", actual.Name, null, $"ALTER TABLE {Quote(actual.Name)} ADD {IndexDefinition(index)}"));
                     indexes.Add(index);
                 }
@@ -175,29 +187,49 @@ public static class MySqlSchemaPlanner
             throw new InvalidOperationException($"表 {table} 的索引 {index.Name} 与 {duplicate.Name} 定义重复。");
     }
 
-    /// <summary>新表固定使用 utf8mb4。只拦截字符和二进制列本身就超过 InnoDB 键长上限的配置。</summary>
-    private static void RequireFreshTableIndexKeyLengths(TableSchema table)
+    /// <summary>按 DDL 完成后的实际字段估算普通全列索引，未知物理类型只计已证明的下界。</summary>
+    private static void RequireIndexKeyLengths(string table, IndexSchema index,
+        IReadOnlyDictionary<string, ColumnSchema> columns, MySqlIndexLayout? layout)
     {
-        const int maximumIndexKeyBytes = 3072;
-        const int utf8mb4MaximumBytesPerCharacter = 4;
-        if (table.Indexes is not { Count: > 0 } indexes) return;
-        var columns = table.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
-        foreach (var index in indexes)
+        var limit = layout?.KeyLimit ?? MySqlIndexLayout.MaximumKeyBytes;
+        var partLimit = layout?.KeyPartLimit ?? limit;
+        long total = 0;
+        foreach (var name in index.Columns)
         {
-            long bytes = 0;
-            foreach (var name in index.Columns)
-            {
-                var storeType = columns[name].StoreType;
-                if (TrySize(storeType, "varchar", out var length))
-                    bytes += (long)length * utf8mb4MaximumBytesPerCharacter;
-                else if (TrySize(storeType, "varbinary", out length))
-                    bytes += length;
-            }
-            // 行格式及页大小还可能降低实际限制，存量表的字符集也可能不同。
-            if (bytes > maximumIndexKeyBytes)
-                throw new InvalidOperationException(
-                    $"新表索引 {table.Name}.{index.Name} 的字符和二进制字段按声明长度合计 {bytes} 字节，超过 InnoDB 的 {maximumIndexKeyBytes} 字节键长上限。请缩短索引字段长度或调整索引字段组合。");
+            var column = columns[name];
+            var bytes = IndexColumnBytes(column);
+            if (bytes > partLimit)
+                throw new InvalidOperationException($"索引 {table}.{index.Name} 的字段 {column.Name} 按声明需要 {bytes} 字节，超过 InnoDB 单字段键长上限 {partLimit} 字节。");
+            total += bytes;
         }
+        if (total > limit)
+            throw new InvalidOperationException($"索引 {table}.{index.Name} 按声明合计 {total} 字节，超过 InnoDB 键长上限 {limit} 字节。");
+    }
+
+    /// <summary>字符列使用各自字符集的最大字节数，二进制列直接按长度，固定类型按对应的存储字节。</summary>
+    private static long IndexColumnBytes(ColumnSchema column)
+    {
+        var type = column.StoreType;
+        if (TrySize(type, "varchar", out var length) || TrySize(type, "char", out length))
+            return (long)length * (column.MySqlCharacterWidth ?? 1);
+        if (TrySize(type, "varbinary", out length) || TrySize(type, "binary", out length))
+            return length;
+        if (TryDecimalStoreType(type, out var decimalType))
+            return PackedDecimalBytes(decimalType.Precision - decimalType.Scale) + PackedDecimalBytes(decimalType.Scale);
+        if (TryTemporalStoreType(type, out var family, out var precision))
+            return (family == "time" ? 3 : 5) + (precision + 1) / 2;
+        return type switch
+        {
+            "tinyint" or "tinyint(1)" or "year" => 1,
+            "smallint" => 2,
+            "mediumint" or "date" => 3,
+            "int" or "float" => 4,
+            "bigint" or "double" => 8,
+            _ => 0
+        };
+
+        // DECIMAL 整数位和小数位分别打包，每组九位使用四字节。
+        static int PackedDecimalBytes(int digits) => digits / 9 * 4 + (digits % 9 + 1) / 2;
     }
 
     /// <summary>对完整受管辖快照排序和摘要，识别预览后其他任务造成的结构漂移。</summary>

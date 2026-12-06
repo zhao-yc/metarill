@@ -67,6 +67,108 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, provider.Ddl);
     }
 
+    /// <summary>字段扩宽后与 BIGINT 同用一个旧复合索引时，真实预览须先核算完整键长。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Existing_utf8_index_is_checked_before_widening(bool scoped)
+    {
+        var provider = new RecordingProvider { TableExists = true, ValueStoreType = "varchar(700)" };
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog();
+        catalog.ConfigColumns.Single(column => column.Id == "value").ColumnLength = "768";
+
+        var scope = new SchemaOperationScope(catalog.YzProjectId, 1, 1, SchemaOperationKind.ModifyColumn, "value");
+        var error = scoped
+            ? (InvalidOperationException)await Assert.ThrowsAsync<SchemaOperationRejectedException>(() => service.PreviewOperationAsync(scope, catalog))
+            : await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+        Assert.Contains("record.yzp_idx_value", error.Message);
+        Assert.Contains("3080", error.Message);
+        Assert.Contains("3072", error.Message);
+        Assert.Equal(0, provider.Ddl);
+    }
+
+    /// <summary>新增完整索引使用库中列的字符宽度。8 KiB 页各列未超限时仍须检查整键。</summary>
+    [Theory]
+    [InlineData(4, 16384, "Dynamic", 766, true)]
+    [InlineData(1, 16384, "Dynamic", 1000, true)]
+    [InlineData(4, 8192, "Dynamic", 382, true)]
+    [InlineData(4, 8192, "Dynamic", 383, false)]
+    [InlineData(4, 16384, "Compact", 192, false)]
+    public async Task Existing_table_add_index_uses_physical_charset_and_key_limits(int width, int pageSize,
+        string rowFormat, int size, bool allowed)
+    {
+        var provider = new RecordingProvider
+        {
+            TableExists = true, IncludeValueIndex = false, ValueStoreType = $"varchar({size})",
+            ValueCharacterWidth = width, PageSize = pageSize, RowFormat = rowFormat
+        };
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog("ASC");
+        catalog.ConfigColumns.Single(column => column.Id == "value").ColumnLength = size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        if (allowed)
+            Assert.Equal("addIndex", Assert.Single((await service.PreviewAsync(catalog)).Changes).Kind);
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+            Assert.Contains("record.yzp_idx_value", error.Message);
+            Assert.Contains(rowFormat == "Compact" ? "767" : "1536", error.Message);
+        }
+        Assert.Equal(0, provider.Ddl);
+    }
+
+    /// <summary>同次增列和建索引要先应用表默认字符集，再核对计划中的新列长度。</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(4, false)]
+    public async Task Adding_an_index_and_its_column_uses_the_table_default_charset(int width, bool allowed)
+    {
+        var provider = new RecordingProvider
+        {
+            TableExists = true, IncludeValueIndex = false, DefaultCharacterWidth = width,
+            ValueCharacterWidth = width == 4 ? 1 : 4
+        };
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog("ASC");
+        catalog.ConfigColumns.Add(new() { Id = "new_text", ConfigTableId = "table",
+            ColumnName = "new_text", LogicalType = "string", ColumnLength = "769" });
+        catalog.ConfigIndexColumns[1] = JsonSerializer.SerializeToElement(new
+            { configIndexId = "index", configColumnId = "new_text", sortNo = 10, sortDirection = "ASC" });
+
+        if (allowed)
+            Assert.Equal(["addColumn", "addIndex"], (await service.PreviewAsync(catalog)).Changes.Select(change => change.Kind));
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+            Assert.Contains("new_text", error.Message);
+            Assert.Contains("3076", error.Message);
+        }
+        Assert.Equal(0, provider.Ddl);
+    }
+
+    /// <summary>行格式的反查结果漂移时，即使公开快照摘要相同，也须废弃原预览。</summary>
+    [Fact]
+    public async Task Changed_private_index_layout_aborts_apply_before_ddl()
+    {
+        var provider = new RecordingProvider { TableExists = true, IncludeValueIndex = false, ValueStoreType = "varchar(200)" };
+        using var session = Session(provider);
+        var service = new SchemaService(session);
+        var catalog = Catalog("ASC");
+        catalog.ConfigColumns.Single(column => column.Id == "value").ColumnLength = "200";
+
+        var plan = await service.PreviewAsync(catalog);
+        Assert.Equal("addIndex", Assert.Single(plan.Changes).Kind);
+        provider.RowFormat = "Compact";
+        var error = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyAsync(plan));
+        Assert.Contains("索引键长相关的物理结构", error.InnerException!.Message);
+        Assert.Equal(0, error.Result.AppliedStatements);
+        Assert.Equal(0, provider.Ddl);
+    }
+
     /// <summary>同名索引只有物理语义一致时才允许零差异，未声明索引继续由数据库管理员维护。</summary>
     [Theory]
     [InlineData(10, "BTREE", "YES")]
@@ -300,6 +402,9 @@ public sealed partial class DescendingIndexSchemaTests
         internal bool ViewExists;
         internal int ViewReads, TableProbeReads;
         internal bool SingleIndexColumn;
+        internal bool IncludeValueIndex = true;
+        internal int ValueCharacterWidth = 4, DefaultCharacterWidth = 4, PageSize = 16384;
+        internal string RowFormat = "Dynamic";
         internal bool ExtraColumnExists;
         internal (string Name, string Type, string DefaultSql, string Extra)? AdditionalColumn;
         internal string ValueStoreType = "varchar(64)";
@@ -379,6 +484,14 @@ public sealed partial class DescendingIndexSchemaTests
                 Assert.EndsWith(" LIMIT 0",CommandText);
                 Columns("constant");
             }
+            else if (CommandText.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))
+            {
+                Assert.Equal(provider.PhysicalName, DbParameterCollection["@table"].Value);
+                Columns("table_type", "engine", "row_format", "maxlen", "page_size");
+                if (provider.ViewExists) table.Rows.Add("VIEW", DBNull.Value, DBNull.Value, DBNull.Value, provider.PageSize);
+                else if (provider.TableExists)
+                    table.Rows.Add("BASE TABLE", "InnoDB", provider.RowFormat, provider.DefaultCharacterWidth, provider.PageSize);
+            }
             else if(CommandText.StartsWith("SELECT objects.TABLE_TYPE", StringComparison.Ordinal))
             {
                 provider.ViewReads++;
@@ -405,10 +518,11 @@ public sealed partial class DescendingIndexSchemaTests
             }
             else if (CommandText.StartsWith("SELECT COLUMN_NAME", StringComparison.Ordinal))
             {
-                // 按实际目录查询补齐字符集、排序规则和注释列，本夹具使用无定制属性的列。
-                Columns("name", "type", "nullable", "key", "default", "extra", "logical", "charset", "collation", "comment");
+                // 保持真实反查列顺序。已有文本列的字节宽度可与表默认值不同。
+                Columns("name", "type", "nullable", "key", "default", "extra", "logical", "charset", "collation", "comment", "maxlen");
                 void AddColumn(string name, string type, string nullable, string key = "", string? defaultSql = null, string extra = "") =>
-                    table.Rows.Add(name, type, nullable, key, (object?)defaultSql ?? DBNull.Value, extra, type.Split('(')[0], DBNull.Value, DBNull.Value, "");
+                    table.Rows.Add(name, type, nullable, key, (object?)defaultSql ?? DBNull.Value, extra, type.Split('(')[0], DBNull.Value, DBNull.Value, "",
+                        type.StartsWith("varchar(", StringComparison.Ordinal) ? (object)provider.ValueCharacterWidth : DBNull.Value);
                 AddColumn("id", "bigint", "NO", "PRI");
                 AddColumn("value", provider.ValueStoreType, "YES");
                 if (provider.ExtraColumnExists) AddColumn("caption", "varchar(24)", "YES");
@@ -430,8 +544,11 @@ public sealed partial class DescendingIndexSchemaTests
                 }
                 // 按反序返回成员，验证序号而非驱动行序决定复合索引字段顺序。
                 AddIndexPart("PRIMARY", 1, "id", "A", null, "BTREE", "YES");
-                if (!provider.SingleIndexColumn) AddIndexPart("yzp_idx_value", 2, "id", provider.Directions[1], null, "BTREE", "YES");
-                AddIndexPart("yzp_idx_value", 1, "value", provider.Directions[0], provider.PrefixLength, provider.IndexType, provider.IndexVisibility);
+                if (provider.IncludeValueIndex)
+                {
+                    if (!provider.SingleIndexColumn) AddIndexPart("yzp_idx_value", 2, "id", provider.Directions[1], null, "BTREE", "YES");
+                    AddIndexPart("yzp_idx_value", 1, "value", provider.Directions[0], provider.PrefixLength, provider.IndexType, provider.IndexVisibility);
+                }
             }
             else if(CommandText.StartsWith("SELECT INDEX_NAME,SUB_PART",StringComparison.Ordinal))
             {
