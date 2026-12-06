@@ -81,11 +81,21 @@ internal static class GlobalCachedSourceCompilation
     {
         var foreign=binding.Foreign;
         var overlay=field.Extra.GetValueOrDefault("controlDetail").ToString();
-        if(string.IsNullOrWhiteSpace(overlay)||
-            JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(string.IsNullOrWhiteSpace(foreign.Source.ControlDetail)?"{}":foreign.Source.ControlDetail)))return;
+        if(string.IsNullOrWhiteSpace(overlay))return;
+        var configured=JsonNode.Parse(overlay);
+        var original=JsonNode.Parse(string.IsNullOrWhiteSpace(foreign.Source.ControlDetail)?"{}":foreign.Source.ControlDetail);
+        if(JsonNode.DeepEquals(configured,original))return;
+
+        // 页级候选排序由关系编译器逐列验证。它只调整返回次序，不参与物理名称副本的身份判断。
+        if(foreign.Source.ControlKind=="List"&&configured is JsonObject orderOverlay&&orderOverlay.Remove("orderBy"))
+        {
+            if(orderOverlay.Count==0)return;
+            if(original is JsonObject originalList)originalList.Remove("orderBy");
+            if(JsonNode.DeepEquals(orderOverlay,original))return;
+        }
 
         // 各下拉页可选择已开放的名称，持久副本所用目标、存储列及附加条件仍受固定证明约束。
-        if(foreign.Source.ControlKind=="List"&&binding.ScopedSingle&&JsonNode.Parse(overlay) is JsonObject detail)
+        if(foreign.Source.ControlKind=="List"&&binding.ScopedSingle&&configured is JsonObject detail)
         {
             if (detail.All(pair => pair.Key == "whereSql"))
             {

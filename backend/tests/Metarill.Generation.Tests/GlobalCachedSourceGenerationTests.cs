@@ -189,6 +189,60 @@ public partial class SampleContractLineService
         Assert.Equal("sample_contract_name",Assert.Single((IReadOnlySet<string>)Property(contract,"DirectSaveOutputs")));
         Assert.Equal(before,JsonSerializer.Serialize(c));
     }
+
+    /// <summary>原页面可独立排序，生成候选复用该排序，名称副本继续维护表级名称。</summary>
+    [Theory]
+    [InlineData("81002", "82004", "sample_contract", "sample_customer_name", false)]
+    [InlineData("81003", "82008", "sample_contract_line", "sample_contract_name", true)]
+    public async Task Page_list_order_keeps_the_published_cache(string pageId, string fieldId, string tableName,
+        string cacheName, bool fullPageConfiguration)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(field => field.Id == fieldId);
+        var detail = fullPageConfiguration
+            ? JsonSerializer.Deserialize<Dictionary<string, string>>(source.ControlDetail)!
+            : new Dictionary<string, string>();
+        detail["orderBy"] = "name asc";
+        var pageField = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == pageId && field.ConfigColumnId == fieldId);
+        // 原样板通过页面开关控制子页字段，旧 IsShow 不覆盖已显式声明的显示开关。
+        pageField.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        pageField.Extra["controlDetail"] = JsonSerializer.SerializeToElement(detail);
+        const string projectNamespace = "Example.GlobalListPageOrder";
+        var model = GenerationModel.Create(catalog, projectNamespace);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var table = model.Tables.Single(item => item.Source.TableName == tableName);
+        var relation = Assert.Single(RelationCompilation.ForPage(model, Assert.Single(table.Pages)),
+            item => item.SourceColumn.Source.Id == fieldId);
+        Assert.Equal(new[] { ("name", false), ("id", false) },
+            relation.OptionsOrder!.Select(item => (item.Column.Source.ColumnName, item.Descending)));
+        var binding = Assert.Single(GlobalCachedSourceCompilation.ForModel(model), item => item.Foreign.Source.Id == fieldId);
+        Assert.Equal(binding.Page.Source.Id, relation.TargetPage.Source.Id);
+        Assert.Equal(cacheName, binding.Cache!.Source.ColumnName);
+        var maintenance = MixedRelationPropagationCompilation.ForModel(model);
+        Assert.Contains(cacheName, maintenance.MixedSourceColumns[tableName]);
+        Assert.Contains(binding.Target.Source.TableName, maintenance.MixedTargets);
+        var code = BackendRenderer.Render(model).Single(file => file.Path == $"Services/{table.Name}Service.g.cs").Content;
+        Assert.Contains($"OptionsPage{pageId}_{fieldId}Async", code);
+        Assert.Contains($"OptionsSelected{pageId}_{fieldId}Async", code);
+        Assert.True(code.Contains(".OrderBy(entity => entity.Name).OrderBy(entity => entity.Id)", StringComparison.Ordinal) ||
+            code.Contains("""[new("name", false), new("id", false)]""", StringComparison.Ordinal));
+        if (fullPageConfiguration)
+        {
+            var boundary = Path.Combine(Path.GetTempPath(), "metarill-global-list-page-order");
+            var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+            try
+            {
+                Assert.True(new ApplicationPackager().Create(catalog, output, projectNamespace,
+                    NonRedundantApplicationFixture.Root()).FrontendIncluded);
+                await NonRedundantApplicationFixture.BuildAsync(output, "restore");
+                await NonRedundantApplicationFixture.BuildAsync(output, "build");
+            }
+            finally
+            {
+                if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+            }
+        }
+    }
     /// <summary>新全局维护计划以及反向事件在建连接前拒绝目录外项目，投影复制不能遗失身份约束。</summary>
     [Fact]
     public async Task Wrong_project_rejects_read_statistics_and_mutation_before_connection()
@@ -280,11 +334,19 @@ public partial class SampleContractLineService
         var scope=method.Invoke(context,[snapshot,frozenPage])!;var parent=Assert.Single(((IEnumerable)Property(scope,"Parents")).Cast<object>());Assert.Null(NullableProperty(parent,"Project"));Assert.True((bool)Property(parent,"HasSoftDelete"));
     }
     /// <summary>缺副本、表页发布或关系定义冲突在完整生成之前拒绝，不留下部分后端或页面。</summary>
-    [Theory][InlineData("missingCache")][InlineData("wrongPath")][InlineData("unknownControl")][InlineData("sourceProject")][InlineData("targetPage")][InlineData("overlay")]
+    [Theory][InlineData("missingCache")][InlineData("wrongPath")][InlineData("unknownControl")][InlineData("sourceProject")][InlineData("targetPage")][InlineData("overlay")][InlineData("orderWithDifferentTable")][InlineData("orderWithUnknownField")]
     public void Unproven_source_never_writes_partial_application(string kind)
     {
         var c=Catalog();var source=c.ConfigTables.Single(table=>table.TableName=="sample_contract");var foreign=c.ConfigColumns.Single(column=>column.ConfigTableId==source.Id&&column.ControlKind=="List");var cache=c.ConfigColumns.Single(column=>column.ConfigTableId==source.Id&&column.Extra.ContainsKey("columnFullName"));
         if(kind=="missingCache")c.ConfigColumns.Remove(cache);if(kind=="wrongPath")cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement("sample_customer.password");if(kind=="unknownControl")c.ConfigColumns.Single(column=>column.ConfigTableId==source.Id&&column.ColumnName=="name").ControlKind="UnknownInput";if(kind=="sourceProject")source.YzProjectId="810000000000000002";if(kind=="targetPage")c.ConfigPages.Single(page=>page.Id=="81001").YzProjectId="810000000000000002";if(kind=="overlay")c.ConfigPageColumns.Single(field=>field.ConfigColumnId==foreign.Id).Extra["controlDetail"]=JsonSerializer.SerializeToElement("{}");
+        if (kind is "orderWithDifferentTable" or "orderWithUnknownField")
+        {
+            var raw = kind == "orderWithDifferentTable"
+                ? """{"orderBy":"name asc","table":"sample_contract"}"""
+                : """{"orderBy":"unpublished_field asc"}""";
+            c.ConfigPageColumns.Single(field => field.ConfigColumnId == foreign.Id).Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement(raw);
+        }
         var directory=Path.Combine(Path.GetTempPath(),"metarill-global-source-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new CSharpGenerator().Generate(c,directory,"Example.GlobalSourceReject"));Assert.False(Directory.Exists(directory));
     }
     /// <summary>固定公开样板来自已冻结Java原元数据及实际DDL转换，不读本机私有配置。</summary>
