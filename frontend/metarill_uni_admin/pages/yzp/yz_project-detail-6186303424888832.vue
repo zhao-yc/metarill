@@ -90,7 +90,13 @@
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
+import { createOriginalFixedDetailOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
+
 export default {
+  mixins: [createOriginalFixedDetailOptionsMixin({
+    endpoint: '/admin/auto/yz_project/6186303424888832/findNameIdYzYzpVersion1669606903854936065',
+    list: 'yz_yzp_version_list'
+  })],
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
   onUnload() { yzp.resetOriginalDetailRequests(this); },
   components: {
@@ -236,12 +242,7 @@ export default {
       if (!this.primaryColorReadOnly) this.entity = newEntity;
     },
     initLists: function () {
-      // 整页只读时只展示详情数据，不加载编辑候选项接口。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
-        return;
-      }
-      var that = this;
-      yzp.request({    url: '/admin/auto/yz_project/6186303424888832/findNameIdYzYzpVersion1669606903854936065',    data: {       formParameters: uni.getStorageSync(that.formParametersName)    },    sendSessionId: true,    method: "POST",    success: function (res) {        if (res.code == 200) {            that.yz_yzp_version_list = res.data || [];        } else {            uni.showModal({                showCancel: false,                content: res.msg            })        }    },});
+      this.initOriginalFixedDetailOptions();
     },
     refreshSonsData: function () {
       // this.getEntity();

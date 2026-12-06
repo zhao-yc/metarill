@@ -52,3 +52,100 @@ for (const [table, pageId] of pages) {
     }
   })
 }
+
+const fixedCandidates = [
+  { table: 'yz_role_permission', pageId: '2063264600601714690',
+    endpoint: 'findNameIdConfigSecondMenu2063264600681406465',
+    list: 'config_second_menu_list', entity: { configSecondMenuId: '801', configSecondMenuName: '原菜单' } },
+  { table: 'yz_manager', pageId: '6031906822946816',
+    endpoint: 'findNameIdYzRole1692528723801219073',
+    list: 'yzRoleIdsList', entity: { yzRoleIds: ['801'], yzRoleNames: ['原角色'] } },
+  { table: 'yz_project', pageId: '6186303424888832',
+    endpoint: 'findNameIdYzYzpVersion1669606903854936065',
+    list: 'yz_yzp_version_list', entity: { yzYzpVersionId: '801', yzYzpVersionName: '原版本' } }
+]
+
+for (const { table, pageId, endpoint, list, entity } of fixedCandidates) {
+  test(`${table} 保留版详情恢复编辑后补载固定候选并隔离迟到响应`, async () => {
+    const source = await readFile(new URL(`../pages/yzp/${table}-detail-${pageId}.vue`, import.meta.url), 'utf8')
+    const detail = mountGenerated(source, {
+      is_props: true, props_id: childId, props_parent_id: parentId,
+      props_parent_page_sn: '101', parentReadOnlyCondition: true
+    })
+    const url = `/admin/auto/${table}/${pageId}`
+    const candidateRequests = () => detail.requests.filter(({ options }) => options.url === `${url}/${endpoint}`)
+    const detailRequests = () => detail.requests.filter(({ options }) => options.url.startsWith(`${url}/detail/`))
+    try {
+      await detail.flush()
+      assert.equal(detail.state.readOnlyCondition, true)
+      assert.equal(detailRequests().length, 1)
+      detail.respond(detailRequests()[0], { id: childId, ...entity })
+      await detail.flush()
+      assert.equal(candidateRequests().length, 0)
+
+      detail.setProps({ parentReadOnlyCondition: false })
+      await detail.flush()
+      assert.equal(candidateRequests().length, 1)
+      const pending = candidateRequests()[0]
+      assert.equal(pending.options.method, 'POST')
+      assert.equal(pending.options.sendSessionId, true)
+
+      detail.setProps({ parentReadOnlyCondition: true })
+      await detail.flush()
+      pending.options.success({ code: 500, msg: '已失效的错误' })
+      assert.equal(detail.dialogs.length, 0)
+      assert.deepEqual(detail.state[list], [])
+
+      detail.storage[detail.state.formParametersName] = { currentValue: '当前草稿' }
+      detail.setProps({ parentReadOnlyCondition: false })
+      await detail.flush()
+      assert.equal(candidateRequests().length, 2)
+      const current = candidateRequests()[1]
+      assert.deepEqual(current.options.data, { formParameters: { currentValue: '当前草稿' } })
+      detail.respond(current, [{ id: '801', name: '当前候选' }])
+      detail.respond(pending, [{ id: '802', name: '已失效的候选' }])
+      assert.deepEqual(detail.state[list], [{ id: '801', name: '当前候选' }])
+      for (const [key, value] of Object.entries(entity)) assert.deepEqual(detail.state.entity[key], value)
+      if (table === 'yz_manager') assert.deepEqual(detail.state.yzRoleIdsSelectAll, [1])
+      assert.equal(detailRequests().length, 1)
+    } finally {
+      detail.app.unmount()
+    }
+  })
+}
+
+test('保留版详情解除只读时等待记录回读，会话和记录切换后丢弃旧候选', async () => {
+  const { table, pageId, endpoint, list, entity } = fixedCandidates[0]
+  const source = await readFile(new URL(`../pages/yzp/${table}-detail-${pageId}.vue`, import.meta.url), 'utf8')
+  const detail = mountGenerated(source, {
+    is_props: true, props_id: childId, props_parent_id: parentId,
+    props_parent_page_sn: '101', parentReadOnlyCondition: true
+  })
+  const candidates = () => detail.requests.filter(({ options }) => options.url.endsWith('/' + endpoint))
+  const records = () => detail.requests.filter(({ options }) => options.url.includes('/detail/'))
+  try {
+    detail.setProps({ parentReadOnlyCondition: false })
+    await detail.flush()
+    assert.equal(candidates().length, 0)
+    detail.respond(records()[0], { id: childId, ...entity })
+    await detail.flush()
+    assert.equal(candidates().length, 1)
+
+    const old = candidates()[0]
+    detail.storage.loginStateId = '第二个测试会话'
+    detail.respond(old, [{ id: '802', name: '旧会话的候选' }])
+    assert.deepEqual(detail.state[list], [])
+
+    const nextId = '9007199254741002'
+    detail.state.initPage({ id: nextId, parent_id: '9007199254740994', parent_page_sn: '101' })
+    detail.respond(records()[1], { id: nextId, ...entity })
+    await detail.flush()
+    assert.equal(candidates().length, 2)
+    detail.respond(candidates()[1], [{ id: '803', name: '新记录的候选' }])
+    detail.respond(old, [{ id: '802', name: '旧记录的候选' }])
+    assert.deepEqual(detail.state[list], [{ id: '803', name: '新记录的候选' }])
+    assert.equal(detail.state.entity.id, nextId)
+  } finally {
+    detail.app.unmount()
+  }
+})

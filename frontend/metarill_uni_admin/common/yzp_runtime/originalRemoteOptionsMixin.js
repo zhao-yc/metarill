@@ -27,6 +27,64 @@ function originalFormParameters(source, fields) {
  return result
 }
 
+/** 原管理端固定候选只在详情已初始化、可编辑且当前范围有效时加载。 */
+export function createOriginalFixedDetailOptionsMixin({ endpoint, list, afterLoad }) {
+ const views = new WeakMap()
+
+ function loadOptions(page, view) {
+  const inView = () => views.get(page) === view && view.current() && !page.readOnlyCondition
+  if (!inView()) return
+  const version = ++view.version
+  const isCurrent = () => inView() && view.version === version
+  yzp.request({
+   url: endpoint,
+   method: 'POST',
+   sendSessionId: true,
+   data: { formParameters: uni.getStorageSync(page.formParametersName) },
+   isCurrent,
+   success(result) {
+    if (!isCurrent()) return
+    if (result.code == 200) {
+     page[list] = result.data || []
+     afterLoad?.(page)
+    } else {
+     uni.showModal({ showCancel: false, content: result.msg })
+    }
+   }
+  })
+ }
+
+ return {
+  watch: {
+   readOnlyCondition: {
+    flush: 'sync',
+    handler(readOnly) {
+     const view = views.get(this)
+     if (!view?.current()) return
+     // 先使旧回执失效，待本轮表单和权限状态稳定后只补载一次。
+     const version = ++view.version
+     if (readOnly) {
+      this[list] = []
+      return
+     }
+     this.$nextTick(() => {
+      if (view.version === version) loadOptions(this, view)
+     })
+    }
+   }
+  },
+  methods: {
+   initOriginalFixedDetailOptions() {
+    // 沿用先权限、后详情的初始化顺序。恢复编辑不会重读实体或覆盖草稿。
+    const view = { current: yzp.captureOriginalDetailContext(this), version: 0 }
+    views.set(this, view)
+    this[list] = []
+    loadOptions(this, view)
+   }
+  }
+ }
+}
+
 /** 为原zxz绑定固定候选端点；只管理视图状态，不修改实体、筛选值或页面布局。 */
 export function createOriginalRemoteOptionsMixin(definitions = [], owner = 'entity', { originalHost = false } = {}) {
  const initial = () => ({ records: [], selected: [], loading: false, hasMore: true, blocked: false, message: '', revision: 0 })

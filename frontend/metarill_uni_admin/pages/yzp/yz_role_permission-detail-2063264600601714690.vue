@@ -28,7 +28,7 @@
   </view>
 </template>
 <script>
-import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
+import { createOriginalFixedDetailOptionsMixin, createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
 
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
@@ -38,7 +38,10 @@ export default {
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
   onUnload() { yzp.resetOriginalDetailRequests(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
-  mixins:[createOriginalRemoteOptionsMixin([{"id":"2063264600941453314","field":"yzRoleId","list":"yz_role_list","endpoint":"/admin/auto/yz_role_permission/2063264600601714690/findNameIdYzRole2063264600941453314","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzRoleIdReadOnly"}],"entity",{originalHost:true})],
+  mixins: [createOriginalFixedDetailOptionsMixin({
+    endpoint: '/admin/auto/yz_role_permission/2063264600601714690/findNameIdConfigSecondMenu2063264600681406465',
+    list: 'config_second_menu_list'
+  }), createOriginalRemoteOptionsMixin([{"id":"2063264600941453314","field":"yzRoleId","list":"yz_role_list","endpoint":"/admin/auto/yz_role_permission/2063264600601714690/findNameIdYzRole2063264600941453314","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzRoleIdReadOnly"}],"entity",{originalHost:true})],
   components: {
 
   },
@@ -173,12 +176,10 @@ export default {
 
     config_second_menuSelectChange: function(item) {this.entity.configSecondMenuId = item ? item.id : '';this.entity.configSecondMenuName = item ? item.name : '';},yz_roleSelectChange: function(item) {this.entity.yzRoleId = item ? item.id : '';this.entity.yzRoleName = item ? item.name : '';},
     initLists: function () {
-      // 整页只读时只展示详情数据，不加载编辑候选项接口。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
-        return;
-      }
+      this.initOriginalFixedDetailOptions();
+      if (this.readOnlyCondition) return;
       var that = this;
-      yzp.request({    url: '/admin/auto/yz_role_permission/2063264600601714690/findNameIdConfigSecondMenu2063264600681406465',    data: {       formParameters: uni.getStorageSync(that.formParametersName)    },    sendSessionId: true,    method: "POST",    success: function (res) {        if (res.code == 200) {            that.config_second_menu_list = res.data || [];        } else {            uni.showModal({                showCancel: false,                content: res.msg            })        }    },});that.loadOriginalRemoteOptions("2063264600941453314");
+      that.loadOriginalRemoteOptions("2063264600941453314");
     },
     refreshSonsData: function () {
       // this.getEntity();

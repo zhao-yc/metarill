@@ -130,7 +130,7 @@
   </view>
 </template>
 <script>
-import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
+import { createOriginalFixedDetailOptionsMixin, createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
 
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
@@ -140,7 +140,11 @@ export default {
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
   onUnload() { yzp.resetOriginalDetailRequests(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
-  mixins:[createOriginalRemoteOptionsMixin([{"id":"1679698329655750657","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/yz_manager/6031906822946816/findNameIdYzAdminType1679698329655750657","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
+  mixins: [createOriginalFixedDetailOptionsMixin({
+    endpoint: '/admin/auto/yz_manager/6031906822946816/findNameIdYzRole1692528723801219073',
+    list: 'yzRoleIdsList',
+    afterLoad: page => page.yzRoleIdsChange()
+  }), createOriginalRemoteOptionsMixin([{"id":"1679698329655750657","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/yz_manager/6031906822946816/findNameIdYzAdminType1679698329655750657","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
   components: {
 
   },
@@ -275,12 +279,10 @@ export default {
 
     yzRoleIdsSelectAllChange: function(e) {    var that = this;    this.entity.yzRoleIds = [];if (this.yzRoleIdsSelectAll == 1) {this.yzRoleIdsList.forEach(function(item, index) {	    that.entity.yzRoleIds.push(item.id);})}},yzRoleIdsChange: function(e) {var tempAry = [];for (var i = 0; i < this.yzRoleIdsList.length; i++) {    tempAry.push(this.yzRoleIdsList[i].id);}if (tempAry.slice().sort().join() == yzp.relationArray(this.entity.yzRoleIds).sort().join()) {    this.yzRoleIdsSelectAll = [1];} else {    this.yzRoleIdsSelectAll = [];}},yz_admin_typeSelectChange: function(item) {this.entity.yzAdminTypeId = item ? item.id : '';this.entity.yzAdminTypeName = item ? item.name : '';},
     initLists: function () {
-      // 整页只读时只展示详情数据，不加载编辑候选项接口。
-      if (this.readOnlyCondition && !this.page_is_function_table) {
-        return;
-      }
+      this.initOriginalFixedDetailOptions();
+      if (this.readOnlyCondition) return;
       var that = this;
-      yzp.request({    url: '/admin/auto/yz_manager/6031906822946816/findNameIdYzRole1692528723801219073',    data: {       formParameters: uni.getStorageSync(that.formParametersName)    },    sendSessionId: true,    method: "POST",    success: function (res) {        if (res.code == 200) {            that.yzRoleIdsList = res.data;            that.yzRoleIdsChange();        } else {            uni.showModal({                showCancel: false,                content: res.msg            })        }    },});that.loadOriginalRemoteOptions("1679698329655750657");
+      that.loadOriginalRemoteOptions("1679698329655750657");
     },
     refreshSonsData: function () {
       // this.getEntity();
