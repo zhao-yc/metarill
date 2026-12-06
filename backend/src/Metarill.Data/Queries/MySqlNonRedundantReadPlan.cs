@@ -1248,11 +1248,11 @@ public static partial class MySqlNonRedundantReadCompiler
         private ColumnMetadata? JoinForeign(TableMetadata table, string segment) =>
             columns[table.Id].GetValueOrDefault(segment + "_id") ?? columns[table.Id].GetValueOrDefault(segment);
 
-        /// <summary>沿固定联接找到声明的 ID 列，再读取该列自己的显示配置。目标仅显示 ID 时无需回填名称。</summary>
+        /// <summary>沿固定联接定位实际终点。只有终点本身为单值关系时，才从其显示配置派生回填列。</summary>
         internal string? RefreshDisplayPath(string idPath)
         {
             var path = idPath.Split('.');
-            if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.OrdinalIgnoreCase))
+            if (path.Length < 2 || path[^1].EndsWith("_ids", StringComparison.OrdinalIgnoreCase))
                 throw new NotSupportedException("联接ID的辅助显示列缺少明确来源。");
             var target = root;
             for (var index = 0; index < path.Length - 1; index++)
@@ -1262,7 +1262,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 维护根是冗余表，此处只证明声明的目标；实际查询仍核对各段可见范围。
                 target = Target(relation, ownerAlias: rootAlias);
             }
-            var display = MetadataStoragePolicy.Auxiliary(Column(target, path[^1]));
+            var terminal = Column(target, path[^1]);
+            // 原维护可复制普通标量或主键，来源存在同名前缀的字段也不应因此被当成显示副列。
+            if (!terminal.ColumnName.EndsWith("_id", StringComparison.OrdinalIgnoreCase)) return null;
+            var display = MetadataStoragePolicy.Auxiliary(terminal);
             return display.Length == 0 ? null : idPath[..(idPath.LastIndexOf('.') + 1)] + display;
         }
 

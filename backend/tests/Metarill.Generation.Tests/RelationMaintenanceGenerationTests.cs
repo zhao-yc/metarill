@@ -59,6 +59,41 @@ public sealed class RelationMaintenanceGenerationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>普通生成入口和发布目录均能回填目标主键，独立的同名前缀字段不进入更新。</summary>
+    [Fact]
+    public async Task Generated_maintenance_backfills_the_joined_primary_id()
+    {
+        const string projectNamespace = "Example.JoinedPrimaryId";
+        const string prefix = "mt_joined_primary";
+        var metadata = NonRedundantGeneratedFixture.Catalog(prefix);
+        metadata.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
+        metadata.ConfigColumns.AddRange([
+            new() { Id = "112", ConfigTableId = "1", ColumnName = "customer_copy_id", LogicalType = "int64",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("customer.id") } },
+            new() { Id = "113", ConfigTableId = "1", ColumnName = "customer_copy_name", LogicalType = "string", ColumnLength = "100" }
+        ]);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-joined-primary");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var generated = Path.Combine(directory, "generated");
+        try
+        {
+            new CSharpGenerator().Generate(metadata, generated, projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var catalog = (RelationMaintenanceCatalog)assembly.GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
+                .GetProperty("Catalog")!.GetValue(null)!;
+            var cachedFields = catalog.MixedSourceColumns[prefix + "_order"];
+            Assert.Contains("customer_copy_id", cachedFields);
+            Assert.DoesNotContain("customer_copy_name", cachedFields);
+            var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJoinedPrimaryOrderService.g.cs"));
+            Assert.Contains("relationPatch.ContainsKey(\"customer_copy_id\")", code);
+            Assert.DoesNotContain("relationPatch.ContainsKey(\"customer_copy_name\")", code);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>从实际生成程序集核对普通 JSON 和二进制副本的来源写入及目标变更接线。</summary>
     [Theory]
     [InlineData(false, "json", "")]

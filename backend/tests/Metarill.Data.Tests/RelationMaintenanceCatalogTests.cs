@@ -64,6 +64,47 @@ public sealed class RelationMaintenanceCatalogTests
         Assert.Null(refresh.Read);
     }
 
+    /// <summary>普通标量可作为联接 ID 的终点。只有目标关联 ID 才能为来源显示副列提供回填值。</summary>
+    [Theory]
+    [InlineData("id", 1)]
+    [InlineData("id", 0)]
+    [InlineData("reference_no", 1)]
+    [InlineData("reference_no", 0)]
+    public void Joined_id_copies_a_scalar_without_a_display_companion(string terminal, int targetStorage)
+    {
+        var model = Catalog();
+        var owner = model.ConfigTables.Single(table => table.Id == "source");
+        model.ConfigTables.Single(table => table.Id == "target").IsRongyu = targetStorage;
+        model.ConfigColumns.Add(new() { Id = "target_number", ConfigTableId = "target", ColumnName = "reference_no", LogicalType = "int64" });
+        var joined = new ColumnMetadata
+        {
+            Id = "copied_target", ConfigTableId = owner.Id, ColumnName = "copied_target_id", LogicalType = "int64",
+            Extra = new()
+            {
+                ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                ["columnFullName"] = JsonSerializer.SerializeToElement("target." + terminal)
+            }
+        };
+        model.ConfigColumns.Add(joined);
+        model.ConfigColumns.Add(new()
+        {
+            Id = "copied_label", ConfigTableId = owner.Id, ColumnName = "copied_target_name", LogicalType = "string", ColumnLength = "100"
+        });
+
+        NonRedundantReads.RequireJoinProjection(model, owner, joined);
+        var maintenance = RelationMaintenanceCatalog.Compile(model);
+        var plan = maintenance.Plans[owner.Id];
+        Assert.Null(plan.Error);
+        var field = Assert.Single(plan.Fields, item => item.Name == joined.ColumnName);
+        Assert.Equal(terminal, field.TargetColumn);
+        Assert.Equal("target_id", field.Relation);
+        Assert.Contains(plan.Fields, item => item.Name == "target_name");
+        Assert.DoesNotContain(plan.Read!.Outputs, item => item == "copied_target_name");
+        Assert.Contains(maintenance.Mixed.Consumers.Single(item => item.Table.Option.TableName == owner.TableName).Read.Reverse,
+            dependency => dependency.TargetTable == "maintenance_target" &&
+                dependency.Outputs.TryGetValue(joined.ColumnName, out var output) && output.Contains(terminal));
+    }
+
     /// <summary>固定字典条件引用持久联接副本时，仍逐层核对实际字段、归属和敏感终点。</summary>
     [Theory]
     [InlineData("\t TaRgEt.NaMe \r\n", "name", true)]
