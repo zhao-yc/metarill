@@ -40,13 +40,14 @@ internal static class ConfigurationCheckboxRules
             await ConfigurationCascadeRules.RequirePublishedGlobalCrossNameAsync(store, project,
                 dictionaryId.Length == 0 ? null : Id(dictionaryId, "目标页"), target, columns, displayName,
                 "数据库复选目标页面未开放读取显示字段：" + displayName, token);
-        else if (!displayName.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase) && dictionaryId.Length > 0 &&
-            SupportsCrossTableAlias(owner) && SupportsCrossTableAlias(target) &&
-            ConfigurationCascadeRules.CrossTableNames(columns).Contains(displayName, StringComparer.Ordinal))
+        else if (dictionaryId.Length > 0 && ConfigurationCascadeRules.CrossTableNames(columns).Contains(displayName, StringComparer.Ordinal))
         {
             var pageId = Id(dictionaryId, "目标页");
-            if (!await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, target, columns,
-                    displayName, token))
+            var storedGlobal = await ConfigurationCascadeRules.HasPublishedStoredGlobalDictionaryAsync(store, project, pageId, target, token);
+            if ((storedGlobal || !displayName.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase) &&
+                    SupportsCrossTableAlias(owner) && SupportsCrossTableAlias(target)) &&
+                !await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, target, columns,
+                    displayName, token, verifiedStoredGlobal: storedGlobal))
                 await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, pageId, display,
                     "数据库复选目标页面未开放读取显示字段：" + displayName, token);
         }
@@ -86,23 +87,25 @@ internal static class ConfigurationCheckboxRules
     }
 
     /// <summary>保护活动复选使用的级联简称，以及全局字典页发布的表级层名。</summary>
-    internal static Task RequireRetainedCrossTableDisplayAsync(SqlRowStore store, long project, long pageId, TableMetadata dictionary,
+    internal static async Task RequireRetainedCrossTableDisplayAsync(SqlRowStore store, long project, long pageId, TableMetadata dictionary,
         IReadOnlySet<string> names, CancellationToken token, bool implicitPage = false)
     {
-        var global = dictionary.IsRongyu == 0 && GlobalCrossTableTarget.Declared(dictionary);
-        if (!SupportsCrossTableAlias(dictionary, global)) return Task.CompletedTask;
+        var logicalGlobal = dictionary.IsRongyu == 0 && GlobalCrossTableTarget.Declared(dictionary);
+        var storedGlobal = await ConfigurationCascadeRules.HasPublishedStoredGlobalDictionaryAsync(store, project, pageId, dictionary, token);
+        if (!SupportsCrossTableAlias(dictionary, logicalGlobal || storedGlobal)) return;
         var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
-        return RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
+        await RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
         {
             var selectedPage = DictionaryPageId(source, effective);
-            if ((!global && effective.NameField.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase)) ||
+            if ((!logicalGlobal && !storedGlobal && effective.NameField.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase)) ||
                 !names.Contains(effective.NameField, StringComparer.OrdinalIgnoreCase) ||
                 (selectedPage != pageKey && !(implicitPage && selectedPage.Length == 0))) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
             if (target.Id != dictionary.Id) return null;
             var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
                 { ["id"] = Id(source.ConfigTableId, "来源表"), ["yz_project_id"] = project }, token)).SingleOrDefault();
-            return owner is not null && SupportsCrossTableAlias(MetadataRepository.DecodeRow<TableMetadata>(owner), global)
+            return owner is not null && (storedGlobal ||
+                SupportsCrossTableAlias(MetadataRepository.DecodeRow<TableMetadata>(owner), logicalGlobal))
                 ? $"数据库复选字典页的显示字段 {effective.NameField}" : null;
         }, token, requireActivePageOwner: true);
     }

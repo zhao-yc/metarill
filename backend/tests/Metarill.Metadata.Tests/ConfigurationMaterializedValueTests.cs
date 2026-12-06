@@ -3020,14 +3020,22 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(2, 0, "mcp", true)]
     [InlineData(2, 0, "page", true)]
     [InlineData(2, 0, "batch", true)]
+    [InlineData(1, 1, "table", true)]
+    [InlineData(1, 1, "mcp", true)]
+    [InlineData(2, 1, "page", true)]
+    [InlineData(2, 1, "batch", true)]
     public async Task Selection_saves_only_published_implicit_cross_name(int pageType, int storage, string entry, bool global = false)
     {
         using var f = new Fixture();
         AddCandidateCascadeDictionary(f, pageType, storage, crossTable: true);
-        if (global) f.Get("config_table", 11)["scope_kind"] = "global";
+        var storedGlobal = global && storage == 1;
+        if (storedGlobal) PublishStoredGlobalCascadeDictionary(f);
+        else if (global) f.Get("config_table", 11)["scope_kind"] = "global";
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
-            ("type", pageType), ("yz_admin_type_id", 90L)));
+            ("type", pageType), ("yz_admin_type_id", 90L),
+            ("where_sql", storedGlobal ? "yz_project_id=@current_yz_project_id AND country_id=@parentId" : "")));
         AddSelectionProjection(f, 76, 37, 62);
+        if (storedGlobal) await VerifyStoredGlobalCascadeDictionaryAsync(f);
         var multiple = pageType == 2;
         var kind = multiple ? "MultiSelectPage" : "SelectPage";
         var name = multiple ? "department_ids" : "department_id";
@@ -3096,6 +3104,95 @@ public sealed partial class ConfigurationMaterializedValueTests
                 return true;
             });
         }
+    }
+
+    /// <summary>原下拉和复选必须接受已发布的全局冗余层名，并拒绝同表未发布该层名的备用页。</summary>
+    [Theory]
+    [InlineData("List", 0)]
+    [InlineData("MultiCheckBoxDatabase", 2)]
+    public async Task Stored_global_cross_name_requires_the_actual_list_or_checkbox_page(string kind, int pageType)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType, redundant: 1, crossTable: true);
+        PublishStoredGlobalCascadeDictionary(f);
+        f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("type", pageType), ("yz_admin_type_id", 90L),
+            ("where_sql", "yz_project_id=@current_yz_project_id AND country_id=@parentId")));
+        AddSelectionProjection(f, 76, 37, 62);
+        await VerifyStoredGlobalCascadeDictionaryAsync(f);
+        var source = f.Get("config_column", 20);
+        var list = kind == "List";
+        source["control_kind"] = kind;
+        source["column_name"] = list ? "department_id" : "department_ids";
+        source["logical_type"] = list ? "int64" : "string";
+        source["column_type"] = list ? "bigint" : "nvarchar";
+        source["link_config_table_id"] = 11L;
+        source["control_detail"] = Detail("32", "name");
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("37"));
+        Assert.Contains("未开放读取显示字段", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await Save("32");
+        var reopened = await CandidateBusiness(f).ControlMetadataAsync(JsonSerializer.SerializeToElement(new { id = "20" }));
+        Assert.Equal(Detail("32", "office_name"), reopened.ControlDetail);
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var page = await workbench.PageFieldsAsync("32");
+        var patch = JsonSerializer.SerializeToElement(new[] { new { id = "75", isInGrid = 0 } });
+        var beforeHide = f.Snapshot();
+        var inUse = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(patch, page.Revision));
+        Assert.Contains("显示字段 office_name", inUse.Message);
+        Assert.Equal(beforeHide, f.Snapshot());
+
+        string Detail(string pageId, string nameField) => JsonSerializer.Serialize(new { tableId = "11", pageId, nameField });
+        Task<bool> Save(string pageId) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row(("control_detail", Detail(pageId, "office_name")));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+    }
+
+    /// <summary>使用真实物理项目列、INT 祖先键、唯一索引和实际字典层。</summary>
+    private static void PublishStoredGlobalCascadeDictionary(Fixture f)
+    {
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        f.Get("config_table", 11)["scope_kind"] = "global";
+        f.Get("config_column", 61)["is_db_not_null"] = 1;
+        f.Get("config_table", 12)["is_rongyu"] = 1;
+        f.Get("config_table", 13)["is_rongyu"] = 1;
+        f.Get("config_page", 32)["where_sql"] = "yz_project_id=@current_yz_project_id AND country_id=@parentId";
+        f.Get("config_page", 35)["where_sql"] = "yz_project_id=@current_yz_project_id";
+        f.Get("config_page", 36)["where_sql"] = "status=1";
+        f.Get("config_table", 13)["scope_kind"] = "global";
+        foreach (var (id, owner) in new[] { (81L, 11L), (82L, 12L) })
+            AddColumn(id, owner, "yz_project_id", "int64");
+        AddColumn(83, 11, "country_id", "int32", link: 13L);
+        AddColumn(84, 13, "business_key", "int32", required: true);
+        AddColumn(85, 13, "status", "int32");
+        f.Get("config_column", 67)["logical_type"] = "int32";
+        f.Get("config_column", 67)["link_config_table_id"] = 13L;
+        f.Get("config_column", 63)["control_detail"] =
+            """{"sourceMode":"crossTable","levels":[{"table":"country","idField":"business_key"},{"table":"office","parentField":"parent_id"}]}""";
+        f.Add("config_index", Row(("id", 86L), ("config_table_id", 13L), ("yz_project_id", 1L),
+            ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 87L), ("config_index_id", 86L), ("config_column_id", 84L), ("yz_project_id", 1L)));
+
+        void AddColumn(long id, long table, string name, string type, long? link = null, bool required = false) =>
+            f.Add("config_column", Row(("id", id), ("config_table_id", table), ("yz_project_id", 1L),
+                ("column_name", name), ("logical_type", type), ("link_config_table_id", link), ("is_db_not_null", required ? 1 : 0)));
+    }
+
+    /// <summary>确认字典夹具通过下发的实际范围证明，失败不能被显示校验误报。</summary>
+    private static async Task VerifyStoredGlobalCascadeDictionaryAsync(Fixture f)
+    {
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var dictionary = catalog.ConfigTables.Single(table => table.Id == "11");
+        var page = catalog.ConfigPages.Single(item => item.Id == "32");
+        var scope = NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, dictionary, page);
+        Assert.Equal("business_key", scope?.StoredCrossInt32Key?.ColumnName);
     }
 
     /// <summary>给候选页登记可发布的自树或跨表级联与真实页面字段。</summary>

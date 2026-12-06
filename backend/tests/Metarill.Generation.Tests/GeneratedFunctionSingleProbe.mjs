@@ -62,7 +62,7 @@ try {
  current.confirm(receipt[1])
  await form.flush()
  assert.equal(form.state.entity.reviewId,value)
- const label=selectedNameField==='countryLabel'?'reviewCountryLabel':'reviewName'
+ const label=({countryLabel:'reviewCountryLabel',countryName:'reviewCountryName'})[selectedNameField]||'reviewName'
  assert.equal(form.state.entity[label],'当前候选')
  if (nameRule) {
   // 等待原详情启用字段显隐，首次有效回显后分组可见且必填提示进入原表单。

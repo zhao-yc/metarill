@@ -7,10 +7,14 @@ import { mountGenerated, plain, useOriginalVisibility } from './GeneratedOrigina
 const frontend = join(process.argv[2], 'frontend')
 const global = process.argv[3] === 'global'
 const businessText = ['logicalText', 'logicalGlobalText'].includes(process.argv[3])
-const int32FormParent = process.argv[3] === 'int32-form-parent'
+const int32FormParent = ['int32-form-parent', 'int32-form-parent-layer-name'].includes(process.argv[3])
 const int32Parent = int32FormParent || process.argv[3] === 'logicalGlobalInt32Business'
 const businessParent = businessText || int32Parent || ['logicalIntegerBusiness', 'logicalGlobalIntegerBusiness'].includes(process.argv[3])
-const label = ['derived', 'name-rule-derived'].includes(process.argv[3]) ? 'reviewCountryLabel' : 'reviewName'
+const label = ({
+ derived: 'reviewCountryLabel',
+ 'name-rule-derived': 'reviewCountryLabel',
+ 'int32-form-parent-layer-name': 'reviewCountryName'
+})[process.argv[3]] || 'reviewName'
 const source = await readFile(join(frontend, 'pages/yzp/summary_form-detail-102.vue'), 'utf8')
 assert.match(source, /<zxz-uni-data-select v-model='entity.reviewId'/)
 const runtimeDirectory = join(frontend, 'common/yzp_runtime')

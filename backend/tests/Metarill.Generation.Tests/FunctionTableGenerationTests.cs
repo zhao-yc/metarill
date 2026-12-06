@@ -222,8 +222,9 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("checkbox", false, true, true)]
     [InlineData("list", true, true, true, true)]
     [InlineData("checkbox", false, true, true, true)]
+    [InlineData("list", true, true, true, true, "country_name")]
     public async Task Function_options_use_published_stored_int32_parent(string control, bool exact, bool globalAncestor = false,
-        bool originalAssociation = false, bool globalDictionary = false)
+        bool originalAssociation = false, bool globalDictionary = false, string? storedDisplay = null)
     {
         var list = control == "list";
         var catalog = list ? WithFunctionList(Catalog(), "logical") : WithScopedCheckbox(WithCascades(Catalog()), 0);
@@ -265,13 +266,14 @@ public sealed class FunctionTableGenerationTests : IDisposable
             catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "38");
         }
 
+        if (storedDisplay is not null) UseStoredDisplayName(catalog, storedDisplay, multi: false);
         new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
         var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/SummaryFormService.g.cs"));
         var planField = list ? "OptionsAccountParentScope102_39" : "CheckboxStoredParentScope102_38";
         Assert.Contains($"RequireParentAsync(session,{planField},", code);
         Assert.Equal(exact, code.Contains("""ResolveExactDataManage("103", "list", "real_name")""", StringComparison.Ordinal));
         await VerifyVueAsync(output, list ? "GeneratedFunctionListProbe.mjs" : "GeneratedFunctionFormProbe.mjs",
-            list ? "int32-form-parent" : "int32-parent");
+            list ? storedDisplay is null ? "int32-form-parent" : "int32-form-parent-layer-name" : "int32-parent");
         await BuildFullAsync(output);
 
         // 从整包装载实际候选父计划，确认项目、状态和当前经销商都进入同一个已发布祖先谓词。
@@ -1036,8 +1038,10 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("single", true, true, "function_country_renamed")]
     [InlineData("single", true, true, "function_country", true)]
     [InlineData("multi", false, true, "function_country", true)]
+    [InlineData("single", true, true, "function_country", true, "country_name")]
+    [InlineData("multi", false, true, "function_country", true, "country_name")]
     public async Task Function_popup_uses_published_stored_int32_parent(string mode, bool exact, bool globalAncestor = false,
-        string? originalAssociation = null, bool globalDictionary = false)
+        string? originalAssociation = null, bool globalDictionary = false, string? storedDisplay = null)
     {
         var catalog = WithSingleSelection(Catalog(), "logical");
         ConfigureBusinessSelectionParent(catalog, textParent: false, int32Parent: true);
@@ -1069,6 +1073,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
         }
 
         if (globalDictionary) AssertGlobalStoredBusinessDictionaryScope(catalog);
+        if (storedDisplay is not null) UseStoredDisplayName(catalog, storedDisplay, multi);
         new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
         var code = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/CustomerService.g.cs"));
         Assert.Contains("!int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture", code);
@@ -1107,6 +1112,17 @@ public sealed class FunctionTableGenerationTests : IDisposable
             }
         }
         finally { context.Unload(); }
+    }
+
+    /// <summary>下拉和弹窗按原字段明细读取已经开放的物理层名。</summary>
+    private static void UseStoredDisplayName(MetadataCatalog catalog, string display, bool multi)
+    {
+        var control = catalog.ConfigColumns.Single(column => column.Id == "39");
+        var detail = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+        detail["nameField"] = display;
+        control.ControlDetail = detail.ToJsonString();
+        if (!multi)
+            catalog.ConfigColumns.Single(column => column.Id == "397").ColumnName = "review_" + display;
     }
 
     /// <summary>模拟原字段页及级联定义快照，改名时保留原表单字段和级联角色。</summary>

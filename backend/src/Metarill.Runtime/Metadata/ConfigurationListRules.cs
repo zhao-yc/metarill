@@ -73,9 +73,19 @@ internal static class ConfigurationListRules
             await ConfigurationCascadeRules.RequirePublishedGlobalCrossNameAsync(store, project,
                 definition.PageId.Length == 0 ? null : Id(definition.PageId, "目标页面"), target, columns, display.ColumnName,
                 "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
-        else if (definition.PageId.Length > 0 && !MayHaveGeneratedDisplayProjection(target, display, columns, joined))
-            await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, Id(definition.PageId, "目标页面"),
-                display, "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
+        else if (definition.PageId.Length > 0)
+        {
+            var pageId = Id(definition.PageId, "目标页面");
+            var storedGlobal = ConfigurationCascadeRules.IsStoredGlobalCrossName(target, columns, display.ColumnName) &&
+                await ConfigurationCascadeRules.HasPublishedStoredGlobalDictionaryAsync(store, project, pageId, target, token);
+            var projected = storedGlobal
+                ? await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, target, columns,
+                    display.ColumnName, token, verifiedStoredGlobal: true)
+                : MayHaveGeneratedDisplayProjection(target, display, columns, joined);
+            if (!projected)
+                await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, pageId,
+                    display, "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
+        }
         RequireOrderFields(target, columns, definition.Order);
         var condition = await EffectiveWhereAsync(store, project, target, definition, token);
         if (condition.Length > 0)

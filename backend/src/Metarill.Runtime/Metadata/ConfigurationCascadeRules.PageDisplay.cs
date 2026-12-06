@@ -1,23 +1,52 @@
 using System.Globalization;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
 internal static partial class ConfigurationCascadeRules
 {
-    /// <summary>项目内已发布的跨表层位随真实页面字段开放，无需为自动列创建独立映射。</summary>
+    /// <summary>已发布的跨表层位随真实页面字段开放，无需为自动列创建独立映射。</summary>
     internal static async Task<bool> PublishesCrossTableFieldAsync(SqlRowStore store, long project, long pageId,
-        TableMetadata table, IReadOnlyList<ColumnMetadata> declared, string name, CancellationToken token)
+        TableMetadata table, IReadOnlyList<ColumnMetadata> declared, string name, CancellationToken token,
+        bool verifiedStoredGlobal = false)
     {
-        if (!SupportsCrossTablePageProjection(table) || GlobalCrossTableTarget.Declared(table) || !declared.Any(column =>
+        if (!SupportsCrossTablePageProjection(table) || !declared.Any(column =>
                 column.ControlKind == "CascadeTree" && CrossTableStorageColumns.ContainsPathField(column, name)))
+            return false;
+        if (GlobalCrossTableTarget.Declared(table) && !verifiedStoredGlobal &&
+            (!IsStoredGlobalCrossName(table, declared, name) ||
+                !await HasPublishedStoredGlobalDictionaryAsync(store, project, pageId, table, token)))
             return false;
         var columns = ConfigurationPageQueryRules.QueryableColumns(table, declared)
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
         var visible = await ReadVisibleCrossTablePageFieldsAsync(store, project, pageId, token);
         return CrossTableStorageColumns.ProjectedPageFields(declared, columns, visible).Contains(name);
+    }
+
+    /// <summary>只对已保存的全局冗余级联名称采用同一发布页校验。</summary>
+    internal static bool IsStoredGlobalCrossName(TableMetadata table, IEnumerable<ColumnMetadata> declared, string name) =>
+        table.IsRongyu == 1 && GlobalCrossTableTarget.Declared(table) &&
+        CrossTableNames(declared).Contains(name, StringComparer.Ordinal);
+
+    /// <summary>锁读当前页及其父路径，借用下发使用的实际项目和 INT 父键证明。</summary>
+    internal static async Task<bool> HasPublishedStoredGlobalDictionaryAsync(SqlRowStore store, long project, long pageId,
+        TableMetadata target, CancellationToken token)
+    {
+        if (target.IsRongyu != 1 || !GlobalCrossTableTarget.Declared(target)) return false;
+        var catalog = await ReadConditionCatalogAsync(store, project, token);
+        var table = catalog.ConfigTables.SingleOrDefault(item => item.Id == target.Id);
+        var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
+        var page = catalog.ConfigPages.SingleOrDefault(item => item.Id == pageKey && item.ConfigTableId == target.Id);
+        if (table is null || page is null) return false;
+        try { return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page) is not null; }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
+        {
+            // 尚未发布的草稿沿用既有字段检查，生成时仍必须证明完整的父范围。
+            return false;
+        }
     }
 
     /// <summary>保存时锁读当前字典页、后台及映射，复用生成阶段的全局级联名称证明。</summary>

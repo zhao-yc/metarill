@@ -71,7 +71,7 @@ try {
  current.confirm(target.events.find(event=>event[0]==='onPopSelect')[1])
  await form.flush()
  assert.deepEqual(plain(form.state.entity.reviewIds),[ids[1]])
- const label=selectedNameField==='countryLabel'?'reviewCountryLabels':'reviewNames'
+ const label=({countryLabel:'reviewCountryLabels',countryName:'reviewCountryNames'})[selectedNameField]||'reviewNames'
  assert.deepEqual(plain(form.state.entity[label]),['当前范围'])
  form.state.customerButtonHandler63()
  form.dialogs.at(-1).success({confirm:true})
