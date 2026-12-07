@@ -10,7 +10,8 @@ internal sealed partial class YzpCutoverWritePlan
     internal sealed record PublicationReplacement(string[] LegacyMenuIds, string MenuId, string PageId);
 
     internal sealed record PublicationReview(string Project, string SourceSha256, string PlanSha256, string PublishedSha256,
-        int MenuCount, PublicationIssue[] Issues, PublicationReplacement? WorkbenchReplacement, int CopyPickerBindingCount)
+        int MenuCount, PublicationIssue[] Issues, PublicationReplacement? WorkbenchReplacement, int CopyPickerBindingCount,
+        int CustomPickerBindingCount, int CustomPickerSeedCount)
     {
         public bool PublicationAligned => Issues.Length == 0;
     }
@@ -18,11 +19,13 @@ internal sealed partial class YzpCutoverWritePlan
     /// <summary>只报告受菜单或权限引用的发布差异。预检和正式写入共用同一套绑定校验。</summary>
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
         IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, IReadOnlyList<PickerBinding>? picker,
-        string planSha256, string publishedSha256)
+        bool expectsCustomPicker, CustomPickerPlan? customPicker, string planSha256, string publishedSha256)
     {
         var issues = new List<PublicationIssue>();
         if (picker is null)
             issues.Add(new("copy-menu-picker", PlatformTableCopy.MenuPageId, "binding-changed"));
+        if (expectsCustomPicker && customPicker is null)
+            issues.Add(new("custom-menu-picker", CustomEditorPageId, "binding-changed"));
         var referencedPages = new HashSet<string>(StringComparer.Ordinal);
         var releasedAdmins = catalog.YzAdminTypes.ToDictionary(admin => admin.Id, StringComparer.Ordinal);
         var activeAdmins = plan.ConfigMenus.Select(menu => menu.YzAdminTypeId)
@@ -83,6 +86,21 @@ internal sealed partial class YzpCutoverWritePlan
         var releasedTables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
         var releasedPages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
         var releasedCustom = catalog.ConfigCustomPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        if (customPicker is not null)
+        {
+            var oldDirectories = Index(source, "configFirstMenus");
+            var convertedMenus = plan.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
+            // 业务记录保留原目录 ID。新目录必须仍在该项目及其原后台，不能指向另一个层级。
+            foreach (var (id, row) in oldCustom)
+            {
+                var directory = Text(row, "configFirstMenuId");
+                if (directory is not null && (!oldDirectories.TryGetValue(directory, out var old) ||
+                    !convertedMenus.TryGetValue(directory, out var converted) || converted.Kind != "DIRECTORY" ||
+                    Empty(converted.ParentMenuId) is not null || converted.YzProjectId != plan.YzProjectId ||
+                    converted.YzAdminTypeId != Text(old, "yzAdminTypeId")))
+                    issues.Add(new("custom-page-directory", id, "binding-changed", OriginalTargetId: directory));
+            }
+        }
         foreach (var id in referencedPages)
         {
             var owner = owners[id];
@@ -113,7 +131,8 @@ internal sealed partial class YzpCutoverWritePlan
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray(),
-            workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0);
+            workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
+            customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
 
         void RequirePage(string id, string admin, string? kind = null)
         {

@@ -24,7 +24,8 @@ public sealed class YzpCutoverSchemaTests
         Assert.False(preview.ReadyForApply);
         Assert.Equal(LegacyDatabase, preview.Database);
         Assert.Equal(snapshot.Fingerprint, preview.SnapshotFingerprint);
-        Assert.Equal(18, preview.Changes.Count);
+        Assert.Equal(19, preview.Changes.Count);
+        Assert.Contains(new("addColumn", "config_custom_page", "config_first_menu_id", null, "bigint"), preview.Changes);
         Assert.Equal(["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"],
             preview.Changes.Where(change => change.Kind == "createTable").Select(change => change.Table));
         Assert.Equal(["config_menu_id", "config_page_id", "config_button_id"],
@@ -143,6 +144,18 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains(new("addColumn", "config_custom_page", "is_query", null, "int"),
             YzpCutoverSchemaCommand.Build(withoutQuery, model).Changes);
         Assert.DoesNotContain(YzpCutoverSchemaCommand.Build(source, model).Changes, change => change.Column == "is_query");
+    }
+
+    [Fact]
+    public void Existing_text_directory_is_preserved_by_the_additive_structure_stage()
+    {
+        var source = Legacy();
+        var before = Snapshot(source.Schema.Tables.Select(table => table.Name == "config_custom_page"
+            ? table with { Columns = [.. table.Columns, new("config_first_menu_id", "varchar(50)", true)] } : table).ToArray());
+
+        var plan = YzpCutoverSchemaCommand.Build(before, PlatformModel());
+
+        Assert.DoesNotContain(plan.Changes, change => change.Table == "config_custom_page" && change.Column == "config_first_menu_id");
     }
 
     [Fact]

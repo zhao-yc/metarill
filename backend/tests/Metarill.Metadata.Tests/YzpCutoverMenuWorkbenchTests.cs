@@ -233,6 +233,9 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
             var pages = published["configPages"]!.AsArray();
             fixture["configPages"]![1] = pages.Single(page => page!["id"]!.GetValue<string>() == "2092484830187962370")!.DeepClone();
             fixture["configPages"]!.AsArray().Add(pages.Single(page => page!["id"]!.GetValue<string>() == "1762697476680257537")!.DeepClone());
+            fixture["configPages"]!.AsArray().Add(pages.Single(page => page!["id"]!.GetValue<string>() == CustomEditorPageId)!.DeepClone());
+            fixture["configButtons"] = new JsonArray(published["configButtons"]!.AsArray()
+                .Single(button => button!["id"]!.GetValue<string>() == "2122980145554919424")!.DeepClone());
             return fixture;
         }
         throw new InvalidOperationException("无法定位正式平台元数据。");

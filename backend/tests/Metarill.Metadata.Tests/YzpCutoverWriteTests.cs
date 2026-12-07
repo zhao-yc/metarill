@@ -311,6 +311,7 @@ public sealed partial class YzpCutoverWriteTests
         internal bool SkipTemplateWrite { get; set; }
         internal bool ChangeIndexReadback { get; set; }
         internal bool SkipLastPickerBinding { get; set; }
+        internal bool SkipLastCustomPickerBinding { get; set; }
 
         public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
             workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata));
@@ -319,7 +320,7 @@ public sealed partial class YzpCutoverWriteTests
         {
             workingRows = Rows.ToDictionary(entry => entry.Key, entry => new Dictionary<string, object?>(entry.Value));
             workingGrants = [.. Grants];
-            foreach (var seed in changes.WorkbenchSeeds)
+            foreach (var seed in changes.WorkbenchSeeds.Concat(changes.CustomPickerSeeds))
             {
                 Write();
                 workingRows.Add((seed.Table, seed.Id), new(seed.Values) { ["delete_no"] = null });
@@ -360,7 +361,9 @@ public sealed partial class YzpCutoverWriteTests
                 };
             }
             foreach (var binding in changes.CopyPickerRebindings.Take(SkipLastPickerBinding ?
-                changes.CopyPickerRebindings.Count - 1 : changes.CopyPickerRebindings.Count))
+                changes.CopyPickerRebindings.Count - 1 : changes.CopyPickerRebindings.Count)
+                .Concat(changes.CustomPickerRebindings.Take(SkipLastCustomPickerBinding ?
+                    changes.CustomPickerRebindings.Count - 1 : changes.CustomPickerRebindings.Count)))
             {
                 Write();
                 var row = workingRows[(binding.Table, Id(binding.Id))];

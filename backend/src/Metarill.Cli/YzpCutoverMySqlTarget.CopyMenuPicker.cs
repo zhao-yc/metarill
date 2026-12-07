@@ -12,23 +12,25 @@ internal sealed partial class YzpCutoverMySqlTarget
         var fieldRows = plan.CopyPickerBindings.Where(binding => binding.Target.Table == "config_page_column").Select(binding => binding.Target).ToArray();
         var expected = fieldRows.Where(row => Equals(row.Values["config_page_id"], PlatformTableCopy.MenuPageId))
             .Select(row => row.Id).ToHashSet();
-        await ConfirmAsync("SELECT id FROM config_page_column WHERE CAST(config_page_id AS BINARY) = CAST(@p0 AS BINARY) " +
-            "AND delete_no IS NULL", expected, PlatformTableCopy.MenuPageId);
+        await RequirePickerFamilyAsync("复制表菜单选择", "SELECT id FROM config_page_column WHERE CAST(config_page_id AS BINARY) = CAST(@p0 AS BINARY) " +
+            "AND delete_no IS NULL", expected, optional: false, token, PlatformTableCopy.MenuPageId);
         var form = fieldRows.Single(row => Equals(row.Values["config_page_id"], PlatformTableCopy.PageId));
-        await ConfirmAsync("SELECT id FROM config_page_column WHERE CAST(config_page_id AS BINARY) = CAST(@p0 AS BINARY) " +
+        await RequirePickerFamilyAsync("复制表菜单选择", "SELECT id FROM config_page_column WHERE CAST(config_page_id AS BINARY) = CAST(@p0 AS BINARY) " +
             "AND CAST(config_column_id AS BINARY) = CAST(@p1 AS BINARY) AND delete_no IS NULL",
-            [form.Id], PlatformTableCopy.PageId, PlatformTableCopy.MenuFieldId);
+            [form.Id], optional: false, token, PlatformTableCopy.PageId, PlatformTableCopy.MenuFieldId);
+    }
 
-        async Task ConfirmAsync(string sql, HashSet<long> required, params object?[] args)
-        {
-            await using var command = Command(sql + LockClause, args);
-            await using var reader = await command.ExecuteReaderAsync(token);
-            while (await reader.ReadAsync(token))
-                if (!required.Remove(ReadId(reader, 0)))
-                    throw new InvalidOperationException("复制表菜单选择包含审核之外的活动字段。");
-            if (required.Count != 0)
-                throw new InvalidOperationException("复制表菜单选择缺少已审核的活动字段。");
-        }
+    /// <summary>持锁验证同一控件的活动身份。新种子允许缺失，已有的额外配置需要先核对。</summary>
+    private async Task RequirePickerFamilyAsync(string label, string sql, HashSet<long> expected, bool optional,
+        CancellationToken token, params object?[] args)
+    {
+        await using var command = Command(sql + LockClause, args);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+            if (!expected.Remove(ReadId(reader, 0)))
+                throw new InvalidOperationException($"{label}包含审核之外的活动字段。");
+        if (!optional && expected.Count != 0)
+            throw new InvalidOperationException($"{label}缺少已审核的活动字段。");
     }
 
     /// <summary>只将本次写定的选择页列投影回原值，其余快照字段照常验证。幂等重跑仍绑定原快照。</summary>

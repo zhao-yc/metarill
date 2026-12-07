@@ -31,35 +31,36 @@ internal sealed partial class YzpCutoverWritePlan
 
         Row[] rows =
         [
-            .. Seed("config_table", [table]),
-            .. Seed("config_column", columns),
-            .. Seed("config_index", indexes),
-            .. Seed("config_index_column", indexFields),
-            .. Seed("config_page", [page]),
-            .. Seed("config_page_column", fields),
+            .. SeedRows(catalog, "config_table", [table]),
+            .. SeedRows(catalog, "config_column", columns),
+            .. SeedRows(catalog, "config_index", indexes),
+            .. SeedRows(catalog, "config_index_column", indexFields),
+            .. SeedRows(catalog, "config_page", [page]),
+            .. SeedRows(catalog, "config_page_column", fields),
         ];
         if (rows.Select(row => (row.Table, row.Id)).Distinct().Count() != rows.Length)
             throw new InvalidOperationException("菜单工作台种子标识重复。");
         return rows;
+    }
 
-        IEnumerable<Row> Seed<T>(string tableName, IEnumerable<T> source)
+    /// <summary>接管缺少的配置与正常自举共用物理字段、原页面开关和默认值投影。</summary>
+    private static IEnumerable<Row> SeedRows<T>(MetadataCatalog catalog, string tableName, IEnumerable<T> source)
+    {
+        var physical = catalog.ConfigTables.Single(row => row.TableName == tableName);
+        var storage = MetadataStoragePolicy.ForTable(catalog, physical).PhysicalColumns;
+        return source.Select(record =>
         {
-            var physical = catalog.ConfigTables.Single(row => row.TableName == tableName);
-            var storage = MetadataStoragePolicy.ForTable(catalog, physical).PhysicalColumns;
-            return source.Select(record =>
-            {
-                var json = JsonSerializer.SerializeToElement(record, JsonDefaults.Options);
-                var values = MetadataRepository.BuildSeedValues(tableName, record, json, catalog);
-                var prepared = SqlRowStore.PrepareInsertValues(tableName, storage, values);
-                var id = Id(Text(json, "id") ?? "");
-                prepared.Remove("id");
-                // 审核和回读固定业务配置。运行时审计时间由实际插入阶段产生。
-                prepared.Remove("insert_time");
-                prepared.Remove("update_time");
-                if (prepared.Remove("delete_no", out var deleted) && deleted is not null)
-                    throw new InvalidOperationException("发布目录包含已删除的菜单工作台种子。");
-                return new Row(tableName, id, prepared);
-            }).OrderBy(row => row.Id);
-        }
+            var json = JsonSerializer.SerializeToElement(record, JsonDefaults.Options);
+            var values = MetadataRepository.BuildSeedValues(tableName, record, json, catalog);
+            var prepared = SqlRowStore.PrepareInsertValues(tableName, storage, values);
+            var id = Id(Text(json, "id") ?? "");
+            prepared.Remove("id");
+            // 审核和回读固定业务配置。运行时审计时间由实际插入阶段产生。
+            prepared.Remove("insert_time");
+            prepared.Remove("update_time");
+            if (prepared.Remove("delete_no", out var deleted) && deleted is not null)
+                throw new InvalidOperationException("发布目录包含已删除的接管种子。");
+            return new Row(tableName, id, prepared);
+        }).OrderBy(row => row.Id);
     }
 }

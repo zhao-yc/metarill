@@ -40,7 +40,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     {
         if (!verifiedTables)
         {
-            var tables = TargetTables.Concat(plan.WorkbenchSeeds.Select(row => row.Table));
+            var tables = TargetTables.Concat(plan.WorkbenchSeeds.Select(row => row.Table))
+                .Concat(plan.CustomPickerBindings.Select(binding => binding.Target.Table));
             if (plan.SwitchTemplateVersion || plan.LegacyColumnTypes is not null) tables = tables.Concat(LegacyMetadataTables);
             if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -53,6 +54,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
                     throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
             }
             await RequireWorkbenchColumnsAsync(token);
+            if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerStorageAsync(token);
             verifiedTables = true;
         }
 
@@ -65,6 +67,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             await RequireCopyPickerFamiliesAsync(token);
             RestorePickerSnapshotProjection(liveSource, plan.Source, plan.CopyPickerBindings[0].Target);
         }
+        if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerFamiliesAsync(token);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
@@ -72,8 +75,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             await RequireLegacyMetadataReadyAsync(token);
         var metadata = plan.LegacyColumnTypes is not null ? await ReadLegacyMetadataAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
-        var projections = plan.WorkbenchSeeds.Concat(plan.Menus).Concat(plan.Owners)
-            .Concat(plan.CopyPickerBindings.Select(binding => binding.Target)).GroupBy(row => (row.Table, row.Id));
+        var projections = plan.WorkbenchSeeds.Concat(plan.CustomPickerSeeds).Concat(plan.Menus).Concat(plan.Owners)
+            .Concat(plan.CopyPickerBindings.Concat(plan.CustomPickerBindings).Select(binding => binding.Target)).GroupBy(row => (row.Table, row.Id));
         foreach (var group in projections)
         {
             var (table, id) = group.Key;
@@ -106,7 +109,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     /// <summary>种子预览前明确报告缺失的物理列，未升级的旧表不会进入写入阶段。</summary>
     private async Task RequireWorkbenchColumnsAsync(CancellationToken token)
     {
-        foreach (var table in plan.WorkbenchSeeds.GroupBy(row => row.Table))
+        foreach (var table in plan.WorkbenchSeeds.Concat(plan.CustomPickerSeeds).GroupBy(row => row.Table))
         {
             await using var command = Command("SELECT COLUMN_NAME FROM information_schema.COLUMNS " +
                 "WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = @p0", table.Key);
@@ -217,7 +220,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     public async Task WriteAsync(Pending changes, CancellationToken token)
     {
         var seedTime = BusinessCalendar.Now;
-        foreach (var row in changes.WorkbenchSeeds)
+        foreach (var row in changes.WorkbenchSeeds.Concat(changes.CustomPickerSeeds))
             await InsertAsync(row.Table, row.Id, new Dictionary<string, object?>(row.Values)
                 { ["insert_time"] = seedTime, ["update_time"] = seedTime }, token);
         foreach (var row in changes.Menus)
@@ -243,7 +246,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         foreach (var backfill in changes.MetadataBackfills)
             await WriteBackfillAsync(backfill, token);
-        foreach (var binding in changes.CopyPickerRebindings)
+        foreach (var binding in changes.CopyPickerRebindings.Concat(changes.CustomPickerRebindings))
             await WriteBackfillAsync(binding, token);
         if (changes.ProjectVersion is { } template)
         {

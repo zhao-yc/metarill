@@ -19,7 +19,9 @@ public sealed partial class DescendingIndexSchemaTests
         var again = await new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid).PreviewYzpCutoverAsync(fixture.Published);
         Assert.NotEqual(review.Plan.Id, again.Plan.Id);
         Assert.Equal(review.Confirmation, again.Confirmation);
-        Assert.Equal(18, review.Plan.Changes.Count);
+        Assert.Equal(19, review.Plan.Changes.Count);
+        var directory = Assert.Single(review.Plan.Changes, edit => edit.Table == "config_custom_page" && edit.Column == "config_first_menu_id");
+        Assert.Equal("ALTER TABLE `config_custom_page` ADD COLUMN `config_first_menu_id` bigint NULL", directory.Sql);
         Assert.DoesNotContain(review.Plan.Changes, edit => edit.Table is "config_first_menu" or "config_second_menu");
         var password = Assert.Single(review.Plan.Changes, edit => edit.Column == "password");
         Assert.Contains("varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'old' COMMENT '旧列'", password.Sql);
@@ -36,7 +38,7 @@ public sealed partial class DescendingIndexSchemaTests
 
         var applied = await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
         Assert.True(applied.Succeeded);
-        Assert.Equal(18, applied.AppliedStatements);
+        Assert.Equal(19, applied.AppliedStatements);
         Assert.Equal(1, fixture.Provider.Locks);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
         Assert.Contains("legacy retained", fixture.Definition("yz_manager"));
@@ -45,7 +47,7 @@ public sealed partial class DescendingIndexSchemaTests
     /// <summary>DDL 的已完成数量来自实际回执。中途失败后只执行重新预览确认的剩余差异。</summary>
     [Theory]
     [InlineData(3)]
-    [InlineData(14)]
+    [InlineData(15)]
     public async Task Yzp_cutover_partial_ddl_requires_a_fresh_review_and_resumes_missing_changes(int failAttempt)
     {
         var fixture = new CutoverFixture { FailAttempt = failAttempt };
@@ -58,9 +60,9 @@ public sealed partial class DescendingIndexSchemaTests
 
         fixture.FailAttempt = null;
         var fresh = await service.PreviewYzpCutoverAsync(fixture.Published);
-        var remaining = 18 - (failAttempt - 1);
+        var remaining = 19 - (failAttempt - 1);
         Assert.Equal(remaining, fresh.Plan.Changes.Count);
-        if (failAttempt == 14) Assert.DoesNotContain(fresh.Plan.Changes, change => change.Column == "logical_type");
+        if (failAttempt == 15) Assert.DoesNotContain(fresh.Plan.Changes, change => change.Column == "logical_type");
         Assert.NotEqual(review.Confirmation, fresh.Confirmation);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyYzpCutoverAsync(fresh.Plan, review.Confirmation));
         Assert.Equal(failAttempt, fixture.Provider.Ddl);
@@ -77,10 +79,10 @@ public sealed partial class DescendingIndexSchemaTests
         using var session = Session(fixture.Provider);
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
-        if (after) fixture.ChangeOtherTableAt = 18;
+        if (after) fixture.ChangeOtherTableAt = 19;
         else fixture.AddUnexpectedColumn();
         var error = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation));
-        Assert.Equal(after ? 18 : 0, error.Result.AppliedStatements);
+        Assert.Equal(after ? 19 : 0, error.Result.AppliedStatements);
         Assert.Contains(after ? "审核范围外" : "预览后发生变化", error.InnerException!.Message);
     }
 
@@ -131,6 +133,7 @@ public sealed partial class DescendingIndexSchemaTests
             }
             foreach (var table in new[] { "config_page", "config_table", "config_custom_page" }) Field(table, "yz_admin_type_id", "int64");
             Field("config_custom_page", "is_query", "int32");
+            Field("config_custom_page", "config_first_menu_id", "int64");
             foreach (var column in new[] { "config_menu_id", "config_page_id", "config_button_id" })
                 Field("yz_role_permission", column, "int64");
             Field("yz_manager", "password", "string", length: "255");

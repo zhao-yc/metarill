@@ -63,7 +63,7 @@ metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --s
 metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --source-root .
 ```
 
-预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。如果旧自定义页表缺少查询开关，也列出 `config_custom_page.is_query`。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则保留原长度。已有基础表或归属列存在不兼容的结构差异时停止。离线输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。
+预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。自定义页表缺少查询开关或一级菜单列时，分别新增 `is_query` 或可空有符号 BIGINT 的 `config_first_menu_id`。已有文本一级菜单列保留原定义，需先核对存量值再改型。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则保留原长度。已有基础表或归属列存在不兼容的结构差异时停止。离线输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。
 
 结构计划也补齐下列七个元数据列，已兼容的列保持原有定义。
 
@@ -125,6 +125,14 @@ metarill cutover publication-check --snapshot .local/yzp-cutover-snapshot.json -
 发布核对在 `copyPickerBindingCount` 中报告符合条件的 9 条配置绑定。预览在 `changes.copyPickerRebindings` 中列出需要修改的行与列。执行先锁定活动字段和原配置，安装工作台后通过同一事务写入绑定并回读。额外字段、已删除的目标行、不同的原控件或回读未达到发布绑定时停止。使用同一份原快照重跑时，只还原快照投影中本次已确认的写入列，其他列继续按原快照核验。
 
 配置字段的项目 ID 仍由下节元数据回填补齐。原应用停止写入后再执行接管，保留原快照和本次变更回执。2026-12-08 原配置回放识别 9 条重绑定，接管专项 85 项通过，实际库升级及使用者验证继续跟踪。
+
+### 自定义页面详情的一级菜单选择器
+
+保留原自定义页面、一级菜单字段及「创建菜单」按钮 ID。接管用单表菜单替换旧一级菜单控件来源，候选限定当前项目、所选后台和顶级目录。新增的所属后台字段及其页面字段复用发布种子，保留原按钮入口和业务记录里存储的目录 ID。回放会核对旧目录 ID 仍指向同项目、同后台的顶级目录。
+
+发布报告中的 `customPickerBindingCount` 和 `customPickerSeedCount` 分别为 2。数据预览的 `changes.customPickerRebindings` 和 `changes.customPickerSeeds` 列出实际待写记录。执行与工作台种子、菜单及归属共用同一事务。发布条件改变、原按钮入口改变、存在同名不同 ID 的字段、种子冲突或提交前回读不符时停止。
+
+物理列 `config_custom_page.config_first_menu_id` 与 `yz_admin_type_id` 均须可空且为有符号 BIGINT。当前结构步骤支持补缺。已有文本列的无损改型、原列表「一级菜单」筛选的发布差异和实库接管验证继续跟踪，本次保留旧页面的筛选配置。
 
 ## 目标库数据预览与写入
 

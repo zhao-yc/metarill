@@ -104,7 +104,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
 
     private static void InstallLegacyPicker(YzpCutoverWritePlan plan, YzpCutoverWriteTests.MemoryTarget target)
     {
-        foreach (var binding in plan.CopyPickerBindings)
+        foreach (var binding in plan.CopyPickerBindings.Concat(plan.CustomPickerBindings))
         {
             var row = binding.Target;
             var key = (row.Table, row.Id);

@@ -11,7 +11,7 @@ public static class YzpCutoverSchema
     [
         ("config_table", ["yz_admin_type_id", "scope_kind"]),
         ("config_page", ["yz_admin_type_id"]),
-        ("config_custom_page", ["yz_admin_type_id", "is_query"]),
+        ("config_custom_page", ["yz_admin_type_id", "is_query", "config_first_menu_id"]),
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
         ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default"]),
         ("config_page_column", ["yz_project_id"]),
@@ -82,6 +82,11 @@ public static class YzpCutoverSchema
                         throw new InvalidOperationException("字段逻辑类型列与发布模型不兼容，需先核对实际列定义。");
                     return stored;
                 }
+                if (table == "config_custom_page" && column == "config_first_menu_id" &&
+                    existing.Columns.SingleOrDefault(field => field.Name == column) is { } directory &&
+                    TryVarcharLength(directory.StoreType, out _) && !directory.Generated && !directory.PrimaryKey)
+                    // 已有文本列应先单独核对存量值。此结构阶段保留原定义，数据接管要求可空 BIGINT。
+                    return directory;
                 // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
                 if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)
                     return configured;
