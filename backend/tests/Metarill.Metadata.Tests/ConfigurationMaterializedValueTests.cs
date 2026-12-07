@@ -4095,13 +4095,14 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("join_table", join), ("link_config_table_id", link)));
     }
 
-    /// <summary>级联保持原层标识和来源列，字典改名只同步实际目标表。</summary>
+    /// <summary>字典改名保留原层标识、来源列和表级及活动页面的有效标题。</summary>
     [Theory]
     [InlineData("self")]
     [InlineData("root")]
     [InlineData("middle")]
     [InlineData("leaf")]
     [InlineData("repeat")]
+    [InlineData("aliasCollision")]
     public async Task Cascade_dictionary_rename_keeps_original_level_keys_and_slots(string placement)
     {
         using var f = new Fixture();
@@ -4112,28 +4113,39 @@ public sealed partial class ConfigurationMaterializedValueTests
         var root = placement == "root" ? oldName : "country";
         var middle = placement == "middle" ? oldName : "area";
         var leaf = placement == "leaf" ? oldName : "office";
-        var keyNames = placement == "repeat" ? new[] { "dept_root", "dept_child", "office" } : new[] { root, middle, leaf };
-        var tables = placement == "repeat" ? new[] { oldName, oldName, leaf } : new[] { root, middle, leaf };
+        var explicitRoles = placement is "repeat" or "aliasCollision";
+        var keyNames = placement switch
+        {
+            "repeat" => new[] { "dept_root", "dept_child", leaf },
+            "aliasCollision" => new[] { leaf, "dept_child", "office_leaf" },
+            _ => new[] { root, middle, leaf }
+        };
+        var tables = explicitRoles ? new[] { oldName, oldName, leaf } : new[] { root, middle, leaf };
         var columnName = placement == "self" ? "chosen_node_id" : keyNames[^1] + "_id";
-        string Detail(string separator)
+        string Detail(string separator, string legacyTitle)
         {
             if (placement == "self")
                 return JsonSerializer.Serialize(new { sourceMode = "selfTree", displayJoiner = separator,
                     selfTree = new { table = oldName, idField = "node_code", nameField = "caption", parentField = "parent_code" } });
+            var labels = new Dictionary<string, string> { [oldName] = legacyTitle };
+            if (explicitRoles)
+                labels[keyNames[1]] = "子层专用标题";
+            if (placement == "aliasCollision")
+                labels[newName] = "与新表名同名的其他配置";
             return JsonSerializer.Serialize(new
             {
-                displayJoiner = separator, labels = new Dictionary<string,string> { [oldName] = "旧字典标题" },
+                displayJoiner = separator, labels,
                 levels = tables.Select((table, index) => new
                 {
                     table,
-                    key = placement == "repeat" ? keyNames[index] : "",
-                    columnPrefix = placement == "repeat" ? keyNames[index] : "",
+                    key = explicitRoles ? keyNames[index] : "",
+                    columnPrefix = explicitRoles ? keyNames[index] : "",
                     parentField = index == 0 ? "" : keyNames[index - 1] + "_id"
                 })
             });
         }
-        var tableDetail = Detail("/");
-        var pageDetail = Detail(" > ");
+        var tableDetail = Detail("/", "旧字典标题");
+        var pageDetail = Detail(" > ", "页面字典标题");
         var source = f.Get("config_column", 20);
         source["column_name"] = columnName;
         source["logical_type"] = "string";
@@ -4174,8 +4186,8 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var savedTable = SqlRowStore.Text(f.Get("config_column", 20), "control_detail");
         var savedPage = SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail");
-        CheckDetail(savedTable, "/");
-        CheckDetail(savedPage, " > ");
+        CheckDetail(savedTable, "/", "旧字典标题");
+        CheckDetail(savedPage, " > ", "页面字典标题");
         Assert.Equal(columnName, f.Get("config_column", 20)["column_name"]);
         Assert.Equal(pageDetail, f.Get("config_page_column", 41)["control_detail"]);
         Assert.Equal(pageDetail, f.Get("config_page_column", 44)["control_detail"]);
@@ -4191,7 +4203,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             return true;
         });
 
-        void CheckDetail(string detail, string separator)
+        void CheckDetail(string detail, string separator, string legacyTitle)
         {
             using var json = JsonDocument.Parse(detail);
             Assert.Equal(separator, json.RootElement.GetProperty("displayJoiner").GetString());
@@ -4203,10 +4215,14 @@ public sealed partial class ConfigurationMaterializedValueTests
                 Assert.Equal("parent_code", tree.GetProperty("parentField").GetString());
                 return;
             }
-            Assert.Equal("旧字典标题", json.RootElement.GetProperty("labels").GetProperty(oldName).GetString());
+            var labels = json.RootElement.GetProperty("labels");
+            Assert.Equal(legacyTitle, labels.GetProperty(oldName).GetString());
+            if (placement == "aliasCollision")
+                Assert.Equal("与新表名同名的其他配置", labels.GetProperty(newName).GetString());
             foreach (var (node, index) in json.RootElement.GetProperty("levels").EnumerateArray().Select((node,index) => (node,index)))
             {
-                Assert.Equal(tables[index] == oldName ? newName : tables[index], node.GetProperty("table").GetString());
+                var targetTable = tables[index] == oldName ? newName : tables[index];
+                Assert.Equal(targetTable, node.GetProperty("table").GetString());
                 var stableKey = node.GetProperty("key").GetString();
                 var stablePrefix = node.GetProperty("columnPrefix").GetString();
                 Assert.Equal(keyNames[index], string.IsNullOrEmpty(stableKey) ? tables[index] : stableKey);
@@ -4216,6 +4232,13 @@ public sealed partial class ConfigurationMaterializedValueTests
                     Assert.Equal(keyNames[index], stableKey);
                     Assert.Equal(keyNames[index], stablePrefix);
                 }
+                // 原生成模板先按层标识读取标题，再回退到实际表名和层标识默认值。
+                var title = labels.TryGetProperty(keyNames[index], out var byKey) ? byKey.GetString()
+                    : labels.TryGetProperty(targetTable, out var byTable) ? byTable.GetString() : keyNames[index];
+                var expectedTitle = tables[index] == oldName
+                    ? explicitRoles && index == 1 ? "子层专用标题" : legacyTitle
+                    : keyNames[index];
+                Assert.Equal(expectedTitle, title);
                 Assert.Equal(index == 0 ? "" : keyNames[index - 1] + "_id", node.GetProperty("parentField").GetString());
             }
         }

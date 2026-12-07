@@ -67,13 +67,22 @@ internal static partial class ConfigurationCascadeRules
         }
     }
 
-    /// <summary>只替换自树或跨表层的真实目标名，并保留按旧表名默认的层标识和存储前缀。</summary>
+    /// <summary>同步自树或跨表层的真实目标名，保留原层标识、存储前缀及标题。</summary>
     internal static string RenameTarget(string detail, ColumnMetadata source, string oldName, string newName)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return detail;
         var (definition, crossTable, nodes) = parsed;
         var targets = nodes.Where(node => StringValue(node, "table") == oldName).ToArray();
         if (targets.Length == 0) return detail;
+        var labels = crossTable && definition["labels"] is JsonObject configured &&
+            configured.All(item => item.Value is null || item.Value.GetValueKind() == JsonValueKind.String)
+            ? configured : null;
+        var titles = labels is null ? [] : nodes.Select(node =>
+        {
+            var table = StringValue(node, "table")!;
+            var key = NonblankValue(node, "key") ?? table;
+            return (Node: node, Key: key, Title: ReadTitle(labels, key, table));
+        }).ToArray();
         foreach (var target in targets)
         {
             if (crossTable)
@@ -83,9 +92,32 @@ internal static partial class ConfigurationCascadeRules
             }
             target["table"] = newName;
         }
+        if (labels is not null)
+        {
+            // 旧标题可按表名回退。只固定显示会变化的层；层标识也可能是另一层的回退键。
+            bool changed;
+            do
+            {
+                changed = false;
+                foreach (var (node, key, title) in titles)
+                {
+                    if (ReadTitle(labels, key, StringValue(node, "table")!) == title) continue;
+                    labels[key] = title;
+                    changed = true;
+                }
+                // 显式标题优先，每个唯一层标识至多改写一次。
+            } while (changed);
+        }
         var updated = definition.ToJsonString();
         ValidateDefinition(updated, source.ColumnName, source.LogicalType, allowInt32: true);
         return updated;
+
+        static string ReadTitle(JsonObject labels, string key, string table) =>
+            NonblankValue(labels, key) ?? NonblankValue(labels, table) ?? key;
+
+        static string? NonblankValue(JsonObject obj, string key) =>
+            obj[key] is JsonValue value && value.TryGetValue<string>(out var text) &&
+            !JavaWhitespace.IsBlank(text) ? text : null;
     }
 
     /// <summary>字典或字段失效前检查仍会存在的级联定义，整表删除排除自身控件。</summary>
