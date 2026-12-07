@@ -36,7 +36,10 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             verifiedTables = true;
         }
 
+        var workbench = plan.MenuWorkbench;
+        if (workbench is not null) await RequireMenuWorkbenchAsync(workbench, token);
         var liveSource = await YzpCutoverDataCommand.ReadSnapshotAsync(connection, transaction, provider, plan.Policy, upgraded: true, lockRows, token);
+        if (workbench is not null) OmitInstalledWorkbenchFromLegacySnapshot(liveSource, plan.Source, workbench);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
@@ -54,6 +57,47 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             found.Add((row.Table, row.Id), values);
         }
         return new(found, await ReadGrantsAsync(token), template);
+    }
+
+    /// <summary>已核验的新工作台两条配置不进入旧快照。其余新记录、原行和授权继续逐项复核。</summary>
+    internal static void OmitInstalledWorkbenchFromLegacySnapshot(Dictionary<string, object> live, JsonElement source,
+        MenuWorkbenchReplacement workbench)
+    {
+        Omit("configTables", workbench.TableId);
+        Omit("configPages", workbench.PageId);
+
+        void Omit(string key, string id)
+        {
+            if (source.GetProperty(key).EnumerateArray().Any(row => row.GetProperty("id").GetString() == id)) return;
+            var rows = (List<Dictionary<string, object?>>)live[key];
+            rows.RemoveAll(row => Equals(row["id"], id));
+        }
+    }
+
+    /// <summary>替换导航前锁定目标库中已经安装的工作台配置，拒绝在已有旧导航或已分配旧页面上混用两套入口。</summary>
+    private async Task RequireMenuWorkbenchAsync(MenuWorkbenchReplacement workbench, CancellationToken token)
+    {
+        await using (var table = Command("SELECT `id` FROM `config_table` WHERE `id` = @p0 " +
+            "AND `yz_project_id` = @p1 AND `table_name` = 'config_menu' AND `delete_no` IS NULL" + LockClause,
+            Id(workbench.TableId), Id(plan.Project)))
+            if (await table.ExecuteScalarAsync(token) is null)
+                throw new InvalidOperationException("目标库缺少已发布的单表菜单配置。");
+        await using (var page = Command("SELECT `id` FROM `config_page` WHERE `id` = @p0 AND `yz_project_id` = @p1 " +
+            "AND `config_table_id` = @p2 AND `yz_admin_type_id` = @p3 AND `delete_no` IS NULL" + LockClause,
+            Id(workbench.PageId), Id(plan.Project), Id(workbench.TableId), Id(workbench.AdminTypeId)))
+            if (await page.ExecuteScalarAsync(token) is null)
+                throw new InvalidOperationException("目标库缺少已发布的菜单工作台页面及后台绑定。");
+        await using (var menus = Command("SELECT `id` FROM `config_menu` WHERE `id` IN (@p0, @p1) AND `delete_no` IS NULL" + LockClause,
+            Id(workbench.LegacyMenuIds[0]), Id(workbench.LegacyMenuIds[1])))
+            if (await menus.ExecuteScalarAsync(token) is not null)
+                throw new InvalidOperationException("目标库已存在旧的菜单管理导航，需先核对使用范围。");
+        foreach (var id in workbench.LegacyPageIds)
+        {
+            await using var oldPage = Command("SELECT `id` FROM `config_page` WHERE `id` = @p0 " +
+                "AND `yz_admin_type_id` IS NOT NULL AND `delete_no` IS NULL" + LockClause, Id(id));
+            if (await oldPage.ExecuteScalarAsync(token) is not null)
+                throw new InvalidOperationException("目标库的旧菜单管理页仍归属有效后台，需先核对现有用途。");
+        }
     }
 
     /// <summary>项目与旧版本记录在同一事务中核对。将标识作为十进制文本读出，保留高位精度。</summary>

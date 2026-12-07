@@ -7,16 +7,17 @@ internal sealed partial class YzpCutoverWritePlan
 {
     internal sealed record PublicationIssue(string Resource, string Id, string Reason,
         string? OriginalParentId = null, string? OriginalTargetId = null);
+    internal sealed record PublicationReplacement(string[] LegacyMenuIds, string MenuId, string PageId);
 
     internal sealed record PublicationReview(string Project, string SourceSha256, string PlanSha256, string PublishedSha256,
-        int MenuCount, PublicationIssue[] Issues)
+        int MenuCount, PublicationIssue[] Issues, PublicationReplacement? WorkbenchReplacement)
     {
         public bool PublicationAligned => Issues.Length == 0;
     }
 
     /// <summary>只报告受菜单或权限引用的发布差异。预检和正式写入共用同一套绑定校验。</summary>
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
-        IReadOnlyDictionary<string, Owner> owners, string planSha256, string publishedSha256)
+        IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, string planSha256, string publishedSha256)
     {
         var issues = new List<PublicationIssue>();
         var referencedPages = new HashSet<string>(StringComparer.Ordinal);
@@ -34,6 +35,7 @@ internal sealed partial class YzpCutoverWritePlan
         var releasedMenus = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
         foreach (var menu in plan.ConfigMenus)
         {
+            if (workbench?.LegacyMenuIds.Contains(menu.Id) == true) continue;
             var target = Empty(menu.ConfigPageId) ?? Empty(menu.ConfigCustomPageId);
             if (target is not null)
                 RequirePage(target, menu.YzAdminTypeId, Empty(menu.ConfigCustomPageId) is not null ? "CUSTOM_PAGE" : "GENERATED_PAGE");
@@ -107,7 +109,8 @@ internal sealed partial class YzpCutoverWritePlan
         }
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
-            issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray());
+            issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray(),
+            workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId));
 
         void RequirePage(string id, string admin, string? kind = null)
         {
