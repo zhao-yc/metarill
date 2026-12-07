@@ -16,17 +16,18 @@ internal static class YzpCutoverWriteCommand
     internal sealed record RealmRow(string Table, string Id, string AdminTypeId, string? ProjectId);
     internal sealed record State(IReadOnlyDictionary<(string Table, long Id), Dictionary<string, object?>> Rows,
         IReadOnlyList<FoundGrant> Grants, ProjectTemplate? Template = null, YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata = null,
-        IReadOnlyList<RealmRow>? RealmRows = null);
+        IReadOnlyList<RealmRow>? RealmRows = null, IReadOnlyList<YzpCutoverFileRelations.FileRow>? FileRows = null);
     internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
     internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants,
         Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> MetadataBackfills,
         IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> CopyPickerRebindings,
         IReadOnlyList<Row> CustomPickerSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> CustomPickerRebindings,
-        IReadOnlyList<RealmRow> RealmProjectBackfills)
+        IReadOnlyList<RealmRow> RealmProjectBackfills, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> FileRelationBackfills)
     {
         public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0 &&
             ProjectVersion is null && WorkbenchSeeds.Count == 0 && MetadataBackfills.Count == 0 && CopyPickerRebindings.Count == 0 &&
-            CustomPickerSeeds.Count == 0 && CustomPickerRebindings.Count == 0 && RealmProjectBackfills.Count == 0;
+            CustomPickerSeeds.Count == 0 && CustomPickerRebindings.Count == 0 && RealmProjectBackfills.Count == 0 &&
+            FileRelationBackfills.Count == 0;
     }
     internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
         string PublishedSha256, bool SwitchTemplateVersion, bool BackfillLegacyMetadata, Pending Changes);
@@ -112,6 +113,7 @@ internal static class YzpCutoverWriteCommand
             var currentRealms = (after.RealmRows ?? []).ToHashSet();
             if (review.Changes.RealmProjectBackfills.Any(row => !currentRealms.Contains(row)))
                 throw new InvalidOperationException("提交前账号或角色所属项目回读不一致。");
+            YzpCutoverFileRelations.Verify(review.Changes.FileRelationBackfills, after.FileRows ?? []);
             if (!Compare(plan, after).Empty)
                 throw new InvalidOperationException("提交前回读与审核数据不一致。");
         }
@@ -159,7 +161,8 @@ internal static class YzpCutoverWriteCommand
             ComparePicker(plan.CopyPickerBindings, current, "复制表菜单选择配置"),
             MissingInserts(plan.CustomPickerSeeds, current, "自定义页面所属后台种子"),
             ComparePicker(plan.CustomPickerBindings, current, "自定义页面菜单选择配置"),
-            CompareRealmProjects(plan.Project, current.RealmRows ?? []));
+            CompareRealmProjects(plan.Project, current.RealmRows ?? []),
+            YzpCutoverFileRelations.Compare(current.FileRows ?? []));
     }
 
     /// <summary>账号与角色只从当前活动后台补齐兼容项目列。已有值与后台不一致时保留原值并停止。</summary>

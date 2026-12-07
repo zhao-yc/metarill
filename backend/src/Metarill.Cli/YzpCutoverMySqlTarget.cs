@@ -41,7 +41,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         if (!verifiedTables)
         {
             var tables = TargetTables.Concat(plan.WorkbenchSeeds.Select(row => row.Table))
-                .Concat(plan.CustomPickerBindings.Select(binding => binding.Target.Table));
+                .Concat(plan.CustomPickerBindings.Select(binding => binding.Target.Table))
+                .Concat(YzpCutoverFileRelations.Tables.Select(shape => shape.Table));
             if (plan.SwitchTemplateVersion || plan.LegacyColumnTypes is not null) tables = tables.Concat(LegacyMetadataTables);
             if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
@@ -92,7 +93,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             if (await reader.ReadAsync(token)) throw new InvalidOperationException("目标配置标识重复。");
             found.Add((table, id), values);
         }
-        return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token));
+        return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token),
+            await ReadLegacyFileRelationsAsync(token));
     }
 
     /// <summary>按账号或角色的有效后台确认项目，只读取接管所需的标识列。</summary>
@@ -265,6 +267,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         foreach (var backfill in changes.MetadataBackfills)
             await WriteBackfillAsync(backfill, token);
+        foreach (var backfill in changes.FileRelationBackfills)
+            await WriteBackfillAsync(backfill, token, preserveUpdateTime: true);
         foreach (var backfill in changes.RealmProjectBackfills)
         {
             // 再次限定原后台和缺失值，显式保留账号或角色的业务更新时间。

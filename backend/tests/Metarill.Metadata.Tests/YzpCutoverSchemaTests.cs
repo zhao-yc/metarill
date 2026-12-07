@@ -14,6 +14,8 @@ public sealed class YzpCutoverSchemaTests
     private const string LegacyDatabase = "legacy_yzp_preview";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string SourceRoot = Repository();
+    private static readonly Lazy<TableSchema[]> PublishedFileTables = new(() =>
+        MySqlSchemaPlanner.Compile(PlatformModel(), LegacyDatabase).Tables.Where(table => table.Name.StartsWith("yz_file_", StringComparison.Ordinal)).ToArray());
 
     /// <summary>用实际发布模型编译差异。旧表及其额外业务字段不进入变更清单。</summary>
     [Fact]
@@ -300,6 +302,20 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains(new("addColumn", "yz_manager", "ding_unionid", null, "varchar(50)"), review.Changes);
     }
 
+    /// <summary>旧库没有文件表时直接按发行结构建表，有旧表时只补明确的列。</summary>
+    [Fact]
+    public void Legacy_file_structure_supports_both_preexisting_tables_and_new_installation()
+    {
+        var source = Legacy();
+        var tables = source.Schema.Tables.Where(table => !table.Name.StartsWith("yz_file_", StringComparison.Ordinal)).ToArray();
+        var preview = YzpCutoverSchemaCommand.Build(Snapshot(tables), PlatformModel());
+        Assert.Equal(3, preview.Changes.Count(change => change.Kind == "createTable" && change.Table.StartsWith("yz_file_", StringComparison.Ordinal)));
+        var old = RowTable("yz_file_ref", new ColumnSchema("source_config_page_id", "bigint", true));
+        var partial = YzpCutoverSchemaCommand.Build(Snapshot([.. tables, old]), PlatformModel());
+        Assert.Contains(new("addColumn", "yz_file_ref", "page_id", null, "bigint"), partial.Changes);
+        Assert.DoesNotContain(partial.Changes, change => change.Column == "source_config_page_id");
+    }
+
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true),
@@ -324,6 +340,7 @@ public sealed class YzpCutoverSchemaTests
         RowTable("yz_manager_devices", new ColumnSchema("yz_manager_id", "bigint", true), new("token", "varchar(500)", true)),
         RowTable("yz_manager_devices_project", new ColumnSchema("yz_manager_id", "bigint", true),
             new("yz_manager_devices_id", "bigint", true), new("yz_project_id", "bigint", true)),
+        .. PublishedFileTables.Value,
     ]);
 
     private static TableSchema RowTable(string name, params ColumnSchema[] columns) => new(name, [new("id", "bigint", false, true), .. columns]);

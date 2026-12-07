@@ -7,6 +7,12 @@ namespace Metarill.Data.Schema;
 public static partial class YzpCutoverSchema
 {
     private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
+    private static readonly (string Table, string[] Columns)[] FileColumns =
+    [
+        ("yz_file_library", ["name", "content_type", "size", "storage_key", "owner_id", "sha256", "upload_expires_at", "insert_user_name", "update_user_name"]),
+        ("yz_file_library_folder", ["parent_folder_id", "owner_id", "insert_user_name", "update_user_name"]),
+        ("yz_file_ref", ["page_id", "record_id", "field_name", "insert_user_name", "update_user_name"]),
+    ];
     private static readonly (string Table, string[] Columns)[] CutoverColumns =
     [
         ("config_table", ["yz_admin_type_id", "scope_kind"]),
@@ -27,7 +33,8 @@ public static partial class YzpCutoverSchema
     ];
 
     public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(
-        ["config_first_menu", "config_second_menu", .. CutoverColumns.Select(item => item.Table), .. FoundationTables]);
+        ["config_first_menu", "config_second_menu", .. CutoverColumns.Select(item => item.Table),
+            .. FoundationTables, .. FileColumns.Select(item => item.Table)]);
 
     public sealed record Change(string Kind, string Table, string? Column, string? From, string? To);
     public sealed record Inspection(string Database, string SnapshotFingerprint, string PlatformSchemaFingerprint, IReadOnlyList<Change> Changes);
@@ -74,6 +81,31 @@ public static partial class YzpCutoverSchema
             if (difference.Count != 0) changes.Add(new("createTable", table, null, null, null));
             desired.Add(expected);
             statements.AddRange(difference);
+        }
+        foreach (var (table, columns) in FileColumns)
+        {
+            var model = models[table];
+            if (actualTables.TryGetValue(table, out var existing) && existing.Name != table)
+                throw new InvalidOperationException($"物理表 {existing.Name} 与文件库表 {table} 存在大小写冲突。");
+            // 已有文件继续保留原列。新别名先可空，避免结构应用时用空值或默认值代替原资产。
+            var target = existing is null ? model : new TableSchema(table, columns.Select(column =>
+            {
+                var expected = RequiredColumn(model, column);
+                var stored = existing.Columns.SingleOrDefault(candidate => candidate.Name == column);
+                if (stored is null) return expected with { Nullable = true };
+                if (stored.StoreType != expected.StoreType || stored.Generated || stored.PrimaryKey)
+                    throw new InvalidOperationException($"文件库字段 {table}.{column} 与发布模型有差异，需先核对。");
+                return stored;
+            }).ToArray());
+            foreach (var change in Compare(target))
+            {
+                if (change.Kind != (existing is null ? "createTable" : "addColumn"))
+                    throw new InvalidOperationException($"文件库表 {table} 需要单独核对已有结构。");
+                changes.Add(new(change.Kind, table, change.Column, null,
+                    change.Column is null ? null : RequiredColumn(target, change.Column).StoreType));
+                statements.Add(change);
+            }
+            desired.Add(target);
         }
         foreach (var (table, columns) in CutoverColumns)
         {

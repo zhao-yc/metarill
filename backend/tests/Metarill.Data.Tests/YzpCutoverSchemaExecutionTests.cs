@@ -121,6 +121,28 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
     }
 
+    /// <summary>旧文件表先新增可空的 C# 列，原对象定位和引用字段保持不变。</summary>
+    [Fact]
+    public async Task Yzp_cutover_prepares_existing_file_tables_without_replacing_legacy_columns()
+    {
+        var fixture = new CutoverFixture(legacyFileSchema: true);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var files = review.Plan.Changes.Where(change => change.Table.StartsWith("yz_file_", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(18, files.Length);
+        Assert.All(files, change =>
+        {
+            Assert.Equal("addColumn", change.Kind);
+            Assert.EndsWith(" NULL", change.Sql, StringComparison.Ordinal);
+        });
+        Assert.Equal(37, (await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).AppliedStatements);
+        Assert.Contains("`object_key` varchar(500)", fixture.Definition("yz_file_library"));
+        Assert.Contains("`parent_id` bigint", fixture.Definition("yz_file_library_folder"));
+        Assert.Contains("`source_config_page_id` bigint", fixture.Definition("yz_file_ref"));
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
     /// <summary>模拟只提供 SHOW CREATE、信息模式及 DDL 后状态，实际比较器、结构锁和执行器仍为产品实现。</summary>
     private sealed partial class CutoverFixture
     {
@@ -134,7 +156,8 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? ChangeOtherTableAt { get; set; }
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
-            bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false)
+            bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false,
+            bool legacyFileSchema = false)
         {
             foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
                 tables.Add(table, [new("id", "bigint", false)]);
@@ -183,6 +206,32 @@ public sealed partial class DescendingIndexSchemaTests
             AddChildSort(textChildSort);
             AddButtonType(textButtonType);
             AddPlatformReferences(textPlatformReferences);
+            AddFileTables(legacyFileSchema);
+        }
+
+        private void AddFileTables(bool legacy)
+        {
+            var fields = new Dictionary<string, (string Name, string Type, string Length)[]>
+            {
+                ["yz_file_library"] = [("name", "string", "255"), ("content_type", "string", "150"), ("size", "int64", ""),
+                    ("storage_key", "string", "100"), ("owner_id", "int64", ""), ("sha256", "string", "64"), ("upload_expires_at", "datetime", "")],
+                ["yz_file_library_folder"] = [("parent_folder_id", "int64", ""), ("owner_id", "int64", "")],
+                ["yz_file_ref"] = [("page_id", "int64", ""), ("record_id", "int64", ""), ("field_name", "string", "100")],
+            };
+            foreach (var (table, columns) in fields)
+            {
+                Published.ConfigTables.Add(new() { Id = table, TableName = table });
+                Field(table, "id", "int64", required: true);
+                foreach (var (name, type, length) in columns.Concat([("insert_user_name", "string", "255"), ("update_user_name", "string", "255")]))
+                {
+                    Field(table, name, type, required: name is "owner_id" or "page_id" or "record_id", length: length);
+                    if (!legacy) tables[table].Add(new(name, type switch { "int64" => "bigint", "datetime" => "datetime(6)", _ => $"varchar({length})" }));
+                }
+            }
+            if (!legacy) return;
+            tables["yz_file_library"].Add(new("object_key", "varchar(500)"));
+            tables["yz_file_library_folder"].Add(new("parent_id", "bigint"));
+            tables["yz_file_ref"].Add(new("source_config_page_id", "bigint"));
         }
 
         private void Field(string table, string column, string type, bool required = false, string length = "", string defaultValue = "") =>

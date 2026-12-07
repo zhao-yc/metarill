@@ -68,10 +68,11 @@ internal sealed partial class YzpCutoverMySqlTarget
     }
 
     /// <summary>更新审查中的缺失标记。旧值逐列按二进制及 NULL 精确比较，拒绝覆盖竞态改动。</summary>
-    private async Task WriteBackfillAsync(Backfill change, CancellationToken token)
+    private async Task WriteBackfillAsync(Backfill change, CancellationToken token, bool preserveUpdateTime = false)
     {
         var fields = change.To.Keys.ToArray();
         var set = string.Join(", ", fields.Select((field, index) => Q(field) + " = @p" + index));
+        if (preserveUpdateTime) set += ", update_time = update_time";
         var before = string.Join(" AND ", fields.Select((field, index) =>
             $"CAST({Q(field)} AS BINARY) <=> CAST(@p{fields.Length + index + 1} AS BINARY)"));
         await using var command = Command(

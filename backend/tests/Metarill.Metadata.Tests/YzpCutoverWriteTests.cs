@@ -6,6 +6,7 @@ using Metarill.Data;
 using Xunit;
 using static Metarill.Cli.YzpCutoverWriteCommand;
 using static Metarill.Cli.YzpCutoverWritePlan;
+using static Metarill.Cli.YzpCutoverFileRelations;
 
 namespace Metarill.Metadata.Tests;
 
@@ -263,6 +264,68 @@ public sealed partial class YzpCutoverWriteTests
         if (scenario is "conflict" or "drift") Assert.Equal(0, db.Writes);
     }
 
+    /// <summary>目录和引用同菜单事务接续，长 ID 保留。新宿主写入的字段不会被旧库回填覆盖。</summary>
+    [Fact]
+    public async Task Legacy_file_relations_are_filled_in_place_and_replayed_idempotently()
+    {
+        var plan = Create();
+        var db = new MemoryTarget(plan) { FileRows = LegacyFileRows() };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        Assert.Equal(2, preview.Changes.FileRelationBackfills.Count);
+        Assert.Equal("9007199254740993", preview.Changes.FileRelationBackfills[0].To["parent_folder_id"]);
+        Assert.Equal("9223372036854775807", preview.Changes.FileRelationBackfills[1].To["record_id"]);
+        Assert.Equal(0, db.Writes);
+        await ApplyAsync(plan, Database, db, ReviewDigest(preview), default);
+        Assert.Equal(1, db.Commits);
+        Assert.Equal("9007199254740995", db.FileRows[1].Values["file_id"]);
+        Assert.Equal("attachment", db.FileRows[1].Values["field_name"]);
+        Assert.Equal("333", db.FileRows[2].Values["page_id"]);
+        Assert.True((await PreviewAsync(plan, Database, db, default)).Changes.Empty);
+    }
+
+    /// <summary>已有改绑、存储数据漂移或引用回读丢失时阻止提交。</summary>
+    [Theory]
+    [InlineData("folder-moved")]
+    [InlineData("reference-drift")]
+    [InlineData("readback")]
+    public async Task Legacy_file_relation_plan_keeps_existing_bindings_when_evidence_changes(string scenario)
+    {
+        var plan = Create();
+        var rows = LegacyFileRows();
+        var db = new MemoryTarget(plan) { FileRows = rows };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        if (scenario == "folder-moved") ((Dictionary<string, object?>)rows[0].Values)["owner_id"] = "301";
+        if (scenario == "reference-drift") ((Dictionary<string, object?>)rows[1].Values)["file_id"] = "9007199254740996";
+        db.HideFileReadback = scenario == "readback";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, db, ReviewDigest(preview), default));
+        Assert.Equal(0, db.Commits);
+        Assert.Empty(db.Grants);
+        Assert.Null(db.FileRows[1].Values["page_id"]);
+        if (scenario != "readback") Assert.Equal(0, db.Writes);
+    }
+
+    private static FileRow[] LegacyFileRows() =>
+    [
+        new("yz_file_library_folder", "9007199254740994", new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = "101", ["parent_id"] = "9007199254740993", ["parent_folder_id"] = null,
+            ["owner_yz_manager_id"] = "301", ["owner_id"] = null,
+        }),
+        new("yz_file_ref", "9007199254740998", new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = "101", ["file_id"] = "9007199254740995",
+            ["source_config_page_id"] = "112", ["page_id"] = null,
+            ["source_record_id"] = "9223372036854775807", ["record_id"] = null,
+            ["source_column_name"] = "attachment", ["field_name"] = null,
+        }),
+        new("yz_file_ref", "9007199254740999", new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = "101", ["file_id"] = "9007199254740995",
+            ["source_config_page_id"] = null, ["page_id"] = "333", ["source_record_id"] = null, ["record_id"] = "444",
+            ["source_column_name"] = null, ["field_name"] = "existing_file",
+        }),
+    ];
+
     [Theory]
     [InlineData("database")]
     [InlineData("row")]
@@ -348,11 +411,13 @@ public sealed partial class YzpCutoverWriteTests
         internal ProjectTemplate? Template { get; set; }
         internal YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata { get; set; }
         internal IReadOnlyList<RealmRow> RealmRows { get; set; } = [];
+        internal IReadOnlyList<FileRow> FileRows { get; set; } = [];
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
         private List<FoundGrant>? workingGrants;
         private ProjectTemplate? workingTemplate;
         private YzpCutoverLegacyMetadata.Snapshot? workingLegacyMetadata;
         private IReadOnlyList<RealmRow>? workingRealmRows;
+        private IReadOnlyList<FileRow>? workingFileRows;
         internal int Writes { get; private set; }
         internal int Commits { get; private set; }
         internal int? FailAt { get; set; }
@@ -362,9 +427,10 @@ public sealed partial class YzpCutoverWriteTests
         internal bool SkipLastPickerBinding { get; set; }
         internal bool SkipLastCustomPickerBinding { get; set; }
         internal bool HideRealmReadback { get; set; }
+        internal bool HideFileReadback { get; set; }
 
         public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
-            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows));
+            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows, workingFileRows ?? FileRows));
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {
@@ -422,6 +488,24 @@ public sealed partial class YzpCutoverWriteTests
                 }
                 workingRealmRows = HideRealmReadback ? [] : changed;
             }
+            if (changes.FileRelationBackfills.Count != 0)
+            {
+                var changesById = changes.FileRelationBackfills.ToDictionary(row => (row.Table, row.Id));
+                var changed = new List<FileRow>();
+                foreach (var row in FileRows)
+                {
+                    if (!changesById.TryGetValue((row.Table, row.Id), out var patch))
+                    {
+                        changed.Add(row);
+                        continue;
+                    }
+                    Write();
+                    var values = new Dictionary<string, object?>(row.Values);
+                    foreach (var (key, value) in patch.To) values[key] = value;
+                    changed.Add(row with { Values = values });
+                }
+                workingFileRows = HideFileReadback ? [] : changed;
+            }
             foreach (var binding in changes.CopyPickerRebindings.Take(SkipLastPickerBinding ?
                 changes.CopyPickerRebindings.Count - 1 : changes.CopyPickerRebindings.Count)
                 .Concat(changes.CustomPickerRebindings.Take(SkipLastCustomPickerBinding ?
@@ -452,11 +536,13 @@ public sealed partial class YzpCutoverWriteTests
             if (workingTemplate is not null) Template = workingTemplate;
             if (workingLegacyMetadata is not null) LegacyMetadata = workingLegacyMetadata;
             if (workingRealmRows is not null) RealmRows = workingRealmRows;
+            if (workingFileRows is not null) FileRows = workingFileRows;
             workingRows = null;
             workingGrants = null;
             workingTemplate = null;
             workingLegacyMetadata = null;
             workingRealmRows = null;
+            workingFileRows = null;
             return Task.CompletedTask;
         }
     }
