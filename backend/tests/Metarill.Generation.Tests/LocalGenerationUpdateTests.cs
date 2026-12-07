@@ -77,6 +77,12 @@ public sealed partial class LocalGenerationUpdateTests : IAsyncLifetime
     [InlineData("backend/Application.Host/Program.cs")]
     [InlineData("src/Metarill.Files/FileModels.cs")]
     [InlineData("src/Metarill.Files/FileLibraryService.cs")]
+    [InlineData("src/Metarill.Agent/RuntimeHealthEndpoints.cs")]
+    [InlineData("src/Metarill.Security/Monitoring/RuntimeHealthCheck.cs")]
+    [InlineData("src/Metarill.Data/Finance/MySqlPlatformContractLedger.Bank.cs")]
+    [InlineData("src/Metarill.Data/Finance/MySqlPlatformContractLedger.Import.cs")]
+    [InlineData("src/Metarill.Data/Schema/SchemaService.YzpCutoverDirectory.cs")]
+    [InlineData("src/Metarill.Data/Schema/YzpCutoverSchema.Directory.cs")]
     public void Runtime_update_only_changes_runtime_and_manifest_files(string runtime)
     {
         var (target, candidate) = Packages(Catalog(), Catalog());

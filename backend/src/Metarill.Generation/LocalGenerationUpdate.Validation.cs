@@ -34,6 +34,10 @@ public sealed partial class LocalGenerationUpdater
     private const string SchemaDropRuntime = "src/Metarill.Data/Schema/SchemaService.Drop.cs";
     private const string CutoverSchemaServiceRuntime = "src/Metarill.Data/Schema/SchemaService.YzpCutover.cs";
     private const string CutoverSchemaRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.cs";
+    private const string CutoverDirectoryServiceRuntime = "src/Metarill.Data/Schema/SchemaService.YzpCutoverDirectory.cs";
+    private const string CutoverDirectoryRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.Directory.cs";
+    private const string BankLedgerRuntime = "src/Metarill.Data/Finance/MySqlPlatformContractLedger.Bank.cs";
+    private const string BankImportRuntime = "src/Metarill.Data/Finance/MySqlPlatformContractLedger.Import.cs";
     private static readonly HashSet<string> RuntimeFiles = new(StringComparer.Ordinal)
     {
       // 原登录失败审计partial仅登记这一固定路径，不开放任意多点源码。
@@ -43,7 +47,8 @@ public sealed partial class LocalGenerationUpdater
       "src/Metarill.Security/SecurityCustomPageResource.cs", "src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs",
       // 结构同步和原单项结构工具的拆分源码按发布路径升级。
       "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs", SchemaOperationsRuntime, SchemaDropRuntime,
-      CutoverSchemaServiceRuntime, CutoverSchemaRuntime,
+      CutoverSchemaServiceRuntime, CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime,
+      BankLedgerRuntime, BankImportRuntime,
       // 跨表读取partial只登记这一路径，未知多点源码继续拒绝。
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.CrossTable.cs",
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.RecordStorage.cs",
@@ -116,6 +121,8 @@ public sealed partial class LocalGenerationUpdater
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"backend/Application.Host/SessionPolicy.cs", "backend/Application.Host/AgentIntegration.cs", "backend/Application.Host/McpIntegration.cs", "src/Metarill.Agent/AgentFoundationCatalog.g.cs", "frontend/pages/custom/agent_authorize.vue", "frontend/pages/custom/agent_grants.vue","backend/Application.Host/WebSecurityCoordination.cs","backend/Application.Host/SystemMaintenanceController.cs", "backend/Application.Host/OriginalBusinessButtonController.cs", "src/Metarill.Core/Metadata/ButtonVisibilityRule.cs", "src/Metarill.Core/Metadata/ReadOnlyConditionRule.cs", "src/Metarill.Core/Metadata/JavaDecimalNumber.cs", "src/Metarill.Core/Contracts/GeneratedAgentWriteAccessAttribute.cs", "src/Metarill.Core/Contracts/IGeneratedRuleRecord.cs", "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.RecordStorage.cs", "src/Metarill.Agent/AgentRecordWriteBinding.cs", "src/Metarill.Agent/AgentRecordValues.cs", "src/Metarill.Agent/AgentButtonVisibility.cs", "src/Metarill.Core/Persistence/IBusinessButtonExecutionGuard.cs", "src/Metarill.Data/DatabaseExecutionLeases.cs", "src/Metarill.Data/MySqlExecutionLocks.cs", "src/Metarill.Data/Coordination/DatabaseButtonExecutionGuard.cs"});
         // 当前认证入口依赖失败审计partial及Cap验证器，旧目标可补齐，候选不能双删源码与归属冒充完整包。
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Security/AuthenticationService.LoginAudit.cs","src/Metarill.Security/LoginCapVerifier.cs","src/Metarill.Security/LoginAttemptState.cs","src/Metarill.Security/RedisLoginAttemptStore.cs","src/Metarill.Agent/TrustedProxyWebExtensions.cs"});
+        if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{
+            "src/Metarill.Agent/RuntimeHealthEndpoints.cs","src/Metarill.Security/Monitoring/RuntimeHealthCheck.cs"});
         // 当前中央按钮模板引用初始化协议源；旧目标仍可预览升级，当前候选不能双删伪造闭包。
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Agent/AdminAccountInitializationHttp.cs","src/Metarill.Security/AdminAccountInitializationBusiness.cs",
             "src/Metarill.Security/CustomPageAccess.cs","src/Metarill.Security/PrincipalRolePolicy.CustomPages.cs",
@@ -124,7 +131,8 @@ public sealed partial class LocalGenerationUpdater
         // 当前文件库编译引用这两份拆分源码。只有旧包允许缺失，候选必须带齐才能补齐升级。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Files/FileLibraryService.ReferenceSync.cs","src/Metarill.Files/FileObjectStorage.Direct.cs"});
         // 当前 SchemaService 编译依赖这些文件，旧目标可在同步时补齐。
-        if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime, CutoverSchemaServiceRuntime, CutoverSchemaRuntime });
+        if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime, CutoverSchemaServiceRuntime,
+            CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime, BankLedgerRuntime, BankImportRuntime });
         // Data接口直接引用物理身份类型，当前候选必须带适配源码。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Data/MySqlDatabaseIdentity.cs"});
         // 本版生成的 Service 与两个宿主入口共用事务订阅运行时。

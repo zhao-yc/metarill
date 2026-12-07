@@ -62,6 +62,7 @@ builder.Services.AddSingleton<ProjectSchemaService>();
 builder.Services.AddSingleton<BootstrapService>();
 // Redis DB0按固定平台项目和部署库隔离；缺配置明确拒绝登录，不降级为进程内计数。
 builder.Services.AddSingleton<ILoginAttemptStore>(_=>new RedisLoginAttemptStore(builder.Configuration.GetSection("Metarill:Authentication:LoginFailures").Get<LoginFailureRedisOptions>()??new(),"platform:"+registry.Platform.YzProjectId+":"+platformOptions.ExpectedDatabase));
+builder.Services.AddRuntimeHealth();
 // 仅显式接管 YZP 库时校验旧摘要，新安装默认只使用 PBKDF2。
 builder.Services.AddSingleton(new LegacyYzpPasswordOptions(builder.Configuration.GetValue<bool>("Metarill:Authentication:AllowLegacyYzpPasswords")));
 builder.Services.AddSingleton<AuthenticationService>();
@@ -87,6 +88,14 @@ builder.Services.AddScoped<AgentCapabilityCatalog>();
 builder.Services.AddScoped<OriginalBusinessButtonExecutor>();
 builder.Services.AddSingleton(_ => new ProjectMonitorProbe(
     builder.Configuration.GetSection("Metarill:ProjectMonitoring:AllowedInternalOrigins").Get<string[]>() ?? []));
+builder.Services.AddSingleton(builder.Configuration.GetSection("Metarill:ProjectMonitoring:DingTalk").Get<DingTalkWorkOptions>() ?? new());
+// 原通知接口将访问令牌放在查询中，固定 HTTPS 目标的专用客户端关闭重定向、Cookie 及 URL 日志。
+builder.Services.AddSingleton(provider => new DingTalkWorkClient(new HttpClient(new SocketsHttpHandler
+{
+    AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+}) { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 65536 },
+    provider.GetRequiredService<DingTalkWorkOptions>(), TimeProvider.System));
+builder.Services.AddSingleton<ProjectMonitorNotifications>();
 builder.Services.AddSingleton<ProjectMonitorChecks>();
 builder.Services.AddScoped<IOriginalBusinessButtonHandler, ProjectMonitorButton>();
 // 接管旧库时由运行配置开启定时探测，开发启动仍可单独验证原立即检测入口。
@@ -241,7 +250,8 @@ app.Use(async(context,next)=>
     if(context.Request.Path.StartsWithSegments("/api/mcp"))context.RequestServices.GetRequiredService<HttpRuntimeAuthorization>().RequireActor();
     await next(context);
 });
-app.MapGet("/api/runtime/health/check",()=>R<object>.Success(new{application="Metarill",backend="csharp",databaseProviders=DatabaseProviders.Capabilities}));
+app.MapRuntimeHealth(builder.Configuration.GetSection("Metarill:ProjectMonitoring").Get<RuntimeHealthOptions>() ?? new(),
+    Path.Combine(root, ".local", "files"), retainPublicCapabilities: true);
 app.MapAccountAppearance(builder.Configuration.GetValue<bool>("Metarill:Appearance:Enabled"));
 app.MapControllers();
 app.MapMcp("/api/mcp");

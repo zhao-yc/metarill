@@ -165,7 +165,11 @@ metarill cutover publication-check --snapshot .local/yzp-cutover-snapshot.json -
 
 恢复原监控目标、监控记录和目标下的检查记录子页。沿用原「立即检测」确认和回执，中央按钮和 `/api/admin/custom/project_monitor/check` 共用原按钮权限及记录归属。通过数据库中已保存的地址执行普通 HTTP 或 YZP 健康探测。探测结束后重新核对保存配置，在同一事务写入记录及更新看板、下次检查时间和连续失败数。监控列表沿用原投影范围，令牌由有权限的详情维护。
 
-定时扫描由 `Metarill:ProjectMonitoring:SchedulerEnabled` 开启，启动 30 秒后首次执行，此后每轮结束 1 分钟再扫描，每轮最多 50 个启用的到期目标。内网监控源配置在 `Metarill:ProjectMonitoring:AllowedInternalOrigins`，填写协议、主机和端口。探测令牌随原目标和同源跳转发送，归档摘要移除令牌原文。钉钉告警和 C# 健康明细接口继续跟踪。
+定时扫描由 `Metarill:ProjectMonitoring:SchedulerEnabled` 开启，启动 30 秒后首次执行，此后每轮结束 1 分钟再扫描，每轮最多 50 个启用的到期目标。内网监控源配置在 `Metarill:ProjectMonitoring:AllowedInternalOrigins`，填写协议、主机和端口。探测令牌随原目标和同源跳转发送，归档摘要移除令牌原文。
+
+平台和正式生成应用使用原 `GET /api/runtime/health/check` 健康协议。请求携带 `X-YZP-Monitor-Token` 后读取数据库、Redis 和文件分区。平台在私有 `Metarill:ProjectMonitoring` 中设置 `HealthToken`，生成应用使用私有 `ProjectMonitoring`。`DiskPath` 默认取文件目录，`DiskMinFreePercent` 默认 `10`。平台未启用明细时，原无令牌请求仍返回能力信息。生成应用的 `/health` 存活检查继续按原方式使用。
+
+异常记录和看板状态提交后，依据原 `yz_manager.ding_userid` 与账号启用状态发送钉钉工作通知。收件标识拆分去重，每批最多 100 人。平台私有 `Metarill:ProjectMonitoring:DingTalk` 读取 `AppId`、`AppSecret`、`AgentId` 及可选 `Enabled`。通知回执失败保留已归档记录，日志只记录相应记录 ID 和批次结果。真实企业应用凭据及接收人验收在部署时进行。[钉钉工作通知](https://open.dingtalk.com/document/development/asynchronous-sending-of-enterprise-session-messages)
 
 YZP V8 `66ce0752` 原配置快照的发布目录回放已无差异。此用例使用原菜单配置及菜单工作台替换方案，目标库真实角色、实际探测和接管演练仍须按现场快照验收。
 

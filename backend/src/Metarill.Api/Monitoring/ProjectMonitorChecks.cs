@@ -10,7 +10,7 @@ namespace Metarill.Api.Monitoring;
 
 /// <summary>探测在事务外运行。归档记录和更新看板在同一短事务内完成。</summary>
 public sealed class ProjectMonitorChecks(DatabaseSession platform, ProjectMonitorProbe probe, IIdGenerator ids,
-    ILogger<ProjectMonitorChecks> logger)
+    ProjectMonitorNotifications notifications, ILogger<ProjectMonitorChecks> logger)
 {
     /// <summary>以已保存的目标探测。等待网络时若管理员改了配置，旧结果不得覆盖新状态。</summary>
     public async Task<ProjectMonitorRecord> CheckAsync(long id, Func<DbTransaction, CancellationToken, Task> authorize,
@@ -37,6 +37,8 @@ public sealed class ProjectMonitorChecks(DatabaseSession platform, ProjectMonito
     private async Task<ProjectMonitorRecord?> RunAsync(long id, Func<DbTransaction, CancellationToken, Task>? authorize,
         DateTime? dueAt, CancellationToken cancellationToken)
     {
+        if (platform.CurrentTransaction is not null)
+            throw new InvalidOperationException("项目监控必须在平台事务之外发起。");
         var target = await platform.InTransactionAsync(async () =>
         {
             if (authorize is not null) await authorize(CurrentTransaction(), cancellationToken);
@@ -56,11 +58,11 @@ public sealed class ProjectMonitorChecks(DatabaseSession platform, ProjectMonito
             ResponseTimeMillis = result.ResponseMillis, ErrorMessage = result.Error, RawResultSummary = result.Summary
         };
 
-        return await platform.InTransactionAsync(async () =>
+        var archived = await platform.InTransactionAsync(async () =>
         {
             if (authorize is not null) await authorize(CurrentTransaction(), cancellationToken);
             var current = await ReadTargetAsync(id, true, cancellationToken);
-            if (!SameProbe(target, current)) return (ProjectMonitorRecord?)null;
+            if (!SameProbe(target, current)) return (Record: (ProjectMonitorRecord?)null, Failures: 0);
             var written = await platform.Insert<ProjectMonitorRecord>().AppendData(record).ExecuteAffrowsAsync(cancellationToken);
             if (written != 1) throw new InvalidOperationException("监控记录未完整归档。");
 
@@ -77,8 +79,11 @@ public sealed class ProjectMonitorChecks(DatabaseSession platform, ProjectMonito
                 .Set(row => row.ConsecutiveFailCount, failures).Set(row => row.LastError, result.Error)
                 .Set(row => row.UpdateTime, BusinessCalendar.Now).ExecuteAffrowsAsync(cancellationToken);
             if (updated != 1) throw new BusinessRuleException("监控目标已变化，检测结果未提交。");
-            return record;
+            return (Record: (ProjectMonitorRecord?)record, Failures: failures);
         }, cancellationToken);
+        // 必须等记录及看板状态提交后，再向原配置接收人发送工作通知。
+        if (archived.Record is { } saved) await notifications.NotifyAsync(target, saved, archived.Failures, cancellationToken);
+        return archived.Record;
     }
 
     private async Task<ProjectMonitorTarget> ReadTargetAsync(long id, bool locked, CancellationToken token)

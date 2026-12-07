@@ -68,10 +68,26 @@ public sealed class ManagementApplicationPackageTests
             var hostDirectory=Path.Combine(output,"backend/Application.Host");var host=NonRedundantApplicationFixture.Start(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")??"dotnet",hostDirectory);host.ArgumentList.Add(Path.Combine(hostDirectory,"bin/Release/net10.0/Application.Host.dll"));
             host.Environment["ASPNETCORE_ENVIRONMENT"]="Production";host.Environment["DOTNET_ENVIRONMENT"]="Production";host.Environment["Authentication__Mode"]="Web";host.Environment["Authentication__DevelopmentBootstrap__Enabled"]="false";
             host.Environment["Database__Provider"]="mysql";host.Environment["Database__ExpectedDatabase"]="full_management_offline";host.Environment["Database__ConnectionString"]="Server=127.0.0.1;Port=1;Database=full_management_offline;User ID=unused;Connection Timeout=1";
+            const string monitorToken = "offline-generated-package-monitor";
+            host.Environment["ProjectMonitoring__HealthToken"] = monitorToken;
+            host.Environment["ProjectMonitoring__DiskPath"] = hostDirectory;
+            host.Environment["ProjectMonitoring__DiskMinFreePercent"] = "0";
+            host.Environment.Remove("Authentication__LoginFailures__ConnectionString");
             var evidence=Path.Combine(source,".local/management-full-package",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(evidence);host.Environment["METARILL_TEST_PROCESS_EVIDENCE_DIRECTORY"]=evidence;
             await using var running=await FreshHost.StartAsync(host,"/health");
             foreach(var route in new[]{"/api/admin/auto/yz_manager/6031906822946816/page","/api/admin/auto/yz_role/1692532858529329154/page","/api/admin/auto/yz_admin_type/1696799309006348290/page","/api/admin/custom/index/init_admin"})
                 await FreshWebHttp.SendAsync(running.Client,System.Net.Http.HttpMethod.Post,route,new{},HttpStatusCode.Unauthorized);
+            // 正式包由独立监控令牌授权，无需当作普通网页登录；占位数据库仍保持失败状态。
+            const string healthPath = "/api/runtime/health/check";
+            using (var anonymous = await running.Client.GetAsync(healthPath)) Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+            using var monitor = new HttpRequestMessage(HttpMethod.Get, healthPath);
+            monitor.Headers.Add("X-YZP-Monitor-Token", monitorToken);
+            using var health = await running.Client.SendAsync(monitor);
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+            using var report = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
+            var healthData = report.RootElement.GetProperty("data");
+            Assert.Equal(2, healthData.GetProperty("status").GetInt32());
+            Assert.Equal(1, healthData.GetProperty("components").GetProperty("disk").GetProperty("status").GetInt32());
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }

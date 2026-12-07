@@ -61,6 +61,12 @@ public sealed class RedisLoginAttemptStore:ILoginAttemptStore,IDisposable
         });
     }
     internal const string Unavailable="登录安全校验暂不可用，请稍后再试";
+    /// <summary>健康检查复用登录计数的实际 Redis 连接，只执行 PING。</summary>
+    public async Task PingAsync(CancellationToken token)
+    {
+        var multiplexer = await connection.Value.WaitAsync(token);
+        await multiplexer.GetDatabase(0).PingAsync().WaitAsync(token);
+    }
     /// <summary>账号锁优先于IP锁，与原请求入口次序一致。</summary>
     public Task<LoginLockState> CheckAsync(string username,string? clientIp,CancellationToken token=default)=>ExecuteAsync("check",username,clientIp,token);
     /// <summary>仅用户名／密码失败调用；Cap拒绝和已锁定请求不得增加或延长计数。</summary>

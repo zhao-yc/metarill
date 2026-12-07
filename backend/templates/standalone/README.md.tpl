@@ -52,6 +52,8 @@ dotnet run --project backend/Application.Host -- --initialize-security
 
 配置私有 Redis DB0 后再登录。将连接串设置在 `Authentication:LoginFailures:ConnectionString` 或环境变量 `Authentication__LoginFailures__ConnectionString`。缺少配置或 Redis 不可用时，正式登录会拒绝。
 
+为项目监控提供明细时，在私有配置中设置 `ProjectMonitoring:HealthToken`。监控端向 `GET /api/runtime/health/check` 发送 `X-YZP-Monitor-Token`，返回数据库、Redis 和磁盘状态。`ProjectMonitoring:DiskPath` 可指定检查分区上的现有目录，默认使用文件目录。`ProjectMonitoring:DiskMinFreePercent` 默认 `10`。原 `/health` 仍用于应用存活检查。
+
 在包根启动宿主，日志输出到终端，按 Ctrl+C 停止。
 
 ```powershell

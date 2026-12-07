@@ -8,7 +8,7 @@ namespace Metarill.Runtime.Monitoring;
 /// <summary>原监控目标使用 HTTP 探测。宿主可明确开放已有内网监控源。</summary>
 public sealed class ProjectMonitorProbe : IDisposable
 {
-    public const string TokenHeader = "X-YZP-Monitor-Token";
+    public const string TokenHeader = RuntimeHealthEndpoints.TokenHeader;
     private readonly HttpClient client;
 
     public ProjectMonitorProbe(IEnumerable<string> internalOrigins)

@@ -72,6 +72,7 @@ public sealed class BusinessRuleProbeController:ControllerBase
             start.Environment["DOTNET_ENVIRONMENT"]=start.Environment["ASPNETCORE_ENVIRONMENT"];
             start.Environment["Authentication__Mode"]="Web";
             start.Environment["Authentication__DevelopmentBootstrap__Enabled"]=backendOnly?"true":"false";
+            start.Environment.Remove("ProjectMonitoring__HealthToken");
             start.Environment.Remove("METARILL_TEST_PROCESS_EVIDENCE_DIRECTORY");
             const string username="contract-test";
             var password=Guid.NewGuid().ToString("N");
@@ -84,6 +85,11 @@ public sealed class BusinessRuleProbeController:ControllerBase
                 start.Environment["Database__ConnectionString"]="Server=127.0.0.1;Port=1;Database=contract_probe;User ID=contract_probe;Connection Timeout=1";
             }
             host=await FreshHost.StartAsync(start,"/health");
+            if (!backendOnly)
+            {
+                using var health = await host.Client.GetAsync("/api/runtime/health/check");
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, health.StatusCode);
+            }
             var route=backendOnly?"/api/contract-probe/":"/contract-probe/";
             var unauthenticated=backendOnly?"请先登录；开发认证仅在 Development 且显式配置后可用。":"请先登录，或确认应用认证配置。";
             const string resolveRoute="/api/admin/sys/file-library/resolve";

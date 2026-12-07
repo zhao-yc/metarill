@@ -15,6 +15,7 @@ using Metarill.Data;
 using Metarill.Data.Schema;
 using Metarill.Runtime.Security;
 using Metarill.Runtime.Agent;
+using Metarill.Runtime.Monitoring;
 using {{NAMESPACE}}.Generated;
 using {{NAMESPACE}}.Host;
 
@@ -104,6 +105,7 @@ builder.Services.AddSingleton<ISecurityResourceRegistry>(provider=>provider.GetR
 builder.Services.AddSingleton<ISecuritySessionPolicy>(provider=>provider.GetRequiredService<ApplicationSecurityRegistry>());
 // 包内固定项目与可信数据库名隔离计数，不接受请求切换作用域。
 builder.Services.AddSingleton<ILoginAttemptStore>(_=>new RedisLoginAttemptStore(builder.Configuration.GetSection("Authentication:LoginFailures").Get<LoginFailureRedisOptions>()??new(),"application:"+verifiedCatalog.ProjectId+":"+builder.Configuration["Database:ExpectedDatabase"]));
+builder.Services.AddRuntimeHealth();
 builder.Services.AddScoped<AuthenticationService>();
 // 原Cap只从宿主私有配置读取，传输禁用重定向与Cookie，防止密钥被带到另一站点。
 builder.Services.AddSingleton(builder.Configuration.GetSection("Authentication:Cap").Get<LoginCapOptions>()??new LoginCapOptions());
@@ -239,6 +241,7 @@ app.Use(async (context, next) =>
 app.UseFrontendRuntimeConfiguration(() => !authenticationMode.Development && authenticationMode.DatabaseConfigured && builder.Configuration.GetValue("Agent:Enabled", true));
 // 原登录前GET配置、登录、下载票据和公开文件不读取旧会话；其余API采用严格Web/Agent分流。
 bool RequiresIdentity(HttpContext context)=>context.Request.Path.StartsWithSegments("/api")&&context.Request.Path!="/api/admin/sys/yz_manager/login"
+    && !(HttpMethods.IsGet(context.Request.Method) && context.Request.Path == RuntimeHealthEndpoints.Route)
     &&!IsPublicLoginConfiguration(context.Request)&&!context.Request.Path.StartsWithSegments("/api/agent/oauth")&&!IsPublicFileContent(context.Request)&&!ExportDownloadAccess.CanUseGrant(context.Request);
 if(!authenticationMode.Development)
 {
@@ -266,6 +269,8 @@ app.Use(async(context,next)=>
 });
 app.UseRateLimiter();
 app.MapGet("/health", () => Results.Ok(new { status = "UP", application = metadata.YzProjectName }));
+app.MapRuntimeHealth(builder.Configuration.GetSection("ProjectMonitoring").Get<RuntimeHealthOptions>() ?? new(),
+    app.Services.GetRequiredService<FileLibraryOptions>().RootDirectory);
 app.MapPost("/api/admin/sys/yz_manager/login", async (HttpContext context) =>
 {
     var login=await ReadLogin(context.Request);var username=login.Username;var password=login.Password;
