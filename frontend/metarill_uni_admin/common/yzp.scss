@@ -531,8 +531,8 @@ uni-main {
 }
 
 /* #ifdef H5 */
-/* 附件摘要可在窄屏收缩，给管理按钮保留原宽度。 */
-.detail-page.ismobile .uni-forms-item__content:has(> .yzp-file-library) {
+/* 附件摘要按表单格收缩，避免桌面多列和移动详情的管理按钮溢出。 */
+.detail-page .uni-forms-item__content:has(> .yzp-file-library) {
 	min-width: 0;
 }
 /* #endif */
