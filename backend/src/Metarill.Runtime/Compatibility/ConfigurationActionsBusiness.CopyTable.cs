@@ -64,9 +64,13 @@ public sealed partial class ConfigurationActionsBusiness
                 field["config_table_name"] = SqlRowStore.Text(table, "name");
                 references.Rebind(field, "link_config_table_id", "link_config_table_name", "link_config_page_id", "link_config_page_name");
                 var detail = SqlRowStore.Text(field, "control_detail");
-                if (SqlRowStore.Text(field, "control_kind") is ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree"))
+                var control = SqlRowStore.Text(field, "control_kind");
+                if (control is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree")
                 {
-                    references.RequireTableName(SqlRowStore.Text(field, "join_table"));
+                    if (control == "MultiCheckBoxDatabase")
+                        references.RequireCheckboxTables(MetadataRepository.DecodeRow<ColumnMetadata>(column));
+                    else
+                        references.RequireTableName(SqlRowStore.Text(field, "join_table"));
                     if (detail.TrimStart().StartsWith('{'))
                         field["control_detail"] = references.RebindControl(detail);
                 }

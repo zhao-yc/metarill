@@ -7678,6 +7678,58 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("name", "父级字典"), ("logical_type", "int64"), ("column_type", "bigint"));
     }
 
+    /// <summary>复制旧数据库复选时按发布规则定位字典，缺失时整笔拒绝，补齐后保留原定义。</summary>
+    [Theory]
+    [InlineData("dictionary", "member_ids")]
+    [InlineData("", "dictionary_ids")]
+    [InlineData("旧供应商;旧选择器;active=1;name ASC", "dictionary_ids")]
+    [InlineData("{\"whereSql\":\"active=1\",\"orderBy\":\"name ASC\"}", "dictionary_ids")]
+    [InlineData("old_dictionary", "member_ids", true)]
+    public async Task Copy_table_preserves_legacy_checkbox_target_resolution(string detail, string field, bool explicitPage = false)
+    {
+        using var f = new Fixture();
+        f.Add("yz_project", Row(("id", 2L), ("name", "目标项目")));
+        f.Add("yz_admin_type", Row(("id", 92L), ("yz_project_id", 2L), ("name", "目标后台")));
+        f.Add("config_menu", Row(("id", 101L), ("yz_project_id", 2L), ("kind", "DIRECTORY"),
+            ("name", "目标目录"), ("yz_admin_type_id", 92L)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L),
+            ("table_name", "dictionary"), ("name", "来源字典")));
+        f.Add("config_table", Row(("id", 212L), ("yz_project_id", 2L),
+            ("table_name", "dictionary"), ("name", "目标字典"), ("delete_no", new DateTime(2026, 12, 6))));
+
+        var original = f.Get("config_column", 20);
+        original["column_name"] = field;
+        original["logical_type"] = "json";
+        original["column_type"] = "json";
+        original["control_kind"] = "MultiCheckBoxDatabase";
+        original["control_detail"] = detail;
+        if (explicitPage)
+        {
+            f.Add("config_page", Row(("id", 31L), ("yz_project_id", 1L), ("config_table_id", 12L), ("name", "复选字典"), ("type", 0)));
+            original["link_config_page_id"] = 31L;
+        }
+        var form = new ConfigurationCopyTableRequest("1", "10", "2", "101");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions(f).CopyTableAsync(form));
+        Assert.Contains("关联表 dictionary", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        f.Add("config_table", Row(("id", 213L), ("yz_project_id", 2L),
+            ("table_name", "dictionary"), ("name", "当前目标字典")));
+        if (explicitPage)
+            f.Add("config_page", Row(("id", 214L), ("yz_project_id", 2L), ("config_table_id", 213L), ("name", "复选字典"), ("type", 0)));
+        await Actions(f).CopyTableAsync(form);
+        var table = Assert.Single(f.Provider.Rows["config_table"], row =>
+            SqlRowStore.Id(row, "yz_project_id") == 2 && SqlRowStore.Text(row, "table_name") == "actual_table");
+        var copied = Assert.Single(f.Provider.Rows["config_column"], row =>
+            SqlRowStore.Id(row, "config_table_id") == SqlRowStore.Id(table));
+        Assert.Equal(field, SqlRowStore.Text(copied, "column_name"));
+        Assert.Equal(detail, SqlRowStore.Text(copied, "control_detail"));
+        Assert.Equal(0L, SqlRowStore.Id(copied, "link_config_table_id"));
+        Assert.Equal(explicitPage ? 214L : 0L, SqlRowStore.Id(copied, "link_config_page_id"));
+        Assert.Equal(detail, f.Get("config_column", 20)["control_detail"]);
+    }
+
     /// <summary>引用列表定位稳定归属字段，跟随表级控件而不匹配其他表的同名列。</summary>
     [Fact]
     public async Task Fixed_list_parent_owner_appears_in_the_original_field_reference_view()

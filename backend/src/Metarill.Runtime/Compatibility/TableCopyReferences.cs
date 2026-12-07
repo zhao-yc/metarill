@@ -55,6 +55,14 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
         _ = Table(definition.Id);
     }
 
+    /// <summary>使用复选发布时的目标规则。旧表名和列名只在没有明确关联时决定字典。</summary>
+    internal void RequireCheckboxTables(ColumnMetadata column)
+    {
+        var definition = DatabaseCheckboxDefinition.Parse(column.ControlDetail);
+        foreach (var name in definition.TargetReferences(column).TableNames)
+            RequireTableName(name);
+    }
+
     private bool Visit(JsonNode node)
     {
         var changed = false;
