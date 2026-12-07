@@ -63,6 +63,30 @@ public static class CrossTableStorageColumns
         return ProjectedPageFields(declared, columns, visible).Contains(field);
     }
 
+    /// <summary>仅按本项目筛选的非冗余字典可直接发布真实级联名称。</summary>
+    public static bool PublishesProjectMultiCrossName(MetadataCatalog catalog, TableMetadata target, PageMetadata page, string field)
+    {
+        if (target is not { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 } ||
+            GlobalCrossTableTarget.Declared(target) ||
+            target.YzProjectId.Length > 0 && target.YzProjectId != catalog.YzProjectId ||
+            page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length > 0 ||
+            !field.EndsWith("_name", StringComparison.Ordinal) || ExactDataManageValues.IsSensitiveField(field) ||
+            !IsLogicalPathField(target, catalog.ConfigColumns, field) || !PublishesPageField(catalog, target, page, field))
+            return false;
+        var storage = MetadataStoragePolicy.ForTable(catalog, target);
+        if (!storage.PhysicalColumns.Any(column => column is { ColumnName: "yz_project_id", LogicalType: "int64" or "string" } &&
+                GlobalPhysicalRelationValue.IsScalar(storage, target, column)))
+            return false;
+        var fields = RelationStorageColumns.Expand(target, catalog.ConfigColumns.Where(column => column.ConfigTableId == target.Id));
+        return FixedConditionPlan.Compile(page.WhereSql, fields.Select(column => column.ColumnName)).Terms
+            .All(GlobalMultipleRelationTarget.IsProjectScope);
+    }
+
+    /// <summary>多选与数据库复选共用实际字典页的跨表名称发布证明。</summary>
+    public static bool PublishesMultiCrossName(MetadataCatalog catalog, TableMetadata target, PageMetadata page, string field) =>
+        GlobalCrossTableTarget.PublishedLogicalCrossName(catalog, target, page, field) is not null ||
+        PublishesProjectMultiCrossName(catalog, target, page, field);
+
     /// <summary>级联辅助下拉按表级显示字段识别显式别名，旧无效明细不证明可见性。</summary>
     private static string? AuxiliaryDisplayField(ColumnMetadata column)
     {

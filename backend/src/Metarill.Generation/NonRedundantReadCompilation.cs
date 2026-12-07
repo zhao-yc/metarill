@@ -85,15 +85,15 @@ internal static partial class NonRedundantReadCompilation
             SingleTargetArgument(MultiLabelTargets(model,table,namePage,field))+")";
     }
 
-    /// <summary>已发布的全局级联名在仅有常量条件时也必须使用实际字典页。</summary>
+    /// <summary>已发布的级联名在没有额外条件时也必须使用实际字典页。</summary>
     private static PageModel? MultiLabelScope(GenerationModel model,TableModel table,PageModel? scopePage,
         PageModel? namePage,string field) =>
         scopePage is not null&&FixedPageConditionCompilation.HasMultiTargetScope(model,table,scopePage)?scopePage:
-        (scopePage??namePage) is {} published&&PublishedGlobalMultiCrossName(model,table,published,field)?published:null;
+        (scopePage??namePage) is {} published&&PublishedMultiCrossName(model,table,published,field)?published:null;
 
     /// <summary>缓存、生成及候选共同识别实际字典页公开的自动层名。</summary>
-    internal static bool PublishedGlobalMultiCrossName(GenerationModel model,TableModel table,PageModel page,string field) =>
-        table.IsGlobal&&GlobalCrossTableTarget.PublishedLogicalCrossName(model.Catalog,table.Source,page.Source,field) is not null;
+    internal static bool PublishedMultiCrossName(GenerationModel model,TableModel table,PageModel page,string field) =>
+        CrossTableStorageColumns.PublishesMultiCrossName(model.Catalog,table.Source,page.Source,field);
 
     /// <summary>验证使用与下发代码相同的目标页、显示名称和依赖。</summary>
     internal static NonRedundantReadPlan CompileMultiLabelPlan(GenerationModel model,TableModel table,PageModel? scopePage,

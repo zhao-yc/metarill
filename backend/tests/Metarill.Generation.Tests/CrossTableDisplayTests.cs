@@ -421,6 +421,15 @@ public sealed class CrossTableDisplayTests
     public Task Global_multivalue_names_use_dictionary_cascade_display(string kind, int sourceStorage) =>
         CheckOriginalSelection(kind, sourceStorage, 0, overrideName: true, globalDictionary: true, nestedPageName: true);
 
+    /// <summary>只限定当前项目的普通字典也按实际发布页读取级联简称。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage", 0)]
+    [InlineData("MultiSelectPage", 1)]
+    [InlineData("MultiCheckBoxDatabase", 0)]
+    [InlineData("MultiCheckBoxDatabase", 1)]
+    public Task Project_multivalue_names_use_dictionary_cascade_display(string kind, int sourceStorage) =>
+        CheckOriginalSelection(kind, sourceStorage, 0, overrideName: true, nestedPageName: true);
+
     /// <summary>原多值控件的级联名称和精确数据范围均来自实际发布页。</summary>
     [Theory]
     [InlineData("MultiSelectPage", 0, true, false)]
@@ -519,7 +528,8 @@ public sealed class CrossTableDisplayTests
             catalog.ConfigColumns.Single(column => column.Id == "93").ControlDetail = """{"pageId":"201","nameField":"name"}""";
             catalog.ConfigPageColumns.Single(field => field.Id == "90193").Extra["controlDetail"] =
                 JsonSerializer.SerializeToElement(new { nameField = "country_name" });
-            catalog.ConfigPages.Single(item => item.Id == "201").WhereSql += " AND name <> '未发布'";
+            if (globalDictionary || !nestedPageName)
+                catalog.ConfigPages.Single(item => item.Id == "201").WhereSql += " AND name <> '未发布'";
             catalog.ConfigPages.Add(new() { Id = "902", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
             catalog.ConfigPageColumns.Add(new() { Id = "90293", ConfigPageId = "902", ConfigColumnId = "93", IsShow = 1, IsEdit = 1 });
             if (sourceStorage == 0)
@@ -552,6 +562,8 @@ public sealed class CrossTableDisplayTests
         if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
         if (nestedPageName)
         {
+            var business = catalog.ConfigPages.Single(item => item.Id == "901");
+            business.IsImport = business.IsExport = 1;
             catalog.ConfigColumns.Add(new() { Id = "39", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
                 ColumnName = "page_label", LogicalType = "string", ColumnLength = "64" });
             catalog.ConfigPageColumns.Add(new() { Id = "30139", ConfigPageId = "301", ConfigColumnId = "39",
@@ -707,7 +719,7 @@ public sealed class CrossTableDisplayTests
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             if (exactBusiness)
                 await CheckExactBusinessRead(catalog, assembly, service, projectNamespace, page, output, owner.Name, displayOnly, filterOnly);
-            if (globalDictionary && !displayOnly)
+            if ((globalDictionary || nestedPageName) && !displayOnly)
             {
                 var importMethod = checkbox ? "ImportCheckbox901_93Async" :
                     multiple ? "ImportMulti901_93Async" : "ImportRelation901_93Async";

@@ -32,8 +32,11 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         if(owner.IsRongyu!=0||owner.IsFunctionTable!=0||target.IsRongyu!=0||
             GlobalCrossTableTarget.Declared(owner)||GlobalCrossTableTarget.Declared(target)||
-            effective.TableId.Length>0&&effective.TableId!=target.Id||effective.Table.Length>0&&effective.Table!=target.TableName||
-            !IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true))return null;
+            effective.TableId.Length>0&&effective.TableId!=target.Id||effective.Table.Length>0&&effective.Table!=target.TableName)return null;
+        var originalPageId=baseline.PageId.Length>0?baseline.PageId:Text(relation,"linkConfigPageId");
+        if(!IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true)&&
+            !(page.Id==originalPageId&&CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,page,effective.NameField)))
+            return null;
         var labels=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var original=labels.SingleOrDefault(column=>column.ColumnName.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase));
         var display=labels.SingleOrDefault(column=>column.ColumnName.Equals(effective.NameField,StringComparison.OrdinalIgnoreCase));
@@ -43,7 +46,6 @@ public static partial class MySqlNonRedundantReadCompiler
         bool PublishedCrossName(PageMetadata dictionary,ColumnMetadata label)=>label.LogicalType=="string"&&
             label.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
             CrossTableStorageColumns.PublishesPageField(catalog,target,dictionary,label.ColumnName);
-        var originalPageId=baseline.PageId.Length>0?baseline.PageId:Text(relation,"linkConfigPageId");
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var validOriginal=MultiNameStorageColumns.IsPrimaryKeyLabel(storage,original)||IsProjectMultiLabel(owner,relation,target,storage,original)||
             catalog.ConfigPages.Any(candidate=>candidate.Id==originalPageId&&PublishedCrossName(candidate,original));
@@ -254,12 +256,16 @@ public static partial class MySqlNonRedundantReadCompiler
             var originalId=MultiNameStorageColumns.IsPrimaryKeyLabel(targetStorage,original);
             // 新增标量和联接字段必须在本次字典页明示开放，联接的终点由同一名称读取计划复核。
             var defaultDictionary=MultiTargetNamePage(catalog,target,relation);
+            var originalCross=defaultDictionary is not null&&
+                CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,defaultDictionary,original.ColumnName);
+            var displayCross=selected is not null&&selected.Id==defaultDictionary?.Id&&
+                CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,selected,display.ColumnName);
             if(GlobalCrossTableTarget.Declared(target)||
-                !originalId&&!IsProjectMultiLabel(table,relation,target,targetStorage,original)&&
+                !originalCross&&!originalId&&!IsProjectMultiLabel(table,relation,target,targetStorage,original)&&
                 !(defaultDictionary is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,defaultDictionary,original))||
-                !IsProjectMultiLabel(table,relation,target,targetStorage,display)&&
+                !displayCross&&!IsProjectMultiLabel(table,relation,target,targetStorage,display)&&
                 !(selected is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,selected,display))||
-                (originalId||!PhysicalTextMultiLabel(target,display))&&(selected is null||
+                !displayCross&&(originalId||!PhysicalTextMultiLabel(target,display))&&(selected is null||
                     !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,display.Id)))
                 throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量或固定单值联接。");
             return display.ColumnName;
@@ -417,7 +423,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 复选回填按已证明的字典条件和来源实际行重算，固定字典不需要再声明账号或父变量。
                 AllowLiteralMultiScope=sourcePage is not null||fixedParent is not null||sharedCheckbox||projectFixedScope||globalCheckboxParent||
                     target.IsRongyu==0&&globalConditions is not null||
-                    selectedPage is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selectedPage,value.ColumnName) is not null||
+                    selectedPage is not null&&CrossTableStorageColumns.PublishesMultiCrossName(catalog,target,selectedPage,value.ColumnName)||
                     selectedPage is not null&&(checkbox
                         ?target.IsRongyu==0&&table.IsRongyu==1&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)
                         :GlobalCrossTableTarget.DeclaresExactMulti(target,selectedPage)),

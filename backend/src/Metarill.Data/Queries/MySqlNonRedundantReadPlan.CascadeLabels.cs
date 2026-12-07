@@ -37,7 +37,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 var storedStatic=namePage is not null&&IsStoredStaticMultiPage(catalog,target,namePage,checkbox)&&
                     (source is {IsRongyu:0}||checkbox&&source is {IsRongyu:1}&&
                         (GlobalCrossTableTarget.DeclaresExactPage(target,namePage)||StoredGlobalCheckboxConditions(catalog,target,namePage,relation) is not null));
-                if(compoundPhysical||globalOverride||storedStatic)selected=namePage;
+                if(compoundPhysical||globalOverride||storedStatic||
+                    namePage is not null&&CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,namePage,field))
+                    selected=namePage;
                 // 普通备用页没有附加 SQL 条件，但宿主仍需用实际覆盖核对候选页。
                 if(selected is null&&sourcePage is not null&&namePage is not null&&!checkbox&&
                     IsProjectOnlyStoredMultiSelectPage(catalog,target,namePage))
@@ -454,7 +456,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(cachedCheckbox&&table.IsRongyu==0&&GlobalCrossTableTarget.DeclaresExactPage(table,page))return page;
         // 即使字典只有常量条件，自动层名仍需携带实际发布页及完整联接路径。
         var label=SelectionControlDetail.NormalizeNameField(Value(Definition(relation),"nameField"));
-        if(GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,label) is not null)return page;
+        if(CrossTableStorageColumns.PublishesMultiCrossName(catalog,table,page,label))return page;
         if(page.WhereSql.Length==0)return null;
         var members=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         var declared=RelationStorageColumns.Expand(table,members);
@@ -524,7 +526,7 @@ public static partial class MySqlNonRedundantReadCompiler
             read.RequireScalarLabelOrigin(field);
             return read;
         }
-        allowLiteralMultiScope|=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,field) is not null;
+        allowLiteralMultiScope|=CrossTableStorageColumns.PublishesMultiCrossName(catalog,table,page,field);
         // 原单选和多选的字典页联接条件共用候选计划，导入单独扩充反查所需字段。
         if(page.Extra.GetValueOrDefault("type").ToString()==importPageType&&
             !GlobalCrossTableTarget.DeclaresExactPage(table,page)&&
@@ -786,7 +788,9 @@ public static partial class MySqlNonRedundantReadCompiler
             var functionCheckbox=column.ControlKind=="MultiCheckBoxDatabase"&&owner is {IsFunctionTable:1}&&!global;
             var cachedGlobalSelection=owner.IsRongyu==1&&global&&table.IsRongyu==0&&
                 column.ControlKind=="MultiSelectPage";
-            if(!functionCheckbox&&!cachedGlobalSelection&&(owner is not {IsRongyu:0}||
+            var cachedProjectSelection=owner is { IsRongyu: 1, IsFunctionTable: 0, IsView: 0 }&&
+                !GlobalCrossTableTarget.Declared(owner)&&!global&&table.IsRongyu==0&&column.ControlKind=="MultiSelectPage";
+            if(!functionCheckbox&&!cachedGlobalSelection&&!cachedProjectSelection&&(owner is not {IsRongyu:0}||
                 !globalSelection&&(GlobalCrossTableTarget.Declared(owner)||global)))
                 continue;
             foreach(var sourcePage in catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id&&
@@ -797,6 +801,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(functionCheckbox&&table.IsRongyu==1&&defaultPage is null&&
                     (selected is null||!IsProjectExactCheckboxGlobalParent(catalog,table,selected)))continue;
                 var display=actual?.Name??name;
+                // 冗余项目仅冻结实际已声明同页简称的配置，供维护目录重建名称路径。
+                if(cachedProjectSelection&&(actual is null||selected is null||selected.Id!=defaultPage?.Id||
+                    !CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,table,selected,display)))continue;
                 if(selected is not null&&(selected.Id!=defaultPage?.Id||display!=name||
                     HasCompoundMultiSelectSource(catalog,owner,sourcePage,column,selected)))
                     yield return (owner,table,display,column,sourcePage,selected);
@@ -861,18 +868,22 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(effective.NameField!=baseline.NameField)
                 {
                     // 名称与范围从同一发布页取得，避免备用页按默认名称跳过账号及联接条件。
-                    var labels=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id);
+                    var labels=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
                     var original=labels.SingleOrDefault(column=>column.ColumnName==baseline.NameField);
                     var display=labels.SingleOrDefault(column=>column.ColumnName==effective.NameField);
                     var storage=MetadataStoragePolicy.ForTable(catalog,target);
                     var owner=catalog.ConfigTables.Single(table=>table.Id==relation.ConfigTableId);
                     var defaultDictionary=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==baseline.PageId);
+                    var originalCross=defaultDictionary is not null&&
+                        CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,defaultDictionary,baseline.NameField);
+                    var displayCross=published.Id==defaultDictionary?.Id&&
+                        CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,published,effective.NameField);
                     if(original is null||display is null||
-                        !IsProjectMultiLabel(owner,relation,target,storage,original)&&
+                        !originalCross&&!IsProjectMultiLabel(owner,relation,target,storage,original)&&
                         !(defaultDictionary is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,defaultDictionary,original))||
-                        !IsProjectMultiLabel(owner,relation,target,storage,display)&&
-                        !ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,published,display)||
-                        !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,published.Id,display.Id))return null;
+                        !displayCross&&(!IsProjectMultiLabel(owner,relation,target,storage,display)&&
+                            !ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,published,display)||
+                            !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,published.Id,display.Id)))return null;
                 }
                 return (published,effective.NameField);
             }

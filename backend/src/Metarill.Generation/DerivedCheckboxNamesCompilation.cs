@@ -159,7 +159,7 @@ internal static class DerivedCheckboxNamesCompilation
     internal static bool UsesScopedCheckboxLabel(GenerationModel model,DatabaseCheckboxModel def)=>
         def.HasStoredGlobalParentScope||def.HasProjectJoinedScope||def.SharedSelfTreeParent is not null||
         !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||
-            def.NameTargetPage is {} published&&NonRedundantReadCompilation.PublishedGlobalMultiCrossName(
+            def.NameTargetPage is {} published&&NonRedundantReadCompilation.PublishedMultiCrossName(
                 model,def.Target,published,def.Name.Source.ColumnName)||
             def.HasJoinedLabelScope||def.GlobalRealtimeNameOverride||def.SharedDerivedPageScope||def.SharedLogicalParentScope||def.ProjectFormScope||
             def.RealtimeLogicalParentScope||def.CompoundTargetParents||

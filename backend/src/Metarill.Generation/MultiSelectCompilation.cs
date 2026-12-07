@@ -372,8 +372,10 @@ internal static class MultiSelectCompilation
                     var targetStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
                     // 联接名称继续由已编译的实际字典页证明终点，表级名称数组仍由当前关系所有。
                     bool PageLabel(ColumnModel label, PageModel? dictionary)=>PhysicalTextLabel(model,target,label)||
-                        dictionary is not null && ProjectScopedSingleRelationTarget.PublishesStoredLabel(
+                        dictionary is not null && (ProjectScopedSingleRelationTarget.PublishesStoredLabel(
                             model.Catalog, target.Source, dictionary.Source, label.Source)||
+                            dictionary.Source.Id==root.PageId&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
+                                model.Catalog,target.Source,dictionary.Source,label.Source.ColumnName))||
                         MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,label.Source,targetStorage)||
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,targetStorage,label.Source)||
                         MultiNameStorageColumns.IsDerivedScalarLabel(target.Source,label.Source,targetStorage);

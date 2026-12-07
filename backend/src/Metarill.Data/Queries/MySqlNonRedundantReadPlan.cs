@@ -421,7 +421,7 @@ public static partial class MySqlNonRedundantReadCompiler
         // 纯常量字典可能无需独立范围计划，其内层联接仍须按实际字典页证明来源项目。
         var namePage=selectedPage??MultiTargetNamePage(catalog,target,relation);
         if(selectedPage is null&&namePage is not null&&
-            GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,namePage,field) is not null)
+            CrossTableStorageColumns.PublishesMultiCrossName(catalog,target,namePage,field))
             selectedPage=namePage;
         var globalDictionarySource=namePage is not null&&
             GlobalCrossTableTarget.Declared(source)&&GlobalCrossTableTarget.Declared(target)&&
@@ -475,7 +475,7 @@ public static partial class MySqlNonRedundantReadCompiler
             AllowsExactMultiSelection=relation?.ControlKind=="MultiSelectPage",
             AllowsStoredExactCheckbox=relation?.ControlKind=="MultiCheckBoxDatabase",
             AllowLiteralMultiScope=sharedCheckbox||projectFixedScope||physicalGlobalCheckbox||globalCheckboxCache||
-                selectedPage is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selectedPage,field) is not null||
+                selectedPage is not null&&CrossTableStorageColumns.PublishesMultiCrossName(catalog,target,selectedPage,field)||
                 selectedPage is not null&&(checkbox
                     ?target.IsRongyu==0&&cacheOwner is not null&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)
                     :GlobalCrossTableTarget.DeclaresExactMulti(target,selectedPage)),
@@ -1210,7 +1210,7 @@ public static partial class MySqlNonRedundantReadCompiler
             // 物理副本仍走原固定范围，派生副本须在它自己的目标联接内执行同一发布条件。
             var derivedPage=sharedCheckboxPage??selectedScope??publishedPage??namePage;
             if(derivedLabel&&derivedPage is not null&&
-                (sharedCheckboxPage is not null||GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,derivedPage,display) is not null))
+                (sharedCheckboxPage is not null||CrossTableStorageColumns.PublishesMultiCrossName(catalog,target,derivedPage,display)))
                 selectedScope=derivedPage;
             if(control is not null||selectedScope is not null||!storage[target.Id].IsPhysical(value))
                 return DerivedMultiDisplay(table,owner,relation,target,value,publishedPage,selectedScope,namePage,sourcePage,control,

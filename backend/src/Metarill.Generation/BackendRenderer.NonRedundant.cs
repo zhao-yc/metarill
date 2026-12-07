@@ -352,7 +352,7 @@ internal static partial class BackendRenderer
             SharedRedundantParentCompilation.HasAccountPath(model, relation.Target, relation.TargetPage)))
             helpers+="    /// <summary>整数候选只能使用生成时已发布的物理父范围。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompilePhysicalRelation(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.RedundantSharedParentPlan[] parents)=>Metarill.Data.Queries.NonRedundantReads.CompilePhysicalRelation(Snapshot,tableId,outputs,dependencies,parents);\n";
         if(model.Tables.Any(table=>table.Pages.Any(page=>FixedPageConditionCompilation.HasMultiTargetScope(model,table,page)))||
-            multiSelections.Any(multi=>NonRedundantReadCompilation.PublishedGlobalMultiCrossName(model,multi.Target,
+            multiSelections.Any(multi=>NonRedundantReadCompilation.PublishedMultiCrossName(model,multi.Target,
                 multi.TargetPage,multi.Name.Source.ColumnName)))
             helpers+="    /// <summary>多值控件的目标页与逻辑范围在发布时冻结。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileScopedMultiLabel(string tableId,string pageId,string field,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileScopedMultiLabel(Snapshot,tableId,pageId,field,outputs,dependencies,singleTargets);\n";
         if(controlParentRelations.Length>0)
