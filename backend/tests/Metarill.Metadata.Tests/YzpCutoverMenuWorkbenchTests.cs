@@ -2,7 +2,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Metarill.Cli;
+using Metarill.Data;
 using Xunit;
+using static Metarill.Cli.YzpCutoverWriteCommand;
 using static Metarill.Cli.YzpCutoverWritePlan;
 
 namespace Metarill.Metadata.Tests;
@@ -14,6 +16,7 @@ public sealed class YzpCutoverMenuWorkbenchTests
     private const string SecondMenu = "1871196227772186626";
     private const string Workbench = "2200000000000000305";
     private const string WorkbenchPage = "2200000000000099000";
+    private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
 
     /// <summary>只生成一条单表管理导航。普通角色授权和保留的选择页归属继续使用原来的范围。</summary>
     [Fact]
@@ -33,6 +36,74 @@ public sealed class YzpCutoverMenuWorkbenchTests
         Assert.Equal(long.Parse(WorkbenchPage), write.Menus[1].Values["config_page_id"]);
         Assert.Empty(write.Grants);
         Assert.Equal(2092484830187962370L, Assert.Single(write.Owners).Id);
+        Assert.Equal(52, write.WorkbenchSeeds.Count);
+        Assert.Equal(new[] { "config_table", "config_column", "config_index", "config_index_column", "config_page", "config_page_column" },
+            write.WorkbenchSeeds.Select(row => row.Table).Distinct());
+    }
+
+    [Fact]
+    public async Task Workbench_seeds_and_menu_share_review_and_commit_and_preserve_existing_records()
+    {
+        var (source, conversion, published) = Fixture();
+        var snapshot = Bytes(source);
+        var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
+        var target = new YzpCutoverWriteTests.MemoryTarget(plan);
+        var seed = plan.WorkbenchSeeds[0];
+        var first = await PreviewAsync(plan, Database, target, default);
+        Assert.Equal(52, first.Changes.WorkbenchSeeds.Count);
+        Assert.Equal(0, target.Writes);
+
+        target.Rows.Add((seed.Table, seed.Id), new(seed.Values) { ["delete_no"] = null });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, target, ReviewDigest(first), default));
+        Assert.Equal(0, target.Writes);
+        var review = await PreviewAsync(plan, Database, target, default);
+        Assert.Equal(51, review.Changes.WorkbenchSeeds.Count);
+        await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
+        Assert.Equal(1, target.Commits);
+        Assert.Equal(54, target.Writes);
+        Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
+        Assert.Equal("config_menu", target.Rows[(seed.Table, seed.Id)]["table_name"]);
+    }
+
+    [Fact]
+    public void Workbench_seed_preserves_deletion_marker_as_an_insert_guard()
+    {
+        var (source, conversion, published) = Fixture();
+        var snapshot = Bytes(source);
+        var plan = PlanBytes(conversion, snapshot);
+        published["configPages"]![0]!["deleteNo"] = null;
+        var valid = Read(snapshot, plan, Bytes(published));
+        Assert.All(valid.WorkbenchSeeds, row => Assert.False(row.Values.ContainsKey("delete_no")));
+        published["configPages"]![0]!["deleteNo"] = "2026-12-08 10:00:00";
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, Bytes(published)));
+    }
+
+    [Theory]
+    [InlineData("different")]
+    [InlineData("deleted")]
+    [InlineData("write-failed")]
+    public async Task Workbench_seed_conflict_or_failure_cannot_commit_a_partial_installation(string scenario)
+    {
+        var (source, conversion, published) = Fixture();
+        var snapshot = Bytes(source);
+        var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
+        var target = new YzpCutoverWriteTests.MemoryTarget(plan);
+        var expected = plan.WorkbenchSeeds[0];
+        var review = await PreviewAsync(plan, Database, target, default);
+        if (scenario == "write-failed")
+            target.FailAt = 53;
+        else
+            target.Rows.Add((expected.Table, expected.Id), new(expected.Values)
+            {
+                ["delete_no"] = scenario == "deleted" ? DateTime.UnixEpoch : null,
+                ["table_name"] = scenario == "different" ? "unexpected" : "config_menu"
+            });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, target, ReviewDigest(review), default));
+        Assert.Equal(0, target.Commits);
+        Assert.DoesNotContain(("config_menu", long.Parse(Workbench)), target.Rows.Keys);
+        if (scenario == "write-failed") Assert.DoesNotContain((expected.Table, expected.Id), target.Rows.Keys);
+        else Assert.Equal(0, target.Writes);
     }
 
     [Fact]
@@ -125,7 +196,7 @@ public sealed class YzpCutoverMenuWorkbenchTests
          "roleGrants":[{"roleId":"502","yzAdminTypeId":"1762777514515656705","menuIds":[],"buttonIds":[],"pagePermissions":{}}],
          "unassignedCustomPageIds":[]}
         """)!.AsObject(),
-        JsonNode.Parse("""
+        WithPhysicalModels(JsonNode.Parse("""
         {"yzProjectId":"1608097412978577409","databaseProvider":"mysql",
          "yzAdminTypes":[{"id":"1762777514515656705","yzProjectId":"1608097412978577409"}],
          "configTables":[{"id":"2200000000000000281","tableName":"config_menu","yzProjectId":"1608097412978577409"}],
@@ -136,8 +207,24 @@ public sealed class YzpCutoverMenuWorkbenchTests
          "configMenus":[{"id":"1669251197366845441","yzProjectId":"1608097412978577409","yzAdminTypeId":"1762777514515656705","kind":"DIRECTORY"},
                         {"id":"2200000000000000305","parentMenuId":"1669251197366845441","configPageId":"2200000000000099000",
                          "yzProjectId":"1608097412978577409","yzAdminTypeId":"1762777514515656705","kind":"GENERATED_PAGE","name":"菜单"}]}
-        """)!.AsObject()
+        """)!.AsObject())
     );
+
+    /// <summary>使用当前正式种子的物理列、页面字段及索引，测试不会用简化模型通过真实写入约束。</summary>
+    private static JsonObject WithPhysicalModels(JsonObject fixture)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        for (; root is not null; root = root.Parent)
+        {
+            var path = Path.Combine(root.FullName, "backend", "metadata", "platform.json");
+            if (!File.Exists(path)) continue;
+            var published = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            foreach (var key in new[] { "configTables", "configColumns", "configPageColumns", "configIndexes", "configIndexColumns" })
+                fixture[key] = published[key]!.DeepClone();
+            return fixture;
+        }
+        throw new InvalidOperationException("无法定位正式平台元数据。");
+    }
 
     private static byte[] PlanBytes(JsonObject conversion, byte[] snapshot)
     {

@@ -262,7 +262,7 @@ public sealed class YzpCutoverWriteTests
         """.Replace("SOURCE_SHA", Digest(Source), StringComparison.Ordinal));
 
     /// <summary>模拟事务只在确认提交时发布数据。测试执行真实的摘要比较和回读协调流程。</summary>
-    private sealed class MemoryTarget(YzpCutoverWritePlan plan) : ITargetTransaction
+    internal sealed class MemoryTarget(YzpCutoverWritePlan plan) : ITargetTransaction
     {
         internal Dictionary<(string, long), Dictionary<string, object?>> Rows { get; private set; } =
             plan.Owners.ToDictionary(row => (row.Table, row.Id), row =>
@@ -288,6 +288,11 @@ public sealed class YzpCutoverWriteTests
         {
             workingRows = Rows.ToDictionary(entry => entry.Key, entry => new Dictionary<string, object?>(entry.Value));
             workingGrants = [.. Grants];
+            foreach (var seed in changes.WorkbenchSeeds)
+            {
+                Write();
+                workingRows.Add((seed.Table, seed.Id), new(seed.Values) { ["delete_no"] = null });
+            }
             foreach (var menu in changes.Menus)
             {
                 Write();

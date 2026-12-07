@@ -34,6 +34,7 @@ internal sealed partial class YzpCutoverWritePlan
     internal required IReadOnlyList<long> Roles { get; init; }
     internal bool SwitchTemplateVersion { get; init; }
     internal MenuWorkbenchReplacement? MenuWorkbench { get; init; }
+    internal IReadOnlyList<Row> WorkbenchSeeds { get; init; } = [];
 
     internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion = false)
     {
@@ -102,11 +103,12 @@ internal sealed partial class YzpCutoverWritePlan
         review = ComparePublication(root, plan, catalog, owners, workbench, Digest(conversion), Digest(published));
         if (!review.PublicationAligned) return null;
 
-        var writes = plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true)
+        var writes = plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
+                owner.Id != workbench?.TableId)
             .Select(owner => OwnerRow("config_table", owner)).ToList();
         foreach (var owner in plan.PageOwners)
         {
-            if (workbench?.LegacyPageIds.Contains(owner.Id) == true) continue;
+            if (workbench?.LegacyPageIds.Contains(owner.Id) == true || owner.Id == workbench?.PageId) continue;
             if (owner.Kind == "GENERATED_PAGE" && owner.IsQuery is null)
                 writes.Add(OwnerRow("config_page", owner));
             else if (owner.Kind == "CUSTOM_PAGE" && owner.IsQuery is 0 or 1)
@@ -155,6 +157,7 @@ internal sealed partial class YzpCutoverWritePlan
         {
             Project = plan.YzProjectId, PlanSha256 = review.PlanSha256, PublishedSha256 = review.PublishedSha256,
             Source = root.Clone(), Policy = policy, SwitchTemplateVersion = switchTemplateVersion, MenuWorkbench = workbench,
+            WorkbenchSeeds = workbench is null ? [] : BuildWorkbenchSeeds(catalog, workbench),
             Menus = menus.Values.OrderBy(menu => Depth(menu, menus)).ThenBy(menu => Id(menu.Id)).Select(MenuRow).ToArray(),
             Owners = writes.OrderBy(row => row.Table, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),
             Grants = grants.OrderBy(grant => grant.Role).ThenBy(grant => grant.Column, StringComparer.Ordinal).ThenBy(grant => grant.Resource).ToArray(),

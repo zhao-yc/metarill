@@ -182,7 +182,20 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
     public async Task InsertAsync(string table, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default)
     {
         session.RequireMutationAllowed();
-        var columns = Columns(table);
+        var prepared = PrepareInsertValues(table, Columns(table), values);
+        var affected = await CommandAsync(async command =>
+        {
+            var placeholders = prepared.Values.Select(value => AddParameter(command,"p"+command.Parameters.Count,value)).ToArray();
+            command.CommandText = "INSERT INTO " + Q(table) + " (" + string.Join(",",prepared.Keys.Select(Q)) + ") VALUES (" + string.Join(",",placeholders) + ")";
+            return await command.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+        RecordWriteRejectedException.RequireOne(affected, RecordMutationOperation.Create);
+    }
+
+    /// <summary>按发布物理列应用配置默认值和参数类型。接管预览用相同投影校验既有记录。</summary>
+    internal static Dictionary<string,object?> PrepareInsertValues(string table,IReadOnlyList<ColumnMetadata> columns,
+        IReadOnlyDictionary<string,object?> values)
+    {
         if(table.StartsWith("config_",StringComparison.Ordinal))
         {
             var defaults=values.ToDictionary(p=>p.Key,p=>p.Value);
@@ -194,13 +207,7 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
         }
         var selected = columns.Where(c => values.ContainsKey(c.ColumnName)).ToArray();
         if (!selected.Any(c => c.ColumnName == "id")) throw new InvalidOperationException("基础设施写入必须明确标识。");
-        var affected = await CommandAsync(async command =>
-        {
-            var placeholders = selected.Select(c => AddParameter(command,"p"+command.Parameters.Count,Coerce(values[c.ColumnName],c))).ToArray();
-            command.CommandText = "INSERT INTO " + Q(table) + " (" + string.Join(",",selected.Select(c => Q(c.ColumnName))) + ") VALUES (" + string.Join(",",placeholders) + ")";
-            return await command.ExecuteNonQueryAsync(cancellationToken);
-        }, cancellationToken);
-        RecordWriteRejectedException.RequireOne(affected, RecordMutationOperation.Create);
+        return selected.ToDictionary(column=>column.ColumnName,column=>Coerce(values[column.ColumnName],column),StringComparer.Ordinal);
     }
     /// <summary>只按明确主键更新；字段白名单来自发布元数据，不能执行客户端 SQL。</summary>
     public async Task<int> UpdateAsync(string table, long id, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default)

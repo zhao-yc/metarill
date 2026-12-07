@@ -11,6 +11,7 @@ using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 
 [assembly: InternalsVisibleTo("Metarill.Metadata.Tests")]
+[assembly: InternalsVisibleTo("Metarill.Cli")]
 namespace Metarill.Runtime.Metadata;
 
 /// <summary>仅布局参数前检可创建；尚未打开数据库事务，执行后错误不得借此声明安全重试。</summary>

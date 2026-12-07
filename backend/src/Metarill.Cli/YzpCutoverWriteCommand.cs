@@ -17,9 +17,9 @@ internal static class YzpCutoverWriteCommand
         IReadOnlyList<FoundGrant> Grants, ProjectTemplate? Template = null);
     internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
     internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants,
-        Assignment? ProjectVersion = null)
+        Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds)
     {
-        public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0 && ProjectVersion is null;
+        public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0 && ProjectVersion is null && WorkbenchSeeds.Count == 0;
     }
     internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
         string PublishedSha256, bool SwitchTemplateVersion, Pending Changes);
@@ -110,15 +110,9 @@ internal static class YzpCutoverWriteCommand
     /// <summary>已存在的匹配行幂等跳过。旧权限行由读取层隔离，异值、墓碑或重复授权均拒绝。</summary>
     internal static Pending Compare(YzpCutoverWritePlan plan, State current)
     {
-        var menus = new List<Row>();
+        var menus = MissingInserts(plan.Menus, current, "菜单");
+        var seeds = MissingInserts(plan.WorkbenchSeeds, current, "工作台种子");
         var owners = new List<Assignment>();
-        foreach (var menu in plan.Menus)
-        {
-            if (!current.Rows.TryGetValue((menu.Table, menu.Id), out var actual))
-                menus.Add(menu);
-            else if (actual["delete_no"] is not null || menu.Values.Any(field => !Equals(actual[field.Key], field.Value)))
-                throw new InvalidOperationException($"菜单 {menu.Id} 已有不同记录或墓碑。");
-        }
         foreach (var row in plan.Owners)
         {
             if (!current.Rows.TryGetValue((row.Table, row.Id), out var actual) || actual["delete_no"] is not null)
@@ -145,7 +139,21 @@ internal static class YzpCutoverWriteCommand
                 throw new InvalidOperationException($"角色 {found.Grant.Role} 存在不同、重复或已删除的目标授权，请人工核对。");
         }
         return new(menus, owners, plan.Grants.Where(grant => !matched.Contains(Key(grant))).ToArray(),
-            plan.SwitchTemplateVersion ? CompareTemplate(plan.Project, current.Template) : null);
+            plan.SwitchTemplateVersion ? CompareTemplate(plan.Project, current.Template) : null, seeds);
+    }
+
+    /// <summary>已存在的配置只核对。遇到异值或逻辑删除记录时保留原数据并停止。</summary>
+    private static IReadOnlyList<Row> MissingInserts(IEnumerable<Row> expected, State current, string label)
+    {
+        var missing = new List<Row>();
+        foreach (var row in expected)
+        {
+            if (!current.Rows.TryGetValue((row.Table, row.Id), out var actual))
+                missing.Add(row);
+            else if (actual["delete_no"] is not null || row.Values.Any(field => !Equals(actual[field.Key], field.Value)))
+                throw new InvalidOperationException($"{label} {row.Table}/{row.Id} 已有不同记录或墓碑。");
+        }
+        return missing;
     }
 
     /// <summary>原项目必须明确绑定有效 Java V8。已是 C# 的项目为幂等结果，空值和其它版本保留待核对。</summary>

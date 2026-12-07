@@ -20,7 +20,7 @@ internal sealed partial class YzpCutoverWritePlan
     private static readonly string[] KnownLegacyPages =
         ["1670722093902368769", "1871196124827189249", "1692453113697599489", "2092458141747736577", "2092484830187962370"];
 
-    internal sealed record MenuWorkbenchReplacement(string PageId, string TableId, string AdminTypeId, MenuMetadata Menu,
+    internal sealed record MenuWorkbenchReplacement(string PageId, string TableId, MenuMetadata Menu,
         string[] LegacyMenuIds, string[] LegacyTableIds, string[] LegacyPageIds);
 
     /// <summary>平台已确认的双表管理入口只在原普通授权和跨范围关系无依赖时由单表工作台接替。</summary>
@@ -85,7 +85,7 @@ internal sealed partial class YzpCutoverWritePlan
             OriginalGrantsReference(source, plan, oldMenuIds, oldPageIds, oldButtonIds))
             return null;
 
-        return new(WorkbenchPageId, WorkbenchTableId, target.YzAdminTypeId, target,
+        return new(WorkbenchPageId, WorkbenchTableId, target,
             MenuAdministration.Select(item => item.Menu).ToArray(), [FirstMenuTableId, SecondMenuTableId],
             oldPageIds.Where(id => !catalog.ConfigPages.Any(page => page.Id == id)).Order(StringComparer.Ordinal).ToArray());
 

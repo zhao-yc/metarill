@@ -34,19 +34,26 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
         foreach(var record in pending)
         {
             var json=JsonSerializer.SerializeToElement(record,JsonDefaults.Options);
-            var values=json.EnumerateObject().ToDictionary(p=>MetadataRegistry.Snake(p.Name),p=>(object?)p.Value.Clone());
-            if(!values.TryGetValue("id",out var idValue)||!long.TryParse(idValue?.ToString(),out var id))throw new InvalidOperationException("种子记录缺少合法标识。");
+            if(!json.TryGetProperty("id",out var idValue)||!long.TryParse(idValue.ToString(),out var id))throw new InvalidOperationException("种子记录缺少合法标识。");
             if(existing.Contains(id))continue;
-            if(record is ColumnMetadata)ConfigurationColumnDefaults.FillLayout(values);
-            if(record is PageMetadata page) SetPageSeedFlags(page,values);
-            if(record is PageColumnMetadata field) SetPageColumnSeedFlags(field,values);
+            var values=BuildSeedValues(table,record,json,registry.Platform);
             values.TryAdd("insert_time",BusinessCalendar.Now);values.TryAdd("update_time",BusinessCalendar.Now);
-            var physical=registry.Platform.ConfigTables.Single(t=>t.TableName==table);
-            foreach(var required in registry.Platform.ConfigColumns.Where(c=>c.ConfigTableId==physical.Id&&c.IsDbNotNull==1&&!values.ContainsKey(c.ColumnName)))
-                if(required.LogicalType is "int32" or "int64" or "decimal")values[required.ColumnName]=0;
-                else if(required.LogicalType=="bool")values[required.ColumnName]=false;
             await store.InsertAsync(table,values,cancellationToken);
         }
+    }
+
+    /// <summary>初始化与显式接管共用原页面开关及字段默认。执行时由各自事务写入审计时间。</summary>
+    internal static Dictionary<string,object?> BuildSeedValues<T>(string table,T record,JsonElement json,MetadataCatalog platform)
+    {
+        var values=json.EnumerateObject().ToDictionary(p=>MetadataRegistry.Snake(p.Name),p=>(object?)p.Value.Clone());
+        if(record is ColumnMetadata)ConfigurationColumnDefaults.FillLayout(values);
+        if(record is PageMetadata page)SetPageSeedFlags(page,values);
+        if(record is PageColumnMetadata field)SetPageColumnSeedFlags(field,values);
+        var physical=platform.ConfigTables.Single(t=>t.TableName==table);
+        foreach(var required in platform.ConfigColumns.Where(c=>c.ConfigTableId==physical.Id&&c.IsDbNotNull==1&&!values.ContainsKey(c.ColumnName)))
+            if(required.LogicalType is "int32" or "int64" or "decimal")values[required.ColumnName]=0;
+            else if(required.LogicalType=="bool")values[required.ColumnName]=false;
+        return values;
     }
     /// <summary>原列表入口与原修改开关独立写入，空修改标志沿用发布的保存设置。</summary>
     internal static void SetPageSeedFlags(PageMetadata page, Dictionary<string,object?> values)

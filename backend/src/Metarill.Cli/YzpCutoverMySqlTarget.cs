@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
@@ -23,8 +24,9 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
     {
         if (!verifiedTables)
         {
-            string[] tables = plan.SwitchTemplateVersion ? [.. TargetTables, "yz_project"] : TargetTables;
-            foreach (var table in tables)
+            var tables = TargetTables.Concat(plan.WorkbenchSeeds.Select(row => row.Table));
+            if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
+            foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
                 await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token);
                 await using var primary = Command("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE " +
@@ -33,6 +35,7 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
                 if (!await reader.ReadAsync(token) || reader.GetString(0) != "id" || await reader.ReadAsync(token))
                     throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
             }
+            await RequireWorkbenchColumnsAsync(token);
             verifiedTables = true;
         }
 
@@ -44,7 +47,7 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
-        foreach (var row in plan.Menus.Concat(plan.Owners))
+        foreach (var row in plan.WorkbenchSeeds.Concat(plan.Menus).Concat(plan.Owners))
         {
             var fields = row.Values.Keys.Append("delete_no").ToArray();
             await using var command = Command($"SELECT {Columns(fields)} FROM {Q(row.Table)} WHERE `id` = @p0" + LockClause, Text(row.Id));
@@ -59,7 +62,24 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         return new(found, await ReadGrantsAsync(token), template);
     }
 
-    /// <summary>已核验的新工作台两条配置不进入旧快照。其余新记录、原行和授权继续逐项复核。</summary>
+    /// <summary>种子预览前明确报告缺失的物理列，未升级的旧表不会进入写入阶段。</summary>
+    private async Task RequireWorkbenchColumnsAsync(CancellationToken token)
+    {
+        foreach (var table in plan.WorkbenchSeeds.GroupBy(row => row.Table))
+        {
+            await using var command = Command("SELECT COLUMN_NAME FROM information_schema.COLUMNS " +
+                "WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = @p0", table.Key);
+            await using var reader = await command.ExecuteReaderAsync(token);
+            var columns = new HashSet<string>(StringComparer.Ordinal);
+            while (await reader.ReadAsync(token)) columns.Add(reader.GetString(0));
+            var required = table.SelectMany(row => row.Values.Keys).Concat(["insert_time", "update_time", "delete_no"]);
+            var missing = required.Where(column => !columns.Contains(column)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (missing.Length != 0)
+                throw new InvalidOperationException($"目标表 {table.Key} 缺少工作台种子列 {string.Join("、", missing)}。");
+        }
+    }
+
+    /// <summary>单表和页面种子单独逐字段核验。其余新记录、原行和授权继续与旧快照复核。</summary>
     internal static void OmitInstalledWorkbenchFromLegacySnapshot(Dictionary<string, object> live, JsonElement source,
         MenuWorkbenchReplacement workbench)
     {
@@ -74,19 +94,19 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         }
     }
 
-    /// <summary>替换导航前锁定目标库中已经安装的工作台配置，拒绝在已有旧导航或已分配旧页面上混用两套入口。</summary>
+    /// <summary>核对工作台的专属配置范围，拒绝重复目录或已分配旧页面与新工作台并存。</summary>
     private async Task RequireMenuWorkbenchAsync(MenuWorkbenchReplacement workbench, CancellationToken token)
     {
-        await using (var table = Command("SELECT `id` FROM `config_table` WHERE `id` = @p0 " +
+        await using (var table = Command("SELECT `id` FROM `config_table` WHERE `id` <> @p0 " +
             "AND `yz_project_id` = @p1 AND `table_name` = 'config_menu' AND `delete_no` IS NULL" + LockClause,
             Id(workbench.TableId), Id(plan.Project)))
-            if (await table.ExecuteScalarAsync(token) is null)
-                throw new InvalidOperationException("目标库缺少已发布的单表菜单配置。");
-        await using (var page = Command("SELECT `id` FROM `config_page` WHERE `id` = @p0 AND `yz_project_id` = @p1 " +
-            "AND `config_table_id` = @p2 AND `yz_admin_type_id` = @p3 AND `delete_no` IS NULL" + LockClause,
-            Id(workbench.PageId), Id(plan.Project), Id(workbench.TableId), Id(workbench.AdminTypeId)))
-            if (await page.ExecuteScalarAsync(token) is null)
-                throw new InvalidOperationException("目标库缺少已发布的菜单工作台页面及后台绑定。");
+            if (await table.ExecuteScalarAsync(token) is not null)
+                throw new InvalidOperationException("目标项目已通过其他标识配置单表菜单，需先核对。");
+        await RequiredWorkbenchFamilyAsync("config_column", "config_table_id", Id(workbench.TableId), token);
+        await RequiredWorkbenchFamilyAsync("config_page_column", "config_page_id", Id(workbench.PageId), token);
+        await RequiredWorkbenchFamilyAsync("config_index", "config_table_id", Id(workbench.TableId), token);
+        foreach (var index in plan.WorkbenchSeeds.Where(row => row.Table == "config_index"))
+            await RequiredWorkbenchFamilyAsync("config_index_column", "config_index_id", index.Id, token);
         await using (var menus = Command("SELECT `id` FROM `config_menu` WHERE `id` IN (@p0, @p1) AND `delete_no` IS NULL" + LockClause,
             Id(workbench.LegacyMenuIds[0]), Id(workbench.LegacyMenuIds[1])))
             if (await menus.ExecuteScalarAsync(token) is not null)
@@ -98,6 +118,18 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             if (await oldPage.ExecuteScalarAsync(token) is not null)
                 throw new InvalidOperationException("目标库的旧菜单管理页仍归属有效后台，需先核对现有用途。");
         }
+    }
+
+    /// <summary>工作台自身的字段和索引需属于本次发布的已知标识，已有其它配置时拒绝自动补种子。</summary>
+    private async Task RequiredWorkbenchFamilyAsync(string table, string foreign, long parent, CancellationToken token)
+    {
+        var allowed = plan.WorkbenchSeeds.Where(row => row.Table == table &&
+            Equals(row.Values.GetValueOrDefault(foreign), parent)).Select(row => row.Id).ToHashSet();
+        await using var command = Command($"SELECT `id` FROM {Q(table)} WHERE {Q(foreign)} = @p0 AND `delete_no` IS NULL" + LockClause, parent);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+            if (!allowed.Contains(Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture)))
+                throw new InvalidOperationException($"菜单工作台包含发布范围外的配置 {table}，需先核对。");
     }
 
     /// <summary>项目与旧版本记录在同一事务中核对。将标识作为十进制文本读出，保留高位精度。</summary>
@@ -143,6 +175,10 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
 
     public async Task WriteAsync(Pending changes, CancellationToken token)
     {
+        var seedTime = BusinessCalendar.Now;
+        foreach (var row in changes.WorkbenchSeeds)
+            await InsertAsync(row.Table, row.Id, new Dictionary<string, object?>(row.Values)
+                { ["insert_time"] = seedTime, ["update_time"] = seedTime }, token);
         foreach (var row in changes.Menus)
             await InsertAsync(row.Table, row.Id, row.Values, token);
         foreach (var assignment in changes.Owners)
@@ -212,6 +248,8 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
     {
         long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
         int => Convert.ToInt32(value, CultureInfo.InvariantCulture),
+        decimal => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+        bool => Convert.ToBoolean(value, CultureInfo.InvariantCulture),
         string => Convert.ToString(value, CultureInfo.InvariantCulture),
         _ => value,
     };
