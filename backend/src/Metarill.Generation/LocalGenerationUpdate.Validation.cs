@@ -20,17 +20,20 @@ public sealed partial class LocalGenerationUpdater
     private sealed record PackageSnapshot(string Root, PackageManifest Package, GeneratedManifest Generated, FrontendManifest Frontend, MetadataCatalog Metadata, Dictionary<string, UpdateEntry> Entries)
     { public string ProjectId => Generated.ProjectId; public PreparedSecurityManagementSource? Management {get;init;} }
     private const string SystemMaintenanceFrontend = "frontend/" + FrontendPackager.SystemMaintenancePage;
+    private const string SystemMaintenanceMainFrontend = "frontend/" + FrontendPackager.SystemMaintenanceMainPage;
     private static readonly HashSet<string> Protected = new(StringComparer.Ordinal)
-    { "README.md", ".gitignore", "backend/Application.Host/appsettings.example.json", "frontend/README.md", "frontend/.gitignore", "frontend/manifest.json", "frontend/common/application.config.js", "frontend/common/project.js", "frontend/static/logo.png", "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", SystemMaintenanceFrontend };
+    { "README.md", ".gitignore", "backend/Application.Host/appsettings.example.json", "frontend/README.md", "frontend/.gitignore", "frontend/manifest.json", "frontend/common/application.config.js", "frontend/common/project.js", "frontend/static/logo.png", "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", SystemMaintenanceFrontend, SystemMaintenanceMainFrontend };
     // 固定原壳骨架只能在完全缺失时首次创建；已有字节始终属于开发者，不包含AppID/API配置或私有凭据。
     private static readonly HashSet<string> FirstCreateFrontend = new(StringComparer.Ordinal)
-    { "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", "frontend/common/project.js", "frontend/static/logo.png", SystemMaintenanceFrontend };
+    { "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", "frontend/common/project.js", "frontend/static/logo.png", SystemMaintenanceFrontend, SystemMaintenanceMainFrontend };
     private const string SecurityCatalogBindingPath="backend/Application.Host/PackageSecurityCatalogBinding.g.cs";
     private const string SecurityCatalogRuntimePath="backend/Application.Host/PackageSecurityCatalog.cs";
     private static readonly HashSet<string> Configuration = new(StringComparer.Ordinal)
     { "backend/metadata/project.json", SecurityCatalogBindingPath, "frontend/common/application.generated.json", "frontend/pages.json", "frontend/pages.generated.json", "backend/generated/frontend/pages.generated.json" };
     private const string SchemaOperationsRuntime = "src/Metarill.Data/Schema/SchemaService.Operations.cs";
     private const string SchemaDropRuntime = "src/Metarill.Data/Schema/SchemaService.Drop.cs";
+    private const string CutoverSchemaServiceRuntime = "src/Metarill.Data/Schema/SchemaService.YzpCutover.cs";
+    private const string CutoverSchemaRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.cs";
     private static readonly HashSet<string> RuntimeFiles = new(StringComparer.Ordinal)
     {
       // 原登录失败审计partial仅登记这一固定路径，不开放任意多点源码。
@@ -40,6 +43,7 @@ public sealed partial class LocalGenerationUpdater
       "src/Metarill.Security/SecurityCustomPageResource.cs", "src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs",
       // 结构同步和原单项结构工具的拆分源码按发布路径升级。
       "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs", SchemaOperationsRuntime, SchemaDropRuntime,
+      CutoverSchemaServiceRuntime, CutoverSchemaRuntime,
       // 跨表读取partial只登记这一路径，未知多点源码继续拒绝。
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.CrossTable.cs",
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.RecordStorage.cs",
@@ -119,8 +123,8 @@ public sealed partial class LocalGenerationUpdater
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Security/PlatformAdminInitializationScope.cs","src/Metarill.Security/PlatformAdminAccountTarget.cs","src/Metarill.Security/IAdminInitializationAgentPolicy.cs","src/Metarill.Agent/AgentAdminInitializationPolicy.cs"});
         // 当前文件库编译引用这两份拆分源码。只有旧包允许缺失，候选必须带齐才能补齐升级。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Files/FileLibraryService.ReferenceSync.cs","src/Metarill.Files/FileObjectStorage.Direct.cs"});
-        // 当前 SchemaService 在编译时依赖这两个分部，旧目标可在同步时补齐。
-        if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime });
+        // 当前 SchemaService 编译依赖这些文件，旧目标可在同步时补齐。
+        if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime, CutoverSchemaServiceRuntime, CutoverSchemaRuntime });
         // Data接口直接引用物理身份类型，当前候选必须带适配源码。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Data/MySqlDatabaseIdentity.cs"});
         // 本版生成的 Service 与两个宿主入口共用事务订阅运行时。

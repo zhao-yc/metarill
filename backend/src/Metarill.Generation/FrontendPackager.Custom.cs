@@ -14,7 +14,9 @@ public sealed partial class FrontendPackager
     private const string CustomDependencyList = "metarill-custom-frontend.json";
     private const string FixedWorkbenchPage = "2062363000000000002";
     private const string SystemMaintenanceRoute = "pages/custom/system_maintenance";
+    private const string SystemMaintenanceMainRoute = "pages/main/system_maintenance";
     internal const string SystemMaintenancePage = SystemMaintenanceRoute + ".vue";
+    internal const string SystemMaintenanceMainPage = SystemMaintenanceMainRoute + ".vue";
     private static readonly HashSet<string> CustomExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".vue", ".js", ".mjs", ".ts", ".json", ".css", ".scss", ".sass", ".less",
@@ -106,7 +108,8 @@ public sealed partial class FrontendPackager
                 throw new InvalidOperationException("自定义页面与固定或生成路由冲突：" + path);
             var pageFile = path + ".vue";
             // 原运行时只在项目缺少此页时提供默认源码。路由及菜单仍由实际发布配置决定。
-            if (path == SystemMaintenanceRoute && (source is null || !File.Exists(CSharpGenerator.SafePath(source, pageFile))))
+            if (path is SystemMaintenanceRoute or SystemMaintenanceMainRoute &&
+                (source is null || !File.Exists(CSharpGenerator.SafePath(source, pageFile))))
                 files.Add(pageFile, Encoding.UTF8.GetBytes(Template("frontend-system-maintenance.vue.tpl")));
             else if (source is null)
             {
@@ -138,7 +141,8 @@ public sealed partial class FrontendPackager
         }
         LocalGenerationUpdater.ValidateFrontendImports(files.Keys,dependencyNames,path=>files[path],handFiles);
         // 原维护页属于只首次创建的骨架。旧包若已按通用手写页登记，保留原有归属。
-        return handFiles.Where(path => path != SystemMaintenancePage || previous.Contains(path, StringComparer.Ordinal))
+        return handFiles.Where(path => path is not (SystemMaintenancePage or SystemMaintenanceMainPage) ||
+                previous.Contains(path, StringComparer.Ordinal))
             .Order(StringComparer.Ordinal).ToArray();
 
         void Add(string path)

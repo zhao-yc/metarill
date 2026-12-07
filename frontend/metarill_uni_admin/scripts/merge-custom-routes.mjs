@@ -7,7 +7,10 @@ export function mergeCustomRoutes(document, routes) {
   if (!document || !Array.isArray(document.pages) || !Array.isArray(routes)) throw new Error('路由清单无效')
   const result=structuredClone(document), names=new Set()
   for (const route of routes) {
-    if (!route || typeof route.path!=='string' || !/^pages\/custom\/[a-z_]+$/.test(route.path) || names.has(route.path)) throw new Error('专用路由无效或重复')
+    // 原维护页迁回主目录，保留这一明确例外及旧书签入口。
+    if (!route || typeof route.path!=='string' ||
+        (!/^pages\/custom\/[a-z_]+$/.test(route.path) && route.path!=='pages/main/system_maintenance') ||
+        names.has(route.path)) throw new Error('专用路由无效或重复')
     names.add(route.path)
     const existing=result.pages.findIndex(item=>item.path===route.path)
     if(existing>=0) result.pages[existing]=structuredClone(route)

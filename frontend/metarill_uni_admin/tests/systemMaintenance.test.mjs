@@ -7,18 +7,24 @@ const read = relative => readFile(new URL(relative, import.meta.url), 'utf8');
 const runtime = await read('../common/yzp_runtime/systemMaintenance.js');
 const contextSource = await read('../common/yzp_runtime/pageWritePayload.js');
 const context = await import('data:text/javascript;base64,' + Buffer.from(contextSource).toString('base64'));
-const platform = await read('../pages/custom/system_maintenance.vue');
+const platform = await read('../pages/main/system_maintenance.vue');
+const oldRoute = await read('../pages/custom/system_maintenance.vue');
+const reload = await read('../components/yzp-project-config-reload/yzp-project-config-reload.vue');
 const standalone = await read('../../../backend/templates/standalone-frontend/frontend-system-maintenance.vue.tpl');
 const first = '9007199254740993';
 const second = '9007199254740995';
+const execute = (script, globals) => vm.runInNewContext(
+  script.replace(/^\s*import .*$/gm, '').replace('export default', 'const options =') + '\noptions', globals);
+const pageScript = source => source.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 /** 执行两套真实页面脚本与共享运行时。只替换请求传输和确认框。 */
 function fixture(source) {
-  const requests = [], modals = [], errors = [], events = new Map();
+  const requests = [], modals = [], errors = [], redirects = [], events = new Map();
   const storage = { loginStateId: '甲', sysParams: { yzProjectId: '101' } };
   let successes = 0;
   const uni = {
     getStorageSync: key => storage[key],
+    redirectTo: options => redirects.push(options.url),
     showModal: options => modals.push(options),
     $on: (event, listener) => events.set(event, listener),
     $off: (event, listener) => { if (events.get(event) === listener) events.delete(event); }
@@ -31,10 +37,8 @@ function fixture(source) {
     showErrorModal: message => errors.push(message),
     showSuccessToast: () => { successes++; }
   };
-  const execute = (script, globals) => vm.runInNewContext(
-    script.replace(/^\s*import .*$/gm, '').replace('export default', 'const options =') + '\noptions', globals);
   const mixin = execute(runtime, { uni, yzp });
-  const page = execute(source.match(/<script>([\s\S]*?)<\/script>/)[1], { uni, yzp, systemMaintenance: mixin, YzpMenuWorkbench: {} });
+  const page = execute(pageScript(source), { uni, yzp, systemMaintenance: mixin, YzpProjectConfigReload: {} });
   const state = { ...mixin.data(), ...page.data?.(), $refs: {} };
   for (const [name, method] of Object.entries({ ...mixin.methods, ...page.methods })) state[name] = method.bind(state);
   mixin.created.call(state);
@@ -42,7 +46,7 @@ function fixture(source) {
   const load = (options = {}) => page.onLoad.call(state, options);
   const reply = (request, res) => { request.success(res); request.complete?.(); };
   const confirm = modal => { modal.success({ confirm: true }); modal.complete?.(); };
-  return { state, requests, modals, errors, events, storage, select, load, reply, confirm,
+  return { state, requests, modals, errors, redirects, events, storage, select, load, reply, confirm,
     successes: () => successes, unload: () => mixin.onUnload.call(state) };
 }
 
@@ -107,11 +111,19 @@ for (const [name, source] of [['平台', platform], ['独立应用', standalone]
   });
 }
 
-test('原平台菜单页签仍由工作台处理，旧字典列表和过期登录确认不进入回填', async () => {
-  const f = fixture(platform);
-  f.load({ tab: 'menus' });
+test('旧书签保留原菜单参数，原菜单页签直接进入工作台', () => {
+  const f = fixture(platform), redirects = [];
+  execute(pageScript(oldRoute), { uni: { redirectTo: task => redirects.push(task.url) } })
+    .onLoad({ tab: 'menus', menuId: first, keyword: '甲 & 乙' });
+  assert.deepEqual(redirects, ['/pages/main/system_maintenance?tab=menus&menuId=' + first + '&keyword=%E7%94%B2%20%26%20%E4%B9%99']);
+  f.load({ tab: 'menus', menuId: first });
+  assert.deepEqual(f.redirects, ['/pages/custom/menu_workbench']);
   assert.equal(f.requests.length, 0);
-  await f.state.changeTab('data');
+});
+
+test('原平台数据维护不使用旧字典列表或过期登录确认', () => {
+  const f = fixture(platform);
+  f.load();
   const original = f.requests.at(-1);
   f.storage.sysParams = { yzProjectId: '202' };
   f.events.get('onChangeProject')();
@@ -125,4 +137,43 @@ test('原平台菜单页签仍由工作台处理，旧字典列表和过期登�
   f.storage.loginStateId = '乙';
   f.confirm(f.modals[0]);
   assert.equal(f.requests.length, 2);
+});
+
+test('拒绝回填时保留原页面提示，清除上一字典并使旧确认失效', () => {
+  const f = fixture(platform);
+  f.load();
+  f.reply(f.requests.at(-1), { code: 200, data: [{ id: first }] });
+  f.select(first);
+  f.state.confirmBackfill();
+  f.state.loadTables();
+  f.reply(f.requests.at(-1), { code: 500, msg: '无权执行此操作。' });
+  assert.equal(f.state.backfillUnavailable, true);
+  assert.equal(f.state.configTableId, '');
+  assert.equal(f.state.tableList.length, 0);
+  f.confirm(f.modals[0]);
+  assert.equal(f.requests.length, 2);
+  assert.match(platform, /v-if="backfillUnavailable"[^>]*>当前账号没有联接字段回填权限/);
+});
+
+test('原配置重载按钮保持一次异步提交，只显示当前会话的受理结果', () => {
+  const requests = [], storage = { loginStateId: '当前' };
+  const options = execute(pageScript(reload), {
+    uni: { getStorageSync: key => storage[key] }, yzp: { request: request => requests.push(request) }
+  });
+  const state = options.data(), click = () => options.methods.reload.call(state);
+  click();
+  click();
+  assert.equal(requests.length, 1);
+  const first = requests[0];
+  assert.equal(first.method, 'POST');
+  assert.equal(first.url, '/admin/sys/system_maintenance/project_config/reload');
+  assert.equal(first.data, undefined);
+  first.success({ code: 200, data: { taskId: '123' } });
+  first.complete();
+  assert.equal(state.message, '已提交项目配置加载任务');
+  click();
+  storage.loginStateId = '新登录';
+  assert.equal(requests[1].isCurrent(), false);
+  requests[1].complete();
+  assert.equal(state.message, '');
 });

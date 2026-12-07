@@ -17462,7 +17462,7 @@
       "id": "2073000000000000001",
       "isShowCount": 0,
       "name": "系统维护",
-      "navigateUrl": "pages/custom/system_maintenance",
+      "navigateUrl": "pages/main/system_maintenance",
       "parentConfigSecondMenuId": "",
       "parentConfigSecondMenuName": "",
       "sortNo": 150,
@@ -17717,7 +17717,7 @@
   "menuCustomPages": [
     {
       "id": "195343283877234660",
-      "pagePath": "pages/custom/system_maintenance",
+      "pagePath": "pages/main/system_maintenance",
       "projectId": "1608097412978577409"
     },
     {

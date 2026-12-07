@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "84e06e3fe9dcbbc479a130243579f49cab7fb819941d9e38095b2bf15707903d",
+  "metadataSha256": "522ab45b2572dbd9221670db53c7523ad77736412a5a764c54345fb9ebdd0e4a",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",

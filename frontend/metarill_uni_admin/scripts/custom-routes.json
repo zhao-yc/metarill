@@ -1,5 +1,19 @@
 [
   {
+    "path": "pages/main/system_maintenance",
+    "style": {
+      "navigationBarTitleText": "系统维护",
+      "navigationStyle": "custom"
+    }
+  },
+  {
+    "path": "pages/custom/system_maintenance",
+    "style": {
+      "navigationBarTitleText": "系统维护",
+      "navigationStyle": "custom"
+    }
+  },
+  {
     "path": "pages/custom/schema_sync",
     "style": {
       "navigationBarTitleText": "数据库结构预览"

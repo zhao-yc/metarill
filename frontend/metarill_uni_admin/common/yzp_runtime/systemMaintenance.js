@@ -5,7 +5,7 @@ const scopeEvents = ['onChangeProject', 'onLoginLoadTop', 'onLogout'];
 /** 平台和生成项目共用原回填页的表选择、确认和回执。 */
 export default {
   data() {
-    return { tablesLoaded: false, configTableId: '', tableList: [], selectedTable: null, result: null, backfilling: false };
+    return { tablesLoaded: false, backfillUnavailable: false, configTableId: '', tableList: [], selectedTable: null, result: null, backfilling: false };
   },
   computed: {
     resultDetails() { return this.result?.details || []; }
@@ -17,6 +17,7 @@ export default {
       this.configTableId = '';
       this.tableList = [];
       this.tablesLoaded = false;
+      this.backfillUnavailable = false;
       this.backfilling = false;
       this.handleTableChange(null);
       if (uni.getStorageSync('loginStateId') && this.activeTab !== 'menus') this.loadTables();
@@ -45,6 +46,14 @@ export default {
           if (res.code == 200) {
             this.tableList = res.data || [];
             this.tablesLoaded = true;
+            this.backfillUnavailable = false;
+          } else if (res.code === 403 || res.code === 500 && res.msg === '无权执行此操作。') {
+            // 原维护页用单独的拒绝提示，空候选和已有结果不能留在新权限上下文里。
+            this.backfillUnavailable = true;
+            this.tablesLoaded = false;
+            this.tableList = [];
+            this.configTableId = '';
+            this.handleTableChange(null);
           } else yzp.showErrorModal(res.msg);
         }
       });
@@ -57,7 +66,7 @@ export default {
     },
     /** 一次确认只发起一次原回填请求，并绑定弹窗打开时的表、项目和会话。 */
     confirmBackfill() {
-      if (!this._maintenanceScopeChanged || this._maintenanceConfirmation || this.backfilling) return;
+      if (!this._maintenanceScopeChanged || this.backfillUnavailable || this._maintenanceConfirmation || this.backfilling) return;
       const configTableId = this.configTableId;
       if (!configTableId) {
         uni.showToast({ title: '请选择配置表', icon: 'none' });

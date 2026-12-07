@@ -468,6 +468,13 @@
       "style": {
         "navigationBarTitleText": "选择一级菜单-全部项目"
       }
+    },
+    {
+      "path": "pages/main/system_maintenance",
+      "style": {
+        "navigationBarTitleText": "系统维护",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "tabBar": {

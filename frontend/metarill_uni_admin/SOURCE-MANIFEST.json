@@ -241,7 +241,8 @@
     },
     {
       "source": "pages/custom/system_maintenance.vue",
-      "sha256": "4ce119bd912b3dd9aee108fa591a6081150f146dafabcaec725e9aca6117321e"
+      "sourceRevision": "66ce07526c50c5b603932c59f945392076941db3",
+      "sha256": "3d29e625683ad0f71ae97f31d5f2e8a8eed800adc3691447984287b016f482d2"
     },
     {
       "source": "pages/yzp/config_button-detail-1870796062470516738.vue",
@@ -1654,6 +1655,16 @@
     {
       "source": "tests/tableStorageMode.test.mjs",
       "sha256": "4b1c144087450c50b5bb0c5416398a020a96a64a48fa966063f54b5a14704c2b"
+    },
+    {
+      "source": "pages/main/system_maintenance.vue",
+      "sourceRevision": "66ce07526c50c5b603932c59f945392076941db3",
+      "sha256": "8ea83d725e668cb33b88ecc8167b722dc4541e115c6c522a408925c1759c9c31"
+    },
+    {
+      "source": "components/yzp-project-config-reload/yzp-project-config-reload.vue",
+      "sourceRevision": "66ce07526c50c5b603932c59f945392076941db3",
+      "sha256": "9de2bb196de5153a6abe4d62f1d03494b83e976313f43af3f7b15436ec01bd41"
     }
   ],
   "additionalImports": [

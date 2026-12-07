@@ -12,7 +12,8 @@ namespace Metarill.Api.Tests;
 internal static class PlatformWebRealmTestHost
 {
     /// <summary>启动实际平台管线，换用离线数据库传输并移除 Redis 失败计数依赖。</summary>
-    internal static async Task RunAsync(Func<PrincipalRealmFixture, HttpClient, Task> run, bool super = true, bool allowLegacyYzpPasswords = false)
+    internal static async Task RunAsync(Func<PrincipalRealmFixture, HttpClient, Task> run, bool super = true,
+        bool allowLegacyYzpPasswords = false, Action<IServiceCollection>? customize = null)
     {
         var directory = Directory.CreateTempSubdirectory("metarill-platform-web-");
         var settings = Path.Combine(directory.FullName, "settings.json");
@@ -24,9 +25,11 @@ internal static class PlatformWebRealmTestHost
             Environment.SetEnvironmentVariable("METARILL_SETTINGS", settings);
             using var fixture = new PrincipalRealmFixture(super: super);
             await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-                builder.ConfigureTestServices(services => services
-                    .RemoveAll<SqlRowStore>().AddSingleton(fixture.Store)
-                    .RemoveAll<ILoginAttemptStore>()));
+                builder.ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<SqlRowStore>().AddSingleton(fixture.Store).RemoveAll<ILoginAttemptStore>();
+                    customize?.Invoke(services);
+                }));
             using var client = factory.CreateClient();
             await run(fixture, client);
         }

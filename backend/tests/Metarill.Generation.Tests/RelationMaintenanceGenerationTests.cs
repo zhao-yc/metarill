@@ -208,11 +208,12 @@ public sealed class RelationMaintenanceGenerationTests
     }
 
     /// <summary>已登记的原维护页面应随完整包发布，本机更新首次创建后保留项目自有页面。</summary>
-    [Fact]
-    public async Task Maintenance_page_is_seeded_for_the_published_route_and_preserved_on_update()
+    [Theory]
+    [InlineData("pages/custom/system_maintenance")]
+    [InlineData("pages/main/system_maintenance")]
+    public async Task Maintenance_page_is_seeded_for_the_published_route_and_preserved_on_update(string route)
     {
-        const string route = "pages/custom/system_maintenance";
-        const string relative = "frontend/" + route + ".vue";
+        var relative = "frontend/" + route + ".vue";
         const string projectNamespace = "Example.MaintenanceFrontend";
         var metadata = RedundantMultiNameCacheTests.Published(MultiPageNameCacheTests.Catalog(true, false));
         var root = NonRedundantApplicationFixture.Root();

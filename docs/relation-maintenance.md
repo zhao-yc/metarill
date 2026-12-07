@@ -6,9 +6,19 @@
 
 ## 原接口与授权
 
-保留平台原`pages/custom/system_maintenance.vue`的下拉、数据页签、确认文案、按钮和请求。C#接回`POST /api/admin/sys/system_maintenance/tables`及`POST /api/admin/sys/system_maintenance/backfill_join_columns`，后者只消费`configTableId`。表选项沿原`id/value/name/text/rawName/tableName`；结果沿`configTableId/name/tableName/joinColumnCount/affectedRows/details`，影响行数保持整数。联接ID携带原辅助显示列时同步刷新，并在原主明细下报告显示字段，不重复累计一条记录的两个赋值。
+最初接回系统维护时的页面为 `pages/custom/system_maintenance.vue`，后续主路由变更见下一节。C# 沿用 `POST /api/admin/sys/system_maintenance/tables` 及 `POST /api/admin/sys/system_maintenance/backfill_join_columns`，后者只消费 `configTableId`。表选项沿原 `id/value/name/text/rawName/tableName`，结果沿 `configTableId/name/tableName/joinColumnCount/affectedRows/details`，影响行数保持整数。联接 ID 携带原辅助显示列时同步刷新，并在原主明细下报告显示字段。
 
 授权沿原sys入口：要求宿主项目的真实Web身份；已绑定配置按钮时检查该精确按钮，未绑定时沿原登录后可用规则，不额外要求平台或业务超级身份。匿名、包外realm与Agent身份拒绝。平台处理固定发布平台目录与平台库，切换开发工作区、传入项目／连接字段不会更改目标；独立完整包使用同一实现及自己的发布项目与业务库。
+
+## 原系统维护主路由
+
+2026-12-08 按 YZP `66ce0752` 恢复平台 `pages/main/system_maintenance` 的两块原区域。旧平台链接保留查询参数后跳转，`tab=menus` 进入现有菜单工作台。原下拉、回填确认和结果表继续使用之前已接通的 C# 回填端点。权限不足时显示原提示，旧选择和确认随之失效。平台种子沿用维护页 `195343283877234660` 与菜单 `2073000000000000001`，已有库可沿兼容地址导航。
+
+平台原配置重载按钮使用 `POST /api/admin/sys/system_maintenance/project_config/reload`。宿主私有配置 `Metarill:ProjectConfigurationReload:Mode` 支持 `disable` 和 `validate`，默认 `disable`。在 `validate` 模式下，按钮由后台处理，回执返回任务 ID。平台超级身份在本后台内可提交；普通角色须在部署中绑定 `ReloadPageId` 和 `ReloadButtonId`，并对这两个已发布资源同时拥有有效授权。任务重读发布文件和实际平台元数据，反查并报告结构差异；需要调整结构时走原预览与确认。旧版写入配置和托管索引的模式待定。
+
+独立应用继续随其发布目录提供回填页，支持原主路径及历史自定义路径。按现有规则首次补齐页面后保护手写内容。配置重载这次接入范围为平台宿主。
+
+验证覆盖原链接参数及菜单跳转、回填权限提示、重载请求受理及重复提交拒绝。旧快照离线回放确认维护页路径差异消失。实库回填和后台校验的首版专项另行跟踪。
 
 ## 发布计划与执行
 

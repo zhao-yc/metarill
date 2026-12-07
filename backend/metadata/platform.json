@@ -27356,7 +27356,7 @@
       "id": "2073000000000000001",
       "isShowCount": 0,
       "name": "系统维护",
-      "navigateUrl": "pages/custom/system_maintenance",
+      "navigateUrl": "pages/main/system_maintenance",
       "sortNo": 150,
       "visibleScheme": "Normal",
       "yzProjectId": "1608097412978577409",
@@ -27380,7 +27380,7 @@
     {
       "id": "195343283877234660",
       "name": "system_maintenance",
-      "pagePath": "pages/custom/system_maintenance",
+      "pagePath": "pages/main/system_maintenance",
       "yzProjectId": "1608097412978577409",
       "yzAdminTypeId": "1762777514515656705"
     },

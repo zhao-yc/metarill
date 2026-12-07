@@ -1,4 +1,5 @@
 using Metarill.Api.Controllers;
+using Metarill.Api.Infrastructure;
 using Metarill.Runtime.Mcp;
 using System.Text.Json;
 using ModelContextProtocol.AspNetCore;
@@ -107,6 +108,9 @@ builder.Services.AddScoped<IRuntimeAuthorization>(sp=>sp.GetRequiredService<Http
 builder.Services.AddScoped<MenuWorkbenchBusiness>();
 // 维护始终使用宿主平台目录与平台连接，选中业务项目不改变原sys入口的目标。
 builder.Services.AddScoped<Metarill.Runtime.Maintenance.SystemMaintenanceBusiness>(provider=>new(provider.GetRequiredService<TargetDatabaseSessions>().Platform,Metarill.Platform.Generated.GeneratedRelationMaintenance.Catalog,provider.GetRequiredService<HttpRuntimeAuthorization>()));
+builder.Services.AddSingleton(builder.Configuration.GetSection("Metarill:ProjectConfigurationReload").Get<ProjectConfigurationReloadOptions>()??new());
+builder.Services.AddSingleton<ProjectConfigurationReload>();
+builder.Services.AddHostedService(provider=>provider.GetRequiredService<ProjectConfigurationReload>());
 builder.Services.AddScoped<RolePermissionBusiness>();
 builder.Services.AddRealmWriteCoordination();
 builder.Services.AddSingleton<AccountAppearanceBusiness>();
