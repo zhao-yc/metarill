@@ -95,8 +95,9 @@ internal static class JoinColumnWorkbenchRules
             !own.Any(row=>T(row,"control_kind")=="CascadeTree"))return new(StringComparer.Ordinal);
         var table=MetadataRepository.DecodeRow<TableMetadata>(source);
         var declared=Sort(own).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        // INT 末级沿实际业务键保存，同样按表级定义解析全部字典层位。
         var levels=declared.Where(column=>column.ControlKind=="CascadeTree"&&column.IsVirtualColumn==0&&
-                !ConfigurationReferenceRules.IsJoinColumn(column)&&column.LogicalType is "string" or "int64")
+                !ConfigurationReferenceRules.IsJoinColumn(column)&&column.LogicalType is ("string" or "int64" or "int32"))
             .SelectMany(CrossTableStorageColumns.DictionaryLevels).ToLookup(level=>level.Prefix+"_id",StringComparer.Ordinal);
         return RelationStorageColumns.Expand(table,declared).Where(column=>levels.Contains(column.ColumnName)&&
                 column.IsVirtualColumn==0&&!ConfigurationReferenceRules.IsJoinColumn(column))

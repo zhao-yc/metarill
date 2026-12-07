@@ -8234,15 +8234,18 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,false,true,true)]
     [InlineData(0,false,false,false,true)]
     [InlineData(1,false,true,true,true)]
+    [InlineData(0,false,false,false,false,true)]
+    [InlineData(1,false,false,false,false,true)]
+    [InlineData(1,true,false,false,false,true)]
     public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,
-        bool dictionaryJoin=false,bool derivedTarget=false,bool legacyLayerCase=false)
+        bool dictionaryJoin=false,bool derivedTarget=false,bool legacyLayerCase=false,bool int32Leaf=false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = storage;
         f.Get("config_page", 30)["is_export"] = 1;
         AddField(21, 10, "id", "bigint", "int64");
         AddField(22, 10, "yz_project_id", "bigint", "int64");
-        var control = AddField(23, 10, "depot_id", "bigint", "int64");
+        var control = AddField(23, 10, "depot_id", int32Leaf ? "int" : "bigint", int32Leaf ? "int32" : "int64");
         control["control_kind"] = "CascadeTree";
         control["control_detail"] = """
             {"sourceMode":"crossTable","levels":[{"table":"source_country","columnPrefix":"country"},
@@ -8253,6 +8256,18 @@ public sealed partial class ConfigurationMaterializedValueTests
         AddDictionary(12,32,"source_depot");
         AddField(125,12,"country_id","bigint","int64");
         Publish(325,32,125);
+        if (int32Leaf)
+        {
+            // 真实 INT 选值绑定字典的非空唯一业务键，实体主键仍为 BIGINT。
+            var detail = System.Text.Json.Nodes.JsonNode.Parse((string)control["control_detail"]!)!;
+            detail["levels"]![1]!["idField"] = "business_key";
+            control["control_detail"] = detail.ToJsonString();
+            AddField(136, 12, "business_key", "int", "int32")["is_db_not_null"] = 1;
+            f.Add("config_index", Row(("id", 401L), ("config_table_id", 12L), ("yz_project_id", 1L),
+                ("index_name", "uk_depot_business_key"), ("is_unique", 1), ("is_enabled", 1)));
+            f.Add("config_index_column", Row(("id", 402L), ("config_index_id", 401L), ("config_column_id", 136L),
+                ("yz_project_id", 1L), ("sort_no", 1)));
+        }
         if(dictionaryJoin)
         {
             AddDictionary(13,33,"supplier");
@@ -8414,6 +8429,8 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var catalog = await metadata.LoadProjectAsync("1");
         var physical = MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables.Single(table=>table.Id=="10"));
+        if (int32Leaf)
+            Assert.Equal("int32", Assert.Single(physical.PhysicalColumns, field => field.ColumnName == "depot_id").LogicalType);
         foreach (var (prefix,fieldName) in new[]{("country",countryField),("depot","rank_no")})
         {
             var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_"+fieldName);
