@@ -44,6 +44,9 @@ const standard = [
 ];
 const appearanceThemeId='2119765246326476800';
 const excludedTables = new Set(['config_first_menu','config_second_menu','yz_yzp_version']);
+// 商务页保持原列映射。新增发布的旧表不改变既有基础模块的排序。
+const restoredCustomerTables=new Set(['2071000000000000005','2071000000000000004']);
+const restoredCustomerPages=new Set(['2071000000000001005','2116392805189423104']);
 const copyTableId='1762697476550234114',copyTableMenuPageId='2092484830187962370',copyTableMenuFieldId='1762697713180282881';
 let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(t=>({...t, yzProjectId:projectId, configFirstMenuId:undefined, configFirstMenuName:undefined}));
 const allowedTables=new Set(tables.map(t=>t.id));
@@ -93,7 +96,8 @@ for(const t of tables) {
   }
  }
  for(const [name,label,type,nullable] of standard)addColumn(t,name,label,type,nullable,type==='string'?'100':'');
- if(!columns.some(c=>c.configTableId===t.id&&c.columnName==='yz_project_id'))addColumn(t,'yz_project_id','项目','int64',true,'');
+ // 原商务客户和回款为平台共享表，按平台账号授权，旧表没有项目分区列。
+ if(t.scopeKind!=='global'&&!columns.some(c=>c.configTableId===t.id&&c.columnName==='yz_project_id'))addColumn(t,'yz_project_id','项目','int64',true,'');
  if(['config_page','config_table','config_custom_page'].includes(t.tableName)){const c=addColumn(t,'yz_admin_type_id','所属后台','int64',true,'');const target=tables.find(x=>x.tableName==='yz_admin_type');c.controlKind='List';c.linkConfigTableId=target.id;c.linkConfigPageId=pages.find(p=>p.configTableId===target.id)?.id||'';c.controlDetail=JSON.stringify({table:'yz_admin_type',tableId:target.id,nameField:'name'});}
  if(t.tableName==='config_table')addColumn(t,'scope_kind','数据归属模式','string',true,'30');
  if(t.tableName==='yz_role_permission'){addColumn(t,'config_page_id','页面','int64',true,'');addColumn(t,'config_menu_id','菜单','int64',true,'');addColumn(t,'config_button_id','按钮','int64',true,'');}
@@ -107,7 +111,7 @@ for(const t of tables) {
  if(t.tableName==='yz_manager') {const p=columns.find(c=>c.configTableId===t.id&&c.columnName==='password');p.columnLength='255';}
 }
 function newTable(tableName,name,specs,pageId=null) {
- const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
+ const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId&&!restoredCustomerTables.has(table.id)).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
  for(const [cn,label,type='string',nullable=true,len='255'] of [...standard,...specs])addColumn(t,cn,label,type,nullable,len);
  if(pageId){pages.push({id:pageId,name,configTableId:t.id,yzAdminTypeId:adminId,yzProjectId:projectId,sortNo:100,isNew:1,isSave:1,isDelete:1,pageSize:20,whereSql:'yz_project_id=@current_yz_project_id'});}
  return t;
@@ -223,7 +227,7 @@ for(const p of pages){
   // 外观由个人设置写入，显式空串由原结构编辑器维护。二者沿用已发布页面范围。
   if(c.id===appearanceThemeId||c.id==='2200000000000000913')continue;
   const old=oldFields.get(p.id+':'+c.id);
-  if(p.id===copyTableMenuPageId&&!old)continue;
+  if((p.id===copyTableMenuPageId||restoredCustomerPages.has(p.id))&&!old)continue;
   // 仅恢复原账号三凭据控件；后端固定协议只写新口令，绝不回显摘要或允许客户端盐。
   const managerCredential=t.id==='6031906809708544'&&p.id==='6031906822946816'&&['1679698326770069505','1679698328187744257','1679698328317767681'].includes(c.id);
   // 原后台类型密码是初始化配置输入；仅恢复原表/页/列/页字段，不泛化公开其它秘密列。

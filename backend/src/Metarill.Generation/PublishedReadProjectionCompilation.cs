@@ -18,7 +18,8 @@ internal static class PublishedReadProjectionCompilation
     }
 
     /// <summary>普通读取按页面生成强类型列集合，账号凭据由列编译阶段统一排除。</summary>
-    internal static string Expression(GenerationModel model, TableModel table, PageModel page) =>
+    internal static string Expression(GenerationModel model, TableModel table, PageModel page, bool list = false) =>
         "entity => new " + table.EntityType + " { " + string.Join(", ", Columns(model, table, page)
+            .Where(column => !list || PlatformCustomerHistory.AllowsListColumn(table, page, column))
             .Select(column => column.Property + " = entity." + column.Property)) + " }";
 }

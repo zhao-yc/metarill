@@ -226,6 +226,36 @@
       }
     },
     {
+      "path": "pages/yzp/project_customer-list-2071000000000001005",
+      "style": {
+        "navigationBarTitleText": "\u5BA2\u6237\u7BA1\u7406",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_customer-detail-2071000000000001005",
+      "style": {
+        "navigationBarTitleText": "\u5BA2\u6237\u7BA1\u7406",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2116392805189423104",
+      "style": {
+        "navigationBarTitleText": "\u5BA2\u6237\u4ED8\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2116392805189423104",
+      "style": {
+        "navigationBarTitleText": "\u5BA2\u6237\u4ED8\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/yzp/yz_admin_type-list-1696799309006348290",
       "style": {
         "navigationBarTitleText": "\u540E\u53F0\u7C7B\u578B",

@@ -333,6 +333,28 @@
         "yzAdminTypeId"
       ]
     },
+    "2071000000000001005": {
+      "route": "/admin/auto/project_customer/2071000000000001005",
+      "createFields": [
+        "address",
+        "contactPerson",
+        "contactPhone",
+        "customerNo",
+        "customerStatus",
+        "name",
+        "notes"
+      ],
+      "updateFields": [
+        "address",
+        "contactPerson",
+        "contactPhone",
+        "customerNo",
+        "customerStatus",
+        "id",
+        "name",
+        "notes"
+      ]
+    },
     "2076977531071803393": {
       "route": "/admin/auto/config_index/2076977531071803393",
       "createFields": [
@@ -381,6 +403,13 @@
     },
     "2092484830187962370": {
       "route": "/admin/auto/config_menu/2092484830187962370",
+      "createFields": [],
+      "updateFields": [
+        "id"
+      ]
+    },
+    "2116392805189423104": {
+      "route": "/admin/auto/project_payment_record/2116392805189423104",
       "createFields": [],
       "updateFields": [
         "id"

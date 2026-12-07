@@ -144,6 +144,27 @@ test('原复制表的功能页、目标菜单单选和按钮保持固定标识',
   assert.equal(button.sql, '/admin/custom/copy_table/copy');
 }));
 
+test('商务入口保留客户管理和原只读付款记录配置', () => withSandbox(workspace => {
+  const model=generate(workspace);
+  const root=model.configMenus.find(menu=>menu.id==='2064123652068085762');
+  const menu=model.configMenus.find(menu=>menu.id==='2071000000000050001');
+  assert.deepEqual([root.kind,root.name,menu.parentMenuId,menu.configPageId],
+    ['DIRECTORY','商务',root.id,'2071000000000001005']);
+  const detail=model.configPages.find(page=>page.id==='2116392805189423104');
+  assert.deepEqual([detail.isNew,detail.isSave,detail.isUpdate,detail.isDelete,detail.whereSql,detail.orderBy],
+    [0,0,0,0,'project_customer_id=@parent_id','payment_date desc,id desc']);
+  const child=model.configChildren.find(row=>row.id==='2116393009644965888');
+  assert.deepEqual([child.parentConfigPageId,child.childConfigPageId,child.childPageOpenType],
+    [menu.configPageId,detail.id,2]);
+  const fields=model.configPageColumns.filter(field=>field.configPageId===detail.id);
+  assert.equal(fields.length,9);
+  assert.ok(fields.every(field=>field.isReadOnly===1));
+  assert.equal(fields.find(field=>field.columnName==='payment_amount').sumKind,1);
+  const owners=model.configTables.filter(table=>['project_customer','project_payment_record'].includes(table.tableName));
+  assert.ok(owners.every(table=>table.scopeKind==='global'));
+  assert.ok(!model.configColumns.some(column=>owners.some(table=>table.id===column.configTableId)&&column.columnName==='yz_project_id'));
+}));
+
 test('原自定义页面快捷菜单使用单表根目录和固定按钮标识', () => withSandbox(workspace => {
   const rebuilt = generate(workspace);
   const page = rebuilt.configPages.find(item => item.id === '2062361618137833473');
@@ -226,7 +247,7 @@ test('原账号三凭据按已发布尾部顺序重建，保留完整对象和�
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
   // 下线一个页面免鉴权字段及其三条页面字段后，固定标识数减少四个。
-  assert.equal(Object.keys(beforeIdentifiers).length, 1491);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1567);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);

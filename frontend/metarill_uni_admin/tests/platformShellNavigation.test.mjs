@@ -97,12 +97,22 @@ test('平台路由同步保留复制表及选菜单弹层源码，缺少页面�
   const input=structuredClone(document)
   input.pages=input.pages.filter(route=>!owned.some(page=>route.path==='pages/yzp/'+page))
   const details=owned.map((page,index)=>[frontend+'pages/yzp/'+page+'.vue', '<template>原平台实现'+index+'</template>\n'])
+  const generated='backend/generated/platform/frontend/'
+  const metadata=await read('../../'+generated+'pages.generated.json')
+  const generatedCustomer=JSON.parse(metadata).pages.filter(route=>
+   route.path.includes('project_customer-')||route.path.includes('project_payment_record-'))
+  assert.equal(generatedCustomer.length,4)
+  const customerSources=await Promise.all(generatedCustomer.map(async route=>[
+   generated+route.path+'.vue',await read('../../'+generated+route.path+'.vue')]))
+  input.pages=input.pages.filter(route=>!generatedCustomer.some(customer=>customer.path===route.path))
   const files=[
    [frontend+'scripts/merge-custom-routes.mjs',await read('scripts/merge-custom-routes.mjs')],
    [frontend+'scripts/custom-routes.json',await read('scripts/custom-routes.json')],
    [frontend+'pages.json',JSON.stringify(input,null,2)+'\n'],
    ['backend/templates/standalone-frontend/frontend-pages.json.tpl',JSON.stringify(shell)],
    ...details,
+   [generated+'pages.generated.json',metadata],
+   ...customerSources,
    ...owned.map(page=>['backend/generated/platform/frontend/pages/yzp/'+page+'.vue','<template>未接平台候选的生成样板</template>\n'])
   ]
   for (const [relative,content] of files) {
@@ -116,6 +126,11 @@ test('平台路由同步保留复制表及选菜单弹层源码，缺少页面�
   const recorded=await readFile(routes,'utf8')
   for (const [relative,content] of details) assert.equal(await readFile(join(root,relative),'utf8'),content)
   for (const page of owned) assert.ok(JSON.parse(recorded).pages.some(route=>route.path==='pages/yzp/'+page))
+  for (const route of generatedCustomer) {
+   assert.deepEqual(JSON.parse(recorded).pages.find(item=>item.path===route.path),route)
+   assert.equal(await readFile(join(root,frontend+route.path+'.vue'),'utf8'),
+    customerSources.find(([path])=>path===generated+route.path+'.vue')[1])
+  }
   assert.equal((await syncCustomRoutes()).changed,false)
   await rm(join(root,details[0][0]))
   await assert.rejects(()=>syncCustomRoutes(),{code:'ENOENT'})

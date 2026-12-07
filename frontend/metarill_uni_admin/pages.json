@@ -475,6 +475,36 @@
         "navigationBarTitleText": "系统维护",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/yzp/project_customer-detail-2071000000000001005",
+      "style": {
+        "navigationBarTitleText": "客户管理",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_customer-list-2071000000000001005",
+      "style": {
+        "navigationBarTitleText": "客户管理",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2116392805189423104",
+      "style": {
+        "navigationBarTitleText": "客户付款记录",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2116392805189423104",
+      "style": {
+        "navigationBarTitleText": "客户付款记录",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
     }
   ],
   "tabBar": {

@@ -43,6 +43,7 @@ export async function syncCustomRoutes() {
   const shell=JSON.parse(await readFile(new URL('../../../backend/templates/standalone-frontend/frontend-pages.json.tpl',import.meta.url),'utf8'))
   const document=mergePlatformShellNavigation(mergeCustomRoutes(JSON.parse(previous),routes),shell)
   await syncCopyTablePages(document)
+  await syncCustomerManagementPages(document)
   const output=JSON.stringify(document,null,2)+'\n'
   if(output!==previous) await writeFile(target,output)
   return {changed:output!==previous,routes:routes.length}
@@ -61,6 +62,33 @@ async function syncCopyTablePages(document) {
     const index=document.pages.findIndex(item=>item.path===path)
     if(index<0)document.pages.push(route)
     else document.pages[index]=route
+  }
+}
+
+/** 客户管理与原付款子页由同一元数据生成；管理端只同步这四个固定的原模板产物。 */
+async function syncCustomerManagementPages(document) {
+  const stems=['project_customer-detail-2071000000000001005','project_customer-list-2071000000000001005',
+    'project_payment_record-detail-2116392805189423104','project_payment_record-list-2116392805189423104']
+  const generated=new URL('../../../backend/generated/platform/frontend/',import.meta.url)
+  const published=JSON.parse(await readFile(new URL('pages.generated.json',generated),'utf8'))
+  const managed=new URL('../',import.meta.url)
+  const plan=await Promise.all(stems.map(async stem=>{
+    const path='pages/yzp/'+stem
+    const routes=published.pages.filter(item=>item.path===path)
+    if(routes.length!==1)throw Error('缺少唯一客户管理生成路由：'+path)
+    const content=await readFile(new URL(path+'.vue',generated),'utf8')
+    const target=new URL(path+'.vue',managed)
+    const current=await readFile(target,'utf8').catch(error=>{
+      if(error.code==='ENOENT')return null
+      throw error
+    })
+    return {path,route:routes[0],target,content,changed:current!==content}
+  }))
+  for(const item of plan) {
+    if(item.changed)await writeFile(item.target,item.content)
+    const index=document.pages.findIndex(route=>route.path===item.path)
+    if(index<0) document.pages.push(item.route)
+    else document.pages[index]=item.route
   }
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) console.log(JSON.stringify(await syncCustomRoutes()))

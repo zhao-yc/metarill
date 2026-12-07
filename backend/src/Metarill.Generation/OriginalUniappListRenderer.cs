@@ -193,6 +193,8 @@ internal static partial class OriginalUniappListRenderer
     /// <summary>原列表组件保留，名称使用已证明的辅助列或只读计算别名。</summary>
     private static string Cell(GenerationModel model, TableModel table, PageModel page, ColumnModel column)
     {
+        if (PlatformCustomerHistory.StoredLabel(table, page, column) is { } paymentLabel)
+            return "<text>{{$yzp.relationDisplayText(item." + paymentLabel + ")}}</text>";
         var kind = Effective(column.Source, Field(model, page, column), "controlKind", column.Source.ControlKind);
         if (PlatformTableCopy.IsMenuPicker(table.Source, page.Source))
         {

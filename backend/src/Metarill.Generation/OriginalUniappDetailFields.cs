@@ -29,7 +29,11 @@ internal static class OriginalUniappDetailFields
         c.Readonly.Append(name).Append(':').Append(f.ReadOnly ? "true" : "false").Append(',');
         c.Computed.AppendLine($"{ro}() {{ return this.readOnlyCondition || this.entity_column_readonly.{name}; }},");
         c.Defaults.Append(name).Append(':').Append(Default(f)).Append(',');
-        Rules(c, f); var content = Control(c, f, ro, description); c.Fields.AppendLine(content);
+        Rules(c, f);
+        var content = f.ReadOnly && PlatformCustomerHistory.StoredLabel(c.Table, c.Page, column) is { } label
+            ? $"<text>{{{{readonlyDisplayText(entity.{label})}}}}</text>"
+            : Control(c, f, ro, description);
+        c.Fields.AppendLine(content);
         if (description.Length > 0 && column.Source.ControlKind is not ("Image" or "MultiImage")) c.Fields.AppendLine($"<view class='input-tips'>{Html(description)}</view>");
         c.Fields.AppendLine("</uni-forms-item>");
         var watch = new StringBuilder();

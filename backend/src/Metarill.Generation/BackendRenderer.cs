@@ -302,7 +302,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine("    /// <summary>查询筛选值沿用字符串 ID 协议。</summary>")
             .AppendLine("    private static JsonSerializerOptions CreateJsonOptions() { var options = new JsonSerializerOptions(JsonSerializerDefaults.Web); options.Converters.Add(new StringLongJsonConverter());"+(table.Columns.Any(column=>column.Type=="double?")?" options.Converters.Add(new global::Metarill.Core.Contracts.FiniteDoubleJsonConverter());":"")+(table.Columns.Any(column=>column.Type=="decimal?")?" options.Converters.Add(new global::Metarill.Core.Contracts.ExactDecimalJsonConverter());":"")+(table.Columns.Any(column=>column.Type=="TimeSpan?")?" options.Converters.Add(new global::Metarill.Core.Contracts.SqlTimeJsonConverter());":"")+" return options; }")
             .AppendLine("    /// <summary>服务层再次检查身份来源，不能用客户端项目选择代替真实身份。</summary>")
-            .AppendLine("    private static void ValidateActor(RuntimeActor actor) { if (actor.AccountId <= 0 || string.IsNullOrWhiteSpace(actor.ProjectId)) throw new UnauthorizedAccessException(\"登录身份无效。\");"+(GlobalCachedSourceCompilation.BindsActor(model)?$" if(actor.ProjectId!={Literal(model.Catalog.YzProjectId)})throw new UnauthorizedAccessException(\"当前身份不属于已发布全局来源目录。\");":"")+" }")
+            .AppendLine("    private static void ValidateActor(RuntimeActor actor) { if (actor.AccountId <= 0 || string.IsNullOrWhiteSpace(actor.ProjectId)) throw new UnauthorizedAccessException(\"登录身份无效。\");"+(GlobalCachedSourceCompilation.BindsActor(model)||PlatformCustomerHistory.IsPlatformTable(table)?$" if(actor.ProjectId!={Literal(model.Catalog.YzProjectId)})throw new UnauthorizedAccessException(\"当前身份不属于已发布全局来源目录。\");":"")+" }")
             .Append(GlobalCachedSourceCompilation.ReadSessionDeclaration(model))
             .AppendLine("    /// <summary>所有单对象写入共用手写校验和归一化钩子。</summary>")
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeSave({table.EntityType} entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);")
@@ -435,6 +435,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             if (projectSelectionParent?.HasTarget(column.Source.Id)==true&&column.Source.Id!=projectSelectionParent.Target.Id) continue;
             var parent = CrossTableWriteCompilation.ParentTarget(model,table,page,column) ?? RelationCompilation.PhysicalParent(model,column)
                 ?? throw new InvalidOperationException("父范围字段缺少明确的目标表：" + column.Source.ColumnName);
+            if (PlatformCustomerHistory.IsPaymentParent(model, table, page, column, parent))
+            {
+                result.Append(PlatformCustomerHistory.ParentCheck(parent));
+                continue;
+            }
             var project = parent.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == "yz_project_id");
             result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");");
             if (project is null) result.AppendLine("        throw new InvalidOperationException(\"父表未声明项目归属，当前页面需要明确的父记录访问规则。\");");
@@ -533,7 +538,12 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column))
                 result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!,businessKey:true);");
             else if(fixedTextParent&&column.Type=="string?")
+            {
+                if (RelationCompilation.PhysicalParent(model, column) is { } parent &&
+                    PlatformCustomerHistory.IsPaymentParent(model, table, page, column, parent))
+                    result.Append(PlatformCustomerHistory.ParentScope(parent));
                 result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
+            }
             else result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
                 .AppendLine($"        query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "parentId")});");
         }
@@ -676,7 +686,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine(("        "+ParentCheck("request.ParentId")).TrimEnd())
             .AppendLine($"        var query = {CascadeTreeQueryCompilation.Call(page)};").AppendLine("        var total = await query.CountAsync(cancellationToken);")
             .AppendLine($"        var ordered = Order{suffix}(query, request);")
-            .AppendLine($"        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync({PublishedReadProjectionCompilation.Expression(model, table, page)}, cancellationToken);")
+            .AppendLine($"        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync({PublishedReadProjectionCompilation.Expression(model, table, page, list: true)}, cancellationToken);")
             .AppendLine($"        return new({ProjectResults(model,table,page,"entities","list")}, total, unpaged ? 0 : (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);")
             .AppendLine(snapshot?"    }, cancellationToken);":"    }").AppendLine("    /// <summary>数量查询复用相同的数据范围和筛选白名单。</summary>")
             .AppendLine(snapshot?$"    public Task<long> Count{suffix}Async(PageRequest request,RuntimeActor actor,CancellationToken cancellationToken)=>{GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync(async()=>{{{ParentCheck("request.ParentId")}return await {CascadeTreeQueryCompilation.Call(page)}.CountAsync(cancellationToken);}},cancellationToken);":SelectionPageRenderer.Enabled(page)

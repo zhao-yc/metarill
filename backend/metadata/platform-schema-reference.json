@@ -1904,6 +1904,14 @@
           "length": "45"
         }
       ]
+    },
+    {
+      "tableName": "project_customer",
+      "columns": []
+    },
+    {
+      "tableName": "project_payment_record",
+      "columns": []
     }
   ]
 }
