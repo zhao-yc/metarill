@@ -17,6 +17,35 @@ public sealed class JoinColumnWorkbenchRulesTests
         var json=JsonSerializer.SerializeToElement(snapshot.Detail,new JsonSerializerOptions(JsonSerializerDefaults.Web));Assert.Equal("1",json.GetProperty("configTableId").GetString());Assert.Equal("41",json.GetProperty("groups")[0].GetProperty("fields")[0].GetProperty("targetColumnId").GetString());
         Assert.False(json.GetRawText().Contains("whereSql",StringComparison.Ordinal));
     }
+
+    /// <summary>多值的同前缀名称不会占用另一个单值外键的标量联接位置。</summary>
+    [Theory]
+    [InlineData("MultiCheckBoxDatabase")]
+    [InlineData("MultiSelectPage")]
+    public void Workbench_keeps_scalar_candidates_when_an_array_join_uses_the_same_prefix(string kind)
+    {
+        var f = new Sample();
+        f.Pages.Add(Row(72, ("config_table_id", 3L), ("type", 2)));
+        var detail = kind == "MultiCheckBoxDatabase"
+            ? """{"table":"city","nameField":"caption"}"""
+            : """{"pageId":"72","nameField":"caption"}""";
+        f.Columns.Add(Row(31, ("config_table_id", 1L), ("column_name", "buyer_ids"), ("logical_type", "string"),
+            ("control_kind", kind), ("control_detail", detail)));
+        f.Columns.Add(Row(32, ("config_table_id", 1L), ("column_name", "buyer_captions"), ("logical_type", "string"),
+            ("is_join_column", 1), ("column_full_name", "buyer.caption")));
+        f.Columns.Add(Row(46, ("config_table_id", 2L), ("column_name", "caption"), ("column_type", "nvarchar")));
+
+        var snapshot = f.Build();
+        var group = Assert.Single(snapshot.Detail.Groups);
+        var scalar = Assert.Single(group.Fields, field => field.ColumnName == "caption");
+        Assert.Equal("buyer_caption", scalar.JoinColumnName);
+        var selection = JsonSerializer.SerializeToElement(new[] { new { sourceColumnId = "30", targetColumnId = "46" } });
+        Assert.Equal(scalar, Assert.Single(JoinColumnWorkbenchRules.Select(selection, snapshot)).Field);
+
+        f.Columns.Add(Row(33, ("config_table_id", 1L), ("column_name", "buyer_caption"),
+            ("is_join_column", 1), ("column_full_name", "buyer.caption")));
+        Assert.DoesNotContain(Assert.Single(f.Build().Detail.Groups).Fields, field => field.ColumnName == "caption");
+    }
     /// <summary>List、选择页、多选择页、原前缀推导均解析同项目真实目标。</summary>
     [Theory]
     [InlineData("List","{\"tableId\":\"2\",\"table\":\"customer\"}")]

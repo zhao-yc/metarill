@@ -1006,10 +1006,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var auxiliary=MultiNameStorageColumns.NameColumn(multi,display);
                     if(display=="id"||!name.Equals(auxiliary,StringComparison.OrdinalIgnoreCase))continue;
                     if(matching)throw new NotSupportedException("精确管理匹配不能使用多值派生名称。");
-                    var comparison=SelectionControlDetail.DisplayComparison(multi.ControlKind);
                     if(column is not null&&(Kind(table,alias,column)!=MetadataFieldStorage.Join||
-                        !Text(column,"columnFullName").Equals(multi.ColumnName[..^4]+"."+display,comparison)&&
-                        !Text(column,"columnFullName").Equals(multi.ColumnName+"."+display,comparison)))
+                        !MultiNameStorageColumns.MatchesJoinPath(multi,display,Text(column,"columnFullName"))))
                         throw new InvalidOperationException("多值显示字段必须声明同一关系与名称路径。");
                     return MultiDisplay(table,alias,multi,display);
                 }

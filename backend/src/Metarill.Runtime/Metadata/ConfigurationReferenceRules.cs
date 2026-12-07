@@ -261,14 +261,18 @@ internal static class ConfigurationReferenceRules
             if (parts.Length < 2 || parts.Any(part => !MetadataValidation.IsIdentifier(part))) return null;
             var tableId = source.ConfigTableId;
             var ids = new List<ConfigurationRelationReference>();
+            ColumnMetadata? arraySource = null;
             if (parts.Length == 2)
             {
                 var controls = crossControls[tableId].Where(control => control.levels.Any(MatchesSlot)).ToArray();
                 if (controls.Length > 0) return ReadCascadePath(source, controls, parts[1], MatchesSlot);
+                // 数组名称与同前缀单值外键可以共存。按已声明的辅助名称和路径识别实际数组。
+                arraySource = new[] { FindColumn(tableId, parts[0] + "_ids"), FindColumn(tableId, parts[0]) }
+                    .OfType<ColumnMetadata>().FirstOrDefault(column => MultiNameStorageColumns.IsDeclaredNameJoin(column, source));
             }
             foreach (var segment in parts[..^1])
             {
-                var relation = FindColumn(tableId, segment + "_id") ?? FindColumn(tableId, segment) ??
+                var relation = arraySource ?? FindColumn(tableId, segment + "_id") ?? FindColumn(tableId, segment) ??
                     (parts.Length == 2 ? FindColumn(tableId, segment + "_ids") : null);
                 if (relation is null || relation.IsVirtualColumn != 0 || ResolveTarget(relation, ids) is not { } table)
                     return null;

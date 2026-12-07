@@ -29,12 +29,21 @@ internal static class JoinColumnWorkbenchRules
         var cascadeSlots=CrossTableSlots(source,own);
         var fieldsByName = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
         fieldsByName.UnionWith(cascadeSlots.Keys);
+        var arrays = own.Where(row => T(row, "control_kind") is "MultiSelectPage" or "MultiCheckBoxDatabase")
+            .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToLookup(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var existing in own.Where(row => Flag(row, "is_join_column")))
         {
             if (JavaWhitespace.TrimToEmpty(T(existing, "column_full_name")).Split('.') is not [var segment, var member])
                 continue;
-            // 同实际生成的联接一样，先解析前缀外键，再解析原始字段名。两个角色可以指向同一字典。
+            var possibleArrays = arrays[segment + "_ids"].Concat(arrays[segment]).ToArray();
+            // 多值名称保留自身的字段名，但不会占用同前缀单值关系的联接路径。
+            if (possibleArrays.Length > 0)
+            {
+                var joined = MetadataRepository.DecodeRow<ColumnMetadata>(existing);
+                if (possibleArrays.Any(array => MultiNameStorageColumns.IsDeclaredNameJoin(array, joined))) continue;
+            }
+            // 单值联接先解析前缀外键，再解析原始字段名。
             var relationName = fieldsByName.Contains(segment + "_id") ? segment + "_id" : segment;
             if (fieldsByName.Contains(relationName)) paths.Add(relationName + "." + member);
         }

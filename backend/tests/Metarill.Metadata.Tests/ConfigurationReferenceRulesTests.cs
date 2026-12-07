@@ -206,6 +206,72 @@ public sealed class ConfigurationReferenceRulesTests
             ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables, pages, new(kind, id));
     }
 
+    /// <summary>同一前缀下原单值名称与数组名称仍应引用各自的字典及物理关系字段。</summary>
+    [Theory]
+    [InlineData("MultiCheckBoxDatabase", "selected.name")]
+    [InlineData("MultiCheckBoxDatabase", "selected_ids.name")]
+    [InlineData("MultiSelectPage", "selected.name")]
+    [InlineData("MultiSelectPage", "selected_ids.name")]
+    [InlineData("MultiCheckBoxDatabase", "selected.name", "selected.name")]
+    [InlineData("MultiSelectPage", "selected.name", "selected.name")]
+    public void Single_and_array_joins_with_the_same_prefix_keep_distinct_dependencies(string kind, string arrayPath,
+        string scalarPath = "selected_id.name")
+    {
+        var catalog = Catalog();
+        catalog.ConfigTables.Add(new() { Id = "3", TableName = "single_dictionary", YzProjectId = "1" });
+        catalog.ConfigColumns.Add(new() { Id = "30", ConfigTableId = "3", ColumnName = "id", LogicalType = "int64", YzProjectId = "1" });
+        catalog.ConfigColumns.Add(new() { Id = "31", ConfigTableId = "3", ColumnName = "name", LogicalType = "int64", YzProjectId = "1" });
+        foreach (var key in catalog.ConfigColumns.Where(column => column.ColumnName == "id"))
+            key.IsDbNotNull = 1;
+        foreach (var table in catalog.ConfigTables)
+        {
+            table.IsRongyu = 0;
+            catalog.ConfigColumns.AddRange([
+                new() { Id = table.Id + "98", ConfigTableId = table.Id, ColumnName = "yz_project_id", LogicalType = "int64", YzProjectId = "1" },
+                new() { Id = table.Id + "99", ConfigTableId = table.Id, ColumnName = "delete_no", LogicalType = "datetime", YzProjectId = "1" }
+            ]);
+        }
+
+        var arrayLabel = catalog.ConfigColumns.Single(column => column.Id == "11");
+        arrayLabel.ColumnName = "name";
+        var multiple = catalog.ConfigColumns.Single(column => column.Id == "21");
+        multiple.ColumnName = "selected_ids";
+        multiple.ControlKind = kind;
+        multiple.ControlDetail = kind == "MultiCheckBoxDatabase"
+            ? "target_table" : """{"pageId":"100","tableId":"1"}""";
+        if (kind == "MultiSelectPage")
+            catalog.ConfigPages.Single(page => page.Id == "100").Extra["type"] = JsonSerializer.SerializeToElement(2);
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "23", ConfigTableId = "2", ColumnName = "selected_id", LogicalType = "int64", YzProjectId = "1",
+            ControlKind = "List", LinkConfigTableId = "3"
+        });
+        catalog.ConfigColumns.Add(Joined("24", "selected_name", scalarPath, "int64"));
+        catalog.ConfigColumns.Add(Joined("25", "selected_names", arrayPath, "string"));
+
+        var read = NonRedundantReads.Compile(catalog, "2", ["selected_name", "selected_names"]);
+        read.RequireScalarLabelOrigin("selected_name");
+        Assert.Equal("int64", read.OutputTypes["selected_name"]);
+        Assert.Equal("string", read.OutputTypes["selected_names"]);
+        Assert.Equal(new[] { "25" }, JoinReferences("11"));
+        Assert.Equal(new[] { "25" }, JoinReferences("21"));
+        Assert.Equal(new[] { "24" }, JoinReferences("31"));
+        Assert.Equal(new[] { "24" }, JoinReferences("23"));
+
+        string[] JoinReferences(string id) => ConfigurationReferenceRules.Build(catalog, id).Controls
+            .Where(reference => reference.ReferencePath == "columnFullName").Select(reference => reference.ColumnId).ToArray();
+
+        static ColumnMetadata Joined(string id, string column, string path, string type) => new()
+        {
+            Id = id, ConfigTableId = "2", ColumnName = column, LogicalType = type, YzProjectId = "1",
+            Extra = new()
+            {
+                ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                ["columnFullName"] = JsonSerializer.SerializeToElement(path)
+            }
+        };
+    }
+
     /// <summary>跨表级联每层省略的 ID 和名称字段沿生成器默认值定位。</summary>
     [Fact]
     public void Cross_table_references_include_default_id_and_name_mappings()

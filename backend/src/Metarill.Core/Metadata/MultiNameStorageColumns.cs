@@ -36,6 +36,22 @@ public static class MultiNameStorageColumns
             ?source.ColumnName[..^4]+"_"+MultiSelectSuffix(label)
             :NameColumn(source.ColumnName,label);
 
+    /// <summary>多值名称允许原字段前缀和完整数组字段名两种联接路径。</summary>
+    public static bool MatchesJoinPath(ColumnMetadata source, string label, string path)
+    {
+        if (!source.ColumnName.EndsWith("_ids", StringComparison.Ordinal)) return false;
+        var comparison = SelectionControlDetail.DisplayComparison(source.ControlKind);
+        return path.Equals(source.ColumnName[..^4] + "." + label, comparison) ||
+            path.Equals(source.ColumnName + "." + label, comparison);
+    }
+
+    /// <summary>仅识别表级声明的多值名称，避免把同前缀单值字段的联接归到数组。</summary>
+    public static bool IsDeclaredNameJoin(ColumnMetadata source, ColumnMetadata joined) =>
+        source.ConfigTableId == joined.ConfigTableId && IsNameSource(source) &&
+        Label(source) is { } label && label != "id" &&
+        joined.ColumnName.Equals(NameColumn(source, label), StringComparison.OrdinalIgnoreCase) &&
+        MatchesJoinPath(source, label, RelationStorageColumns.ReadJoinPath(joined));
+
     /// <summary>表级值继续沿原辅助名，实际页面额外维护的简称使用目标列名。</summary>
     public static string CacheColumn(ColumnMetadata source,string actualLabel)
     {
