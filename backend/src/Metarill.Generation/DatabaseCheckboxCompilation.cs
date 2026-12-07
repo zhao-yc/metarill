@@ -260,6 +260,14 @@ internal static class DatabaseCheckboxCompilation
             bool UsesProjectStoredScope(PageModel candidate)=>!functionForm&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxPage(model.Catalog,target.Source,candidate.Source);
             var projectStoredScope=namePage is not null&&UsesProjectStoredScope(namePage);
+            // 备用页必须独立开放自动层名，同实体默认页的映射不能代替。
+            var alternateProjectCross=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&
+                !table.IsGlobal&&!target.IsGlobal&&explicitPage.Length>0&&explicitPage!=fixedPage&&
+                name.Source.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+                CrossTableStorageColumns.IsLogicalPathField(target.Source,model.Catalog.ConfigColumns,name.Source.ColumnName);
+            if(alternateProjectCross&&(namePage is null||
+                !CrossTableStorageColumns.PublishesPageField(model.Catalog,target.Source,namePage.Source,name.Source.ColumnName)))
+                return Gap("备用字典页必须开放实际读取的级联名称。");
             var projectJoinedScope=projectStoredScope&&ProjectScopedSingleRelationTarget.JoinedPageFields(
                 model.Catalog,target.Source,namePage!.Source).Count>0;
             // 发布页的联接条件必须进入固定读计划，即使显示值本身是物理标量。
@@ -365,7 +373,8 @@ internal static class DatabaseCheckboxCompilation
                 var globalExactName=target.IsGlobal&&(target.Source.IsRongyu==0||storedExactPage)&&exactTarget is not null;
                 // 项目内实时名称跟随本页实际发布的固定字典，备用页可使用自己开放的联接标量。
                 var projectFixedRealtimeName=table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
-                    projectStoredScope&&(exactTarget is null||sharedSelfTreeParent);
+                    (projectStoredScope||alternateProjectCross&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
+                        model.Catalog,target.Source,namePage!.Source,name.Source.ColumnName))&&(exactTarget is null||sharedSelfTreeParent);
                 var realtimeFixedName=table.Source.IsRongyu==0&&
                     (target.Source.IsRongyu==0||publishedGlobalScalarNames||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
                     (exactTarget is null||globalExactName||projectFixedRealtimeName||scopedGlobalParentPage&&target.Source.IsRongyu==1)&&

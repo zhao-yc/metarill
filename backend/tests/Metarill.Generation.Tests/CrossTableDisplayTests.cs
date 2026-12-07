@@ -430,6 +430,15 @@ public sealed class CrossTableDisplayTests
     public Task Project_multivalue_names_use_dictionary_cascade_display(string kind, int sourceStorage) =>
         CheckOriginalSelection(kind, sourceStorage, 0, overrideName: true, nestedPageName: true);
 
+    /// <summary>同项目的备用字典按自身发布的级联名称读取，支持沿用或切换显示字段。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage", false)]
+    [InlineData("MultiSelectPage", true)]
+    [InlineData("MultiCheckBoxDatabase", false)]
+    [InlineData("MultiCheckBoxDatabase", true)]
+    public Task Project_multivalue_alternate_dictionary_uses_its_own_cascade_display(string kind, bool changeName) =>
+        CheckOriginalSelection(kind, 0, 0, overrideName: changeName, nestedPageName: true, alternateProjectDictionary: true);
+
     /// <summary>原多值控件的级联名称和精确数据范围均来自实际发布页。</summary>
     [Theory]
     [InlineData("MultiSelectPage", 0, true, false)]
@@ -502,12 +511,13 @@ public sealed class CrossTableDisplayTests
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
         bool globalDictionary = false, bool dictionaryProject = true, string? exactMatch = null,
         bool checkboxSelectionPage = false, bool exactBusiness = false, bool displayOnly = false, bool filterOnly = false,
-        bool nestedPageName = false)
+        bool nestedPageName = false, bool alternateProjectDictionary = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
         var list = kind == "List";
         var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        var dictionaryId = alternateProjectDictionary ? "202" : "201";
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
         catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] =
             JsonSerializer.SerializeToElement(checkboxSelectionPage ? 2 : checkbox || list ? 0 : multiple ? 2 : 1);
@@ -570,7 +580,31 @@ public sealed class CrossTableDisplayTests
                 YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
             var definition = JsonNode.Parse(catalog.ConfigColumns.Single(item => item.Id == "25").ControlDetail)!;
             definition["levels"]![0]!["nameField"] = "page_label";
-            catalog.ConfigPageColumns.Single(item => item.Id == "20125").Extra["controlDetail"] =
+            if (alternateProjectDictionary)
+            {
+                var primary = catalog.ConfigPages.Single(item => item.Id == "201");
+                var alternate = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(primary))!;
+                alternate.Id = dictionaryId;
+                catalog.ConfigPages.Add(alternate);
+                foreach (var item in catalog.ConfigPageColumns.Where(item => item.ConfigPageId == primary.Id).ToArray())
+                {
+                    var clone = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(item))!;
+                    clone.ConfigPageId = dictionaryId;
+                    clone.Id = dictionaryId + item.ConfigColumnId;
+                    catalog.ConfigPageColumns.Add(clone);
+                }
+                catalog.ConfigColumns.Add(new() { Id = "390", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "default_label", LogicalType = "string", ColumnLength = "64" });
+                catalog.ConfigPageColumns.Add(new() { Id = "301390", ConfigPageId = "301", ConfigColumnId = "390",
+                    YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
+                var primaryDefinition = definition.DeepClone();
+                primaryDefinition["levels"]![0]!["nameField"] = "default_label";
+                catalog.ConfigPageColumns.Single(item => item.Id == "20125").Extra["controlDetail"] =
+                    JsonSerializer.SerializeToElement(primaryDefinition.ToJsonString());
+                catalog.ConfigPageColumns.Single(item => item.Id == "90193").Extra["controlDetail"] =
+                    JsonSerializer.SerializeToElement(new { pageId = dictionaryId, nameField = "country_name" });
+            }
+            catalog.ConfigPageColumns.Single(item => item.ConfigPageId == dictionaryId && item.ConfigColumnId == "25").Extra["controlDetail"] =
                 JsonSerializer.SerializeToElement(definition.ToJsonString());
         }
         if (exactBusiness)
@@ -620,9 +654,20 @@ public sealed class CrossTableDisplayTests
         var owner = model.Tables.Single(table => table.Source.Id == "9");
         var page = owner.Pages.Single(item => item.Source.Id == "901");
         var source = owner.Columns.Single(column => column.Source.Id == "93");
-        var published = model.Tables.Single(table => table.Source.Id == "2").Pages.Single();
+        var published = model.Tables.Single(table => table.Source.Id == "2").Pages.Single(item => item.Source.Id == dictionaryId);
         Assert.Contains(published.Readable, field => field.Source.ColumnName == "country_name");
         Assert.DoesNotContain(catalog.ConfigColumns, field => field.ColumnName == "country_name");
+        if (alternateProjectDictionary)
+        {
+            var hidden = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+            hidden.ConfigPageColumns.RemoveAll(item => item.ConfigPageId == dictionaryId && item.ConfigColumnId == "25");
+            var hiddenModel = GenerationModel.Create(hidden, projectNamespace);
+            var invalidOwner = hiddenModel.Tables.Single(table => table.Source.Id == "9");
+            var invalidPage = invalidOwner.Pages.Single(item => item.Source.Id == "901");
+            var invalidSource = invalidOwner.Columns.Single(item => item.Source.Id == "93");
+            if (checkbox) Assert.Null(DatabaseCheckboxCompilation.Resolve(hiddenModel, invalidOwner, invalidPage, invalidSource).Definition);
+            else Assert.Null(MultiSelectCompilation.Resolve(hiddenModel, invalidOwner, invalidPage, invalidSource).Definition);
+        }
         if (list)
         {
             var selection = Assert.Single(RelationCompilation.ForPage(model, page), item => item.SourceColumn.Source.Id == "93");
@@ -776,7 +821,10 @@ public sealed class CrossTableDisplayTests
                 Assert.NotNull(nameCache);
                 var cache = nameCache.Source.ColumnName;
                 var candidate = service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-                Assert.Contains(".`page_label`", Expressions(Property(candidate, "MySql"))["country_name"]);
+                var candidateSql = Property(candidate, "MySql");
+                Assert.Contains(".`page_label`", Expressions(candidateSql)["country_name"]);
+                if (alternateProjectDictionary)
+                    Assert.Contains(dictionaryId, Assert.IsAssignableFrom<IReadOnlySet<string>>(Property(candidateSql, "CascadeLabelPages")));
                 if (sourceStorage == 0)
                 {
                     var read = service.GetField("ReadPlan901", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
@@ -784,6 +832,8 @@ public sealed class CrossTableDisplayTests
                     Assert.Contains(".`page_label`", Expressions(plan)[cache]);
                     var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(Property(plan, "ArrayNamePredicates"));
                     Assert.Contains(".`page_label`", predicates[cache]);
+                    if (alternateProjectDictionary)
+                        Assert.DoesNotContain(".`default_label`", Expressions(plan)[cache]);
                 }
                 else
                 {

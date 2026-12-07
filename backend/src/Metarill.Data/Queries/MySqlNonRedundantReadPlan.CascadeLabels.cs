@@ -876,8 +876,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     var defaultDictionary=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==baseline.PageId);
                     var originalCross=defaultDictionary is not null&&
                         CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,defaultDictionary,baseline.NameField);
-                    var displayCross=published.Id==defaultDictionary?.Id&&
-                        CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,published,effective.NameField);
+                    var displayCross=CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,published,effective.NameField);
                     if(original is null||display is null||
                         !originalCross&&!IsProjectMultiLabel(owner,relation,target,storage,original)&&
                         !(defaultDictionary is not null&&ProjectScopedSingleRelationTarget.PublishesStoredLabel(catalog,target,defaultDictionary,original))||

@@ -35,7 +35,7 @@ public static partial class MySqlNonRedundantReadCompiler
             effective.TableId.Length>0&&effective.TableId!=target.Id||effective.Table.Length>0&&effective.Table!=target.TableName)return null;
         var originalPageId=baseline.PageId.Length>0?baseline.PageId:Text(relation,"linkConfigPageId");
         if(!IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true)&&
-            !(page.Id==originalPageId&&CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,page,effective.NameField)))
+            !CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,page,effective.NameField))
             return null;
         var labels=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var original=labels.SingleOrDefault(column=>column.ColumnName.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase));
@@ -258,7 +258,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var defaultDictionary=MultiTargetNamePage(catalog,target,relation);
             var originalCross=defaultDictionary is not null&&
                 CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,defaultDictionary,original.ColumnName);
-            var displayCross=selected is not null&&selected.Id==defaultDictionary?.Id&&
+            var displayCross=selected is not null&&
                 CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,target,selected,display.ColumnName);
             if(GlobalCrossTableTarget.Declared(target)||
                 !originalCross&&!originalId&&!IsProjectMultiLabel(table,relation,target,targetStorage,original)&&

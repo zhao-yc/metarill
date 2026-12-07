@@ -44,7 +44,7 @@ internal static class ConfigurationCheckboxRules
         {
             var pageId = Id(dictionaryId, "目标页");
             var storedGlobal = await ConfigurationCascadeRules.HasPublishedStoredGlobalDictionaryAsync(store, project, pageId, target, token);
-            if ((storedGlobal || !displayName.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase) &&
+            if ((storedGlobal || ChangesDictionaryProjection(source, baseline, effective) &&
                     SupportsCrossTableAlias(owner) && SupportsCrossTableAlias(target)) &&
                 !await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, target, columns,
                     displayName, token, verifiedStoredGlobal: storedGlobal))
@@ -97,7 +97,7 @@ internal static class ConfigurationCheckboxRules
         await RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
         {
             var selectedPage = DictionaryPageId(source, effective);
-            if ((!logicalGlobal && !storedGlobal && effective.NameField.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase)) ||
+            if ((!logicalGlobal && !storedGlobal && !ChangesDictionaryProjection(source, baseline, effective)) ||
                 !names.Contains(effective.NameField, StringComparer.OrdinalIgnoreCase) ||
                 (selectedPage != pageKey && !(implicitPage && selectedPage.Length == 0))) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
@@ -259,6 +259,12 @@ internal static class ConfigurationCheckboxRules
     /// <summary>沿原复选的独立字典页设置及旧链接字段确定实际页。</summary>
     private static string DictionaryPageId(ColumnMetadata source, DatabaseCheckboxDefinition effective) =>
         effective.PageId.Length > 0 ? effective.PageId : source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+
+    /// <summary>沿用名称但切换字典页时，实际发布的显示投影也随之改变。</summary>
+    private static bool ChangesDictionaryProjection(ColumnMetadata source, DatabaseCheckboxDefinition baseline,
+        DatabaseCheckboxDefinition effective) =>
+        !effective.NameField.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase) ||
+        DictionaryPageId(source, baseline) != DictionaryPageId(source, effective);
 
     private static bool SupportsCrossTableAlias(TableMetadata table, bool globalDictionary = false) =>
         table is { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } &&

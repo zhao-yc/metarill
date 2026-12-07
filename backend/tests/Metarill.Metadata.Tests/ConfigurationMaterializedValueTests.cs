@@ -2838,6 +2838,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("auxiliary", false, false, false, true)]
     [InlineData("auxiliary", true, false, false, true)]
     [InlineData("auxiliary", true, true, true, true)]
+    [InlineData("switchSameName", true, true)]
     public async Task Candidate_display_keeps_published_cross_table_mapping(string entry, bool overlay, bool checkbox = false,
         bool global = false, bool legacyAuxiliaryId = false)
     {
@@ -2852,7 +2853,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         source["column_name"] = checkbox ? "department_ids" : "department_id";
         source["logical_type"] = checkbox ? "string" : "int64";
         source["column_type"] = checkbox ? "nvarchar" : "bigint";
-        source["control_detail"] = Detail("name");
+        source["control_detail"] = Detail(entry == "switchSameName" ? "office_name" : "name");
         string Detail(string name, string pageId = "32") => JsonSerializer.Serialize(new
             { tableId = "11", pageId = entry == "implicit" ? "" : pageId, nameField = name });
         var bindingTable = overlay ? "config_page_column" : "config_column";
@@ -2878,6 +2879,25 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Add("config_column", Row(("id", 81L), ("yz_project_id", 1L), ("config_table_id", 11L),
                 ("column_name", "office_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
             AddSelectionProjection(f, 82, 37, 81);
+        }
+        if (entry == "switchSameName")
+        {
+            // 沿用显示名时，仍须由新字典页开放生成该名称的级联。
+            f.Get("config_table", 10)["is_rongyu"] = 0;
+            var beforeSwitch = f.Snapshot();
+            await Assert.ThrowsAsync<BusinessRuleException>(() => SaveDisplay(displayName, "37"));
+            Assert.Equal(beforeSwitch, f.Snapshot());
+            AddSelectionProjection(f, 85, 37, 63);
+            await SaveDisplay(displayName, "37");
+            Assert.Equal(Detail(displayName, "37"), SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
+
+            var dictionary = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            var version = (await dictionary.PageFieldsAsync("37")).Revision;
+            var beforeHide = f.Snapshot();
+            await Assert.ThrowsAsync<BusinessRuleException>(() => dictionary.SavePageFieldsAsync(
+                JsonSerializer.SerializeToElement(new[] { new { id = "85", isInGrid = 0, isInEdit = 0 } }), version));
+            Assert.Equal(beforeHide, f.Snapshot());
+            return;
         }
         if (entry is "wrongPage" or "directOnly" or "foreignAdmin")
         {

@@ -374,7 +374,7 @@ internal static class MultiSelectCompilation
                     bool PageLabel(ColumnModel label, PageModel? dictionary)=>PhysicalTextLabel(model,target,label)||
                         dictionary is not null && (ProjectScopedSingleRelationTarget.PublishesStoredLabel(
                             model.Catalog, target.Source, dictionary.Source, label.Source)||
-                            dictionary.Source.Id==root.PageId&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
+                            CrossTableStorageColumns.PublishesProjectMultiCrossName(
                                 model.Catalog,target.Source,dictionary.Source,label.Source.ColumnName))||
                         MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,label.Source,targetStorage)||
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,targetStorage,label.Source)||

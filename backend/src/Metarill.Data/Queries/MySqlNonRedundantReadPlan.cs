@@ -1156,6 +1156,11 @@ public static partial class MySqlNonRedundantReadCompiler
             display=nameOverride??display;
             var value=Column(target,display);
             display=value.ColumnName;
+            // 宿主重建业务投影时也核对所绑定的项目内字典，不能从默认页读出本页隐藏的层名。
+            if(!global&&overridden is not null&&target.IsRongyu==0&&display.EndsWith("_name",StringComparison.Ordinal)&&
+                CrossTableStorageColumns.IsLogicalPathField(target,catalog.ConfigColumns,display)&&
+                !CrossTableStorageColumns.PublishesPageField(catalog,target,overridden,display))
+                throw new InvalidOperationException("已绑定的多值字典页未开放实际级联名称。");
             if(checkboxSourceParentId is not null)
             {
                 var (page,targetParent,sourceParent)=MySqlPublishedRelationCondition.RequireProjectCheckboxParent(
