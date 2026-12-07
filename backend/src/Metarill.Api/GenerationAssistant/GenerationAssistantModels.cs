@@ -15,7 +15,7 @@ public sealed record GenerationAssistantOptions(string RootDirectory)
 public sealed record AssistantOwner(long AccountId, string ProjectId, long? GrantId = null);
 public sealed record AssistantBindRequest(string BindingId, string RootNamespace, string LocalBindingSha256, string Mode = "preview", string[]? AllowedActions = null);
 public sealed record AssistantEnqueueRequest(string BindingId, string Action);
-public sealed record AssistantClaimRequest(string BindingId, bool SupportsSinglePage = false, bool SupportsUniappPaths = false);
+public sealed record AssistantClaimRequest(string BindingId, bool SupportsSinglePage = false, bool SupportsUniappPaths = false, bool SupportsTableModel = false);
 /// <summary>预览回执只上传摘要和计数，没有绝对路径、命令输出或写入成功状态。</summary>
 public sealed record AssistantPreviewReceipt(string BindingId, string RequestId, string LeaseId, string RequestSha256, string Status,
     string? PlanSha256, string[] RequiredActions, int CreatedFiles, int ReplacedFiles, int DeletedFiles, int PreservedFiles, string? ErrorCode = null,
@@ -37,12 +37,15 @@ internal sealed record AssistantTask(int SchemaVersion, long AccountId, string P
 
 /// <summary>分组只包含同快照下用户分别确认的UUID，不包含本机路径或追加动作命令。</summary>
 public sealed record AssistantApproval(string RequestId, string Action, string RequestSha256, string MetadataSha256,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigTableId = null);
 public sealed record AssistantApprovalsRequest(string BindingId, string MetadataSha256);
 public sealed record AssistantAuthorizeRequest(string BindingId, string GroupId, string MetadataSha256, string[] RequestIds, string[] Actions, string PlanSha256,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigTableId = null);
 public sealed record AssistantTicketRequest(string BindingId, string GroupId, string TicketSha256, string PlanSha256,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigTableId = null);
 public sealed record AssistantApplyTicket(string GroupId, string BindingId, string MetadataSha256, AssistantApproval[] Approvals, string[] Actions,
     string PlanSha256, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, string TicketSha256, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] AssistantRuntimeOrigin? RuntimeOrigin=null);
 /// <summary>应用回执只报告本机核验结果；unknown和恢复失败永远不映射成功。</summary>

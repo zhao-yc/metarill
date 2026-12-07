@@ -8,7 +8,7 @@ public sealed record GenerationRuntimeParts([property:JsonRequired] bool Backend
 public sealed partial class LocalGenerationUpdater
 {
     /// <summary>只读协议能力来自实际更新器，不从用户配置声称分端支持。</summary>
-    public static object ProtocolCapabilities()=>new{schemaVersion=1,requestSchemaVersions=new[]{1,2,3,4},planSchemaVersions=new[]{1,2,3,4},runtimePartsProtocol=2,uniappPathsProtocol=4};
+    public static object ProtocolCapabilities()=>new{schemaVersion=1,requestSchemaVersions=new[]{1,2,3,4,5},planSchemaVersions=new[]{1,2,3,4,5},runtimePartsProtocol=2,uniappPathsProtocol=4,tableModelProtocol=5};
 
     private const string FrontendPrefix = "frontend/";
     private static readonly Lazy<HashSet<string>> SelectableFrontendFiles = new(ReadSelectableFrontendFiles);
@@ -29,8 +29,8 @@ public sealed partial class LocalGenerationUpdater
     }
 
     /// <summary>定向同步使用独立协议，旧助手无法把它降级成全量操作。</summary>
-    private static int UpdateVersion(GenerationRuntimeParts? parts, string? pageId, IReadOnlyList<string>? paths) =>
-        paths is not null ? 4 : pageId is not null ? 3 : parts is not null ? 2 : 1;
+    private static int UpdateVersion(GenerationRuntimeParts? parts, string? pageId, IReadOnlyList<string>? paths, string? tableId) =>
+        tableId is not null ? 5 : paths is not null ? 4 : pageId is not null ? 3 : parts is not null ? 2 : 1;
 
     /// <summary>候选必须真实登记项目可同步的资源。原公共壳沿用初次补建保护。</summary>
     private static HashSet<string> SelectFrontendFiles(PackageSnapshot before, PackageSnapshot candidate, IReadOnlyList<string> paths)
@@ -73,7 +73,7 @@ public sealed partial class LocalGenerationUpdater
     private static void ValidateScopedPlan(GenerationUpdatePlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        ValidateUpdateScope(plan.SchemaVersion, plan.Actions, plan.RuntimeParts, plan.ConfigPageId, plan.UniappPaths);
+        ValidateUpdateScope(plan.SchemaVersion, plan.Actions, plan.RuntimeParts, plan.ConfigPageId, plan.UniappPaths, plan.ConfigTableId);
         if (plan.UniappPaths is { } paths)
         {
             if (plan.Files is null || plan.Files.Any(file => file is null || file.Action != "preserve" &&
@@ -85,11 +85,11 @@ public sealed partial class LocalGenerationUpdater
                 throw new InvalidOperationException("定向计划包含未选择的前端运行时。");
             return;
         }
-        if (plan.ConfigPageId is not null)
+        if (plan.ConfigPageId is not null || plan.ConfigTableId is not null)
         {
             if (plan.Files is null || plan.Files.Any(file => file is null || file.Action != "preserve" &&
                 (file.Scope == "manifest" ? !IsUpdateManifest(file.Path) : file.Scope != SinglePage)))
-                throw new InvalidOperationException("单页计划包含未选择的源码范围。");
+                throw new InvalidOperationException("定向生成计划包含未选择的源码范围。");
             return;
         }
         if(plan.RuntimeParts is null)return;

@@ -13,7 +13,8 @@ public sealed record GenerationUpdatePlan(int SchemaVersion, string TargetDirect
     IReadOnlyList<GenerationUpdateFile> Files, string PlanSha256,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GenerationRuntimeParts? RuntimeParts=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigTableId=null);
 public sealed record GenerationUpdateReceipt(string TransactionId, string PlanSha256, string Status, int WrittenFiles, int DeletedFiles, int PreservedFiles);
 
 /// <summary>既有普通或固定管理完整工程源码更新器；所有写入经过预览、旧摘要、路径策略和持久化恢复日志。</summary>
@@ -35,11 +36,11 @@ public sealed partial class LocalGenerationUpdater
 
     /// <summary>只读目标并输出确定性差异。整包范围继续核对显式依赖，定向同步只投影已选前端文件。</summary>
     public GenerationUpdatePlan Preview(string targetDirectory, string candidateDirectory, IReadOnlyList<string> actions,
-        GenerationRuntimeParts? runtimeParts=null, string? configPageId=null, IReadOnlyList<string>? uniappPaths=null)
+        GenerationRuntimeParts? runtimeParts=null, string? configPageId=null, IReadOnlyList<string>? uniappPaths=null, string? configTableId=null)
     {
         uniappPaths = NormalizeUniappPaths(uniappPaths);
-        var version = UpdateVersion(runtimeParts, configPageId, uniappPaths);
-        ValidateUpdateScope(version, actions, runtimeParts, configPageId, uniappPaths);
+        var version = UpdateVersion(runtimeParts, configPageId, uniappPaths, configTableId);
+        ValidateUpdateScope(version, actions, runtimeParts, configPageId, uniappPaths, configTableId);
         var target = Root(targetDirectory); var candidate = Root(candidateDirectory);
         if (IsWithin(target, candidate) || IsWithin(candidate, target)) throw new InvalidOperationException("目标与候选目录不能相同或互相包含。");
         var chosen = actions.Order(StringComparer.Ordinal).ToArray();
@@ -53,9 +54,10 @@ public sealed partial class LocalGenerationUpdater
         if ((runtimeParts is not null || uniappPaths is not null) && before.Frontend.Authentication != after.Frontend.Authentication)
             throw new InvalidOperationException("部分运行时同步不能切换认证配置，请先完成完整认证升级。");
         if (configPageId is not null) RequirePageCandidate(before, after, configPageId);
+        var tableFiles = configTableId is null ? null : RequireTableModelCandidate(before, after, configTableId);
         var selectedFrontend = uniappPaths is null ? null : SelectFrontendFiles(before, after, uniappPaths);
         var files = new List<GenerationUpdateFile>(); var required = new HashSet<string>(StringComparer.Ordinal);
-        string EffectiveScope(string role) => configPageId is not null && role is Pages or Config ? SinglePage : role;
+        string EffectiveScope(string role) => (configPageId is not null || tableFiles is not null) && role is Pages or Config ? SinglePage : role;
         var customSources=(after.Frontend.CustomFiles??[]).Select(path=>"frontend/"+path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in before.Entries.Keys.Concat(after.Entries.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
         {
@@ -63,7 +65,7 @@ public sealed partial class LocalGenerationUpdater
             var role = Role(path, oldEntry is not null ? before : after);
             if (role == "manifest") continue;
             var actual = ExistingHash(target, path);
-            if (selectedFrontend is not null && !selectedFrontend.Contains(path))
+            if (selectedFrontend is not null && !selectedFrontend.Contains(path) || tableFiles is not null && !tableFiles.Contains(path))
             {
                 if (actual is not null && role is ("preserve" or "handwritten"))
                     files.Add(new(path, "preserve", role, actual, actual));
@@ -103,9 +105,9 @@ public sealed partial class LocalGenerationUpdater
             if (oldEntry is null && actual is not null) throw new InvalidOperationException("新增路径已有非归属文件：" + path);
             files.Add(new(path, newEntry is null ? "delete" : oldEntry is null ? "create" : "replace", scope, actual, newEntry?.Sha256));
         }
-        if (required.Count == 0) AddManifestChanges(before, after, files, selectedFrontend is not null);
+        if (required.Count == 0) AddManifestChanges(before, after, files, selectedFrontend is not null, tableFiles is not null);
         var plan = new GenerationUpdatePlan(version, target, candidate, before.ProjectId, before.Package.RootNamespace, chosen,
-            required.Order(StringComparer.Ordinal).ToArray(), required.Count == 0, Fingerprint(before), Fingerprint(after), files.OrderBy(file => file.Action == "preserve" ? 1 : 0).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray(), "", runtimeParts, configPageId, uniappPaths);
+            required.Order(StringComparer.Ordinal).ToArray(), required.Count == 0, Fingerprint(before), Fingerprint(after), files.OrderBy(file => file.Action == "preserve" ? 1 : 0).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray(), "", runtimeParts, configPageId, uniappPaths, configTableId);
         return plan with { PlanSha256 = Hash(Encode(plan)) };
     }
 
@@ -117,9 +119,10 @@ public sealed partial class LocalGenerationUpdater
         var target = Root(plan.TargetDirectory); var candidate = Root(plan.CandidateDirectory);
         using var updateLock = AcquireLock(target, ".metarill-update.lock");
         using var generationLock = AcquireLock(target, "backend/generated/.metarill-generation.lock");
-        var current = Preview(target, candidate, plan.Actions, plan.RuntimeParts, plan.ConfigPageId, plan.UniappPaths);
+        var current = Preview(target, candidate, plan.Actions, plan.RuntimeParts, plan.ConfigPageId, plan.UniappPaths, plan.ConfigTableId);
         if (current.PlanSha256 != plan.PlanSha256) throw new InvalidOperationException("预览后候选、目标或受保护文件发生变化，请重新预览。");
-        var source = ReadPackage(candidate, true); var baseline = ReadPackage(target, false); var payload = Payload(baseline, source, plan.Files, plan.UniappPaths is not null);
+        var source = ReadPackage(candidate, true); var baseline = ReadPackage(target, false);
+        var payload = Payload(baseline, source, plan.Files, plan.UniappPaths is not null, plan.ConfigTableId is not null);
         return Commit(plan, payload);
     }
 
@@ -140,10 +143,11 @@ public sealed partial class LocalGenerationUpdater
     }
 
     /// <summary>按选定payload合并清单，范围外及保留项继续使用旧基线，不用新整包覆盖现有清单。</summary>
-    private static Dictionary<string, byte[]> Payload(PackageSnapshot before, PackageSnapshot after, IReadOnlyList<GenerationUpdateFile> files, bool targetedFrontend)
+    private static Dictionary<string, byte[]> Payload(PackageSnapshot before, PackageSnapshot after, IReadOnlyList<GenerationUpdateFile> files, bool targetedFrontend, bool preserveFrontend)
     {
         // 定向同步只更新所选前端归属，项目配置、生成代码和管理来源仍以现有目标为准。
         var ownership = targetedFrontend ? before : after;
+        var frontendOwnership = preserveFrontend ? before : ownership;
         var bytes = files.Where(file => file.Action is "create" or "replace" && file.Scope != "manifest").ToDictionary(file => file.Path, file => ReadBytes(after.Root, file.Path), StringComparer.OrdinalIgnoreCase);
         var package = before.Entries.ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
         var generated = before.Generated.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
@@ -164,9 +168,9 @@ public sealed partial class LocalGenerationUpdater
             }
         }
         // 新纳入的手写文件只更新归属摘要，读回的字节保持在开发者原位置。
-        foreach (var path in ownership.Frontend.CustomFiles ?? [])
+        foreach (var path in frontendOwnership.Frontend.CustomFiles ?? [])
         {
-            var entry=ownership.Entries["frontend/"+path];
+            var entry=frontendOwnership.Entries["frontend/"+path];
             package[entry.Path]=entry;
             frontend[path]=new(path,entry.Sha256);
         }
@@ -175,7 +179,8 @@ public sealed partial class LocalGenerationUpdater
         if (!SameEntries(generated.Values, ownership.Generated.Files)) throw new InvalidOperationException("生成代码与配置依赖未完整选择，不能更新全局元数据摘要。");
         bytes[GenerationMarker] = targetedFrontend ? ReadBytes(before.Root, GenerationMarker) :
             Encode(before.Generated with { MetadataSha256 = after.Generated.MetadataSha256, Files = generated.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray() });
-        bytes[FrontendMarker] = Encode(before.Frontend with { Authentication = ownership.Frontend.Authentication, Files = frontend.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray(),
+        bytes[FrontendMarker] = preserveFrontend ? ReadBytes(before.Root, FrontendMarker) :
+            Encode(before.Frontend with { Authentication = ownership.Frontend.Authentication, Files = frontend.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray(),
             CustomFiles = custom.Length == 0 ? null : custom });
         foreach (var marker in new[] { GenerationMarker, FrontendMarker }) package[marker] = new(marker, Hash(bytes[marker]));
         if (!targetedFrontend) AddManagementSource(before,after,package,bytes);
@@ -186,9 +191,9 @@ public sealed partial class LocalGenerationUpdater
     }
 
     /// <summary>清单最后写入且只有字节改变时才列入计划，重复预览或应用产生可验证的空操作。</summary>
-    private static void AddManifestChanges(PackageSnapshot before, PackageSnapshot after, List<GenerationUpdateFile> files, bool targetedFrontend)
+    private static void AddManifestChanges(PackageSnapshot before, PackageSnapshot after, List<GenerationUpdateFile> files, bool targetedFrontend, bool preserveFrontend)
     {
-        var payload = Payload(before, after, files, targetedFrontend);
+        var payload = Payload(before, after, files, targetedFrontend, preserveFrontend);
         foreach (var marker in ManifestPaths(before))
         {
             var oldHash = ExistingHash(before.Root, marker); var hash = Hash(payload[marker]);

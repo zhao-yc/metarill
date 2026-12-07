@@ -47,19 +47,23 @@ function save(uni, task) {
 }
 function remove(uni, task) { uni.setStorageSync(key,pending(uni).filter(item => item.requestId !== task.requestId)) }
 const taskStatuses = ['queued','leased','preview_ready','dependencies_required','failed','expired','awaiting_application','applied','rolled_back','manual_recovery']
+const validTableChild = child => child &&
+ (child.status === 'not_started' ? child.requestId == null : taskStatuses.includes(child.status) && uuid.test(child.requestId || '')) &&
+ child.applied === (child.status === 'applied')
 /** 回执必须属于本次项目/绑定/动作；只有明确applied三元组能显示完成。 */
 function validate(view, task) {
  if (!view || view.requestId !== task.requestId || view.bindingId !== task.bindingId || view.projectId !== task.projectId)
   throw new Error('助手回执与当前任务不一致，请保留任务编号核查')
  if (task.action === tablePages) {
+  const hasModel = view.model != null
   if (view.configTableId !== task.configTableId || !['queued','in_progress','applied','preview_ready','dependencies_required','failed','expired','rolled_back','manual_recovery','empty'].includes(view.status) ||
-   !Array.isArray(view.pages) || view.pages.length > 2000 || (view.status === 'empty') !== (view.pages.length === 0) ||
-   view.pages.some(page => !page || typeof page.configPageId !== 'string' || !objectId.test(page.configPageId) ||
-    !(page.status === 'not_started' ? page.requestId == null : taskStatuses.includes(page.status) && uuid.test(page.requestId || '')) ||
-    page.applied !== (page.status === 'applied')) ||
+   !Array.isArray(view.pages) || view.pages.length > 2000 ||
+   (view.status === 'empty') !== (!hasModel && view.pages.length === 0) ||
+   hasModel && (view.pages.length !== 0 || !validTableChild(view.model) || view.model.configPageId != null) ||
+   view.pages.some(page => !validTableChild(page) || typeof page.configPageId !== 'string' || !objectId.test(page.configPageId)) ||
    new Set(view.pages.map(page => page.configPageId)).size !== view.pages.length ||
    view.applied !== (view.status === 'applied') ||
-   view.applied !== (view.pages.length > 0 && view.pages.every(page => page.applied)))
+   view.applied !== (hasModel ? view.model.applied : view.pages.length > 0 && view.pages.every(page => page.applied)))
    throw new Error('按表生成回执与当前表或逐页状态不一致，请保留原编号核查')
   return view
  }
@@ -108,12 +112,18 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
     if (view.status === 'applied') { remove(uni,task); release(); uni.showToast({ title: titles[task.action] + '完成', icon: 'success' }); return }
     if (table && ['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') {
      remove(uni,task); release()
-     modal(view.pages.length + ' 页已返回预览。当前绑定为只预览，无法写入工程。任务：' + task.requestId)
+     modal((view.model ? '表级代码已返回预览。' : view.pages.length + ' 页已返回预览。') +
+      '当前绑定为只预览，无法写入工程。任务：' + task.requestId)
      return
     }
     if (table && ['failed','expired','rolled_back','manual_recovery','dependencies_required'].includes(view.status)) {
      if (view.status !== 'manual_recovery') remove(uni,task)
      release()
+     if (view.model) {
+      const reason = {failed:'表级代码准备失败',expired:'任务已过期',rolled_back:'本次修改已恢复',manual_recovery:'本次应用结果待核查',dependencies_required:'请先处理预览要求的依赖'}[view.status]
+      modal(reason + '。任务：' + task.requestId)
+      return
+     }
      const count = view.pages.filter(page => page.applied).length
      const remaining = view.pages.find(page => page.status === view.status) ??
       view.pages.find(page => !page.applied && page.status !== 'not_started')

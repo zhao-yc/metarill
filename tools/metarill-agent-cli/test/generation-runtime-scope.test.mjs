@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import { UNIAPP_PATHS_PROTOCOL,runtimePartsEqual,validateRuntimeOrigin,validateRuntimeSnapshot,validateRuntimePlan } from '../lib/generation-runtime-scope.mjs';
+import { TABLE_MODEL_PROTOCOL,runtimePartsEqual,validateRuntimeOrigin,validateRuntimeSnapshot,validateRuntimePlan } from '../lib/generation-runtime-scope.mjs';
 const binding={accountId:'1',projectId:'2'};
 const origin=()=>({device:{accountId:'1',deviceId:'11',projectId:'2',configurationId:'21',deviceSha256:'2'.repeat(64),configurationSha256:'3'.repeat(64),parts:{backend:true,frontend:false},backendPathSha256:'4'.repeat(64),frontendPathSha256:null},associationSha256:'5'.repeat(64)});
 /** 固定网络协议向量，不读取本机profile/凭据，不把纯校验当作实际OAuth或磁盘应用。 */
@@ -18,7 +18,7 @@ test('明确双端/单端与v1无来源分别保持原合同',()=>{
 });
 for(const kind of ['v1-origin','v1-parts','v2-no-origin','v2-other-action','v2-expand','unknown-version'])test('快照拒绝混用：'+kind,()=>{
  const value=origin();let snapshot={schemaVersion:2,action:'sync-runtime',runtimeParts:value.device.parts};let source=value;
- if(kind==='v1-origin')snapshot={schemaVersion:1};if(kind==='v1-parts'){snapshot={schemaVersion:1,runtimeParts:value.device.parts};source=null}if(kind==='v2-no-origin')source=null;if(kind==='v2-other-action')snapshot.action='generate-all-page';if(kind==='v2-expand')snapshot.runtimeParts={backend:true,frontend:true};if(kind==='unknown-version')snapshot.schemaVersion=UNIAPP_PATHS_PROTOCOL+1;
+ if(kind==='v1-origin')snapshot={schemaVersion:1};if(kind==='v1-parts'){snapshot={schemaVersion:1,runtimeParts:value.device.parts};source=null}if(kind==='v2-no-origin')source=null;if(kind==='v2-other-action')snapshot.action='generate-all-page';if(kind==='v2-expand')snapshot.runtimeParts={backend:true,frontend:true};if(kind==='unknown-version')snapshot.schemaVersion=TABLE_MODEL_PROTOCOL+1;
  assert.throws(()=>validateRuntimeSnapshot(snapshot,source,binding),{code:'helper_invalid_runtime_origin'});
 });
 test('原单页协议接受已发布页面，拒绝混入设备同步范围',()=>{
@@ -33,3 +33,15 @@ for(const kind of ['downgrade','parts','actions','v1-scope'])test('原准备计�
  assert.throws(()=>validateRuntimePlan(plan,value),{code:'helper_invalid_plan'});
 });
 test('原计划的明确v2范围及旧v1均可核验',()=>{const value=origin();validateRuntimePlan({schemaVersion:2,actions:['sync-runtime'],runtimeParts:value.device.parts},value);validateRuntimePlan({schemaVersion:1},null)});
+
+test('表级计划拒绝改表、混入页面和协议降级', () => {
+ const configTableId = '9007199254740993', action = 'generate-single-page';
+ const request = { schemaVersion: TABLE_MODEL_PROTOCOL, configTableId, action };
+ const plan = { schemaVersion: TABLE_MODEL_PROTOCOL, configTableId, actions: [action] };
+ assert.equal(validateRuntimeSnapshot(request, null, binding), null);
+ validateRuntimePlan(plan, null, null, null, configTableId);
+ for (const invalid of [{ ...request, schemaVersion: 3 }, { ...request, configPageId: '12' }, { ...request, configTableId: 12 }])
+  assert.throws(() => validateRuntimeSnapshot(invalid, null, binding), { code: 'helper_invalid_work' });
+ for (const invalid of [{ ...plan, schemaVersion: 3 }, { ...plan, configPageId: '12' }, { ...plan, configTableId: '12' }])
+  assert.throws(() => validateRuntimePlan(invalid, null, null, null, configTableId), { code: 'helper_invalid_plan' });
+});

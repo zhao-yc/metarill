@@ -8,9 +8,18 @@ namespace Metarill.Generation;
 public sealed partial class LocalGenerationUpdater
 {
     /// <summary>选定页是独立确认动作。运行时和整项目操作不能混入同一单页计划。</summary>
-    private static void ValidateUpdateScope(int version, IReadOnlyList<string> actions, GenerationRuntimeParts? parts, string? configPageId, IReadOnlyList<string>? uniappPaths)
+    private static void ValidateUpdateScope(int version, IReadOnlyList<string> actions, GenerationRuntimeParts? parts, string? configPageId, IReadOnlyList<string>? uniappPaths, string? configTableId)
     {
         ArgumentNullException.ThrowIfNull(actions);
+        if (configTableId is not null)
+        {
+            if (version != 5 || configPageId is not null || uniappPaths is not null || parts is not null ||
+                actions.Count != 1 || actions[0] != SinglePage ||
+                !long.TryParse(configTableId, NumberStyles.None, CultureInfo.InvariantCulture, out var tableId) ||
+                tableId <= 0 || tableId.ToString(CultureInfo.InvariantCulture) != configTableId)
+                throw new InvalidOperationException("表级生成需要规范表ID和独立的v5范围。");
+            return;
+        }
         if (uniappPaths is not null)
         {
             if (version != 4 || configPageId is not null || parts is not null || actions.Count != 1 || actions[0] != Runtime ||

@@ -9,8 +9,9 @@ public sealed record GenerationUpdateRequest(string Type, int SchemaVersion, str
     string MetadataSha256, MetadataCatalog Metadata, string RequestSha256,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GenerationRuntimeParts? RuntimeParts=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths=null);
-public sealed record GenerationTargetIdentity(string ProjectId, string RootNamespace, string DatabaseProvider, int SinglePageProtocol = 3, int UniappPathsProtocol = 4);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? UniappPaths=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigTableId=null);
+public sealed record GenerationTargetIdentity(string ProjectId, string RootNamespace, string DatabaseProvider, int SinglePageProtocol = 3, int UniappPathsProtocol = 4, int TableModelProtocol = 5);
 public sealed record GenerationRequestPreparation(string Status, string RequestSha256, string CandidateDirectory, string PlanPath, GenerationUpdatePlan Plan);
 
 public sealed partial class LocalGenerationUpdater
@@ -23,16 +24,16 @@ public sealed partial class LocalGenerationUpdater
     }
 
     /// <summary>固定版本与单动作；元数据复制脱敏后计算摘要，不能把原始平台配置直接交给浏览器保存。</summary>
-    public static GenerationUpdateRequest CreateRequest(MetadataCatalog catalog, string action, GenerationRuntimeParts? runtimeParts=null, string? configPageId=null, IReadOnlyList<string>? uniappPaths=null)
+    public static GenerationUpdateRequest CreateRequest(MetadataCatalog catalog, string action, GenerationRuntimeParts? runtimeParts=null, string? configPageId=null, IReadOnlyList<string>? uniappPaths=null, string? configTableId=null)
     {
         if (!Scopes.Contains(action, StringComparer.Ordinal)) throw new InvalidOperationException("离线生成动作无效。");
         uniappPaths = NormalizeUniappPaths(uniappPaths);
-        var version = UpdateVersion(runtimeParts, configPageId, uniappPaths);
-        ValidateUpdateScope(version, [action], runtimeParts, configPageId, uniappPaths);
+        var version = UpdateVersion(runtimeParts, configPageId, uniappPaths, configTableId);
+        ValidateUpdateScope(version, [action], runtimeParts, configPageId, uniappPaths, configTableId);
         var published = GenerationMetadataPublisher.Publish(catalog).Metadata;
         MetadataValidation.Validate(published);
         var request = new GenerationUpdateRequest("metarillUpdateRequest", version, action, published.YzProjectId, CanonicalHash(published),
-            published, "", runtimeParts, configPageId, uniappPaths);
+            published, "", runtimeParts, configPageId, uniappPaths, configTableId);
         request = request with { RequestSha256 = Hash(Encode(request)) };
         ValidateRequest(request);
         return request;
@@ -78,13 +79,15 @@ public sealed partial class LocalGenerationUpdater
 
         var customSources=new FrontendCustomSources(Safe(target,"frontend"),before.Frontend.CustomFiles??[]);
         // 定向同步沿用本机已安装配置中的运行时值，例如默认主题。
-        var release = request.UniappPaths is not null ? PageUpdateSource(before) :
+        var release = request.ConfigTableId is { } tableId
+            ? ComposeTableModelUpdate(PageUpdateSource(before), request.Metadata, tableId)
+            : request.UniappPaths is not null ? PageUpdateSource(before) :
             request.ConfigPageId is { } pageId ? ComposePageUpdate(PageUpdateSource(before), request.Metadata, pageId) : request.Metadata;
         if(before.Management is not null)new ApplicationPackager().CreateManagement(release,candidate,before.Package.RootNamespace,source,before.Management.Module.Binding.ManagementAdminTypeId,customSources);
         else new ApplicationPackager().Create(release,candidate,before.Package.RootNamespace,source,ApplicationPackageMode.FullApplication,customSources);
         try
         {
-            var plan = Preview(target, candidate, [request.Action], request.RuntimeParts, request.ConfigPageId, request.UniappPaths);
+            var plan = Preview(target, candidate, [request.Action], request.RuntimeParts, request.ConfigPageId, request.UniappPaths, request.ConfigTableId);
             WritePlan(plan, output);
             return new(plan.CanApply ? "preview-ready" : "dependencies-required", request.RequestSha256, candidate, output, plan);
         }
@@ -98,7 +101,7 @@ public sealed partial class LocalGenerationUpdater
     public static void ValidateRequest(GenerationUpdateRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ValidateUpdateScope(request.SchemaVersion, [request.Action], request.RuntimeParts, request.ConfigPageId, request.UniappPaths);
+        ValidateUpdateScope(request.SchemaVersion, [request.Action], request.RuntimeParts, request.ConfigPageId, request.UniappPaths, request.ConfigTableId);
         if (request.Type != "metarillUpdateRequest" || !Scopes.Contains(request.Action, StringComparer.Ordinal)
             || request.Metadata is null || !long.TryParse(request.ProjectId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0 || id.ToString(CultureInfo.InvariantCulture) != request.ProjectId
             || request.Metadata.YzProjectId != request.ProjectId || !ValidHash(request.MetadataSha256) || !ValidHash(request.RequestSha256)) throw new InvalidOperationException("离线请求版本、动作或项目身份无效。");
@@ -106,7 +109,13 @@ public sealed partial class LocalGenerationUpdater
         if (CanonicalHash(request.Metadata) != request.MetadataSha256 || CanonicalHash(GenerationMetadataPublisher.Publish(request.Metadata).Metadata) != request.MetadataSha256
             || Hash(Encode(request with { RequestSha256 = "" })) != request.RequestSha256) throw new InvalidOperationException("离线请求摘要不一致或含未发布的敏感配置。");
         if (Encode(request).Length > 4 * 1024 * 1024) throw new InvalidOperationException("离线请求超过4MiB限制。");
-        if (request.ConfigPageId is { } pageId)
+        if (request.ConfigTableId is { } tableId)
+        {
+            if (!request.Metadata.ConfigTables.Any(table => table.Id == tableId) ||
+                request.Metadata.ConfigPages.Any(page => page.ConfigTableId == tableId))
+                throw new InvalidOperationException("表级请求必须指定当前项目中的零配置页表。");
+        }
+        else if (request.ConfigPageId is { } pageId)
         {
             if (!request.Metadata.ConfigPages.Any(page => page.Id == pageId))
                 throw new InvalidOperationException("单页生成请求没有当前项目的指定页面。");

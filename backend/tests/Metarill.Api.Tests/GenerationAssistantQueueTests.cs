@@ -532,6 +532,49 @@ public sealed class GenerationAssistantQueueTests : IDisposable
             "failed", null, [], 0, 0, 0, 0, errorCode, issue);
     }
 
+    [Fact]
+    public void Table_without_pages_uses_one_scoped_model_receipt_and_does_not_lease_to_older_helpers()
+    {
+        const string action = "generate-single-page";
+        var queue = Queue();
+        queue.Bind(agent, new(binding, "Example.Assistant", new string('a', 64), "apply", [action]));
+        var catalog = Metarill.Testing.LinkedCheckboxCatalogFixture.Create(web.ProjectId, "5");
+        catalog.ConfigTables.Add(new() { Id = "599", YzProjectId = web.ProjectId, TableName = "empty_model" });
+        var batchId = Guid.NewGuid().ToString("D");
+        var batch = queue.EnqueueTable(web, batchId, binding, "599", catalog);
+        Assert.Equal("queued", batch.Status);
+        Assert.Equal("not_started", batch.Model!.Status);
+        Assert.Empty(batch.Pages);
+        Assert.Null(queue.Claim(agent, binding, supportsSinglePage: true, supportsUniappPaths: true));
+
+        var reopened = Queue();
+        var work = reopened.Claim(agent, binding, supportsTableModel: true)!;
+        Assert.Equal(5, work.Snapshot.SchemaVersion);
+        Assert.Equal("599", work.Snapshot.ConfigTableId);
+        Assert.Null(work.Snapshot.ConfigPageId);
+        Assert.Null(queue.Claim(agent, binding, supportsSinglePage: true));
+        var plan = new string('b', 64);
+        queue.Report(agent, new(binding, work.RequestId, work.LeaseId, work.Snapshot.RequestSha256,
+            "preview-ready", plan, [], 2, 1, 0, 0));
+        Assert.False(queue.FindTable(web, batchId)!.Applied);
+        Assert.Empty(queue.Approvals(agent, new(binding, work.Snapshot.MetadataSha256)));
+        var authorize = new AssistantAuthorizeRequest(binding, Guid.NewGuid().ToString("D"), work.Snapshot.MetadataSha256,
+            [work.RequestId], [action], plan, ConfigTableId: "599");
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(agent, authorize with { ConfigTableId = "598" }, work.Snapshot.MetadataSha256));
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(agent, authorize with { ConfigTableId = null }, work.Snapshot.MetadataSha256));
+        var ticket = queue.Authorize(agent, authorize, work.Snapshot.MetadataSha256);
+        Assert.Equal("599", Assert.Single(ticket.Approvals).ConfigTableId);
+        var verify = new AssistantTicketRequest(binding, ticket.GroupId, ticket.TicketSha256, plan, ConfigTableId: "599");
+        Assert.Throws<UnauthorizedAccessException>(() => queue.VerifyTicket(agent, verify with { ConfigTableId = "598" }, work.Snapshot.MetadataSha256));
+        Assert.Equal(ticket.TicketSha256, queue.VerifyTicket(agent, verify, work.Snapshot.MetadataSha256).TicketSha256);
+        queue.ReportApplication(agent, new(binding, ticket.GroupId, ticket.TicketSha256, plan, "applied", 3, 0, 0));
+        var result = Queue().FindTable(web, batchId)!;
+        Assert.True(result.Applied);
+        Assert.Equal(work.RequestId, result.Model!.RequestId);
+        Assert.Empty(result.Pages);
+        Assert.Null(queue.Claim(agent, binding, supportsTableModel: true));
+    }
+
     /// <summary>模拟已取得按钮互斥，完整执行仓储、授权、快照及持久队列。</summary>
     private sealed class InlineButtonGuard : IBusinessButtonExecutionGuard
     {

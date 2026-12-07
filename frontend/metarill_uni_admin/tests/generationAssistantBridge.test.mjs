@@ -209,6 +209,25 @@ test('原首页、表列表和表详情按同一表投递，所有页面应用�
  }
 })
 
+test('零配置页表继续等待模型回执，实际应用后才显示完成', async () => {
+ const f = fixture(), table = '9007199254740993';
+ f.helper.start('generate-table-pages', { method: 'POST', url: '/admin/custom/config_table/generate_all?id=' + table });
+ f.bindings();
+ await turn();
+ const queued = { ...tableView(table, 'queued', []), model: { requestId: null, status: 'not_started', applied: false } };
+ f.requests.at(-1).success({ code: 200, data: queued });
+ await turn();
+ assert.equal(f.toasts.some(item => item.icon === 'success'), false);
+ f.timers.shift()();
+ await turn();
+ assert.equal(f.requests.at(-1).url, '/admin/sys/generation-assistant/table-requests/' + id);
+ f.requests.at(-1).success({ code: 200, data: { ...queued, status: 'applied', applied: true,
+  model: { requestId: id, status: 'applied', applied: true } } });
+ await turn();
+ assert.equal(f.toasts.filter(item => item.icon === 'success').length, 1);
+ assert.equal(f.requests.filter(item => item.method === 'POST').length, 1);
+});
+
 test('按表提交结果未知仍只回读，拒绝错表并显示部分失败',async()=>{
  const table='9007199254740993', action='generate-table-pages'
  for(const wrong of [false,true]) {

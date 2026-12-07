@@ -69,6 +69,13 @@ File.WriteAllText(Path.Combine(args[0],"targeted-runtime-snapshot.json"),JsonSer
  LocalGenerationUpdater.CreateRequest(catalog,"sync-runtime",uniappPaths:["common/utils.js"]),json));
 File.WriteAllText(Path.Combine(args[0],"snapshots.json"),JsonSerializer.Serialize(new[]{"generate-project-config","sync-runtime","generate-all-page"}.Select(action => LocalGenerationUpdater.CreateRequest(catalog,action)),json));
 File.WriteAllText(Path.Combine(args[0], "snapshot.json"), JsonSerializer.Serialize(LocalGenerationUpdater.CreateRequest(catalog, "generate-project-config"), json));
+if(!managed && !checkbox) {
+ const string table="2200000000090000200";
+ catalog.ConfigTables.Add(new() { Id=table, Name="助手表级验收", TableName="assistant_model", YzProjectId=catalog.YzProjectId });
+ catalog.ConfigColumns.Add(new() { Id="2200000000090000201", ConfigTableId=table, ColumnName="id", LogicalType="bigint", YzProjectId=catalog.YzProjectId });
+ File.WriteAllText(Path.Combine(args[0],"table-model-snapshot.json"),JsonSerializer.Serialize(
+  LocalGenerationUpdater.CreateRequest(catalog,"generate-single-page",configTableId:table),json));
+}
 if(filter is not null) {
  filter.Extra["isInFilter"]=JsonSerializer.SerializeToElement(0);
  File.WriteAllText(Path.Combine(args[0],"checkbox-failure-snapshot.json"),JsonSerializer.Serialize(
@@ -146,6 +153,33 @@ test('真实CLI v3确认和续传固定在原页面计划', { timeout: 300000 },
  assert.ok(f.state.requests.some(request=>request.path.endsWith('/helper/verify-ticket')&&request.body.configPageId===page));
  assert.equal(f.state.requests.filter(request=>request.path.endsWith('/helper/approvals')).length,0);
  await assert.rejects(stat(join(folder,'application-plan.json')),{code:'ENOENT'});
+});
+
+test('真实CLI应用零配置页表并在回执丢失后恢复原任务', { timeout: 300000 }, async t => {
+ const f = await fixture(t);
+ f.state.snapshot = JSON.parse(await readFile(join(f.root, 'table-model-snapshot.json'), 'utf8'));
+ const { configTableId, action, requestSha256, metadataSha256 } = f.state.snapshot;
+ assert.equal((await f.bind(['--mode', 'apply', '--allow-actions', action, '--confirm'])).code, 0);
+ f.state.approvals = [{ requestId: f.state.requestId, action, requestSha256, metadataSha256, configTableId }];
+ const target = join(f.root, 'target');
+ const routes = await readFile(join(target, 'frontend/pages.json'));
+ f.state.failApplicationReport = true;
+ const first = await f.run(['helper', 'poll', '--once']);
+ assert.equal(first.code, 1, first.stderr);
+ const plan = JSON.parse(await readFile(join(f.root, 'work', f.state.requestId, 'plan.json'), 'utf8'));
+ assert.equal(plan.schemaVersion, 5);
+ assert.equal(plan.configTableId, configTableId);
+ assert.deepEqual(await readFile(join(target, 'frontend/pages.json')), routes);
+ assert.ok(await stat(join(target, 'backend/generated/Services/AssistantModelService.cs')));
+ const applied = await fingerprint(target);
+ const retry = await f.run(['helper', 'poll', '--once']);
+ assert.equal(retry.code, 0, retry.stderr);
+ assert.equal(retry.data.applied, true);
+ assert.equal(await fingerprint(target), applied);
+ assert.deepEqual(f.state.applications[0], f.state.applications[1]);
+ assert.ok(f.state.requests.some(request => request.path.endsWith('/helper/claim') && request.body.supportsTableModel));
+ assert.ok(f.state.requests.some(request => request.path.endsWith('/helper/verify-ticket') && request.body.configTableId === configTableId));
+ assert.ok(!f.state.requests.some(request => request.path.endsWith('/helper/approvals')));
 });
 
 async function fingerprint(root) {
@@ -296,8 +330,9 @@ test('真实CLI设备一次关联保持原v1绑定且目标源码逐字不变',{
  // 单页生成已发布 v3 更新协议，设备关联仍使用上方核对的 v1 绑定结构。
  assert.equal(capabilities.runtimePartsProtocol,2);
  assert.equal(capabilities.uniappPathsProtocol,4);
- assert.deepEqual(capabilities.requestSchemaVersions,[1,2,3,4]);
- assert.deepEqual(capabilities.planSchemaVersions,[1,2,3,4]);
+ assert.equal(capabilities.tableModelProtocol,5);
+ assert.deepEqual(capabilities.requestSchemaVersions,[1,2,3,4,5]);
+ assert.deepEqual(capabilities.planSchemaVersions,[1,2,3,4,5]);
  const bodies=f.state.requests.filter(item=>item.path.endsWith('/bind-device')).map(item=>item.body);assert.equal(bodies.length,1);for(const body of bodies)assert.ok(Object.values(body).every(value=>value!==f.root&&value!==join(f.root,'target')));
 });
 test('真实CLI设备请求未知后固定原快照，配置改变不自动登记新范围',{timeout:180000},async t=>{

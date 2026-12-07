@@ -4,6 +4,7 @@ const id=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigIn
 export const SINGLE_PAGE = 'generate-single-page';
 export const validConfigPageId = id;
 export const UNIAPP_PATHS_PROTOCOL = 4;
+export const TABLE_MODEL_PROTOCOL = 5;
 
 /** 本机固定生成器复核发布清单。助手额外保持已确认路径的顺序和范围。 */
 export function validUniappPaths(paths) {
@@ -13,7 +14,7 @@ export function validUniappPaths(paths) {
   (index === 0 || paths[index - 1] < path));
 }
 export const sameUniappPaths = (left,right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
-export const scopeVersion = (scope) => scope.uniappPaths != null ? UNIAPP_PATHS_PROTOCOL : scope.configPageId != null ? 3 : scope.runtimeOrigin ? 2 : 1;
+export const scopeVersion = (scope) => scope.configTableId != null ? TABLE_MODEL_PROTOCOL : scope.uniappPaths != null ? UNIAPP_PATHS_PROTOCOL : scope.configPageId != null ? 3 : scope.runtimeOrigin ? 2 : 1;
 const keys=(value,names)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...names].sort().join(',');
 /** 两端必须明确bool，不把缺省值、未知字段或真值转换解释成范围。 */
 export function runtimePartsEqual(left,right){return [left,right].every(value=>keys(value,['backend','frontend'])&&typeof value.backend==='boolean'&&typeof value.frontend==='boolean'&&(value.backend||value.frontend))&&left.backend===right.backend&&left.frontend===right.frontend}
@@ -26,6 +27,13 @@ export function validateRuntimeOrigin(origin,binding){
 }
 /** 范围专用于对应协议，不能混入不同种类的确认。 */
 export function validateRuntimeSnapshot(snapshot,origin,binding){
+ if (snapshot?.schemaVersion === TABLE_MODEL_PROTOCOL) {
+  if (origin != null || snapshot.runtimeParts != null || snapshot.configPageId != null ||
+      snapshot.uniappPaths != null || snapshot.action !== SINGLE_PAGE || !id(snapshot.configTableId))
+   throw new CliError('表级生成需要明确的表和独立范围。','helper_invalid_work');
+  return null;
+ }
+ if (snapshot?.configTableId != null) throw new CliError('表级生成需要配套的表级协议。','helper_invalid_work');
  if(snapshot?.schemaVersion===UNIAPP_PATHS_PROTOCOL){
   if(origin!=null||snapshot.runtimeParts!=null||snapshot.configPageId!=null||snapshot.action!=='sync-runtime'||!validUniappPaths(snapshot.uniappPaths))
    throw new CliError('定向同步需要明确的前端运行时路径。','helper_invalid_work');
@@ -45,7 +53,16 @@ export function validateRuntimeSnapshot(snapshot,origin,binding){
  return origin;
 }
 /** 固定准备计划必须保留v2单范围；无来源计划沿原v1，禁止降级后重新做全端preview。 */
-export function validateRuntimePlan(plan,origin,configPageId=null,uniappPaths=null){
+export function validateRuntimePlan(plan,origin,configPageId=null,uniappPaths=null,configTableId=null){
+ if (configTableId != null) {
+  if (origin != null || configPageId != null || uniappPaths != null || !id(configTableId) ||
+      plan?.schemaVersion !== TABLE_MODEL_PROTOCOL || plan.configTableId !== configTableId ||
+      plan.configPageId != null || plan.runtimeParts != null || plan.uniappPaths != null ||
+      !Array.isArray(plan.actions) || plan.actions.length !== 1 || plan.actions[0] !== SINGLE_PAGE)
+   throw new CliError('表级应用必须沿用已预览的表和计划。','helper_invalid_plan');
+  return;
+ }
+ if (plan?.configTableId != null) throw new CliError('其他应用计划不能混入表级范围。','helper_invalid_plan');
  if(uniappPaths!=null){
   if(origin!=null||configPageId!=null||plan?.configPageId!=null||plan?.runtimeParts!=null||
      plan?.schemaVersion!==UNIAPP_PATHS_PROTOCOL||!validUniappPaths(uniappPaths)||!sameUniappPaths(plan.uniappPaths,uniappPaths)||

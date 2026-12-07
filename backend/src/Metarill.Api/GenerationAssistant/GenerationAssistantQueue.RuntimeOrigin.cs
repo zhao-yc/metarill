@@ -4,9 +4,9 @@ namespace Metarill.Api.GenerationAssistant;
 public sealed partial class GenerationAssistantQueue
 {
     /// <summary>兼容原v1单次扫描领取；只有确需查库的v2才先返回来源，随后按精确请求ID再次持锁领取。</summary>
-    public AssistantClaimPreparation PrepareClaim(AssistantOwner owner,string bindingId,bool supportsSinglePage=false,bool supportsUniappPaths=false)=>Locked<AssistantClaimPreparation>(()=>
+    public AssistantClaimPreparation PrepareClaim(AssistantOwner owner,string bindingId,bool supportsSinglePage=false,bool supportsUniappPaths=false,bool supportsTableModel=false)=>Locked<AssistantClaimPreparation>(()=>
     {
-        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId,supportsSinglePage,supportsUniappPaths,prepareTablePage:true);
+        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId,supportsSinglePage,supportsUniappPaths,prepareTablePage:true,supportsTableModel);
         if(task is null)return new(null,null);
         return task.RuntimeOrigin is{} origin?new(null,new(task.RequestId,origin)):new(LeaseWork(task),null);
     });
@@ -35,7 +35,7 @@ public sealed partial class GenerationAssistantQueue
     /// <summary>结构与摘要范围是持久协议的一部分；普通入口承接非设备范围，分端只能v2运行时且与真实设备启用端一致。</summary>
     private static void ValidateRuntimeSnapshot(AssistantOwner owner,GenerationUpdateRequest snapshot,AssistantRuntimeOrigin? origin)
     {
-        if(origin is null){if(snapshot.SchemaVersion is not (1 or 3 or 4)||snapshot.RuntimeParts is not null)throw new InvalidOperationException("分端任务缺少固定设备来源，不能走普通入口。");return;}
+        if(origin is null){if(snapshot.SchemaVersion is not (1 or 3 or 4 or 5)||snapshot.RuntimeParts is not null)throw new InvalidOperationException("分端任务缺少固定设备来源，不能走普通入口。");return;}
         ArgumentNullException.ThrowIfNull(origin.Device);DeviceScope(owner,origin.Device);RequireHash(origin.AssociationSha256);
         if(snapshot.SchemaVersion!=2||snapshot.Action!="sync-runtime"||snapshot.RuntimeParts!=origin.Device.Parts)throw new InvalidOperationException("分端任务范围与固定设备来源不符。");
     }
