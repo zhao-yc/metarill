@@ -5,7 +5,7 @@ namespace Metarill.Cli;
 
 internal sealed partial class YzpCutoverWritePlan
 {
-    private const string PlatformProjectId = "1608097412978577409";
+    internal const string PlatformProjectId = "1608097412978577409";
     private const string FirstMenuTableId = "1670722093885591553";
     private const string SecondMenuTableId = "1692453113676627970";
     private const string WorkbenchMenuId = "2200000000000000305";

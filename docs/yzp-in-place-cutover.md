@@ -74,7 +74,7 @@ metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --sour
 | `config_page_column` | `yz_project_id` |
 | `config_index` | `is_unique` |
 
-旧库缺少 `logical_type` 时新增可空列，旧记录留空，待核对实际字段类型以后回填。小数精度与位数、页面字段项目和索引唯一性同样留给数据回填。原库没有显式空串默认值标志，因此新增 `is_empty_string_default` 用 `0` 延续旧行为。字段类型和归属补齐前，切换 C# 模板版本会被拦截。
+旧库缺少 `logical_type` 时新增可空列，旧记录留空。小数精度与位数、页面字段项目和索引唯一性一同由下节接管事务回填。原库没有显式空串默认值标志，因此新增 `is_empty_string_default` 用 `0` 延续旧行为。字段类型和归属补齐前，切换 C# 模板版本会被拦截。
 
 ### 目标库结构计划与执行
 
@@ -135,6 +135,22 @@ metarill cutover data-apply @cutover --confirm-sha $reviewSha256
 执行阶段锁定读取原配置与授权，重新计算摘要后在单个事务插入新菜单、补归属和写入目标授权。旧授权文档保留，新增授权使用非空的旧菜单键 `0`，使原 V8 的空键文档查询继续识别原记录。提交前重新比较预期数据。成功后再次预览应显示零变更，遇到提交回执不确定时也先重新预览。项目模板版本可随同数据显式切换，结构升级仍按上节执行。
 
 2026-12-08，以 Release 严格编译运行元数据测试，1,592 项通过、42 项条件跳过，其中接管专项 22 项全部通过。离线事务用例覆盖预览与确认之间的漂移、写到一半失败、提交前回读不符和重复预览零变化，实库专项继续跟踪。
+
+### 接管时回填旧元数据
+
+结构升级后，在数据预览和执行中启用 `--backfill-legacy-metadata`。该选项只读取当前项目活动表和父页下的活动记录，可以与模板切换在同一事务完成。
+
+```powershell
+metarill cutover data-preview @cutover --backfill-legacy-metadata --switch-template-version
+metarill cutover data-apply @cutover --backfill-legacy-metadata --switch-template-version --confirm-sha $reviewSha256
+```
+
+- 字段逻辑类型优先依据自举项目在当前库的实际存储类型。其余字段使用明确的旧类型，旧类型为空时可使用同项目、同表、同字段 ID 和名称的显式发布类型。明确的旧类型或实际类型与同一字段的目标声明冲突时停止，保留原记录。
+- 小数精度与位数来自旧长度或可核实的实际小数声明。已有一个数值时，核对其与来源一致后补齐另一个。完整、合法的现有标记继续使用。
+- 页面字段的项目取当前活动父页的明确项目，已有不同项目时停止。索引唯一性按旧 `NORMAL`／`UNIQUE` 依次写入 `0`／`1`，已有合法标记继续使用。
+- `changes.metadataBackfills` 列出精确的字符串 ID、旧值、来源和目标赋值。项目及父记录按完整 ID 联接，兼容旧 VARCHAR 关联列。写入时复核旧值，提交前逐项回读新值，任一冲突或写入失败时整批回滚。完成后重复预览应无回填变化。
+
+2026-12-08 的 76 项接管专项通过。已覆盖缺失值、精度冲突、跨项目归属、未知索引、旧依据改变、末段回滚和有效但错误的回读值。旧结构参考中的 `config_child.sort_no` 类型与发布声明仍有差异，待按实际目标结构核对。实际库回填及类型差异处理继续跟踪。
 
 ### 接管时切换项目模板版本
 

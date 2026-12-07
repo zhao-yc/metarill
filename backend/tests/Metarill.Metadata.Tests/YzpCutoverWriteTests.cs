@@ -9,7 +9,7 @@ using static Metarill.Cli.YzpCutoverWritePlan;
 
 namespace Metarill.Metadata.Tests;
 
-public sealed class YzpCutoverWriteTests
+public sealed partial class YzpCutoverWriteTests
 {
     private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
     private const string OldV8Version = "9007199254740993";
@@ -21,13 +21,16 @@ public sealed class YzpCutoverWriteTests
         Assert.Equal(4, checks.Count);
         Assert.Contains("`logical_type` IS NULL", checks["config_column.logical_type"]);
         Assert.Contains("`precision` IS NULL OR c.`scale` IS NULL", checks["config_column.precision/scale"]);
-        Assert.Contains("f.`yz_project_id` <> @p0", checks["config_page_column.yz_project_id"]);
+        Assert.Contains("CAST(f.yz_project_id AS BINARY) <> CAST(@p0 AS BINARY)", checks["config_page_column.yz_project_id"]);
         Assert.Contains("`is_unique` IS NULL", checks["config_index.is_unique"]);
+        Assert.Contains("CAST(c.config_table_id AS BINARY)", checks["config_column.logical_type"]);
+        Assert.Contains("CAST(f.config_page_id AS BINARY)", checks["config_page_column.yz_project_id"]);
+        Assert.Contains("CAST(i.config_table_id AS BINARY)", checks["config_index.is_unique"]);
         Assert.All(checks.Values, sql =>
         {
             Assert.StartsWith("SELECT ", sql);
-            Assert.Contains("`yz_project_id` = @p0", sql);
-            Assert.Contains("`delete_no` IS NULL", sql);
+            Assert.Contains("yz_project_id AS BINARY) = CAST(@p0 AS BINARY)", sql);
+            Assert.Contains("delete_no IS NULL", sql);
             Assert.EndsWith("LIMIT 1", sql);
         });
     }
@@ -122,6 +125,10 @@ public sealed class YzpCutoverWriteTests
         await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync([.. args, "--confirm-sha", "bad"], output));
         await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(
             [.. args, "--switch-template-version", "--switch-template-version", "--confirm-sha", new string('a', 64)], output));
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(
+            [.. args, "--backfill-legacy-metadata", "--switch-template-version"], output));
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(
+            [.. args, "--backfill-legacy-metadata", "--backfill-legacy-metadata", "--confirm-sha", new string('a', 64)], output));
         Assert.Empty(output.ToString());
     }
 
@@ -263,7 +270,8 @@ public sealed class YzpCutoverWriteTests
         Assert.Equal(0, db.Writes);
     }
 
-    private static YzpCutoverWritePlan Create(bool switchTemplateVersion = false) => Read(Source, Conversion(), Published, switchTemplateVersion);
+    private static YzpCutoverWritePlan Create(bool switchTemplateVersion = false, bool backfillLegacyMetadata = false) =>
+        Read(Source, Conversion(), Published, switchTemplateVersion, backfillLegacyMetadata);
     private static byte[] Bytes(string value) => Encoding.UTF8.GetBytes(value);
     private static byte[] Conversion() => Bytes("""
         {"schemaVersion":1,"readyForApply":false,"sourceSha256":"SOURCE_SHA","yzProjectId":"101",
@@ -291,16 +299,20 @@ public sealed class YzpCutoverWriteTests
             });
         internal List<FoundGrant> Grants { get; private set; } = [];
         internal ProjectTemplate? Template { get; set; }
+        internal YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata { get; set; }
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
         private List<FoundGrant>? workingGrants;
         private ProjectTemplate? workingTemplate;
+        private YzpCutoverLegacyMetadata.Snapshot? workingLegacyMetadata;
         internal int Writes { get; private set; }
         internal int Commits { get; private set; }
         internal int? FailAt { get; set; }
         internal bool SkipLastGrant { get; set; }
         internal bool SkipTemplateWrite { get; set; }
+        internal bool ChangeIndexReadback { get; set; }
 
-        public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants, workingTemplate ?? Template));
+        public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
+            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata));
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {
@@ -326,6 +338,26 @@ public sealed class YzpCutoverWriteTests
                 Write();
                 workingGrants.Add(new(grant, "0", plan.Project, Deleted: false));
             }
+            foreach (var backfill in changes.MetadataBackfills)
+            {
+                Write();
+                var snapshot = workingLegacyMetadata ?? LegacyMetadata!;
+                var id = Id(backfill.Id);
+                workingLegacyMetadata = backfill.Table switch
+                {
+                    "config_column" => snapshot with { Columns = snapshot.Columns.Select(row => row.Id != id ? row : row with
+                    {
+                        Logical = (string?)backfill.To.GetValueOrDefault("logical_type", row.Logical),
+                        Precision = (int?)backfill.To.GetValueOrDefault("precision", row.Precision),
+                        Scale = (int?)backfill.To.GetValueOrDefault("scale", row.Scale),
+                    }).ToArray() },
+                    "config_page_column" => snapshot with { PageFields = snapshot.PageFields.Select(row => row.Id != id ? row :
+                        row with { Project = (string)backfill.To["yz_project_id"]! }).ToArray() },
+                    "config_index" => snapshot with { Indexes = snapshot.Indexes.Select(row => row.Id != id ? row :
+                        row with { Unique = ChangeIndexReadback ? 1 - (int)backfill.To["is_unique"]! : (int)backfill.To["is_unique"]! }).ToArray() },
+                    _ => throw new InvalidOperationException("测试回填表不在范围内。"),
+                };
+            }
             if (changes.ProjectVersion is { } template && !SkipTemplateWrite)
             {
                 Write();
@@ -345,9 +377,11 @@ public sealed class YzpCutoverWriteTests
             if (workingRows is not null) Rows = workingRows;
             if (workingGrants is not null) Grants = workingGrants;
             if (workingTemplate is not null) Template = workingTemplate;
+            if (workingLegacyMetadata is not null) LegacyMetadata = workingLegacyMetadata;
             workingRows = null;
             workingGrants = null;
             workingTemplate = null;
+            workingLegacyMetadata = null;
             return Task.CompletedTask;
         }
     }

@@ -33,24 +33,26 @@ internal sealed partial class YzpCutoverWritePlan
     internal required IReadOnlyList<Grant> Grants { get; init; }
     internal required IReadOnlyList<long> Roles { get; init; }
     internal bool SwitchTemplateVersion { get; init; }
+    internal IReadOnlyDictionary<(long Table, long Column, string Name), string>? LegacyColumnTypes { get; init; }
     internal MenuWorkbenchReplacement? MenuWorkbench { get; init; }
     internal IReadOnlyList<Row> WorkbenchSeeds { get; init; } = [];
 
-    internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion = false)
+    internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion = false,
+        bool backfillLegacyMetadata = false)
     {
-        var plan = Compile(snapshot, conversion, published, switchTemplateVersion, out var review);
+        var plan = Compile(snapshot, conversion, published, switchTemplateVersion, backfillLegacyMetadata, out var review);
         return plan ?? throw new InvalidOperationException(
             $"有 {review.Issues.Length} 项发布目录差异。请用 metarill cutover publication-check 查看标识、原绑定和原因。");
     }
 
     internal static PublicationReview CheckPublication(byte[] snapshot, byte[] conversion, byte[] published)
     {
-        _ = Compile(snapshot, conversion, published, false, out var review);
+        _ = Compile(snapshot, conversion, published, false, false, out var review);
         return review;
     }
 
     private static YzpCutoverWritePlan? Compile(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion,
-        out PublicationReview review)
+        bool backfillLegacyMetadata, out PublicationReview review)
     {
         using var source = JsonDocument.Parse(Utf8(snapshot));
         var policy = YzpCutoverDataCommand.ReadSourcePolicy(Encoding.UTF8.GetBytes(source.RootElement.GetRawText()));
@@ -157,6 +159,7 @@ internal sealed partial class YzpCutoverWritePlan
         {
             Project = plan.YzProjectId, PlanSha256 = review.PlanSha256, PublishedSha256 = review.PublishedSha256,
             Source = root.Clone(), Policy = policy, SwitchTemplateVersion = switchTemplateVersion, MenuWorkbench = workbench,
+            LegacyColumnTypes = backfillLegacyMetadata ? YzpCutoverLegacyMetadata.ReadPublishedTypes(published, plan.YzProjectId) : null,
             WorkbenchSeeds = workbench is null ? [] : BuildWorkbenchSeeds(catalog, workbench),
             Menus = menus.Values.OrderBy(menu => Depth(menu, menus)).ThenBy(menu => Id(menu.Id)).Select(MenuRow).ToArray(),
             Owners = writes.OrderBy(row => row.Table, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),

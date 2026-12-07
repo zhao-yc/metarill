@@ -10,30 +10,26 @@ using static Metarill.Cli.YzpCutoverWritePlan;
 
 namespace Metarill.Cli;
 
-/// <summary>目标事务只写入已审查的菜单、归属、角色授权和显式选择的项目模板版本。</summary>
-internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
+/// <summary>目标事务只写入已审查的配置、角色授权、旧元数据回填和显式选择的项目模板版本。</summary>
+internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
     DbTransaction transaction, MySqlDatabaseProvider provider, bool lockRows) : ITargetTransaction
 {
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_role_permission"];
-    private static readonly string[] TemplateActivationTables = ["yz_project", "config_column", "config_page_column", "config_index"];
+    private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
     [
         ("config_column.logical_type",
-            "SELECT c.`id` FROM `config_column` c JOIN `config_table` t ON t.`id` = c.`config_table_id` " +
-            "WHERE t.`yz_project_id` = @p0 AND t.`delete_no` IS NULL AND c.`delete_no` IS NULL " +
+            "SELECT c.id " + ColumnJoin + ColumnScope +
             "AND (c.`logical_type` IS NULL OR TRIM(c.`logical_type`) = '') LIMIT 1"),
         ("config_column.precision/scale",
-            "SELECT c.`id` FROM `config_column` c JOIN `config_table` t ON t.`id` = c.`config_table_id` " +
-            "WHERE t.`yz_project_id` = @p0 AND t.`delete_no` IS NULL AND c.`delete_no` IS NULL " +
+            "SELECT c.id " + ColumnJoin + ColumnScope +
             "AND c.`logical_type` = 'decimal' AND (c.`precision` IS NULL OR c.`scale` IS NULL) LIMIT 1"),
         ("config_page_column.yz_project_id",
-            "SELECT f.`id` FROM `config_page_column` f JOIN `config_page` p ON p.`id` = f.`config_page_id` " +
-            "WHERE p.`yz_project_id` = @p0 AND p.`delete_no` IS NULL AND f.`delete_no` IS NULL " +
-            "AND (f.`yz_project_id` IS NULL OR f.`yz_project_id` <> @p0) LIMIT 1"),
+            "SELECT f.id " + PageFieldScope +
+            "AND (f.yz_project_id IS NULL OR CAST(f.yz_project_id AS BINARY) <> CAST(@p0 AS BINARY)) LIMIT 1"),
         ("config_index.is_unique",
-            "SELECT i.`id` FROM `config_index` i JOIN `config_table` t ON t.`id` = i.`config_table_id` " +
-            "WHERE t.`yz_project_id` = @p0 AND t.`delete_no` IS NULL AND i.`delete_no` IS NULL " +
+            "SELECT i.id " + IndexScope +
             "AND (i.`is_unique` IS NULL OR i.`is_unique` NOT IN (0, 1)) LIMIT 1"),
     ]);
     private readonly SnowflakeIdGenerator ids = new();
@@ -45,7 +41,8 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         if (!verifiedTables)
         {
             var tables = TargetTables.Concat(plan.WorkbenchSeeds.Select(row => row.Table));
-            if (plan.SwitchTemplateVersion) tables = tables.Concat(TemplateActivationTables);
+            if (plan.SwitchTemplateVersion || plan.LegacyColumnTypes is not null) tables = tables.Concat(LegacyMetadataTables);
+            if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
                 await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token);
@@ -66,7 +63,9 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
-        if (template?.LegacyVersionName?.Trim() == "v8") await RequireLegacyMetadataReadyAsync(token);
+        if (template?.LegacyVersionName?.Trim() == "v8" && plan.LegacyColumnTypes is null)
+            await RequireLegacyMetadataReadyAsync(token);
+        var metadata = plan.LegacyColumnTypes is not null ? await ReadLegacyMetadataAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
         foreach (var row in plan.WorkbenchSeeds.Concat(plan.Menus).Concat(plan.Owners))
         {
@@ -80,7 +79,7 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             if (await reader.ReadAsync(token)) throw new InvalidOperationException("目标配置标识重复。");
             found.Add((row.Table, row.Id), values);
         }
-        return new(found, await ReadGrantsAsync(token), template);
+        return new(found, await ReadGrantsAsync(token), template, metadata);
     }
 
     /// <summary>旧项目切换模板前确认新增列已回填，避免字段变成文本、页面字段漏读或索引丢失唯一性。</summary>
@@ -232,6 +231,8 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             };
             await InsertAsync("yz_role_permission", ids.NextId(), row, token);
         }
+        foreach (var backfill in changes.MetadataBackfills)
+            await WriteBackfillAsync(backfill, token);
         if (changes.ProjectVersion is { } template)
         {
             // 只赋值模板列，旧值用二进制文本比较，避免长标识被转成浮点数。
