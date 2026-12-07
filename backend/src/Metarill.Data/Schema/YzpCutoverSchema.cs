@@ -22,7 +22,7 @@ public static partial class YzpCutoverSchema
         ("config_custom_page", ["yz_admin_type_id", "is_query", "config_first_menu_id"]),
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id", "yz_project_id"]),
         ("yz_role", ["yz_project_id"]),
-        ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default", "config_table_id", "yz_project_id"]),
+        ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default", "config_table_id", "yz_project_id", "is_copy", "control_width"]),
         ("config_page_column", ["yz_project_id", "config_column_id", "config_page_id"]),
         ("config_index", ["is_unique", "config_table_id", "yz_project_id"]),
         ("config_index_column", ["config_index_id", "config_column_id", "yz_project_id"]),
@@ -127,7 +127,7 @@ public static partial class YzpCutoverSchema
                     var stored = reference == DirectoryReference
                         ? existing.Columns.SingleOrDefault(field => field.Name == column)
                         : RequiredColumn(existing, column);
-                    if (stored is not null && TryVarcharLength(stored.StoreType, out _))
+                    if (stored is not null && (reference.ConvertsToText ? stored.StoreType == "int" : TryVarcharLength(stored.StoreType, out _)))
                     {
                         var converted = ConvertReferenceColumn(current, existing, stored, configured, reference);
                         statements.Add(converted.Change);
@@ -137,7 +137,8 @@ public static partial class YzpCutoverSchema
                     // 改型失败续跑时，已完成的列保留核验后的默认值和原注释。
                     if (stored is { Generated: false, PrimaryKey: false } &&
                         stored.StoreType == reference.TargetType && configured.StoreType == reference.TargetType &&
-                        stored.Nullable == configured.Nullable && (stored.DefaultSql is null || reference.AcceptsValue(stored.DefaultSql)))
+                        stored.Nullable == configured.Nullable &&
+                        (reference.ConvertsToText || stored.DefaultSql is null || reference.AcceptsValue(stored.DefaultSql)))
                         return stored;
                     if (reference.TargetType == "int")
                         throw new InvalidOperationException($"旧列 {reference.Description} 既不是可接管的文本列，也不是发布模型的可空有符号 INT。");
@@ -149,6 +150,9 @@ public static partial class YzpCutoverSchema
                     throw new InvalidOperationException("旧自定义页查询开关需要先核对实际列定义。");
                 return query;
             }).ToArray();
+            // 文本列继承表字符集，改型前按同表的全部目标列重新核对受影响的索引键长。
+            if (table == "config_column")
+                VerifyColumnOptionIndexLengths(existing, selected, statements);
             var target = new TableSchema(table, selected);
             var difference = Compare(target with
             {
@@ -190,7 +194,7 @@ public static partial class YzpCutoverSchema
         var managerPlan = desired.FindIndex(table => table.Name == manager.Name);
         desired[managerPlan] = desired[managerPlan] with { Columns = [.. desired[managerPlan].Columns, desiredPassword] };
         return new(new(current.Database, desired.ToArray()), MySqlSchemaPlanner.Fingerprint(platform), statements.OrderBy(change => IsReferenceConversion(change) ? 0 : 1).ToArray(),
-            changes.OrderBy(change => IsNumericConversion(change.Kind) ? 0 : 1).ToArray());
+            changes.OrderBy(change => IsConversion(change.Kind) ? 0 : 1).ToArray());
 
         IReadOnlyList<SchemaChange> Compare(TableSchema expected) =>
             MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));

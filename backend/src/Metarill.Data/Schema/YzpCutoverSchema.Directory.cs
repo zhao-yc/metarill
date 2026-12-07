@@ -18,16 +18,18 @@ public static partial class YzpCutoverSchema
     internal const string ButtonTypeNormalization = "normalizeEmptyButtonType";
     internal const string PlatformReferenceConversion = "convertPlatformReferenceId";
     internal const string PlatformReferenceNormalization = "normalizeEmptyPlatformReferenceIds";
+    private const string ColumnOptionConversion = "convertColumnOptionText";
 
-    internal sealed record LegacyReference(string Table, string Column, string ConversionKind, string NormalizationKind,
+    internal sealed record LegacyReference(string Table, string Column, string ConversionKind, string? NormalizationKind,
         string TargetType = "bigint", bool Nullable = true)
     {
         public string Description => Table + "." + Column;
-        public bool AcceptsValue(string value) => TargetType == "int"
+        public bool ConvertsToText => ConversionKind == ColumnOptionConversion;
+        public bool AcceptsValue(string value) => TargetType == "int" || ConvertsToText
             ? int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) &&
                 number.ToString(CultureInfo.InvariantCulture) == value
             : IsLegacyReferenceId(value);
-        public string ExpectedValue => TargetType == "int" ? "有符号 INT" : "正有符号 BIGINT";
+        public string ExpectedValue => ConvertsToText ? "原有的有符号 INT 文本" : TargetType == "int" ? "有符号 INT" : "正有符号 BIGINT";
     }
 
     // 仅改明确列出的旧文本列。原认证 Token、主键和路径不在范围内。
@@ -64,26 +66,37 @@ public static partial class YzpCutoverSchema
     private static LegacyReference PlatformReference(string table, string column, bool nullable = true) =>
         new(table, column, PlatformReferenceConversion, PlatformReferenceNormalization, Nullable: nullable);
 
-    private static IEnumerable<LegacyReference> LegacyNumericColumns => [.. LegacyReferences, .. PlatformReferences, ChildSortOrder, ButtonType];
+    // 原 DDL 仍使用 INT，但 V8 Java 实体及当前发布字段均按字符串表达这两个选项。
+    private static readonly LegacyReference[] ColumnOptions =
+    [
+        new("config_column", "is_copy", ColumnOptionConversion, null, "varchar(50)"),
+        new("config_column", "control_width", ColumnOptionConversion, null, "varchar(50)"),
+    ];
+
+    internal static bool IsColumnOption(string table, string column) =>
+        ColumnOptions.Any(option => option.Table == table && option.Column == column);
+
+    private static IEnumerable<LegacyReference> ConversionColumns =>
+        [.. LegacyReferences, .. PlatformReferences, .. ColumnOptions, ChildSortOrder, ButtonType];
 
     private static LegacyReference? FindReference(string table, string column) =>
-        LegacyNumericColumns.SingleOrDefault(reference => reference.Table == table && reference.Column == column);
+        ConversionColumns.SingleOrDefault(reference => reference.Table == table && reference.Column == column);
 
     internal static LegacyReference ReferenceFor(SchemaChange statement) =>
-        LegacyNumericColumns.Single(reference => reference.Table == statement.Table && reference.Column == statement.Column
+        ConversionColumns.Single(reference => reference.Table == statement.Table && reference.Column == statement.Column
             && reference.ConversionKind == statement.Kind);
 
     internal static bool IsReferenceConversion(SchemaChange statement) =>
-        IsNumericConversion(statement.Kind);
+        IsConversion(statement.Kind);
 
-    private static bool IsNumericConversion(string kind) =>
-        kind is DirectoryConversion or DeviceReferenceConversion or ChildSortConversion or ButtonTypeConversion or PlatformReferenceConversion;
+    private static bool IsConversion(string kind) =>
+        kind is DirectoryConversion or DeviceReferenceConversion or ChildSortConversion or ButtonTypeConversion or PlatformReferenceConversion or ColumnOptionConversion;
 
     internal static bool IsReferenceStep(SchemaChange statement) =>
         IsReferenceConversion(statement) || statement.Kind is DirectoryNormalization or DeviceReferenceNormalization or
             ChildSortNormalization or ButtonTypeNormalization or PlatformReferenceNormalization;
 
-    /// <summary>转换明确允许的旧文本列，保留原可空性、默认值、注释和原索引定义。</summary>
+    /// <summary>转换明确允许的旧列，保留原可空性、默认值、注释和原索引定义。</summary>
     private static (ColumnSchema Column, SchemaChange Change) ConvertReferenceColumn(
         DatabaseSchema current, TableSchema table, ColumnSchema old, ColumnSchema target, LegacyReference reference)
     {
@@ -101,29 +114,47 @@ public static partial class YzpCutoverSchema
         var mode = current.NoBackslashEscapes ? "NO_BACKSLASH_ESCAPES" : null;
         var raw = table.SnapshotDefinition is { } ddl ? MySqlTableDefinition.ColumnDefinition(ddl, reference.Column, mode) : null;
         var nullDeclaration = reference.Nullable ? @"(?:\s+NULL)?" : @"\s+NOT NULL";
-        var declaration = Regex.Match(raw ?? "", @"\A" + Regex.Escape(old.StoreType) +
-            @"(?:\s+CHARACTER SET \w+)?(?:\s+COLLATE \w+)?" + nullDeclaration +
-            @"(?:\s+DEFAULT (?<constant>NULL|'-?[0-9]*'))?(?:\s+COMMENT (?<comment>'.*'))?\z",
+        var oldType = reference.ConvertsToText ? @"int(?:\(\d+\))?" :
+            Regex.Escape(old.StoreType) + @"(?:\s+CHARACTER SET \w+)?(?:\s+COLLATE \w+)?";
+        var constant = reference.ConvertsToText ? @"NULL|-?[0-9]+|'-?[0-9]+'" : @"NULL|'-?[0-9]*'";
+        var declaration = Regex.Match(raw ?? "", @"\A" + oldType + nullDeclaration +
+            $@"(?:\s+DEFAULT (?<constant>{constant}))?(?:\s+COMMENT (?<comment>'.*'))?\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
         var comment = declaration.Groups["comment"].Value;
         if (!declaration.Success || comment.Length != 0 && MySqlTableDefinition.EndOfQuotedToken(comment, 0, !current.NoBackslashEscapes) != comment.Length - 1)
             throw new InvalidOperationException($"旧列 {reference.Description} 含无法保留的物理声明。");
 
         var originalDefault = declaration.Groups["constant"].Value;
-        var oldValue = originalDefault.StartsWith('\'') ? originalDefault[1..^1] : "";
+        var oldValue = originalDefault.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? "" : originalDefault.Trim('\'');
         if (oldValue.Length != 0 && !reference.AcceptsValue(oldValue) ||
             !reference.Nullable && originalDefault.Length != 0 && oldValue.Length == 0)
             throw new InvalidOperationException($"旧列 {reference.Description} 的默认值无法转为{reference.ExpectedValue}。");
         var expected = target with
         {
-            DefaultSql = oldValue.Length == 0 ? null : oldValue,
+            DefaultSql = oldValue.Length == 0 ? null : reference.ConvertsToText ? MySqlTextDefault.Format(oldValue) : oldValue,
             MySqlAttributes = old.MySqlAttributes?.Comment is { Length: > 0 } text ? new(null, null, text) : null,
+            MySqlCharacterWidth = reference.ConvertsToText ? table.MySqlIndexLayout?.DefaultCharacterWidth : null,
         };
         var nullSql = reference.Nullable ? " NULL" : " NOT NULL";
         var sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(reference.Table)} MODIFY COLUMN {MySqlSchemaPlanner.Quote(reference.Column)} {target.StoreType}{nullSql}" +
             (expected.DefaultSql is null ? "" : $" DEFAULT {expected.DefaultSql}") +
             (comment.Length == 0 ? "" : $" COMMENT {comment}") + ", LOCK=EXCLUSIVE";
         return (expected, new(reference.ConversionKind, reference.Table, reference.Column, sql));
+    }
+
+    /// <summary>只检查包含本轮转文本列的索引，使用转换后的组合键长。</summary>
+    private static void VerifyColumnOptionIndexLengths(TableSchema table, ColumnSchema[] selected, List<SchemaChange> statements)
+    {
+        var conversions = statements.Where(change => change.Table == table.Name && IsReferenceConversion(change)).ToArray();
+        var options = conversions.Where(change => change.Kind == ColumnOptionConversion)
+            .Select(change => change.Column!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var indexes = table.Indexes?.Where(index => index.Columns.Any(options.Contains)).ToArray();
+        if (indexes is not { Length: > 0 }) return;
+        var columns = table.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var change in conversions)
+            columns[change.Column!] = selected.Single(column => column.Name == change.Column);
+        foreach (var index in indexes)
+            MySqlSchemaPlanner.RequireIndexKeyLengths(table.Name, index, columns, table.MySqlIndexLayout);
     }
 
     /// <summary>旧引用保持完整的有符号长整数文本。拒绝前导零、空白和超出范围的历史值。</summary>

@@ -188,6 +188,28 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains("config_child", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, PlatformModel())).Message);
     }
 
+    /// <summary>按发布模型把原 V8 两个配置选项的整数列接到文本字段。</summary>
+    [Fact]
+    public void Existing_integer_field_options_match_the_released_text_model_after_conversion()
+    {
+        var source = Legacy();
+        var before = Snapshot(source.Schema.Tables.Select(table => table.Name == "config_column"
+            ? table with
+            {
+                Columns = table.Columns.Select(column => column.Name is "is_copy" or "control_width"
+                    ? column with { StoreType = "int" } : column).ToArray(),
+                SnapshotDefinition = """
+                    CREATE TABLE `config_column` (`id` bigint NOT NULL,`is_copy` int(11) DEFAULT 0,
+                    `control_width` int DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                    """,
+            } : table).ToArray());
+
+        var plan = YzpCutoverSchemaCommand.Build(before, PlatformModel());
+        Assert.Contains(new("convertColumnOptionText", "config_column", "is_copy", "int", "varchar(50)"), plan.Changes);
+        Assert.Contains(new("convertColumnOptionText", "config_column", "control_width", "int", "varchar(50)"), plan.Changes);
+        Assert.False(plan.ReadyForApply);
+    }
+
     /// <summary>从正式发布物理模型核对四个设备引用及旧快照兼容边界。</summary>
     [Fact]
     public void Existing_device_bindings_report_exact_reference_conversions()
@@ -327,7 +349,8 @@ public sealed class YzpCutoverSchemaTests
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),
         RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),
-        RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true)),
+        RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true),
+            new("is_copy", "varchar(50)", true), new("control_width", "varchar(50)", true)),
         RowTable("config_page_column", new ColumnSchema("config_column_id", "bigint", true), new("config_page_id", "bigint", true)),
         RowTable("config_index", new ColumnSchema("config_table_id", "bigint", false), new("yz_project_id", "bigint", false)),
         RowTable("config_index_column", new ColumnSchema("config_index_id", "bigint", false), new("config_column_id", "bigint", true),

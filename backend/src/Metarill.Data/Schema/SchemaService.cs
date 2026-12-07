@@ -362,7 +362,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             var columns = current.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
             if (original.Columns.Any(column => columns.TryGetValue(column.Name, out var found) &&
                 (converted?.Contains((original.Name, column.Name)) == true
-                    ? found.MySqlAttributes?.CharacterSet is not null || found.MySqlAttributes?.Collation is not null ||
+                    ? (!YzpCutoverSchema.IsColumnOption(original.Name, column.Name) &&
+                        (found.MySqlAttributes?.CharacterSet is not null || found.MySqlAttributes?.Collation is not null)) ||
                         (found.MySqlAttributes?.Comment ?? "") != (column.MySqlAttributes?.Comment ?? "")
                     : found.MySqlAttributes != column.MySqlAttributes)))
                 throw new InvalidOperationException("核验发现原列的字符集、排序规则或注释发生变化。");

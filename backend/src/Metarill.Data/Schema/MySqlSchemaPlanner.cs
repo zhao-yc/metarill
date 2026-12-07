@@ -188,7 +188,7 @@ public static class MySqlSchemaPlanner
     }
 
     /// <summary>按 DDL 完成后的实际字段估算普通全列索引，未知物理类型只计已证明的下界。</summary>
-    private static void RequireIndexKeyLengths(string table, IndexSchema index,
+    internal static void RequireIndexKeyLengths(string table, IndexSchema index,
         IReadOnlyDictionary<string, ColumnSchema> columns, MySqlIndexLayout? layout)
     {
         var limit = layout?.KeyLimit ?? MySqlIndexLayout.MaximumKeyBytes;

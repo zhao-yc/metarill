@@ -42,7 +42,7 @@ public sealed partial class SchemaService
             """, token, ("@table", reference.Table), ("@column", reference.Column));
         if (Convert.ToInt64(foreignKeys, CultureInfo.InvariantCulture) != 0)
             throw new InvalidOperationException($"旧列 {reference.Description} 存在外键依赖，需先核对。");
-        if (values.EmptyCount == 0) return new(values, null);
+        if (values.EmptyCount == 0 || reference.NormalizationKind is not { } normalizationKind) return new(values, null);
 
         await RequireReferenceCleanupVisibleAsync(connection, reference, token);
         var dependencies = await ScalarAsync(connection, """
@@ -69,7 +69,7 @@ public sealed partial class SchemaService
         }
         var table = MySqlSchemaPlanner.Quote(reference.Table);
         var sql = $"UPDATE {table} SET {string.Join(", ", set)} WHERE OCTET_LENGTH({referenceColumn}) = 0";
-        return new(values, new(reference.NormalizationKind, reference.Table, reference.Column, sql));
+        return new(values, new(normalizationKind, reference.Table, reference.Column, sql));
     }
 
     /// <summary>MySQL 会隐藏无权限查看的触发器。清理空串前确认账号对本表具有触发器可见性。</summary>
@@ -110,7 +110,7 @@ public sealed partial class SchemaService
             switch (value)
             {
                 case null: nulls++; break;
-                case "": empty++; break;
+                case "" when reference.NormalizationKind is not null: empty++; break;
                 default:
                     if (!reference.AcceptsValue(value))
                         throw new InvalidOperationException($"旧列 {reference.Description} 的主键 {id} 对应值不能无损转换为{reference.ExpectedValue}。");

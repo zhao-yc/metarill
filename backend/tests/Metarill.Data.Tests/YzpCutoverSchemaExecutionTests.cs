@@ -157,7 +157,7 @@ public sealed partial class DescendingIndexSchemaTests
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
             bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false,
-            bool legacyFileSchema = false)
+            bool legacyFileSchema = false, bool integerColumnOptions = false)
         {
             foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
                 tables.Add(table, [new("id", "bigint", false)]);
@@ -207,6 +207,7 @@ public sealed partial class DescendingIndexSchemaTests
             AddButtonType(textButtonType);
             AddPlatformReferences(textPlatformReferences);
             AddFileTables(legacyFileSchema);
+            AddColumnOptions(integerColumnOptions);
         }
 
         private void AddFileTables(bool legacy)
@@ -266,6 +267,8 @@ public sealed partial class DescendingIndexSchemaTests
                 ApplyButtonType(sql);
             else if (PlatformRows.ContainsKey((table, names[3])))
                 ApplyPlatformReference(sql, table, names[3]);
+            else if (table == "config_column" && OptionRows.ContainsKey(names[3]))
+                ApplyColumnOption(sql, names[3]);
             else throw new InvalidOperationException("出现超出接管范围的DDL。");
             if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();
         }
@@ -286,6 +289,7 @@ public sealed partial class DescendingIndexSchemaTests
             if (ReadChildSort(sql, parameters) is { } child) return child;
             if (ReadButtonType(sql, parameters) is { } button) return button;
             if (ReadPlatformReference(sql, parameters) is { } platform) return platform;
+            if (ReadColumnOption(sql) is { } option) return option;
             if (ReadDeviceReference(sql, parameters) is { } device) return device;
             if (ReadDirectory(sql) is { } directory) return directory;
             if (sql.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))

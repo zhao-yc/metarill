@@ -10,7 +10,8 @@ public sealed record YzpCutoverSchemaReview(SchemaChangePlan Plan, string Server
     IReadOnlyList<YzpCutoverReferenceReview>? DeviceReferenceIds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] YzpCutoverChildSortReview? ChildSortOrder = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] YzpCutoverButtonTypeReview? ButtonType = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<YzpCutoverReferenceReview>? PlatformReferenceIds = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<YzpCutoverReferenceReview>? PlatformReferenceIds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<YzpCutoverColumnOptionReview>? ColumnOptionText = null);
 
 /// <summary>原排序号的无损改型证据。顺序摘要覆盖活动子页及其父页面。</summary>
 public sealed record YzpCutoverChildSortReview(long RowCount, long NullCount, long EmptyCount, long NumberCount,
@@ -18,6 +19,10 @@ public sealed record YzpCutoverChildSortReview(long RowCount, long NullCount, lo
 
 /// <summary>仅记录旧按钮类型改型的行数及主键原值和预期值摘要。</summary>
 public sealed record YzpCutoverButtonTypeReview(long RowCount, long NullCount, long EmptyCount, long NumberCount,
+    string BeforeSha256, string ExpectedSha256);
+
+/// <summary>配置选项转文本的行数及按主键核对的数值摘要。</summary>
+public sealed record YzpCutoverColumnOptionReview(string Column, long RowCount, long NullCount, long NumberCount,
     string BeforeSha256, string ExpectedSha256);
 
 public sealed partial class SchemaService
@@ -56,13 +61,17 @@ public sealed partial class SchemaService
         var button = references.SingleOrDefault(review => review.Table == YzpCutoverSchema.ButtonType.Table)?.Values;
         var platform = references.Where(review => YzpCutoverSchema.PlatformReferences.Any(reference =>
             reference.Table == review.Table && reference.Column == review.Column)).ToArray();
+        var options = references.Where(review => YzpCutoverSchema.IsColumnOption(review.Table, review.Column))
+            .Select(review => new YzpCutoverColumnOptionReview(review.Column, review.Values.RowCount, review.Values.NullCount,
+                review.Values.IdCount, review.Values.BeforeSha256, review.Values.ExpectedSha256)).ToArray();
         return new(pending.Plan, identity, plan.PlatformSchemaFingerprint, ConfirmCutover(pending), directory,
             devices.Length == 0 ? null : devices,
             sort is null ? null : new(sort.RowCount, sort.NullCount, sort.EmptyCount, sort.IdCount,
                 sort.BeforeSha256, sort.ExpectedSha256, sort.ChildOrderSha256!),
             button is null ? null : new(button.RowCount, button.NullCount, button.EmptyCount, button.IdCount,
                 button.BeforeSha256, button.ExpectedSha256),
-            platform.Length == 0 ? null : platform);
+            platform.Length == 0 ? null : platform,
+            options.Length == 0 ? null : options);
     }
 
     /// <summary>专用计划只接受同一现场重编译后的审查摘要，执行沿用既有结构锁、漂移检查与回执。</summary>
@@ -80,7 +89,7 @@ public sealed partial class SchemaService
     private static string ConfirmCutover(PendingPlan pending) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Version = 7,
+            Version = 8,
             pending.Identity,
             pending.Plan.Provider,
             pending.Plan.Database,
