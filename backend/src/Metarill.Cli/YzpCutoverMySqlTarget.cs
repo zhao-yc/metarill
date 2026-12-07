@@ -72,8 +72,11 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
-        if (template?.LegacyVersionName?.Trim() == "v8" && plan.LegacyColumnTypes is null)
-            await RequireLegacyMetadataReadyAsync(token);
+        if (template?.LegacyVersionName?.Trim() == "v8")
+        {
+            if (plan.LegacyColumnTypes is null) await RequireLegacyMetadataReadyAsync(token);
+            await RequireLegacyFileObjectsReadyAsync(token);
+        }
         var metadata = plan.LegacyColumnTypes is not null ? await ReadLegacyMetadataAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
         var projections = plan.WorkbenchSeeds.Concat(plan.CustomPickerSeeds).Concat(plan.Menus).Concat(plan.Owners)
@@ -95,6 +98,17 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token),
             await ReadLegacyFileRelationsAsync(token));
+    }
+
+    /// <summary>原项目切换模板前确认其已完成的旧附件均已绑定经核验的对象。</summary>
+    private async Task RequireLegacyFileObjectsReadyAsync(CancellationToken token)
+    {
+        await YzpCutoverDataCommand.RequireSnapshotTableAsync("yz_file_library", connection, transaction, provider, token);
+        await using var command = Command("SELECT id FROM yz_file_library WHERE yz_project_id=@p0 " +
+            "AND CAST(yz_project_id AS BINARY)=CAST(@p0 AS BINARY) AND delete_no IS NULL AND " +
+            YzpCutoverFileCommand.LegacyReady + " LIMIT 1" + LockClause, Id(plan.Project));
+        if (await command.ExecuteScalarAsync(token) is not null)
+            throw new InvalidOperationException("原项目仍有已完成的旧附件，请先通过 files-preview 和 files-apply 接管对象。");
     }
 
     /// <summary>按账号或角色的有效后台确认项目，只读取接管所需的标识列。</summary>

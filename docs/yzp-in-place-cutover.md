@@ -168,7 +168,25 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 2026-12-08 严格 Release 编译通过，44 项结构执行和 111 项接管元数据专项离线通过。覆盖已有表补列、空库建表、精确长 ID、重复预览零变化、来源漂移及回读缺失拒绝提交。
 
-原文件正文仍需接续。旧记录的上传状态、LOCAL／S3／OSS 定位及实际对象内容尚待转换和核验。目录和引用回填通过后，实际启用前仍需验证对象存在、字节长度、摘要以及原公开与受保护附件的下载。
+#### 原附件正文接管
+
+结构补列后，`files-preview` 只读取项目里已完成的旧 `READY` 文件。旧本地文件按原 `public` 或 `protected` 分区及项目对象键读取。旧 S3 和阿里云 OSS 对象使用私有导出副本，逐项验证原定位和实际字节。接管先落到 C# 宿主已有的本地文件根目录，后续上传可继续使用宿主配置的默认存储方式。
+
+在同一私有配置中使用已核对的 `Metarill.Database` 和绝对路径 `Metarill.Files.RootDirectory`。平台项目使用该根，平台宿主管理的业务项目使用 `projects/<项目ID>` 子目录。独立宿主使用 `Metarill.CutoverFiles.TargetRoot` 指定实际文件根。按旧供应商配置 `Metarill.CutoverFiles.LegacyLocalRoot` 或 `Metarill.CutoverFiles.ExportRoot`，源和目标目录须各自独立。本地根目录为原 `public` 与 `protected` 的共同上级。
+
+云端导出按原文件 ID 将实际对象放为 `<文件ID>.blob`。旁边保存同名 `.json`，字段为 `provider`、`objectKey`、`locatorSha256`、`sha256`。供应商为 `s3` 或 `aliyun-oss`，定位摘要是数据库中原 `storage_locator_json` UTF-8 字节的 SHA-256，正文摘要由从原桶导出的文件计算。对照旧表的活跃项目、`provider_code`、`object_key`、`storage_locator_json` 和 `size_bytes` 确定对象；导出材料与凭据留在私有目录。
+
+```powershell
+$filesCutover = @('--settings', '.local/yzp-target.settings.json', '--server-uuid', $yzpServerUuid, '--project-id', $projectId)
+metarill cutover files-preview @filesCutover
+metarill cutover files-apply @filesCutover --confirm-sha $fileReviewSha256
+```
+
+审核摘要绑定数据库、项目、目标文件根、原行以及逐个对象的尺寸和 SHA-256。确认后再次读取源字节，复用相同的目标键且拒绝覆盖不同内容。对象核验完成后，文件元数据及状态在同一数据库事务切换，保留文件 ID、项目、目录、访问模式、原定位、引用及业务更新时间。响应类型按原对象扩展名安全映射。草稿和已删除记录保留原状态。数据库操作失败或提交状态不明时，已核验对象保留在私有根目录，重试按同键和摘要复用。
+
+顺序为结构补齐、正文接管、目录和引用回填及模板切换。切换模板前仍存在旧 `READY` 文件时，数据预览会提示先完成正文接管。切换宿主前用实际项目验证原文件 ID 的公开和受保护下载，以及旧公开链接所用的服务地址。回退演练须恢复备份中的原文件记录状态，原对象可继续从原存储读取。
+
+2026-12-08 严格 Release 编译及 123 项离线回归通过。合成文件覆盖原本地两个分区、S3／OSS 导出凭据、实际字节、同键重试、变更拒绝、C# 对象读取及平台和独立应用的目标目录。真实云端导出、旧库写入和原页面附件下载留待演练。
 
 ## 发布目录离线核对
 
@@ -322,7 +340,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | 原按钮类型为文本，原表可能缺少 `config_custom_page_id` | 只读采集已兼容缺列。结构预览支持无损改型至可空 `INT` 及补齐可空 `BIGINT` 归属列。实际迁移及按钮权限留待演练。 |
 | 原六张配置表的 14 个关联列为文本，后台类型缺少两列审计账号名 | 已接入精确采集、无损结构计划及回读。实库改型与原配置操作留待演练。 |
 | 原账号、角色与授权缺少项目列 | 已接入结构补齐和同一数据事务。兼容项目列按原账号与角色所属后台补齐。实际登录与角色权限留待演练。 |
-| 原文件库目录、业务引用和对象定位与发布模型不同 | 已接入文件表结构预览及目录、业务引用回填，保持原记录 ID。旧对象、状态转换和实际附件下载继续跟踪。 |
+| 原文件库目录、业务引用和对象定位与发布模型不同 | 已接入结构、目录／引用回填和正文接管。支持旧本地目录与 S3／OSS 导出，按原文件 ID 切换到 C# 可读键。真实附件和旧链接仍待接管演练。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
 接管演练先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核。保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。
