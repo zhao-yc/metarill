@@ -11,6 +11,10 @@ public sealed class PlatformPasswordChangeTests
 {
     private const string Current = "离线Realm-Password879";
     private const string Replacement = "Offline-New1";
+    private const string LegacyPassword = "旧密码-é💡 ";
+    private const string LegacySalt = "x7a201";
+    // 合成向量由 YZP 原 Java Md5Utils 生成，包含非 ASCII 字符及末尾空格。
+    private const string LegacyDigest = "7726cb73081bfe315bda2e423c988124";
 
     /// <summary>原改密页收到可展示的校验消息，失败不改变密码和会话。</summary>
     [Fact]
@@ -63,6 +67,58 @@ public sealed class PlatformPasswordChangeTests
             Assert.Null(fixture.Row("sys_session", 22L).GetValueOrDefault("delete_no"));
             Assert.Equal((500, "登录超时"), await Change(client, fixture.Token, Replacement, Current));
         });
+
+    /// <summary>通过原登录表单核对显式启用、精确匹配以及旧摘要保留。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Only_opted_in_platform_accepts_the_original_yzp_password(bool enabled) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            fixture.Account["old_password"] = LegacyDigest;
+            fixture.Account["salt"] = LegacySalt;
+            fixture.Account["password"] = new string('0', 32);
+            Assert.Equal(500, (await Login(client, LegacyPassword)).GetProperty("code").GetInt32());
+
+            fixture.Account["password"] = LegacyDigest;
+            var initial = JsonSerializer.Serialize(fixture.Account);
+            Assert.Equal(500, (await Login(client, LegacyPassword.TrimEnd())).GetProperty("code").GetInt32());
+            Assert.Equal(initial, JsonSerializer.Serialize(fixture.Account));
+            Assert.Single(fixture.Provider.Rows["sys_session"]);
+            var result = await Login(client, LegacyPassword);
+            Assert.Equal(enabled ? 200 : 500, result.GetProperty("code").GetInt32());
+            Assert.Equal(enabled, result.GetProperty("map").TryGetProperty("loginStateId", out _));
+            Assert.DoesNotContain(LegacyDigest, result.GetRawText());
+            Assert.Equal(LegacySalt, fixture.Account["salt"]);
+            Assert.Equal(LegacyDigest, fixture.Account["password"]);
+            Assert.Equal(LegacyDigest, fixture.Account["old_password"]);
+            Assert.Equal(enabled ? 2 : 1, fixture.Provider.Rows["sys_session"].Count);
+        }, allowLegacyYzpPasswords: enabled);
+
+    /// <summary>主动改密写入 PBKDF2 并清除旧摘要及盐；旧密码不可继续登录。</summary>
+    [Fact]
+    public Task Changing_an_imported_password_retires_its_legacy_credentials() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            fixture.Account["password"] = LegacyDigest;
+            fixture.Account["old_password"] = LegacyDigest;
+            fixture.Account["salt"] = LegacySalt;
+            Assert.Equal(200, (await Change(client, fixture.Token, LegacyPassword, Replacement)).Code);
+            Assert.True(PasswordHasher.Verify(Replacement, SqlRowStore.Text(fixture.Account, "password")));
+            Assert.Null(fixture.Account["salt"]);
+            Assert.Null(fixture.Account["old_password"]);
+            Assert.Equal(500, (await Login(client, LegacyPassword)).GetProperty("code").GetInt32());
+            Assert.Equal(200, (await Login(client, Replacement)).GetProperty("code").GetInt32());
+        }, allowLegacyYzpPasswords: true);
+
+    /// <summary>原登录表单及外层响应由实际平台管线处理。</summary>
+    private static async Task<JsonElement> Login(HttpClient client, string password)
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = "realm-test", ["password"] = password });
+        using var response = await client.PostAsync("/api/admin/sys/yz_manager/login", form);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
 
     /// <summary>沿原 GET 路由和真实认证中间件验证，凭据仅存在于离线夹具。</summary>
     private static async Task<(int Code, string? Message)> Change(HttpClient client, string? session, string oldPassword, string newPassword)

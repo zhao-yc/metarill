@@ -68,13 +68,13 @@ public sealed class IdentityController(AuthenticationService authentication,Http
                 session.GetValueOrDefault("expires_at") is DateTime expiresAt && expiresAt > DateTime.UtcNow))
                 throw new WebSessionExpiredException();
 
-            if (!PasswordHasher.Verify(oldPwd, SqlRowStore.Text(account, "password")))
+            if (!authentication.VerifyStoredPassword(oldPwd, account))
                 throw new BusinessRuleException("原密码不正确");
             if (string.Equals(oldPwd, pwd, StringComparison.Ordinal))
                 throw new BusinessRuleException("新旧密码不能相同");
 
             var changed = await store.UpdateAsync("yz_manager", accountId, new Dictionary<string, object?>
-                { ["password"] = PasswordHasher.Hash(pwd) }, cancellationToken);
+                { ["password"] = PasswordHasher.Hash(pwd), ["salt"] = null, ["old_password"] = null }, cancellationToken);
             if (changed != 1) throw new InvalidOperationException("密码修改失败，请重试。");
             var revokedAt = DateTime.UtcNow;
             foreach (var session in sessions)

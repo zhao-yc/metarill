@@ -48,8 +48,19 @@ public sealed record AuthenticatedIdentity(RuntimeActor Actor,IReadOnlySet<strin
     }
 }
 
-public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator ids,ISecurityResourceRegistry registry,ISecuritySessionPolicy sessionPolicy,Microsoft.Extensions.Logging.ILogger<AuthenticationService>? logger=null,ILoginAttemptStore? loginAttempts=null,IProjectAccountAccessPolicy? accountAccess=null)
+/// <summary>仅在接管存量 YZP 库的宿主上显式启用旧密码验证。</summary>
+public sealed record LegacyYzpPasswordOptions(bool Enabled);
+
+public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator ids,ISecurityResourceRegistry registry,ISecuritySessionPolicy sessionPolicy,Microsoft.Extensions.Logging.ILogger<AuthenticationService>? logger=null,ILoginAttemptStore? loginAttempts=null,IProjectAccountAccessPolicy? accountAccess=null,LegacyYzpPasswordOptions? legacyPasswords=null)
 {
+    /// <summary>只校验账号当前密码。接管期可验证原摘要，登录过程保持其原值以便回退。</summary>
+    public bool VerifyStoredPassword(string password, IReadOnlyDictionary<string,object?> account)
+    {
+        var encoded = SqlRowStore.Text(account, "password");
+        return PasswordHasher.Verify(password, encoded) || legacyPasswords?.Enabled == true &&
+            PasswordHasher.VerifyLegacyYzp(password, encoded, SqlRowStore.Text(account, "salt"));
+    }
+
     /// <summary>兼容已有服务调用；未提供HTTP上下文时审计IP明确记为未知。</summary>
     public Task<(Dictionary<string,object?> User,string Token)> LoginAsync(string username,string password,CancellationToken cancellationToken=default)=>
         LoginFromWebAsync(username,password,null,cancellationToken);
@@ -68,7 +79,7 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
                 if(account is null)throw RejectLogin(null,LoginFailureReason.UnknownAccount);
                 var accountId=SqlRowStore.Id(account);
                 if(!AccountActive(account))throw RejectLogin(accountId,LoginFailureReason.UnavailableAccount);
-                if(!PasswordHasher.Verify(password,SqlRowStore.Text(account,"password")))throw RejectLogin(accountId,LoginFailureReason.InvalidPassword);
+                if(!VerifyStoredPassword(password,account))throw RejectLogin(accountId,LoginFailureReason.InvalidPassword);
                 var realm=await PrincipalRolePolicy.LoadAsync(store,registry,account,cancellationToken,includePermissions:false)??throw RejectLogin(accountId,LoginFailureReason.UnavailableRealm);
                 var access=await ProjectAccountAccessProof.ReadAsync(accountAccess,accountId,realm.ProjectId,realm.AdminTypeId,cancellationToken);
                 if(!access.Active)throw RejectLogin(accountId,LoginFailureReason.UnavailableAccount);

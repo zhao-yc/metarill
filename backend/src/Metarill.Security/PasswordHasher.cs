@@ -22,7 +22,7 @@ public static class PasswordHasher
         var hash=Rfc2898DeriveBytes.Pbkdf2(password,salt,350000,HashAlgorithmName.SHA256,32);
         return "pbkdf2-sha256$350000$"+Convert.ToBase64String(salt)+"$"+Convert.ToBase64String(hash);
     }
-    /// <summary>沿用已保存摘要格式与固定时间比较，迁移工程不会重算旧密码。</summary>
+    /// <summary>验证已保存的 PBKDF2 摘要，固定时间比较。</summary>
     public static bool Verify(string password,string encoded)
     {
         try
@@ -33,6 +33,14 @@ public static class PasswordHasher
             return CryptographicOperations.FixedTimeEquals(actual,expected);
         }
         catch(FormatException){return false;}
+    }
+    /// <summary>按原 Java 的 UTF-8 密码加盐格式校验。此格式只用于显式开启的存量库登录兼容。</summary>
+    internal static bool VerifyLegacyYzp(string password, string encoded, string salt)
+    {
+        if (string.IsNullOrEmpty(salt) || encoded.Length != 32 || encoded.Any(value => value is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            return false;
+        var actual = MD5.HashData(System.Text.Encoding.UTF8.GetBytes(password + salt));
+        return CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(encoded));
     }
     /// <summary>会话原令牌只交给调用者，数据库持久化它的摘要。</summary>
     public static string Token()=>Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();

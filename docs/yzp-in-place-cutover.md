@@ -8,6 +8,12 @@
 
 已使用 Java Spring Security 生成的合成哈希，在隔离 MySQL 验证旧 Token 登录 MCP、项目隔离、所属账号限制、原按钮轮换及停用。本轮 MCP 验证范围为仍具 Metarill 平台管理权限、且设备已绑定目标项目的账号。接管演练时逐项核对旧账号与设备绑定能否落入该范围。旧 URL 查询参数兼容时，上线代理需避免在访问日志中记录查询串凭据。设备 MCP Token 与现有 OAuth 和本地生成助手授权分别核对，Java 原助手的 WebSocket 协议单独验证。
 
+## 存量密码验证
+
+平台接管已启用的 YZP 库时，可在服务端配置 `Metarill:Authentication:AllowLegacyYzpPasswords`，环境变量形式为 `Metarill__Authentication__AllowLegacyYzpPasswords=true`。开源包和常规新安装的缺省值为关闭。开启后，原登录和改密入口识别有盐的 YZP 当前密码摘要。YZP 的 `old_password` 字段不参与验证。
+
+登录成功只写原登录审计及新 Web 会话，旧密码摘要和盐保持原样。主动改密会写入 PBKDF2 并清除旧凭据。接管升级应先扩充 `yz_manager.password` 至随包模型的 255 字符长度。保留的旧密码可由 Java 回读。启用 Metarill 后发生主动改密的账号，需要纳入正式切换的备份恢复与回退演练。
+
 ## 当前差异与后续工作
 
 下表来自 YZP 与 Metarill 开发库结构的只读核对。正式目标库仍需单独预检。
@@ -16,7 +22,7 @@
 | --- | --- |
 | 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 按原菜单关系构建单表树，保留可映射的菜单标识、顺序及指向，逐项核对页面和权限引用。 |
 | 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | 根据原菜单、后台和页面关系补齐 `yz_admin_type_id`、`config_menu_id`、`config_page_id`，回放普通账号页面、按钮和数据权限。 |
-| `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 扩充密码列，兼容旧密码验证并设计后续换哈希及回退策略，实测旧账号能用原密码登录。现阶段未实现。 |
+| `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证已接通，登录保留原摘要，主动改密写 PBKDF2。密码列扩充、旧账号实库登录和回退演练继续跟踪。 |
 | 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 由显式升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |

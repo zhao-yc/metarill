@@ -11,8 +11,8 @@ namespace Metarill.Api.Tests;
 
 internal static class PlatformWebRealmTestHost
 {
-    /// <summary>启动实际平台管线，仅替换离线存储，避免读取个人开发库配置。</summary>
-    internal static async Task RunAsync(Func<PrincipalRealmFixture, HttpClient, Task> run, bool super = true)
+    /// <summary>启动实际平台管线，换用离线数据库传输并移除 Redis 失败计数依赖。</summary>
+    internal static async Task RunAsync(Func<PrincipalRealmFixture, HttpClient, Task> run, bool super = true, bool allowLegacyYzpPasswords = false)
     {
         var directory = Directory.CreateTempSubdirectory("metarill-platform-web-");
         var settings = Path.Combine(directory.FullName, "settings.json");
@@ -20,13 +20,13 @@ internal static class PlatformWebRealmTestHost
         var database = new { ExpectedDatabase = "offline", ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;" };
         try
         {
-            await File.WriteAllTextAsync(settings, JsonSerializer.Serialize(new { Metarill = new { Database = database, BusinessDatabase = database } }));
+            await File.WriteAllTextAsync(settings, JsonSerializer.Serialize(new { Metarill = new { Database = database, BusinessDatabase = database, Authentication = new { AllowLegacyYzpPasswords = allowLegacyYzpPasswords } } }));
             Environment.SetEnvironmentVariable("METARILL_SETTINGS", settings);
             using var fixture = new PrincipalRealmFixture(super: super);
             await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
                 builder.ConfigureTestServices(services => services
                     .RemoveAll<SqlRowStore>().AddSingleton(fixture.Store)
-                    .RemoveAll<AuthenticationService>().AddSingleton(fixture.Authentication)));
+                    .RemoveAll<ILoginAttemptStore>()));
             using var client = factory.CreateClient();
             await run(fixture, client);
         }
