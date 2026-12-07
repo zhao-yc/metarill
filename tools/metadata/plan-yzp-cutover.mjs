@@ -228,11 +228,17 @@ export function planYzpCutover(snapshot) {
     lookup(admins, root.yzAdminTypeId, `一级菜单 ${root.id} 的后台`);
   }
   const tables = rows(snapshot, 'configTables');
+  const tableOwners = orderById(tables.values()).map(table => {
+    projectOf(table, projectId, '表', true);
+    // 表可被不同后台的页面使用，只有它自己的旧一级目录能证明表的后台归属。
+    const rootId = table.configFirstMenuId;
+    if (rootId == null || typeof rootId === 'string' && rootId.trim() === '') return { id: table.id, yzAdminTypeId: null };
+    return { id: table.id, yzAdminTypeId: lookup(roots, rootId, `表 ${table.id} 的一级菜单`).yzAdminTypeId };
+  });
   const pages = new Map();
   for (const page of rows(snapshot, 'configPages').values()) {
     require(page.id !== retiredRolePermissionPageId, `快照仍登记已下线的旧角色权限页 ${page.id}。`);
     const table = lookup(tables, page.configTableId, `页面 ${page.id} 的表`);
-    projectOf(table, projectId, '表', true);
     require(typeof table.tableName === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table.tableName), `表 ${table.id} 的名称不能用于页面路由。`);
     const functionTable = table.isFunctionTable === 1;
     pages.set(page.id, { id: page.id, custom: false, tableId: table.id, adminTypeId: pageOwner(page, projectId, roots),
@@ -294,7 +300,7 @@ export function planYzpCutover(snapshot) {
   return {
     schemaVersion: 1, readyForApply: false, yzProjectId: projectId,
     permissionFlags: { supplementalEnabled: flags.supplementalEnabled, childPageGrantsEnabled: flags.childPageGrantsEnabled,
-      registeredMenuUsesPagePermission: flags.registeredMenuUsesPagePermission }, configMenus,
+      registeredMenuUsesPagePermission: flags.registeredMenuUsesPagePermission }, configMenus, tableOwners,
     // 原 V8 补充目录隐含查看动作，Metarill 自定义页需要明确的查看开关。
     pageOwners: orderById(pages.values()).map(page => ({ id: page.id, kind: page.custom ? 'CUSTOM_PAGE' : 'GENERATED_PAGE',
       yzAdminTypeId: page.adminTypeId, ...(page.custom ? { isQuery: flags.supplementalEnabled ? 1 : 0 } : {}) })),

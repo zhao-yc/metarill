@@ -45,6 +45,7 @@ public sealed class YzpCutoverDataTests
             Assert.DoesNotContain("yz_manager", query.Sql);
         });
         Assert.Contains("config_first_menu WHERE delete_no IS NULL", queries.Single(query => query.Property == "configPages").Sql);
+        Assert.Contains("config_first_menu_id", queries.Single(query => query.Property == "configTables").Fields);
         Assert.Contains("parent_config_page_id IN (SELECT id FROM config_page", queries.Single(query => query.Property == "configChildren").Sql);
         Assert.Contains("yz_role_id IN (SELECT id FROM yz_role WHERE delete_no IS NULL", queries.Single(query => query.Property == "yzRolePermissions").Sql);
         Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND yz_project_id = @project", queries.Single(query => query.Property == "yzRolePermissions").Sql);

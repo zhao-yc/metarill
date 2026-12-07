@@ -99,6 +99,18 @@ test('按实际查看权转换同页入口，旧数组和孤立菜单许可均�
   assert.deepEqual(result.ignoredLegacyPermissionIds, [oldDoc]);
 });
 
+test('从表的旧一级目录搬迁后台归属，保留未归属表及表和页面各自的后台', () => {
+  const input = snapshot();
+  input.configTables[0].configFirstMenuId = otherRoot;
+  input.configTables[1].configFirstMenuId = ' ';
+  const result = planYzpCutover(input);
+  assert.deepEqual(result.tableOwners, [
+    { id: otherTable, yzAdminTypeId: null },
+    { id: table, yzAdminTypeId: otherAdmin },
+  ]);
+  assert.equal(result.pageOwners.find(page => page.id === listPage).yzAdminTypeId, admin);
+});
+
 test('只在原宿主启用子页授权时为父级继承保留菜单入口', () => {
   const input = snapshot();
   input.permissionFlags.childPageGrantsEnabled = true;
@@ -127,6 +139,7 @@ const rejected = [
   ['拒绝跨一级目录引用', input => { input.configSecondMenus[1].configFirstMenuId = hiddenRoot; }, /同一一级分组/],
   ['拒绝循环和过深层级', input => { input.configSecondMenus[0].parentConfigSecondMenuId = listMenu; }, /超过 V8 的三级/],
   ['拒绝页面作者归属不一致', input => { input.configPages[0].configFirstMenuId = otherRoot; }, /后台不匹配/],
+  ['拒绝配置表引用快照之外的一级目录', input => { input.configTables[0].configFirstMenuId = key(199); }, /表 .* 的一级菜单/],
   ['拒绝旧路由指向其他页面', input => { input.configSecondMenus[1].navigateUrl = 'customer-list-123'; }, /与目标页面不一致/],
   ['拒绝未登记的旧跳转地址', input => { input.configSecondMenus[0].navigateUrl = '/pages/custom/unknown'; }, /只有旧跳转地址/],
   ['拒绝恢复已下线的权限页', input => { input.configPages.at(-1).id = retiredRolePermissionPageId; }, /已下线的旧角色权限页/],

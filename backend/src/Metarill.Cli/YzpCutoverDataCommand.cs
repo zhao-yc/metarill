@@ -46,7 +46,7 @@ internal static class YzpCutoverDataCommand
         new("configSecondMenus", "config_second_menu",
             "id yz_project_id config_first_menu_id parent_config_second_menu_id name sort_no icon_name config_table_id config_page_id config_custom_page_id navigate_url is_show_count visible_scheme " + Audit,
             "t.yz_project_id = @project OR t.config_first_menu_id IN (" + Roots + ")"),
-        new("configTables", "config_table", "id yz_project_id table_name is_function_table", "t.yz_project_id = @project"),
+        new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table", "t.yz_project_id = @project"),
         new("configPages", "config_page", "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method", PageScope),
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id",
