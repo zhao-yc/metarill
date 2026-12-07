@@ -226,6 +226,9 @@ internal static class ConfigurationReferenceRules
                 if (!joined && !ordinaryBinding) continue;
                 var path = joined ? ReadPath(source) : [];
                 if (path is null) continue;
+                // 读计划和回填用来源主键标识记录，包括只投影名称或标量的联接。
+                if (joined)
+                    AddPrimaryKey(source.ConfigTableId, path);
                 if (ordinaryBinding)
                     _ = ResolveTarget(source, path);
                 foreach (var dependency in path.Distinct())
@@ -253,6 +256,13 @@ internal static class ConfigurationReferenceRules
         // 与实际回填一样，表以项目内配置 ID 定位，列以 MySQL 大小写规则匹配。
         ColumnMetadata? FindColumn(string tableId, string name) =>
             columnsByTable.GetValueOrDefault(tableId)?[name].SingleOrDefault();
+
+        // 实体联接需要真实主键，即使输出字段或级联业务键使用另一列。
+        void AddPrimaryKey(string tableId, ICollection<ConfigurationRelationReference> path)
+        {
+            if (FindColumn(tableId, "id") is { IsVirtualColumn: 0 } key)
+                path.Add(new(ConfigurationRelationReferenceKind.Column, key.Id));
+        }
 
         // 完整路径由当前目录中的实际关系与目标字段组成。任一层无效时不从相似名称推断引用。
         List<ConfigurationRelationReference>? ReadPath(ColumnMetadata source)
@@ -307,6 +317,7 @@ internal static class ConfigurationReferenceRules
                 {
                     if (ByName(level.Table) is not { } table) return null;
                     references.Add(new(ConfigurationRelationReferenceKind.Table, table.Id));
+                    AddPrimaryKey(table.Id, references);
                     foreach (var name in new[]{level.IdField, level.NameField, level.ParentField})
                         if (columns.SingleOrDefault(candidate => candidate.ConfigTableId == table.Id &&
                             string.Equals(candidate.ColumnName, name, StringComparison.OrdinalIgnoreCase)) is { } member)
@@ -404,6 +415,7 @@ internal static class ConfigurationReferenceRules
             }
             if (resolved is null) return null;
             path.Add(new(ConfigurationRelationReferenceKind.Table, resolved.Id));
+            AddPrimaryKey(resolved.Id, path);
             foreach (var pageId in pageIds.Where(id => !string.IsNullOrWhiteSpace(id)))
                 path.Add(new(ConfigurationRelationReferenceKind.Page, pageId));
             return resolved;

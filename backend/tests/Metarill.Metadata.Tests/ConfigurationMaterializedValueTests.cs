@@ -8164,7 +8164,8 @@ public sealed partial class ConfigurationMaterializedValueTests
                 new { sourceColumnId = "23", targetColumnId = "27" }
             }
         }));
-        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
         var key = Assert.Single(catalog.ConfigColumns, column => column.ConfigTableId == "10" && column.ColumnName == "buyer_region_id");
         Assert.Equal("12", key.LinkConfigTableId);
         Assert.Equal("32", key.Extra.GetValueOrDefault("linkConfigPageId").ToString());
@@ -8187,6 +8188,30 @@ public sealed partial class ConfigurationMaterializedValueTests
             query.RequireScalarLabelOrigin("buyer_region_name");
         }
 
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry,
+                new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        // 即使只读取字典的名称，来源、字典和经过的中间表仍需使用真实的非空主键。
+        foreach (var primaryKey in new[] { 120L, 110L, 21L })
+        {
+            var webError = await Assert.ThrowsAsync<BusinessRuleException>(() => MakePrimaryKeyNullable(primaryKey));
+            Assert.Contains("联接字段", webError.Message);
+            Assert.Equal(before, f.Snapshot());
+            var id = primaryKey.ToString(CultureInfo.InvariantCulture);
+            var mcpError = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+                fields.UpdateAsync(id, JsonSerializer.SerializeToElement(new { isDbNotNull = 0 }), null, default));
+            Assert.Contains("联接字段", mcpError.Message);
+            Assert.Equal(before, f.Snapshot());
+            Assert.Contains(ConfigurationReferenceRules.Build(catalog, id).Controls,
+                reference => reference.ColumnId == display.Id && reference.ReferencePath == "columnFullName");
+        }
+        // 字典普通显示列的兼容约束调整仍可保存。
+        await fields.UpdateAsync("28", JsonSerializer.SerializeToElement(new { isDbNotNull = 1 }), null, default);
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_column", 28L), "is_db_not_null"));
+        catalog = await metadata.LoadProjectAsync("1");
+
         var output = Directory.CreateTempSubdirectory("metarill-join-catalog-");
         try
         {
@@ -8202,6 +8227,22 @@ public sealed partial class ConfigurationMaterializedValueTests
             if (Path.GetDirectoryName(output.FullName) == temporaryRoot && output.LinkTarget is null)
                 output.Delete(recursive: true);
         }
+
+        Task<bool> MakePrimaryKeyNullable(long id) => f.Session.InTransactionAsync(async () =>
+        {
+            var actor = f.Authorization.RequireAdministrator();
+            var table = f.Registry.Platform.ConfigTables.Single(item => item.TableName == "config_column");
+            var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == table.Id);
+            var transaction = f.Session.CurrentTransaction!;
+            await guard.BeforeMutationAsync(new(page.Id, table.TableName, RecordMutationOperation.Update, actor, transaction));
+            var original = (await f.Store.ReadForUpdateAsync(table.TableName, Row(("id", id)))).Single();
+            var patch = Row(("is_db_not_null", 0));
+            var current = new Dictionary<string, object?>(original) { ["is_db_not_null"] = 0 };
+            await guard.BeforeWriteAsync(new(page.Id, table.TableName, RecordMutationOperation.Update, id, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+            Assert.Equal(1, await f.Store.UpdateAsync(table.TableName, id, patch));
+            return true;
+        });
 
         Dictionary<string, object?> AddColumn(long id, long table, string name, string type, bool required = false)
         {
@@ -8386,6 +8427,17 @@ public sealed partial class ConfigurationMaterializedValueTests
                 JsonSerializer.SerializeToElement(new { columnType = "bigint" }), null, default));
             Assert.Contains("实际字典字段", wrongType.Message);
             Assert.Equal(beforeWrongType, f.Snapshot());
+        }
+        if (int32Leaf && scalarIdType is null)
+        {
+            // 末级以 INT 业务键选值时，字典实体主键仍参与发布计划。
+            Assert.Contains(ConfigurationReferenceRules.Build(published, "121").Controls, item =>
+                item.ColumnName == depotProjection && item.ReferencePath == "columnFullName");
+            var beforeNullable = f.Snapshot();
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync("121",
+                JsonSerializer.SerializeToElement(new { isDbNotNull = 0 }), null, default));
+            Assert.Contains("联接字段", error.Message);
+            Assert.Equal(beforeNullable, f.Snapshot());
         }
         var beforeTypeChange = f.Snapshot();
         var mcpRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(countryTargetId,
