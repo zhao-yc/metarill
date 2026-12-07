@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Metarill.Cli;
+using Metarill.Core.Metadata;
 using Metarill.Data;
 using Xunit;
 using static Metarill.Cli.YzpCutoverWriteCommand;
@@ -11,6 +12,7 @@ namespace Metarill.Metadata.Tests;
 public sealed class YzpCutoverWriteTests
 {
     private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
+    private const string OldV8Version = "9007199254740993";
     private static readonly byte[] Source = Bytes("""
         {"schemaVersion":1,"yzProjectId":"101","permissionMode":"RESOURCE",
          "permissionFlags":{"supplementalEnabled":true,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true},
@@ -98,8 +100,74 @@ public sealed class YzpCutoverWriteTests
         string[] args = ["cutover", "data-apply", "--settings", "unused-settings", "--server-uuid", Database.ServerId,
             "--snapshot", "unused-source", "--plan", "unused-plan", "--published", "unused-catalog"];
         await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(args, output));
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync([.. args, "--switch-template-version"], output));
         await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync([.. args, "--confirm-sha", "bad"], output));
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(
+            [.. args, "--switch-template-version", "--switch-template-version", "--confirm-sha", new string('a', 64)], output));
         Assert.Empty(output.ToString());
+    }
+
+    [Fact]
+    public async Task Project_template_change_is_explicit_reviewed_atomic_and_idempotent()
+    {
+        var plan = Create(switchTemplateVersion: true);
+        var db = new MemoryTarget(plan) { Template = new(OldV8Version, " v8 ") };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        var version = Assert.IsType<Assignment>(preview.Changes.ProjectVersion);
+        Assert.Equal("yz_project", version.Row.Table);
+        Assert.Equal(101L, version.Row.Id);
+        Assert.Equal(OldV8Version, version.From["yz_yzp_version_id"]);
+        Assert.Equal(TemplateVersionCatalog.CurrentId, version.Row.Values["yz_yzp_version_id"]);
+        using var receipt = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(preview, YzpCutoverDataCommand.Json));
+        Assert.Equal(OldV8Version, receipt.RootElement.GetProperty("changes").GetProperty("projectVersion")
+            .GetProperty("from").GetProperty("yz_yzp_version_id").GetString());
+        Assert.Equal(0, db.Writes);
+
+        var ordinary = await PreviewAsync(Create(), Database, db, default);
+        Assert.Null(ordinary.Changes.ProjectVersion);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, db, ReviewDigest(ordinary), default));
+        Assert.Equal(0, db.Writes);
+        await ApplyAsync(plan, Database, db, ReviewDigest(preview), default);
+        Assert.Equal(new ProjectTemplate(TemplateVersionCatalog.CurrentId, null), db.Template);
+        Assert.Equal(11, db.Writes);
+        Assert.Equal(1, db.Commits);
+        Assert.True((await PreviewAsync(plan, Database, db, default)).Changes.Empty);
+        TemplateVersionCatalog.ValidateStoredProjectVersion(db.Template!.Value);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData(OldV8Version, null)]
+    [InlineData(OldV8Version, "v7")]
+    [InlineData(OldV8Version, "custom")]
+    [InlineData("9007199254740993.0", "v8")]
+    public async Task Project_template_change_refuses_unproved_legacy_values(string? value, string? name)
+    {
+        var plan = Create(switchTemplateVersion: true);
+        var db = new MemoryTarget(plan) { Template = value is null ? null : new(value, name) };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PreviewAsync(plan, Database, db, default));
+        Assert.Equal(0, db.Writes);
+    }
+
+    [Theory]
+    [InlineData("value-drift")]
+    [InlineData("write")]
+    [InlineData("readback")]
+    public async Task Project_template_failure_prevents_committing_the_menu_and_role_changes(string scenario)
+    {
+        var plan = Create(switchTemplateVersion: true);
+        var db = new MemoryTarget(plan) { Template = new(OldV8Version, "v8") };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        if (scenario == "value-drift") db.Template = new("9007199254740994", "v8");
+        db.FailAt = scenario == "write" ? 11 : null;
+        db.SkipTemplateWrite = scenario == "readback";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, db, ReviewDigest(preview), default));
+        Assert.Equal(0, db.Commits);
+        Assert.DoesNotContain(("config_menu", 109L), db.Rows.Keys);
+        Assert.Empty(db.Grants);
+        Assert.NotEqual(TemplateVersionCatalog.CurrentId, db.Template!.Value);
+        if (scenario == "value-drift") Assert.Equal(0, db.Writes);
     }
 
     [Fact]
@@ -177,7 +245,7 @@ public sealed class YzpCutoverWriteTests
         Assert.Equal(0, db.Writes);
     }
 
-    private static YzpCutoverWritePlan Create() => Read(Source, Conversion(), Published);
+    private static YzpCutoverWritePlan Create(bool switchTemplateVersion = false) => Read(Source, Conversion(), Published, switchTemplateVersion);
     private static byte[] Bytes(string value) => Encoding.UTF8.GetBytes(value);
     private static byte[] Conversion() => Bytes("""
         {"schemaVersion":1,"readyForApply":false,"sourceSha256":"SOURCE_SHA","yzProjectId":"101",
@@ -204,14 +272,17 @@ public sealed class YzpCutoverWriteTests
                 return values;
             });
         internal List<FoundGrant> Grants { get; private set; } = [];
+        internal ProjectTemplate? Template { get; set; }
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
         private List<FoundGrant>? workingGrants;
+        private ProjectTemplate? workingTemplate;
         internal int Writes { get; private set; }
         internal int Commits { get; private set; }
         internal int? FailAt { get; set; }
         internal bool SkipLastGrant { get; set; }
+        internal bool SkipTemplateWrite { get; set; }
 
-        public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants));
+        public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants, workingTemplate ?? Template));
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {
@@ -232,6 +303,11 @@ public sealed class YzpCutoverWriteTests
                 Write();
                 workingGrants.Add(new(grant, "0", plan.Project, Deleted: false));
             }
+            if (changes.ProjectVersion is { } template && !SkipTemplateWrite)
+            {
+                Write();
+                workingTemplate = new((string)template.Row.Values["yz_yzp_version_id"]!, null);
+            }
             return Task.CompletedTask;
 
             void Write()
@@ -245,8 +321,10 @@ public sealed class YzpCutoverWriteTests
             Commits++;
             if (workingRows is not null) Rows = workingRows;
             if (workingGrants is not null) Grants = workingGrants;
+            if (workingTemplate is not null) Template = workingTemplate;
             workingRows = null;
             workingGrants = null;
+            workingTemplate = null;
             return Task.CompletedTask;
         }
     }

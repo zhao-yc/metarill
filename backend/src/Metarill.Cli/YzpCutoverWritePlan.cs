@@ -32,21 +32,22 @@ internal sealed partial class YzpCutoverWritePlan
     internal required IReadOnlyList<Row> Owners { get; init; }
     internal required IReadOnlyList<Grant> Grants { get; init; }
     internal required IReadOnlyList<long> Roles { get; init; }
+    internal bool SwitchTemplateVersion { get; init; }
 
-    internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published)
+    internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion = false)
     {
-        var plan = Compile(snapshot, conversion, published, out var review);
+        var plan = Compile(snapshot, conversion, published, switchTemplateVersion, out var review);
         return plan ?? throw new InvalidOperationException(
             $"有 {review.Issues.Length} 项发布目录差异。请用 metarill cutover publication-check 查看标识、原绑定和原因。");
     }
 
     internal static PublicationReview CheckPublication(byte[] snapshot, byte[] conversion, byte[] published)
     {
-        _ = Compile(snapshot, conversion, published, out var review);
+        _ = Compile(snapshot, conversion, published, false, out var review);
         return review;
     }
 
-    private static YzpCutoverWritePlan? Compile(byte[] snapshot, byte[] conversion, byte[] published,
+    private static YzpCutoverWritePlan? Compile(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion,
         out PublicationReview review)
     {
         using var source = JsonDocument.Parse(Utf8(snapshot));
@@ -60,8 +61,8 @@ internal sealed partial class YzpCutoverWritePlan
             plan.UnassignedCustomPageIds is null)
             throw new InvalidOperationException("接管转换缺少完整的菜单、归属或角色材料。");
         var catalog = JsonSerializer.Deserialize<MetadataCatalog>(Utf8(published), Json);
-        if (catalog is null || catalog.YzProjectId != policy.YzProjectId || catalog.DatabaseProvider != "mysql")
-            throw new InvalidOperationException("目标发布目录必须是同项目 MySQL 元数据。");
+        if (catalog is null || catalog.YzProjectId != policy.YzProjectId || catalog.DatabaseProvider != "mysql" || catalog.BackendTarget != "csharp")
+            throw new InvalidOperationException("目标发布目录必须是同项目 C#／MySQL 元数据。");
 
         var root = source.RootElement;
         var menus = plan.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
@@ -144,7 +145,7 @@ internal sealed partial class YzpCutoverWritePlan
         return new()
         {
             Project = plan.YzProjectId, PlanSha256 = review.PlanSha256, PublishedSha256 = review.PublishedSha256,
-            Source = root.Clone(), Policy = policy,
+            Source = root.Clone(), Policy = policy, SwitchTemplateVersion = switchTemplateVersion,
             Menus = menus.Values.OrderBy(menu => Depth(menu, menus)).ThenBy(menu => Id(menu.Id)).Select(MenuRow).ToArray(),
             Owners = writes.OrderBy(row => row.Table, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),
             Grants = grants.OrderBy(grant => grant.Role).ThenBy(grant => grant.Column, StringComparer.Ordinal).ThenBy(grant => grant.Resource).ToArray(),

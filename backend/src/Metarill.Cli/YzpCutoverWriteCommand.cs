@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Data;
 using MySqlConnector;
 using static Metarill.Cli.YzpCutoverWritePlan;
@@ -11,15 +12,17 @@ namespace Metarill.Cli;
 internal static class YzpCutoverWriteCommand
 {
     internal sealed record FoundGrant(Grant Grant, string LegacyMenu, string Project, bool Deleted);
+    internal sealed record ProjectTemplate(string Value, string? LegacyVersionName);
     internal sealed record State(IReadOnlyDictionary<(string Table, long Id), Dictionary<string, object?>> Rows,
-        IReadOnlyList<FoundGrant> Grants);
+        IReadOnlyList<FoundGrant> Grants, ProjectTemplate? Template = null);
     internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
-    internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants)
+    internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants,
+        Assignment? ProjectVersion = null)
     {
-        public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0;
+        public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0 && ProjectVersion is null;
     }
     internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
-        string PublishedSha256, Pending Changes);
+        string PublishedSha256, bool SwitchTemplateVersion, Pending Changes);
 
     internal interface ITargetTransaction
     {
@@ -41,14 +44,16 @@ internal static class YzpCutoverWriteCommand
     internal static async Task<int> RunAsync(string[] args, TextWriter output)
     {
         var apply = args.ElementAtOrDefault(1) == "data-apply";
+        var switchTemplateVersion = args.ElementAtOrDefault(12) == "--switch-template-version";
+        if (switchTemplateVersion) args = [.. args[..12], .. args[13..]];
         var keys = new[] { "--settings", "--server-uuid", "--snapshot", "--plan", "--published" };
         if (apply) keys = [.. keys, "--confirm-sha"];
         if (args.Length != 2 + keys.Length * 2 || keys.Where((key, index) => args[2 + index * 2] != key).Any() ||
             !Guid.TryParseExact(args[5], "D", out var uuid) || uuid == Guid.Empty ||
             apply && !IsDigest(args[13]))
-            throw new ArgumentException("用法：metarill cutover data-preview 或 data-apply --settings 私有配置.json --server-uuid MySQL服务器UUID --snapshot 原快照.json --plan 转换计划.json --published 发布元数据.json；data-apply 另需 --confirm-sha 审查摘要。");
+            throw new ArgumentException("用法：metarill cutover data-preview 或 data-apply --settings 私有配置.json --server-uuid MySQL服务器UUID --snapshot 原快照.json --plan 转换计划.json --published 发布元数据.json [--switch-template-version]；data-apply 另需 --confirm-sha 审查摘要。");
 
-        var plan = Read(File.ReadAllBytes(args[7]), File.ReadAllBytes(args[9]), File.ReadAllBytes(args[11]));
+        var plan = Read(File.ReadAllBytes(args[7]), File.ReadAllBytes(args[9]), File.ReadAllBytes(args[11]), switchTemplateVersion);
         var options = YzpCutoverSchemaCommand.ReadDatabaseSettings(args[3]);
         var provider = new MySqlDatabaseProvider();
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -79,7 +84,7 @@ internal static class YzpCutoverWriteCommand
         ITargetTransaction target, CancellationToken token)
     {
         var current = await target.ReadAsync(token);
-        return new(identity, plan.Project, plan.PlanSha256, plan.PublishedSha256, Compare(plan, current));
+        return new(identity, plan.Project, plan.PlanSha256, plan.PublishedSha256, plan.SwitchTemplateVersion, Compare(plan, current));
     }
 
     /// <summary>以事务内当前读重新计算审核摘要，写入后逐项回读通过才提交。</summary>
@@ -139,7 +144,19 @@ internal static class YzpCutoverWriteCommand
                 !desired.TryGetValue(key, out var expected) || !SameDocument(found.Grant.Document, expected.Document) || !matched.Add(key))
                 throw new InvalidOperationException($"角色 {found.Grant.Role} 存在不同、重复或已删除的目标授权，请人工核对。");
         }
-        return new(menus, owners, plan.Grants.Where(grant => !matched.Contains(Key(grant))).ToArray());
+        return new(menus, owners, plan.Grants.Where(grant => !matched.Contains(Key(grant))).ToArray(),
+            plan.SwitchTemplateVersion ? CompareTemplate(plan.Project, current.Template) : null);
+    }
+
+    /// <summary>原项目必须明确绑定有效 Java V8。已是 C# 的项目为幂等结果，空值和其它版本保留待核对。</summary>
+    private static Assignment? CompareTemplate(string project, ProjectTemplate? template)
+    {
+        if (template?.Value == TemplateVersionCatalog.CurrentId) return null;
+        if (template is null || template.LegacyVersionName?.Trim() != "v8")
+            throw new InvalidOperationException("原项目模板版本必须明确指向有效的 YZP v8 记录。");
+        _ = Id(template.Value);
+        var row = new Row("yz_project", Id(project), new() { ["yz_yzp_version_id"] = TemplateVersionCatalog.CurrentId });
+        return new(row, new() { ["yz_yzp_version_id"] = template.Value });
     }
 
     private static bool SameDocument(string left, string right)

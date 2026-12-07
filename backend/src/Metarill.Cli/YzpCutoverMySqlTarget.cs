@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
 using static Metarill.Cli.YzpCutoverWriteCommand;
@@ -8,7 +9,7 @@ using static Metarill.Cli.YzpCutoverWritePlan;
 
 namespace Metarill.Cli;
 
-/// <summary>目标事务只读取固定平台表，仅写入计划编译的菜单、归属和角色授权字段。</summary>
+/// <summary>目标事务只写入已审查的菜单、归属、角色授权和显式选择的项目模板版本。</summary>
 internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
     DbTransaction transaction, MySqlDatabaseProvider provider, bool lockRows) : ITargetTransaction
 {
@@ -22,7 +23,8 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
     {
         if (!verifiedTables)
         {
-            foreach (var table in TargetTables)
+            string[] tables = plan.SwitchTemplateVersion ? [.. TargetTables, "yz_project"] : TargetTables;
+            foreach (var table in tables)
             {
                 await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token);
                 await using var primary = Command("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE " +
@@ -37,6 +39,7 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         var liveSource = await YzpCutoverDataCommand.ReadSnapshotAsync(connection, transaction, provider, plan.Policy, upgraded: true, lockRows, token);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
+        var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
         foreach (var row in plan.Menus.Concat(plan.Owners))
         {
@@ -50,7 +53,26 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             if (await reader.ReadAsync(token)) throw new InvalidOperationException("目标配置标识重复。");
             found.Add((row.Table, row.Id), values);
         }
-        return new(found, await ReadGrantsAsync(token));
+        return new(found, await ReadGrantsAsync(token), template);
+    }
+
+    /// <summary>项目与旧版本记录在同一事务中核对。将标识作为十进制文本读出，保留高位精度。</summary>
+    private async Task<ProjectTemplate> ReadProjectTemplateAsync(CancellationToken token)
+    {
+        await using var project = Command("SELECT CAST(`yz_yzp_version_id` AS CHAR) FROM `yz_project` " +
+            "WHERE `id` = @p0 AND `delete_no` IS NULL" + LockClause, Id(plan.Project));
+        var value = Convert.ToString(await project.ExecuteScalarAsync(token), CultureInfo.InvariantCulture) ?? "";
+        if (value == TemplateVersionCatalog.CurrentId || value == "")
+            return new(value, null);
+        _ = Id(value);
+        await YzpCutoverDataCommand.RequireSnapshotTableAsync("yz_yzp_version", connection, transaction, provider, token);
+        await using var version = Command("SELECT `name` FROM `yz_yzp_version` WHERE `id` = @p0 " +
+            "AND CAST(`id` AS BINARY) = CAST(@p0 AS BINARY) AND `delete_no` IS NULL" + LockClause, value);
+        await using var reader = await version.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token)) return new(value, null);
+        var name = reader.IsDBNull(0) ? null : reader.GetString(0);
+        if (await reader.ReadAsync(token)) throw new InvalidOperationException("原模板版本标识重复。");
+        return new(value, name);
     }
 
     private async Task<IReadOnlyList<FoundGrant>> ReadGrantsAsync(CancellationToken token)
@@ -97,6 +119,14 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
                 ["permission_values"] = grant.Document, ["config_second_menu_id"] = "0",
             };
             await InsertAsync("yz_role_permission", ids.NextId(), row, token);
+        }
+        if (changes.ProjectVersion is { } template)
+        {
+            // 只赋值模板列，旧值用二进制文本比较，避免长标识被转成浮点数。
+            await using var command = Command("UPDATE `yz_project` SET `yz_yzp_version_id` = @p0 " +
+                "WHERE `id` = @p1 AND `delete_no` IS NULL AND CAST(`yz_yzp_version_id` AS BINARY) = CAST(@p2 AS BINARY)",
+                template.Row.Values["yz_yzp_version_id"], template.Row.Id, template.From["yz_yzp_version_id"]);
+            await RequireOneAsync(command, token);
         }
     }
 
