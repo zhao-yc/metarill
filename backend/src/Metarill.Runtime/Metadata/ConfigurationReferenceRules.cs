@@ -234,7 +234,7 @@ internal static class ConfigurationReferenceRules
                     consumers.Add(source.Id);
                 }
             }
-            catch (Exception error) when (error is JsonException or InvalidOperationException)
+            catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
             {
                 invalid?.Invoke(source);
             }
@@ -370,26 +370,23 @@ internal static class ConfigurationReferenceRules
 
         TableMetadata? ResolveTarget(ColumnMetadata relation, List<ConfigurationRelationReference> path)
         {
-            var detail = relation.ControlKind is "List" or "SelectPage" or "MultiSelectPage"
-                ? Definition(relation.ControlDetail) : new JsonObject();
-            var tree = relation.ControlKind == "CascadeTree" ? ReadExplicitSelfTree(relation.ControlDetail) : null;
-            var targetName = tree is { } selfTree ? Text(selfTree, "table") : Value(detail, "table");
-            var savedPage = Extra(relation, "linkConfigPageId");
-            var declaredPage = Value(detail, "pageId");
-            var references = new (string Key, Func<string, TableMetadata?> Resolve)[]
-            {
-                (relation.LinkConfigTableId, ById), (Value(detail, "tableId"), ById),
-                (savedPage, ByPage), (declaredPage, ByPage),
-                (Extra(relation, "joinTable"), ByName), (targetName, ByName)
-            };
+            // 复选的单段表名、四段及 JSON 都按实际候选规则解析，显式绑定优先于旧字段名前缀。
+            var checkbox = relation.ControlKind == "MultiCheckBoxDatabase";
+            var (tableIds, tableNames, pageIds) = checkbox
+                ? DatabaseCheckboxDefinition.Parse(relation.ControlDetail).TargetReferences(relation)
+                : OrdinaryTargetReferences(relation);
             TableMetadata? resolved = null;
-            foreach (var (key, resolve) in references)
+            foreach (var (keys, resolve) in new (string[] Keys, Func<string, TableMetadata?> Resolve)[]
+                { (tableIds, ById), (pageIds, ByPage), (tableNames, ByName) })
             {
-                if (string.IsNullOrWhiteSpace(key)) continue;
-                if (resolve(key) is not { } candidate || resolved is not null && candidate.Id != resolved.Id) return null;
-                resolved = candidate;
+                foreach (var key in keys)
+                {
+                    if (!checkbox && string.IsNullOrWhiteSpace(key)) continue;
+                    if (resolve(key) is not { } candidate || resolved is not null && candidate.Id != resolved.Id) return null;
+                    resolved = candidate;
+                }
             }
-            if (resolved is null)
+            if (resolved is null && !checkbox)
             {
                 // 旧关系按已匹配字段的真实名称推导目标，路径片段的大小写和外键全名写法不参与查表。
                 if (relation.ControlKind == "List" || MetadataStoragePolicy.IsRelationColumn(relation) &&
@@ -403,9 +400,19 @@ internal static class ConfigurationReferenceRules
             }
             if (resolved is null) return null;
             path.Add(new(ConfigurationRelationReferenceKind.Table, resolved.Id));
-            if (!string.IsNullOrWhiteSpace(savedPage)) path.Add(new(ConfigurationRelationReferenceKind.Page, savedPage));
-            if (!string.IsNullOrWhiteSpace(declaredPage)) path.Add(new(ConfigurationRelationReferenceKind.Page, declaredPage));
+            foreach (var pageId in pageIds.Where(id => !string.IsNullOrWhiteSpace(id)))
+                path.Add(new(ConfigurationRelationReferenceKind.Page, pageId));
             return resolved;
+        }
+
+        static (string[] TableIds, string[] TableNames, string[] PageIds) OrdinaryTargetReferences(ColumnMetadata relation)
+        {
+            var detail = relation.ControlKind is "List" or "SelectPage" or "MultiSelectPage"
+                ? Definition(relation.ControlDetail) : new JsonObject();
+            var tree = relation.ControlKind == "CascadeTree" ? ReadExplicitSelfTree(relation.ControlDetail) : null;
+            var targetName = tree is { } selfTree ? Text(selfTree, "table") : Value(detail, "table");
+            return ([relation.LinkConfigTableId, Value(detail, "tableId")],
+                [Extra(relation, "joinTable"), targetName], [Extra(relation, "linkConfigPageId"), Value(detail, "pageId")]);
         }
 
         TableMetadata? ById(string id) => tables.GetValueOrDefault(id);

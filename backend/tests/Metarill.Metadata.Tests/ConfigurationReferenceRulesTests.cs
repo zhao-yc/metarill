@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Metadata;
 using Xunit;
 
@@ -140,6 +141,69 @@ public sealed class ConfigurationReferenceRulesTests
         var references = ConfigurationReferenceRules.Build(catalog, "11").Controls;
         Assert.Equal(new[] { "column", "pageColumn" }, references.Select(item => item.SourceType));
         Assert.All(references, item => Assert.Equal("nameField", item.ReferencePath));
+    }
+
+    /// <summary>名称可正常编译时，引用查询还须报告实际使用该名称的联接字段。</summary>
+    [Theory]
+    [InlineData("", "target_table")]
+    [InlineData("target_table", "selected")]
+    [InlineData("旧标题;旧值;;id DESC", "target_table")]
+    [InlineData("""{"orderBy":"id DESC"}""", "target_table")]
+    [InlineData("""{"tableId":"1","table":"target_table"}""", "selected")]
+    [InlineData("""{"pageId":"100"}""", "selected")]
+    public void Database_checkbox_join_references_follow_the_configured_dictionary(string detail, string stem)
+    {
+        var catalog = Catalog();
+        foreach (var key in catalog.ConfigColumns.Where(column => column.ColumnName == "id"))
+            key.IsDbNotNull = 1;
+        foreach (var table in catalog.ConfigTables)
+        {
+            table.IsRongyu = 0;
+            catalog.ConfigColumns.AddRange([
+                new() { Id = table.Id + "98", ConfigTableId = table.Id, ColumnName = "yz_project_id", LogicalType = "int64", YzProjectId = "1" },
+                new() { Id = table.Id + "99", ConfigTableId = table.Id, ColumnName = "delete_no", LogicalType = "datetime", YzProjectId = "1" }
+            ]);
+        }
+
+        var label = catalog.ConfigColumns.Single(column => column.Id == "11");
+        label.ColumnName = "name";
+        label.LogicalType = "string";
+        var relation = catalog.ConfigColumns.Single(column => column.Id == "21");
+        relation.ColumnName = stem + "_ids";
+        relation.LogicalType = "string";
+        relation.ControlKind = "MultiCheckBoxDatabase";
+        relation.ControlDetail = detail;
+        var joined = new ColumnMetadata
+        {
+            Id = "22", ConfigTableId = "2", ColumnName = stem + "_names", LogicalType = "string", YzProjectId = "1",
+            Extra = new()
+            {
+                ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                ["columnFullName"] = JsonSerializer.SerializeToElement(stem + ".name")
+            }
+        };
+        catalog.ConfigColumns.Add(joined);
+        NonRedundantReads.RequireJoinProjection(catalog, catalog.ConfigTables.Single(table => table.Id == "2"), joined);
+
+        var reference = Assert.Single(ConfigurationReferenceRules.Build(catalog, "11").Controls, item => item.ColumnId == joined.Id);
+        Assert.Equal("columnFullName", reference.ReferencePath);
+        Assert.Equal("name", reference.ReferencedField);
+
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id);
+        var pages = catalog.ConfigPages.ToDictionary(page => page.Id);
+        Assert.Contains(joined.Id, Consumers(ConfigurationRelationReferenceKind.Column, relation.Id));
+        Assert.Contains(joined.Id, Consumers(ConfigurationRelationReferenceKind.Table, label.ConfigTableId));
+        if (detail.Contains("pageId", StringComparison.Ordinal))
+            Assert.Contains(joined.Id, Consumers(ConfigurationRelationReferenceKind.Page, "100"));
+
+        // 显式坏标识不可回退到同名表，损坏的其它配置也不能中断引用查询。
+        relation.ControlDetail = """{"tableId":"999","table":"target_table"}""";
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+        relation.ControlDetail = """{"table":"target_table","nameField":"password"}""";
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+
+        IReadOnlySet<string> Consumers(ConfigurationRelationReferenceKind kind, string id) =>
+            ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables, pages, new(kind, id));
     }
 
     /// <summary>跨表级联每层省略的 ID 和名称字段沿生成器默认值定位。</summary>
