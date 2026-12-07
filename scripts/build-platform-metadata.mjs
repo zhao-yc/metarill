@@ -47,7 +47,9 @@ const copyTableId='1762697476550234114',copyTableMenuPageId='2092484830187962370
 let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(t=>({...t, yzProjectId:projectId, configFirstMenuId:undefined, configFirstMenuName:undefined}));
 const allowedTables=new Set(tables.map(t=>t.id));
 let columns=input.configColumns.filter(c=>c.isVirtualColumn!==1 && allowedTables.has(c.configTableId) && c.columnName!=='config_first_menu_id' && c.columnName!=='config_first_menu_name').map(c=>({...c}));
-let pages=input.configPages.filter(p=>allowedTables.has(p.configTableId)).map(p=>({...p, yzAdminTypeId:adminId, configFirstMenuId:undefined, configFirstMenuName:undefined, pageSize:Number(p.pageSize||20), sortNo:Number(p.sortNo||0)}));
+// 旧角色权限明细由权限工作台取代，保留权限表及业务授权。
+const retiredRolePermissionPageId='2063264600601714690';
+let pages=input.configPages.filter(p=>allowedTables.has(p.configTableId)&&p.id!==retiredRolePermissionPageId).map(p=>({...p, yzAdminTypeId:adminId, configFirstMenuId:undefined, configFirstMenuName:undefined, pageSize:Number(p.pageSize||20), sortNo:Number(p.sortNo||0)}));
 const allowedPages=new Set(pages.map(p=>p.id));
 const oldPageColumns=input.configPageColumns.filter(p=>allowedPages.has(p.configPageId));
 const firstMenus=new Map(input.configFirstMenus.map(m=>[m.id,m]));

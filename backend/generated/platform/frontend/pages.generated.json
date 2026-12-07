@@ -314,21 +314,6 @@
         "navigationBarTitleText": "\u89D2\u8272",
         "navigationStyle": "custom"
       }
-    },
-    {
-      "path": "pages/yzp/yz_role_permission-list-2063264600601714690",
-      "style": {
-        "navigationBarTitleText": "\u89D2\u8272\u6743\u9650",
-        "navigationStyle": "custom",
-        "enablePullDownRefresh": true
-      }
-    },
-    {
-      "path": "pages/yzp/yz_role_permission-detail-2063264600601714690",
-      "style": {
-        "navigationBarTitleText": "\u89D2\u8272\u6743\u9650",
-        "navigationStyle": "custom"
-      }
     }
   ]
 }

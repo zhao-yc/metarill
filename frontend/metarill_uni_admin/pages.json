@@ -318,21 +318,6 @@
       }
     },
     {
-      "path": "pages/yzp/yz_role_permission-list-2063264600601714690",
-      "style": {
-        "navigationBarTitleText": "角色权限",
-        "navigationStyle": "custom",
-        "enablePullDownRefresh": true
-      }
-    },
-    {
-      "path": "pages/yzp/yz_role_permission-detail-2063264600601714690",
-      "style": {
-        "navigationStyle": "custom",
-        "navigationBarTitleText": "角色权限"
-      }
-    },
-    {
       "path": "pages/yzp/config_index-list-2076977531071803393",
       "style": {
         "navigationBarTitleText": "索引配置",

@@ -101,10 +101,10 @@ test('所有原页先通过保护再写入，一个未知页不会导致其它�
 test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM及样式',async()=>{
  const frontend=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),root=path.resolve(frontend,'../..')
  const baseline=JSON.parse(await readFile(new URL('./fixtures/original-platform-list-baseline.json',import.meta.url),'utf8'))
- assert.equal(baseline.baseline,'28a57a2f771e0a1190271f938a6ad4ae5eff27e0');assert.equal(baseline.pages.length,12)
+ assert.equal(baseline.baseline,'28a57a2f771e0a1190271f938a6ad4ae5eff27e0');assert.equal(baseline.pages.length,11)
  const expected=new Map(baseline.pages.map(entry=>[entry.page,entry]))
  for(const restoration of baseline.restorations) expected.set(restoration.page,restoration)
- assert.equal(expected.size,14)
+ assert.equal(expected.size,13)
  const hash=value=>createHash('sha256').update(value.replaceAll('\r\n','\n')).digest('hex')
  const multilinePages=new Set(['config_page-detail-1868973685063311361.vue','config_page-detail-6191175925956608.vue'])
  let columns=0
@@ -135,7 +135,7 @@ test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM�
   assert.equal(hash(template),item.templateSha256,item.page+'原DOM/事件变化')
   assert.equal(hash(JSON.stringify(descriptor.styles.map(style=>({attrs:style.attrs,content:style.content.replaceAll('\r\n','\n')})))),item.styleSha256,item.page+'原样式变化')
  }
- assert.equal(columns,19)
+ assert.equal(columns,18)
 })
 
 test('请求或数据的重复键、自定义参数求值均拒绝，不删除潜在手写副作用',()=>{

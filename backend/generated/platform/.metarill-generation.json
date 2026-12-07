@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "277a3a24b6401786c04622ca6f9586c513aebc10e5f39262f2118a22c01bb90a",
+  "metadataSha256": "46f1acf907c438d7fd8d5582fd0634a7b9f37e342337f6f3fb38887d5a56c7fd",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -89,10 +89,6 @@
       "sha256": "a49bf47ca26d3932486914b6f7a6bcf85db4946138bb45640aebe43b42328e7f"
     },
     {
-      "path": "Controllers/YzRolePermissionPage2063264600601714690Controller.g.cs",
-      "sha256": "0499329ec9ba665cf09c205138e2de71ac0df54de30fddd19d057abb6b5e672f"
-    },
-    {
       "path": "DTOs/ConfigButtonPage1870796062470516738Requests.g.cs",
       "sha256": "c224936f26d897f7e81e1c1dd6c96834f920b1f0e5800557a7e31d72cd802df4"
     },
@@ -175,10 +171,6 @@
     {
       "path": "DTOs/YzRolePage1692532858529329154Requests.g.cs",
       "sha256": "dc7c888274b3caee21cd6159a5cf7015c4f5219db9814086bf15a21f5b36a54c"
-    },
-    {
-      "path": "DTOs/YzRolePermissionPage2063264600601714690Requests.g.cs",
-      "sha256": "0c016bc1ba45884ca71e7253b1172b67786caf8e02bba525c4bf120bf893293b"
     },
     {
       "path": "Entities/ConfigButton.g.cs",
@@ -274,11 +266,11 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "d060f133a7d2dcfc53850fb44b9b5c9c06f08f0115e83d39c39708064a1a2ef9"
+      "sha256": "e00b7d7cf388ffe89938c94127ea42688ee356bd4f69dbf3afa55b1270ba2553"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
-      "sha256": "1be650095728a344f7d724860f091c626a7df12cef34ced79bee34fb63364d81"
+      "sha256": "34f393eff96e31987756f4c624bde472c53e454b44d4576100da36fb7b85cb5a"
     },
     {
       "path": "Mappers/ConfigButtonMapper.g.cs",
@@ -458,7 +450,7 @@
     },
     {
       "path": "Services/YzRolePermissionService.g.cs",
-      "sha256": "41ab840ea6e97840f2247c5a45dcfa46e08197fa6e837e963455a4dd57bcb2ab"
+      "sha256": "8fa874fae884152bea2ba90074829f8c4b783a8f1d63b12845bde34258cfe30b"
     },
     {
       "path": "Services/YzRoleService.g.cs",
@@ -553,16 +545,12 @@
       "sha256": "2a35c65f3ce91af08217e1d96779313ead565756a560e99c4464626410dc914b"
     },
     {
-      "path": "VOs/YzRolePermissionPage2063264600601714690Vo.g.cs",
-      "sha256": "f94c495173c6e4fce895c7bb8a969b0f9221583f70b6f527f32de74534208a80"
-    },
-    {
       "path": "frontend/common/yzp_runtime/page-write-schema.generated.json",
-      "sha256": "907854db5f4ed4d6b8dd8f5633c13bb5bf89d85e975ba51c8c702f5a61b4c94e"
+      "sha256": "a99e10d3b360390cdbe4907ec7714cf0e57dce57cd84c9da05dcaa09fa61ee14"
     },
     {
       "path": "frontend/pages.generated.json",
-      "sha256": "3bbf274f65c9f52cd8e2e6afe9d7f1fcf29159cf9d4f2c680a479b5c62cae6e6"
+      "sha256": "1bb9274ad7781775eaa992d6b2120a74743b966d334268cc8d643f9571023271"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-1870796062470516738.vue",
@@ -731,14 +719,6 @@
     {
       "path": "frontend/pages/yzp/yz_role-list-1692532858529329154.vue",
       "sha256": "aacd0846c01e953c689616ea7119ffea697325b7c546d7dfcf570120492113a7"
-    },
-    {
-      "path": "frontend/pages/yzp/yz_role_permission-detail-2063264600601714690.vue",
-      "sha256": "a45fd87c13c16f9b4bab0f20a28c95b2aa505143e49226dbc201d0dd13354a12"
-    },
-    {
-      "path": "frontend/pages/yzp/yz_role_permission-list-2063264600601714690.vue",
-      "sha256": "e54c3ff5afaa529c95b588e31c551adf1d0f0013d54c9a2ea03d699705d4c664"
     },
     {
       "path": "generation-capabilities.json",

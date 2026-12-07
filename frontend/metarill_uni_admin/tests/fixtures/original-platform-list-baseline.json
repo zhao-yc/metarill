@@ -115,14 +115,6 @@
       ],
       "templateSha256": "bbb11b2c16648fc4ab0f1aefa9f102bc3ddbd0958ff454c803d1562642c17fcc",
       "styleSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-    },
-    {
-      "page": "yz_role_permission-detail-2063264600601714690.vue",
-      "columns": [
-        "2063264600941453314"
-      ],
-      "templateSha256": "5c523653b42f0a3568fd0b362b300e0114c09f0697ebd3e62d3782841210b00d",
-      "styleSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     }
   ]
 }

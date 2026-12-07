@@ -54,9 +54,6 @@ for (const [table, pageId] of pages) {
 }
 
 const fixedCandidates = [
-  { table: 'yz_role_permission', pageId: '2063264600601714690',
-    endpoint: 'findNameIdConfigSecondMenu2063264600681406465',
-    list: 'config_second_menu_list', entity: { configSecondMenuId: '801', configSecondMenuName: '原菜单' } },
   { table: 'yz_manager', pageId: '6031906822946816',
     endpoint: 'findNameIdYzRole1692528723801219073',
     list: 'yzRoleIdsList', entity: { yzRoleIds: ['801'], yzRoleNames: ['原角色'] } },
