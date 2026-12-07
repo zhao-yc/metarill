@@ -171,7 +171,12 @@ internal static class YzpCutoverWriteCommand
             {
                 var value = actual[field];
                 if (Same(field, value, expected)) continue;
-                if ((!binding.Legacy.TryGetValue(field, out var legacy) || !Same(field, value, legacy)) &&
+                // 已同步详情选择器的开发库可直接补列表配置，手写值仍需单独处理。
+                var previousCustomDirectoryDetail = row.Table == "config_column" &&
+                    id == YzpCutoverWritePlan.CustomDirectoryColumnId && field == "control_detail" &&
+                    Same(field, value, YzpCutoverWritePlan.PreviousCustomDirectoryControl);
+                if (!previousCustomDirectoryDetail &&
+                    (!binding.Legacy.TryGetValue(field, out var legacy) || !Same(field, value, legacy)) &&
                     !(binding.OptionalLegacy?.Contains(field, StringComparer.Ordinal) == true && value is null or ""))
                     throw new InvalidOperationException($"{label} {row.Table}/{id} 的 {field} 与原配置不符。");
                 from.Add(field, value);

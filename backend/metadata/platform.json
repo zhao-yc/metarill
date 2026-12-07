@@ -11764,7 +11764,7 @@
       "isAutoPostBackQuery": 1,
       "linkConfigTableId": "2200000000000000281",
       "linkConfigPageId": "2200000000000099000",
-      "controlDetail": "{\"table\":\"config_menu\",\"tableId\":\"2200000000000000281\",\"nameField\":\"name\",\"whereSql\":\"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId\",\"orderBy\":\"sort_no asc,id asc\"}"
+      "controlDetail": "{\"table\":\"config_menu\",\"tableId\":\"2200000000000000281\",\"nameField\":\"name\",\"whereSql\":\"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId\",\"orderBy\":\"sort_no asc,id asc\",\"optionDetailInFilter\":true}"
     },
     {
       "id": "2200000000000000307",
@@ -16805,6 +16805,7 @@
       "sortNo": 91,
       "isInEdit": 1,
       "isInGrid": 1,
+      "isInFilter": 1,
       "name": "一级菜单",
       "columnName": "config_first_menu_id",
       "yzProjectId": "1608097412978577409",

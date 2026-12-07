@@ -26,11 +26,12 @@ internal static class OriginalRemoteOptionsCompilation
             return null;
         }
         var source=model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId);
+        var directoryFilter = filter && CustomPageMenuDisplayRenderer.UsesDirectoryFilter(source, page, relation);
         // 无表单条件时维持原九项描述与输出字节；只有发布依赖才下发窄槽。
         var definition=new Dictionary<string,object?>
         {
             ["id"]=column.Source.Id,["field"]=column.JsonName,["list"]=list,
-            ["endpoint"]="/admin/auto/"+source.Source.TableName+"/"+page.Source.Id+"/"+relation.LegacyEndpoint,
+            ["endpoint"]="/admin/auto/"+source.Source.TableName+"/"+page.Source.Id+"/"+(directoryFilter ? CustomPageMenuDisplayRenderer.DirectoryFilterEndpoint(relation) : relation.LegacyEndpoint),
             ["requireParent"]=relation.SourceParents.Count>0,["requireTargetParent"]=relation.TargetParents.Count>0&&!context.ServerDerivedTargetParent,
             ["sameParent"]=context.SameParent,["targetParentField"]=context.TargetParentField,["readonlyField"]=filter?null:column.JsonName+"ReadOnly"
         };
@@ -43,7 +44,7 @@ internal static class OriginalRemoteOptionsCompilation
         if (relation.UsesFunctionInt32Parent)
             definition["int32TargetParent"] = true;
         // 来源父字段已由候选端点从实际路由绑定，不参与当前表单的自动回传判断。
-        var forms = relation.Conditions?.Forms
+        var forms = directoryFilter ? null : relation.Conditions?.Forms
             .Where(binding => !RelationConditionsCompilation.UsesRouteParent(page, relation, binding)).ToArray();
         if (forms is { Length: > 0 })
         {

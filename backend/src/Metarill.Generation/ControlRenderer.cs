@@ -152,6 +152,8 @@ internal static class ControlRenderer
 
         var relation = RelationCompilation.ForPage(model, page, scopeSourceId: column.Source.Id).SingleOrDefault();
         if (relation?.Conditions?.Forms is not { Count: > 0 } forms) return null;
+        // 原自定义列表读取同项目的顶层目录，详情表单的后台条件不参与筛选。
+        if (CustomPageMenuDisplayRenderer.UsesDirectoryFilter(table, page, relation)) return null;
         var missing = forms
             .Where(binding => !RelationConditionsCompilation.UsesRouteParent(page, relation, binding))
             .Select(binding => binding.Column)

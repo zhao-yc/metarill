@@ -20,6 +20,20 @@ internal static class CustomPageMenuDisplayRenderer
     internal static bool Displays(TableModel table, PageModel page, ColumnModel column) =>
         column.Source.Id == DirectoryColumnId && Applies(table, page);
 
+    // 原列表跨后台筛选，详情仍按表单指定后台限选。仅识别平台发布的这一套固定配置。
+    internal static bool UsesDirectoryFilter(TableModel table, PageModel page, RelationModel relation) =>
+        Displays(table, page, relation.SourceColumn)
+        && page.Searchable.Any(column => column.Source.Id == DirectoryColumnId)
+        && relation.Target.Source is { Id: MenuTableId, TableName: "config_menu" }
+        && relation.TargetPage.Source.Id == "2200000000000099000"
+        && relation.SourceParents.Count == 0 && relation.TargetParents.Count == 0
+        && relation.LegacyEndpoint == "findNameIdConfigFirstMenu2122976771870691328"
+        && relation.OptionDetail is { MenuAdminName: true, InFilter: true }
+        && relation.Conditions?.Definition ==
+            "yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId";
+
+    internal static string DirectoryFilterEndpoint(RelationModel relation) => relation.LegacyEndpoint + "Filter";
+
     /// <summary>菜单合表后的后台 ID 没有冗余名称，原一级菜单候选复用同页已发布的后台名称范围。</summary>
     internal static bool UsesOptionAdminName(GenerationModel model, TableModel owner, PageModel page,
         ColumnModel source, TableModel target, ColumnModel auxiliary)

@@ -6,7 +6,9 @@
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="自定义页面"></uni-nav-bar>
       <view class="list-page-pc-body">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
-
+            <uni-forms-item label='一级菜单'>
+              <zxz-uni-data-select v-model='filters.configFirstMenuId' :localdata='config_first_menu_list' filterable dataKey='name' dataValue='id' show-option-detail  remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')"/>
+            </uni-forms-item>
             <view class="pc-filters-buttons">
               <button class='cancel-btn' size="mini" @click='resetFilter'>重置</button>
               <button size="mini" type='primary' @click='filterList'>筛选</button>
@@ -83,7 +85,9 @@
       <uni-section title='筛选条件' type='line'>
         <view class='section-view'>
           <uni-forms :modelValue='filters'>
-
+            <uni-forms-item label='一级菜单'>
+              <zxz-uni-data-select v-model='filters.configFirstMenuId' :localdata='config_first_menu_list' filterable dataKey='name' dataValue='id' show-option-detail  remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')"/>
+            </uni-forms-item>
           </uni-forms>
         </view>
       </uni-section>
@@ -95,6 +99,8 @@
   </view>
 </template>
 <script>
+import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
+
   import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';
   import utils from "@/common/utils";import yzp from "@/common/yzp_runtime/yzp-runtime";import config_custom_page_detail_2062361618137833473 from '@/pages/yzp/config_custom_page-detail-2062361618137833473.vue';export default {
   mixins: [createListPageMixin({
@@ -104,16 +110,17 @@
     onParentChanged() { this.closeChildDetailPopup(); },
     onLoaded() { if (this.isShowCount) uni.$emit('updateMenuCount'); },
     showNetworkError: true
-  })],
+  }),createOriginalRemoteOptionsMixin([{"id":"2122976771870691328","field":"configFirstMenuId","list":"config_first_menu_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328Filter","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":null,"includeOptionDetail":true}],"filters",{originalHost:true})],
   props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_custom_page_detail_2062361618137833473},
   data() {
     return {
-      page_sn: '2062361618137833473',page_is_new:  true,page_is_update:  true,page_is_edit:  true,permissionVersion: 0,page_is_filter: false,childDetailPopupVisible: false,childDetailPopupId: '',childDetailPopupKey: 0,
+      page_sn: '2062361618137833473',page_is_new:  true,page_is_update:  true,page_is_edit:  true,permissionVersion: 0,page_is_filter: true,childDetailPopupVisible: false,childDetailPopupId: '',childDetailPopupKey: 0,
 
 
       isShowCount: false,
       //menu_id: '',
       filters: {},
+      config_first_menu_list: [],
       clicked_id: '',
       orderBy: {},
       yzManager: uni.getStorageSync("userInfo")
@@ -158,7 +165,7 @@
     },
     initLists: function () {
       var that = this;
-
+      that.loadOriginalRemoteOptions("2122976771870691328");
     },
     filterList() {
       this.refreshData();

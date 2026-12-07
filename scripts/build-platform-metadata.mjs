@@ -129,12 +129,12 @@ Object.assign(customRoot,{columnType:'bigint',sortNo:90,controlKind:'List',joinT
  linkConfigTableId:menuTable.id,linkConfigPageId:'2200000000000099000',
  controlDetail:JSON.stringify({table:menuTable.tableName,tableId:menuTable.id,nameField:'name',
   whereSql:"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId",
-  orderBy:'sort_no asc,id asc'})});
+  orderBy:'sort_no asc,id asc',optionDetailInFilter:true})});
 const customAdminField=oldPageColumns.find(field=>field.configPageId===customPageId&&field.configColumnId===customPageAdmin.id);
 if(customAdminField)customAdminField.isAutoPostBack=1;
 else oldPageColumns.push({configPageId:customPageId,configColumnId:customPageAdmin.id,isAutoPostBack:1});
 oldPageColumns.push({id:customMenuFieldId,configPageId:customPageId,configColumnId:customMenuColumnId,
- controlDetail:JSON.stringify({optionDetailField:'yz_admin_type_id'}),sortNo:91,isInEdit:1,isInGrid:1});
+ controlDetail:JSON.stringify({optionDetailField:'yz_admin_type_id'}),sortNo:91,isInEdit:1,isInGrid:1,isInFilter:1});
 // 旧一级菜单选择页继续采用原单选列表模板，数据来自合并后同项目的一级目录。
 const copyMenuPage=input.configPages.find(p=>p.id===copyTableMenuPageId);
 const copyMenuField=columns.find(c=>c.id===copyTableMenuFieldId&&c.configTableId===copyTableId);

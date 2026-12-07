@@ -87,11 +87,12 @@ public sealed partial class FixedConfigurationAdminNameTests
             // 自定义页只按自己的来源权限读名称，保留长 ID 并隔离外项目及已删除后台。
             var customEntity = Entity("ConfigCustomPage");
             var customRow = Row(customEntity, 31, 1, project);
-            customEntity.GetProperty("ConfigFirstMenuId")!.SetValue(customRow, 41L);
+            const long directoryId = 9007199254740993;
+            customEntity.GetProperty("ConfigFirstMenuId")!.SetValue(customRow, directoryId);
             data.Data[customEntity] = [customRow, Row(customEntity, 32, 2, project),
                 Row(customEntity, 33, 3, project), Row(customEntity, 34, null, project), Row(customEntity, 35, 1, project + 1)];
             var menuEntity = Entity("ConfigMenu");
-            var menuRow = Row(menuEntity, 41, 1, project);
+            var menuRow = Row(menuEntity, directoryId, 1, project);
             menuEntity.GetProperty("Kind")!.SetValue(menuRow, "DIRECTORY");
             menuEntity.GetProperty("Name")!.SetValue(menuRow, "一级目录");
             data.Data[menuEntity] = [menuRow];
@@ -107,6 +108,15 @@ public sealed partial class FixedConfigurationAdminNameTests
             Assert.Single(customRecords.EnumerateArray(), row => row.GetProperty("yzAdminTypeName").GetString() == "平台后台");
             Assert.Equal(3, customRecords.EnumerateArray().Count(row => row.GetProperty("yzAdminTypeName").ValueKind == JsonValueKind.Null));
             Assert.All(auth.Requests, entry => Assert.Equal(CustomPage + ":list", entry));
+
+            var byDirectory = new PageRequest
+            {
+                Filters = new() { ["configFirstMenuId"] = JsonSerializer.SerializeToElement(directoryId.ToString(System.Globalization.CultureInfo.InvariantCulture)) }
+            };
+            var filteredCustomList = await Await(customType.GetMethod("Page" + CustomPage + "Async")!
+                .Invoke(customService, [byDirectory, auth.Actor, CancellationToken.None])!);
+            var matched = Assert.Single(JsonSerializer.SerializeToElement(filteredCustomList, Options).GetProperty("records").EnumerateArray());
+            Assert.Equal(directoryId, matched.GetProperty("configFirstMenuId").GetInt64());
 
             auth.Operation = "detail";
             auth.Requests.Clear();
@@ -126,13 +136,13 @@ public sealed partial class FixedConfigurationAdminNameTests
                 LegacyPageWriteOperation.Update, catalog.YzProjectId, null);
             Assert.False(customUpdate.TryGetProperty("yzAdminTypeName", out _));
             Assert.Equal("9007199254740993", customUpdate.GetProperty("yzAdminTypeId").GetString());
-            await VerifyMenuOptionDetails(customController, customService, menuEntity, menuRow, auth, data);
+            await VerifyMenuOptionDetails(customController, customService, menuEntity, menuRow, directoryId, auth, data);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>从原数组、分页和已选路由进入实际生成服务，辅助名称只读取有权限的活动目录。</summary>
     private static async Task VerifyMenuOptionDetails(Type controller, object service, Type menuType, object menuRow,
-        ConfigurationAuthorization authorization, FixedRoleAdminNameTests.OfflineRows data)
+        long directoryId, ConfigurationAuthorization authorization, FixedRoleAdminNameTests.OfflineRows data)
     {
         const string endpoint = "findNameIdConfigMenu2122976771870691328";
         const string menuPage = "2200000000000099000";
@@ -152,7 +162,7 @@ public sealed partial class FixedConfigurationAdminNameTests
         var row = Assert.Single((await Call("Page", paged)).GetProperty("records").EnumerateArray());
         Assert.Equal("一级目录", row.GetProperty("name").GetString());
         Assert.Equal("所属后台：平台后台", row.GetProperty("optionDetail").GetString());
-        Assert.Equal(41, row.GetProperty("id").GetInt64());
+        Assert.Equal(directoryId, row.GetProperty("id").GetInt64());
         Assert.Equal(3, data.Commands.Count);
         Assert.All(data.Commands.Take(2), sql =>
         {
@@ -177,7 +187,7 @@ public sealed partial class FixedConfigurationAdminNameTests
         var legacy = new RelationOptionsLegacyRequest { FormParameters = form, IncludeOptionDetail = true };
         Assert.Equal("所属后台：平台后台", Assert.Single((await Call("", legacy)).EnumerateArray()).GetProperty("optionDetail").GetString());
         data.Commands.Clear();
-        var selected = new RelationOptionsSelectedRequest { FormParameters = form, SelectedIds = ["41"] };
+        var selected = new RelationOptionsSelectedRequest { FormParameters = form, SelectedIds = [directoryId.ToString(System.Globalization.CultureInfo.InvariantCulture)] };
         Assert.False(Assert.Single((await Call("Selected", selected)).EnumerateArray()).TryGetProperty("optionDetail", out _));
         Assert.DoesNotContain(data.Commands, sql => sql.Contains("FROM `yz_admin_type`", StringComparison.Ordinal));
 
@@ -195,9 +205,54 @@ public sealed partial class FixedConfigurationAdminNameTests
         Assert.Empty((await Call("Page", paged)).GetProperty("records").EnumerateArray());
         Assert.DoesNotContain(data.Commands, sql => sql.Contains("FROM `yz_admin_type`", StringComparison.Ordinal));
 
-        async Task<JsonElement> Call(string suffix, object request)
+        const string oldEndpoint = "findNameIdConfigFirstMenu2122976771870691328";
+        const string filterEndpoint = oldEndpoint + "Filter";
+        menuType.GetProperty("DeleteNo")!.SetValue(menuRow, null);
+        menuType.GetProperty("YzAdminTypeId")!.SetValue(menuRow, 4L);
+        var search = new RelationOptionsPageRequest { Keyword = "一级", IncludeOptionDetail = true };
+        authorization.AlsoReadPage = null;
+        authorization.Requests.Clear();
+        data.Commands.Clear();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Invoke(filterEndpoint + "Page", search));
+        Assert.Empty(data.Commands);
+        Assert.Equal(new[] { CustomPage + ":list", menuPage + ":list" }, authorization.Requests);
+
+        authorization.AlsoReadPage = menuPage;
+        data.FixedParameters.Clear();
+        var filterRow = Assert.Single((await Invoke(filterEndpoint + "Page", search)).GetProperty("records").EnumerateArray());
+        Assert.Equal(directoryId, filterRow.GetProperty("id").GetInt64());
+        Assert.Equal("所属后台：另一后台", filterRow.GetProperty("optionDetail").GetString());
+        Assert.Empty(data.FixedParameters);
+        Assert.All(data.Commands.Take(2), sql =>
         {
-            var value = await Await(controller.GetMethod(endpoint + suffix)!.Invoke(instance, [request, CancellationToken.None])!);
+            Assert.Contains("yz_project_id", sql);
+            Assert.Contains("delete_no", sql);
+            Assert.Contains("parent_menu_id", sql);
+            Assert.Contains("kind", sql);
+        });
+        // 离线替身记录原生 SQL 参数，实际过滤由数据库执行。
+        await Call("Page", new RelationOptionsPageRequest { FormParameters = form });
+        Assert.Contains(1L, Assert.Single(data.FixedParameters).Values);
+        search.FormParameters = form;
+        await Assert.ThrowsAsync<ArgumentException>(() => Invoke(filterEndpoint + "Page", search));
+        selected.FormParameters = null;
+        var selectedRow = Assert.Single((await Invoke(filterEndpoint + "Selected", selected)).EnumerateArray());
+        Assert.Equal(directoryId, selectedRow.GetProperty("id").GetInt64());
+        Assert.Equal("一级目录", selectedRow.GetProperty("name").GetString());
+        Assert.Single((await Invoke(oldEndpoint, new RelationOptionsLegacyRequest())).EnumerateArray());
+        data.FixedParameters.Clear();
+        await Invoke(oldEndpoint, legacy);
+        Assert.Contains(1L, Assert.Single(data.FixedParameters).Values);
+
+        menuType.GetProperty("ParentMenuId")!.SetValue(menuRow, 90L);
+        search.FormParameters = null;
+        Assert.Empty((await Invoke(filterEndpoint + "Page", search)).GetProperty("records").EnumerateArray());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Invoke(filterEndpoint + "Selected", selected));
+
+        Task<JsonElement> Call(string suffix, object request) => Invoke(endpoint + suffix, request);
+        async Task<JsonElement> Invoke(string action, object request)
+        {
+            var value = await Await(controller.GetMethod(action)!.Invoke(instance, [request, CancellationToken.None])!);
             return JsonSerializer.SerializeToElement(value, Options).GetProperty("data");
         }
     }

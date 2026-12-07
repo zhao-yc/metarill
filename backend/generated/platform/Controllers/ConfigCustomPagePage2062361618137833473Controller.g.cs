@@ -11,7 +11,7 @@ namespace Metarill.Platform.Generated.Controllers;
 [global::Metarill.Core.Contracts.GeneratedAgentWriteAccess("1608097412978577409", "2062361618137833473", "2062361618091741184", typeof(global::Metarill.Platform.Generated.Entities.ConfigCustomPage), typeof(ConfigCustomPageService), nameof(ConfigCustomPageService.ReadAgentRecord2062361618137833473Async))]
 [GeneratedPageAccess("2062361618137833473", "2062361618091741184", typeof(global::Metarill.Platform.Generated.Entities.ConfigCustomPage), typeof(ConfigCustomPageService), nameof(ConfigCustomPageService.ReadButtonRecord2062361618137833473Async))]
 [GeneratedPageOrder()]
-[GeneratedPageFilters("{\u0022type\u0022:\u0022object\u0022,\u0022properties\u0022:{},\u0022additionalProperties\u0022:false}")]
+[GeneratedPageFilters("{\u0022type\u0022:\u0022object\u0022,\u0022properties\u0022:{\u0022configFirstMenuId\u0022:{\u0022anyOf\u0022:[{\u0022type\u0022:\u0022integer\u0022},{\u0022type\u0022:\u0022string\u0022,\u0022pattern\u0022:\u0022^[\\u002B-]?[0-9]\\u002B$\u0022},{\u0022type\u0022:\u0022array\u0022,\u0022items\u0022:{\u0022anyOf\u0022:[{\u0022type\u0022:\u0022integer\u0022},{\u0022type\u0022:\u0022string\u0022,\u0022pattern\u0022:\u0022^[\\u002B-]?[0-9]\\u002B$\u0022}]}},{\u0022type\u0022:\u0022null\u0022}]}},\u0022additionalProperties\u0022:false}")]
 [GeneratedPagePagination(false, false)]
 [Route("api/admin/auto/config_custom_page/2062361618137833473")]
 public sealed partial class ConfigCustomPagePage2062361618137833473Controller(ConfigCustomPageService service, IRuntimeAuthorization authorization) : ControllerBase
@@ -81,7 +81,7 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Controller(Co
         return await service.Delete2062361618137833473Async(request.Id, parentId, actor, cancellationToken) ? R<string>.Success("删除成功") : R<string>.Error("删除失败");
     }
     /// <summary>关系选项同时验证来源页和目标页读取权限。</summary>
-    [HttpPost("findNameIdConfigMenu2122976771870691328")] [HttpPost("findNameIdConfigFirstMenu2122976771870691328")]
+    [HttpPost("findNameIdConfigMenu2122976771870691328")]
     public async Task<R<IReadOnlyList<GeneratedOption>>> findNameIdConfigMenu2122976771870691328([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken) { var actor = Actor("list"); authorization.RequirePagePermission("2200000000000099000", "list"); request ??= new(); var selected = request.ToSelectedRequest(); return R<IReadOnlyList<GeneratedOption>>.Success(selected is null ? await service.Options2062361618137833473_2122976771870691328Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId, request.IncludeOptionDetail) : await service.OptionsSelected2062361618137833473_2122976771870691328Async(selected, actor, cancellationToken, request.IncludeOptionDetail)); }
     /// <summary>关系关键词分页始终采用已编译目标、固定排序和双方页面权限。</summary>
     [HttpPost("findNameIdConfigMenu2122976771870691328/page")] [HttpPost("findNameIdConfigFirstMenu2122976771870691328/page")]
@@ -89,6 +89,24 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Controller(Co
     /// <summary>已选项回读复用候选完整范围，任何非法项整体拒绝。</summary>
     [HttpPost("findNameIdConfigMenu2122976771870691328/selected")] [HttpPost("findNameIdConfigFirstMenu2122976771870691328/selected")]
     public async Task<R<IReadOnlyList<GeneratedOption>>> findNameIdConfigMenu2122976771870691328Selected([FromBody] RelationOptionsSelectedRequest request, CancellationToken cancellationToken) { var actor = Actor("list"); authorization.RequirePagePermission("2200000000000099000", "list"); return R<IReadOnlyList<GeneratedOption>>.Success(await service.OptionsSelected2062361618137833473_2122976771870691328Async(request, actor, cancellationToken)); }
+    /// <summary>原列表旧数组按项目查询顶层目录，原详情的表单请求仍走同后台范围。</summary>
+    [HttpPost("findNameIdConfigFirstMenu2122976771870691328")]
+    public async Task<R<IReadOnlyList<GeneratedOption>>> findNameIdConfigFirstMenu2122976771870691328([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken)
+    {
+        if (request?.FormParameters is not null) return await findNameIdConfigMenu2122976771870691328(request, cancellationToken);
+        var actor = Actor("list");
+        authorization.RequirePagePermission("2200000000000099000", "list");
+        request ??= new();
+        var selected = request.ToSelectedRequest();
+        return R<IReadOnlyList<GeneratedOption>>.Success(selected is null
+            ? await service.Options2062361618137833473_2122976771870691328Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId, request.IncludeOptionDetail, directoryFilter: true)
+            : await service.OptionsSelected2062361618137833473_2122976771870691328Async(selected, actor, cancellationToken, request.IncludeOptionDetail, directoryFilter: true));
+    }
+    /// <summary>原一级菜单列表跨后台筛选，仅返回本项目活动顶层目录。</summary>
+    [HttpPost("findNameIdConfigFirstMenu2122976771870691328Filter/page")]
+    public async Task<R<PageResult<GeneratedOption>>> findNameIdConfigFirstMenu2122976771870691328FilterPage([FromBody] RelationOptionsPageRequest request, CancellationToken cancellationToken) { var actor = Actor("list"); authorization.RequirePagePermission("2200000000000099000", "list"); return R<PageResult<GeneratedOption>>.Success(await service.OptionsPage2062361618137833473_2122976771870691328Async(request, actor, cancellationToken, directoryFilter: true)); }
+    [HttpPost("findNameIdConfigFirstMenu2122976771870691328Filter/selected")]
+    public async Task<R<IReadOnlyList<GeneratedOption>>> findNameIdConfigFirstMenu2122976771870691328FilterSelected([FromBody] RelationOptionsSelectedRequest request, CancellationToken cancellationToken) { var actor = Actor("list"); authorization.RequirePagePermission("2200000000000099000", "list"); return R<IReadOnlyList<GeneratedOption>>.Success(await service.OptionsSelected2062361618137833473_2122976771870691328Async(request, actor, cancellationToken, directoryFilter: true)); }
     /// <summary>关系选项同时验证来源页和目标页读取权限。</summary>
     [HttpPost("findNameIdYzAdminType2200000000000101010")]
     public async Task<R<IReadOnlyList<GeneratedOption>>> findNameIdYzAdminType2200000000000101010([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken) { var actor = Actor("list"); authorization.RequirePagePermission("1696799309006348290", "list"); request ??= new(); var selected = request.ToSelectedRequest(); return R<IReadOnlyList<GeneratedOption>>.Success(selected is null ? await service.Options2062361618137833473_2200000000000101010Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId) : await service.OptionsSelected2062361618137833473_2200000000000101010Async(selected, actor, cancellationToken)); }

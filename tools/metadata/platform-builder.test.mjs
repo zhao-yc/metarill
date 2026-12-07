@@ -156,7 +156,9 @@ test('原自定义页面快捷菜单使用单表根目录和固定按钮标识',
   assert.equal(source.linkConfigTableId, target.id);
   assert.equal(JSON.parse(source.controlDetail).whereSql,
     "yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId");
-  assert.deepEqual([field.configPageId, field.configColumnId, field.isInEdit, field.isInGrid], [page.id, source.id, 1, 1]);
+  assert.equal(JSON.parse(source.controlDetail).optionDetailInFilter, true);
+  assert.deepEqual([field.configPageId, field.configColumnId, field.isInEdit, field.isInGrid, field.isInFilter],
+    [page.id, source.id, 1, 1, 1]);
   assert.deepEqual(JSON.parse(field.controlDetail), { optionDetailField: 'yz_admin_type_id' });
   assert.deepEqual([button.configPageId, button.place, button.saveOption, button.sql],
     [page.id, 'Edit', 'NotSave', '/admin/custom/config_custom_page/create_menu']);

@@ -91,8 +91,48 @@ test('整页及列级只读仍展示服务端名称，不触发编辑候选分�
  }finally{f.app.unmount()}
 })
 
-test('PC与移动列表都展示后台名称，不用内部ID替代名称或额外开启筛选',()=>{
+test('PC与移动列表都展示后台名称并复用原一级菜单筛选控件',()=>{
  assert.equal((list.match(/relationDisplayText\(item.yzAdminTypeName\)/g)||[]).length,2)
  assert.match(list,/<uni-th >所属后台<\/uni-th>/);assert.match(list,/<view class='row-item'><text>所属后台<\/text>/)
- assert.match(list,/page_is_filter: false/);assert.doesNotMatch(list,/item.yzAdminTypeId\s*}}/)
+ assert.match(list,/page_is_filter: true/);assert.doesNotMatch(list,/item.yzAdminTypeId\s*}}/)
+ const selectors=[...list.matchAll(/<zxz-uni-data-select[^>]*v-model='filters\.configFirstMenuId'[^>]*>/g)]
+ assert.equal(selectors.length,2)
+ for(const [selector] of selectors){
+  assert.match(selector,/:localdata='config_first_menu_list' filterable/)
+  assert.match(selector,/show-option-detail/)
+  assert.match(selector,/@loadMore="moreOriginalRemoteOptions/)
+ }
+})
+
+test('列表一级菜单远程读取跨后台候选，筛选请求沿用原字符串ID',async()=>{
+ const f=mountGenerated(list,{}, {})
+ try{
+  const column='2122976771870691328'
+  const filterEndpoint='/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu'+column+'Filter'
+  const listEndpoint='/admin/auto/config_custom_page/2062361618137833473/page'
+  const id='9007199254740993'
+  f.state.openOriginalRemoteOptions(column)
+  const first=f.requests.at(-1)
+  assert.equal(first.options.url,filterEndpoint+'/page')
+  assert.equal(first.options.data.formParameters,undefined)
+  assert.equal(first.options.data.includeOptionDetail,true)
+  const option={id,name:'甲目录',text:'甲目录',value:id,optionDetail:'所属后台：甲后台'}
+  f.respond(first,{records:[option],pages:'2'})
+  assert.equal(f.state.config_first_menu_list[0].id,id)
+  f.state.moreOriginalRemoteOptions(column)
+  const next=f.requests.at(-1)
+  assert.equal(next.options.url,filterEndpoint+'/page')
+  assert.equal(next.options.data.pageNo,2)
+  f.respond(next,{records:[],pages:'2'})
+  for(const request of f.requests.filter(item=>item.options.url===listEndpoint))
+   f.respond(request,{records:[],total:'0',pages:'0'})
+  f.state.filters.configFirstMenuId=id
+  await f.flush()
+  f.state.filterList()
+  const query=f.requests.at(-1)
+  assert.equal(query.options.url,listEndpoint)
+  assert.equal(query.options.data.filters.configFirstMenuId,id)
+  f.state.resetFilter()
+  assert.deepEqual(f.state.filters,{})
+ }finally{f.app.unmount()}
 })

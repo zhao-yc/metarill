@@ -108,29 +108,34 @@ export function planOriginalPlatformLists(original,generated) {
   const bindsField=tag=>(directive(tag,'model')??directive(tag,'bind','model-value'))?.exp?.content===model
   const tags=target.tags.filter(bindsField)
   if(tags.length===0){skipped.push({id:definition.id,reason:'原页未使用此标准List标签'});continue}
-  if(tags.length!==1)throw Error('原页List字段标签不唯一：'+definition.id)
+  // 自定义页面原列表在 PC 表单和移动端弹层各渲染同一个筛选控件。
+  const customDirectoryFilter=compiled.owner==='filters'&&definition.id==='2122976771870691328'&&
+   definition.endpoint==='/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328Filter'
+  if(tags.length!==(customDirectoryFilter?2:1))throw Error('原页List字段标签数量不符：'+definition.id)
   if(!body)throw Error('原候选初始化入口不存在')
   if(!body.body.some(statement=>statement.type==='VariableDeclaration'&&statement.declarations.some(item=>item.id.name==='that'&&item.init?.type==='ThisExpression')))throw Error('原候选this绑定未知')
-  const tag=tags[0],reference=origin.tags.find(bindsField)
-  if(!reference||directive(tag,'bind','localdata')?.exp?.content!==definition.list)throw Error('原控件候选数组与元数据不一致：'+definition.id)
-  for(const [key,value]of [['dataKey','name'],['dataValue','id']])if(tag.props.find(prop=>prop.type===6&&prop.name===key)?.value?.content!==value)throw Error('原控件回调数据结构未知：'+definition.id)
-  const approved=remoteProps(reference)
-  if(approved.length!==8)throw Error('生成页远程属性不完整')
-  const current=remoteProps(tag)
-  if(current.length&&current.map(item=>item.loc.source).join(' ')!==approved.map(item=>item.loc.source).join(' '))throw Error('原页远程属性存在未知手工变化：'+definition.id)
-  const detailProps=node=>node.props.filter(prop=>prop.type===6&&prop.name==='show-option-detail'||prop.type===7&&prop.arg?.content==='show-option-detail')
-  const declared=detailProps(reference),originalDetail=detailProps(tag),showDetail=definition.includeOptionDetail===true
-  if(declared.length!==(showDetail?1:0)||declared.some(prop=>prop.type!==6||prop.value)||originalDetail.length>1||originalDetail.some(prop=>prop.type!==6||prop.value))
-   throw Error('原下拉辅助字段属性无效：'+definition.id)
-  const additions=current.length?[]:approved.map(item=>item.loc.source)
-  if(showDetail&&!originalDetail.length)additions.push('show-option-detail')
-  if(!showDetail&&originalDetail.length){
-   const raw=originalDetail[0].loc
-   const start=tagPosition(target,tag)+raw.start.offset-tag.loc.start.offset
-   if(target.source.slice(start,start+raw.source.length)!==raw.source)throw Error('原辅助字段属性位置与源文件不一致')
-   edits.push({start:target.source[start-1]===' '?start-1:start,end:start+raw.source.length,text:''})
+  const reference=origin.tags.find(bindsField)
+  for(const tag of tags){
+   if(!reference||directive(tag,'bind','localdata')?.exp?.content!==definition.list)throw Error('原控件候选数组与元数据不一致：'+definition.id)
+   for(const [key,value]of [['dataKey','name'],['dataValue','id']])if(tag.props.find(prop=>prop.type===6&&prop.name===key)?.value?.content!==value)throw Error('原控件回调数据结构未知：'+definition.id)
+   const approved=remoteProps(reference)
+   if(approved.length!==8)throw Error('生成页远程属性不完整')
+   const current=remoteProps(tag)
+   if(current.length&&current.map(item=>item.loc.source).join(' ')!==approved.map(item=>item.loc.source).join(' '))throw Error('原页远程属性存在未知手工变化：'+definition.id)
+   const detailProps=node=>node.props.filter(prop=>prop.type===6&&prop.name==='show-option-detail'||prop.type===7&&prop.arg?.content==='show-option-detail')
+   const declared=detailProps(reference),originalDetail=detailProps(tag),showDetail=definition.includeOptionDetail===true
+   if(declared.length!==(showDetail?1:0)||declared.some(prop=>prop.type!==6||prop.value)||originalDetail.length>1||originalDetail.some(prop=>prop.type!==6||prop.value))
+    throw Error('原下拉辅助字段属性无效：'+definition.id)
+   const additions=current.length?[]:approved.map(item=>item.loc.source)
+   if(showDetail&&!originalDetail.length)additions.push('show-option-detail')
+   if(!showDetail&&originalDetail.length){
+    const raw=originalDetail[0].loc
+    const start=tagPosition(target,tag)+raw.start.offset-tag.loc.start.offset
+    if(target.source.slice(start,start+raw.source.length)!==raw.source)throw Error('原辅助字段属性位置与源文件不一致')
+    edits.push({start:target.source[start-1]===' '?start-1:start,end:start+raw.source.length,text:''})
+   }
+   if(additions.length){const start=tagPosition(target,tag)+tag.loc.source.length-2;if(target.source.slice(start,start+2)!=='/>')throw Error('原List标签不是自闭合');edits.push({start,end:start,text:' '+additions.join(' ')})}
   }
-  if(additions.length){const start=tagPosition(target,tag)+tag.loc.source.length-2;if(target.source.slice(start,start+2)!=='/>')throw Error('原List标签不是自闭合');edits.push({start,end:start,text:' '+additions.join(' ')})}
   const old=statements.filter(statement=>{
    const call=statement.expression
    return call.type==='CallExpression'&&call.callee.type==='MemberExpression'&&named(call.callee.object)==='yzp'&&named(call.callee.property)==='request'&&currentEndpoint(property(call.arguments[0],'url')?.value?.value)===definition.endpoint

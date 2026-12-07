@@ -1257,10 +1257,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach (var relation in RelationCompilation.ForPage(model, page))
         {
             var managerAdminOption = IsTrustedManagerAdminOption(model, table, page, relation);
+            var directoryFilter = CustomPageMenuDisplayRenderer.UsesDirectoryFilter(table, page, relation);
             var optionDetail = relation.OptionDetail is null ? "" : ", request.IncludeOptionDetail";
             var targetGate = managerAdminOption ? "" : $"authorization.RequirePagePermission({Literal(relation.TargetPage.Source.Id)}, \"list\"); ";
             result.AppendLine(managerAdminOption ? "    /// <summary>原账号页可读取本项目的后台候选，不授予后台配置页权限。</summary>" : "    /// <summary>关系选项同时验证来源页和目标页读取权限。</summary>")
-                .AppendLine($"    [HttpPost({Literal(relation.Endpoint)})]" + (relation.LegacyEndpoint == relation.Endpoint ? "" : $" [HttpPost({Literal(relation.LegacyEndpoint)})]"))
+                .AppendLine($"    [HttpPost({Literal(relation.Endpoint)})]" + (directoryFilter || relation.LegacyEndpoint == relation.Endpoint ? "" : $" [HttpPost({Literal(relation.LegacyEndpoint)})]"))
                 .AppendLine($"    public async Task<R<IReadOnlyList<GeneratedOption>>> {relation.Endpoint}([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken) {{ var actor = Actor(\"list\"); {targetGate}request ??= new(); var selected = request.ToSelectedRequest(); return R<IReadOnlyList<GeneratedOption>>.Success(selected is null ? await service.Options{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId{optionDetail}) : await service.OptionsSelected{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(selected, actor, cancellationToken{optionDetail})); }}")
                 .AppendLine(managerAdminOption ? "    /// <summary>后台候选按本项目范围、关键词和固定顺序分页。</summary>" : "    /// <summary>关系关键词分页始终采用已编译目标、固定排序和双方页面权限。</summary>")
                 .AppendLine($"    [HttpPost({Literal(relation.Endpoint + "/page")})]" + (relation.LegacyEndpoint == relation.Endpoint ? "" : $" [HttpPost({Literal(relation.LegacyEndpoint + "/page")})]"))
@@ -1268,6 +1269,31 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("    /// <summary>已选项回读复用候选完整范围，任何非法项整体拒绝。</summary>")
                 .AppendLine($"    [HttpPost({Literal(relation.Endpoint + "/selected")})]" + (relation.LegacyEndpoint == relation.Endpoint ? "" : $" [HttpPost({Literal(relation.LegacyEndpoint + "/selected")})]"))
                 .AppendLine($"    public async Task<R<IReadOnlyList<GeneratedOption>>> {relation.Endpoint}Selected([FromBody] RelationOptionsSelectedRequest request, CancellationToken cancellationToken) {{ var actor = Actor(\"list\"); {targetGate}return R<IReadOnlyList<GeneratedOption>>.Success(await service.OptionsSelected{page.Source.Id}_{relation.SourceColumn.Source.Id}Async(request, actor, cancellationToken)); }}");
+            if (directoryFilter)
+            {
+                var suffix = page.Source.Id + "_" + relation.SourceColumn.Source.Id;
+                var filterEndpoint = CustomPageMenuDisplayRenderer.DirectoryFilterEndpoint(relation);
+                result.AppendLine("    /// <summary>原列表旧数组按项目查询顶层目录，原详情的表单请求仍走同后台范围。</summary>")
+                    .AppendLine($"    [HttpPost({Literal(relation.LegacyEndpoint)})]")
+                    .AppendLine($$"""
+    public async Task<R<IReadOnlyList<GeneratedOption>>> {{relation.LegacyEndpoint}}([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RelationOptionsLegacyRequest? request, CancellationToken cancellationToken)
+    {
+        if (request?.FormParameters is not null) return await {{relation.Endpoint}}(request, cancellationToken);
+        var actor = Actor("list");
+        {{targetGate.TrimEnd()}}
+        request ??= new();
+        var selected = request.ToSelectedRequest();
+        return R<IReadOnlyList<GeneratedOption>>.Success(selected is null
+            ? await service.Options{{suffix}}Async(request.ToPageRequest(), actor, cancellationToken, request.TargetParentId, request.IncludeOptionDetail, directoryFilter: true)
+            : await service.OptionsSelected{{suffix}}Async(selected, actor, cancellationToken, request.IncludeOptionDetail, directoryFilter: true));
+    }
+""")
+                    .AppendLine("    /// <summary>原一级菜单列表跨后台筛选，仅返回本项目活动顶层目录。</summary>")
+                    .AppendLine($"    [HttpPost({Literal(filterEndpoint + "/page")})]")
+                    .AppendLine($$"""    public async Task<R<PageResult<GeneratedOption>>> {{filterEndpoint}}Page([FromBody] RelationOptionsPageRequest request, CancellationToken cancellationToken) { var actor = Actor("list"); {{targetGate}}return R<PageResult<GeneratedOption>>.Success(await service.OptionsPage{{suffix}}Async(request, actor, cancellationToken, directoryFilter: true)); }""")
+                    .AppendLine($"    [HttpPost({Literal(filterEndpoint + "/selected")})]")
+                    .AppendLine($$"""    public async Task<R<IReadOnlyList<GeneratedOption>>> {{filterEndpoint}}Selected([FromBody] RelationOptionsSelectedRequest request, CancellationToken cancellationToken) { var actor = Actor("list"); {{targetGate}}return R<IReadOnlyList<GeneratedOption>>.Success(await service.OptionsSelected{{suffix}}Async(request, actor, cancellationToken, directoryFilter: true)); }""");
+            }
         }
     }
 
@@ -1403,12 +1429,17 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 relation.CanonicalProjectParent||relation.LogicalSourceParent||
                 relation.Conditions is not null||logicalPlan is not null||
                 relation.Target.Source.IsRongyu==0&&FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
+            var directoryFilter = visible is not null && CustomPageMenuDisplayRenderer.UsesDirectoryFilter(owner, page, relation);
+            var directorySignature = directoryFilter ? ", bool directoryFilter = false" : "";
+            var optionArguments = directoryFilter
+                ? $", formValues: directoryFilter ? null : {RelationConditionsCompilation.ReadExpression(page, relation, suffix)}, directoryFilter: directoryFilter"
+                : RelationConditionsCompilation.ReadArgument(page,relation,suffix);
             result.Append(RelationConditionsCompilation.Declaration(relation, suffix)).Append(RelationConditionsCompilation.Reader(page,relation,suffix));
             result.Append(FixedPageConditionCompilation.Declaration(relation.TargetPage,"OptionsPageCondition"+suffix))
                 .Append(SharedRedundantParentCompilation.AccountDeclaration(model,relation.Target,relation.TargetPage,"OptionsAccountParentScope"+suffix,
                     includeInt32Paths:functionStoredParent));
             result.AppendLine("    /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>")
-                .AppendLine($"    private async Task<ISelect<{relation.Target.EntityType}>> OptionsScope{suffix}Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true{RelationConditionsCompilation.Signature(relation)}{(ormExcelExact ? ", bool excelScope = false" : "")})")
+                .AppendLine($"    private async Task<ISelect<{relation.Target.EntityType}>> OptionsScope{suffix}Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true{RelationConditionsCompilation.Signature(relation)}{(ormExcelExact ? ", bool excelScope = false" : "")}{directorySignature})")
                 .AppendLine("    {");
             if (IsTrustedManagerAdminOption(model, model.Tables.Single(table => table.Source.Id == page.Source.ConfigTableId), page, relation))
                 result.AppendLine("        // 候选服务直接调用也必须使用真实账号页权限；写入校验仍走既有协调器。")
@@ -1518,8 +1549,20 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 }
             }
             else result.Append(FixedPageConditionCompilation.Apply(relation.TargetPage,"OptionsPageCondition"+suffix,"options_page_"+suffix,logicalPlan,"locking"));
-            result.Append(SharedRedundantParentCompilation.ApplyAccountScope(model,relation.Target,relation.TargetPage,"OptionsAccountParentScope"+suffix,"r1_options","locking"))
-                .Append(RelationConditionsCompilation.Apply(relation,suffix,logicalPlan));
+            result.Append(SharedRedundantParentCompilation.ApplyAccountScope(model,relation.Target,relation.TargetPage,"OptionsAccountParentScope"+suffix,"r1_options","locking"));
+            if (directoryFilter)
+                result.AppendLine("        // 列表独立于详情后台；项目、活动状态及页面权限仍由公共范围限制。")
+                    .AppendLine("        if (directoryFilter) query = query.Where(entity => entity.Kind == \"DIRECTORY\" && entity.ParentMenuId == null);")
+                    .AppendLine("        else")
+                    .AppendLine("        {");
+            var fixedConditions = RelationConditionsCompilation.Apply(relation,suffix,logicalPlan);
+            if (directoryFilter)
+            {
+                foreach (var line in fixedConditions.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                    result.Append("    ").AppendLine(line);
+                result.AppendLine("        }");
+            }
+            else result.Append(fixedConditions);
             if (ormExcelExact || fixedWriteExact)
             {
                 // 写前复核使用目标页固定权限计划，避免钩子更改关联后只检查固定条件。
@@ -1555,11 +1598,15 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var detailSignature = relation.OptionDetail is null ? "" : ", bool includeOptionDetail = false";
             if (relation.OptionDetail?.MenuAdminName == true)
                 result.Append(CustomPageMenuDisplayRenderer.OptionAdminNames(page, suffix));
+            var filterGuard = directoryFilter
+                ? "        if (directoryFilter && request.FormParameters is not null) throw new ArgumentException(\"原一级菜单筛选不接受详情表单。\");\n"
+                : "";
             var limitError = "关联候选超过 5000 条，请使用 " + relation.Endpoint + "/page 分页查询。";
             result.AppendLine("    /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>")
-                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> Options{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null{detailSignature})")
+                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> Options{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null{detailSignature}{directorySignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);")
-                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, targetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(page,relation,suffix)});")
+                .Append(filterGuard)
+                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, targetParentId, actor, cancellationToken{optionArguments});")
                 .Append(RenderListOptionDetail(relation, suffix, "includeOptionDetail", $"query{optionOrder}.Limit(5001)",
                     $"if (rows.Count > 5000) throw new InvalidOperationException({Literal(limitError)});", "return options;"))
                 .AppendLine($"        var entities = await query{optionOrder}.Limit(5001).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
@@ -1567,9 +1614,10 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine($"        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();")
                 .AppendLine("    }")
                 .AppendLine("    /// <summary>关键词参数化，分页和数量基于同一范围；固定声明排序追加主键，其余沿用名称和ID。</summary>")
-                .AppendLine($"    public async Task<PageResult<GeneratedOption>> OptionsPage{suffix}Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken)")
+                .AppendLine($"    public async Task<PageResult<GeneratedOption>> OptionsPage{suffix}Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken{directorySignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request); request.Validate();")
-                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(page,relation,suffix)});")
+                .Append(filterGuard)
+                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{optionArguments});")
                 .AppendLine("        if (!string.IsNullOrEmpty(request.Keyword))").AppendLine("        {").AppendLine("            var keyword = request.Keyword;")
                 .AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} != null && entity.{relation.NameColumn.Property}.Contains(keyword));")
                 .AppendLine("        }").AppendLine("        var total = await query.CountAsync(cancellationToken);")
@@ -1579,9 +1627,10 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine($"        return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);")
                 .AppendLine("    }")
                 .AppendLine("    /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>")
-                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected{suffix}Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken{detailSignature})")
+                .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected{suffix}Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken{detailSignature}{directorySignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();")
-                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(page,relation,suffix)});")
+                .Append(filterGuard)
+                .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{optionArguments});")
                 .AppendLine("        if (selected.Length == 0) return [];")
                 .Append(RenderListOptionDetail(relation, suffix, "includeOptionDetail", $"query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200)",
                     "if (rows.Count != selected.Length) throw new InvalidOperationException(\"关联已选项不存在、已删除或不在当前可选范围。\");", "return options;"))

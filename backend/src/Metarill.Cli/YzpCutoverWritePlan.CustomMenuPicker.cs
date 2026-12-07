@@ -13,8 +13,11 @@ internal sealed partial class YzpCutoverWritePlan
     private const string OldCustomDirectoryControl = """
         {"tableId":"1670722093885591553","table":"config_first_menu","nameField":"name","whereSql":"yz_project_id=@current_yz_project_id","orderBy":"sort_no asc,id asc","optionDetailField":"yz_admin_type_id","optionDetailInFilter":true}
         """;
-    private const string CustomDirectoryControl = """
+    internal const string PreviousCustomDirectoryControl = """
         {"table":"config_menu","tableId":"2200000000000000281","nameField":"name","whereSql":"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId","orderBy":"sort_no asc,id asc"}
+        """;
+    private const string CustomDirectoryControl = """
+        {"table":"config_menu","tableId":"2200000000000000281","nameField":"name","whereSql":"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId","orderBy":"sort_no asc,id asc","optionDetailInFilter":true}
         """;
     private const string CustomDirectoryFieldControl = """{"optionDetailField":"yz_admin_type_id"}""";
     private const string AdminOptionsControl = """{"table":"yz_admin_type","tableId":"1696799308939239425","nameField":"name"}""";
@@ -53,6 +56,7 @@ internal sealed partial class YzpCutoverWritePlan
             directory.Extra.GetValueOrDefault("isAutoPostBackQuery").ToString() != "1" ||
             !SamePickerJson(directory.ControlDetail, CustomDirectoryControl) ||
             !IsEditorField(directoryField, CustomDirectoryColumnId, "config_first_menu_id") ||
+            directoryField!.Extra.GetValueOrDefault("isInFilter").ToString() != "1" ||
             !SamePickerJson(directoryField!.Extra.GetValueOrDefault("controlDetail").ToString(), CustomDirectoryFieldControl))
             return null;
 
@@ -84,8 +88,8 @@ internal sealed partial class YzpCutoverWritePlan
             new(new("config_page_column", Id(CustomDirectoryFieldId), new()
             {
                 ["config_page_id"] = CustomEditorPageId, ["config_column_id"] = CustomDirectoryColumnId,
-                ["control_detail"] = CustomDirectoryFieldControl, ["is_in_edit"] = 1, ["is_in_grid"] = 1,
-            }), new() { ["control_detail"] = "" }),
+                ["control_detail"] = CustomDirectoryFieldControl, ["is_in_edit"] = 1, ["is_in_grid"] = 1, ["is_in_filter"] = 1,
+            }), new() { ["control_detail"] = "", ["is_in_filter"] = 0 }, ["is_in_filter"]),
             new(new("config_button", Id(CreateCustomMenuButtonId), new()
             {
                 ["config_table_id"] = CustomEditorTableId, ["config_page_id"] = CustomEditorPageId, ["yz_project_id"] = PlatformProjectId,

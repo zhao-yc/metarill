@@ -123,6 +123,19 @@ public partial class ConfigCustomPageService
         {
             switch (filter.Key)
             {
+                case "configFirstMenuId":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<long?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.ConfigFirstMenuId));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<long?>(filter.Value.GetRawText(), JsonOptions);
+                    query = query.Where(entity => entity.ConfigFirstMenuId == value);
+                    break;
+                }
                 default: throw new ArgumentException("页面未开放该筛选字段：" + filter.Key);
             }
         }
@@ -219,7 +232,7 @@ public partial class ConfigCustomPageService
     /// <summary>只提取已发布联动依赖的标量，不信任客户端身份键。</summary>
     private static IReadOnlyDictionary<string, object?> ReadOptionsForm2062361618137833473_2122976771870691328(JsonElement? formParameters) => new Dictionary<string, object?> { ["formParameters.yzAdminTypeId"] = Metarill.Data.Queries.FixedConditionSqlPlan.BindScalar(Metarill.Core.Contracts.FixedConditionFormValue.Read(formParameters, new string[] { "yzAdminTypeId" }, new string[] { "configCustomPage", "yzAdminTypeId" }), "int64") };
     /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>
-    private async Task<ISelect<global::Metarill.Platform.Generated.Entities.ConfigMenu>> OptionsScope2062361618137833473_2122976771870691328Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true, IReadOnlyDictionary<string, object?>? formValues = null)
+    private async Task<ISelect<global::Metarill.Platform.Generated.Entities.ConfigMenu>> OptionsScope2062361618137833473_2122976771870691328Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true, IReadOnlyDictionary<string, object?>? formValues = null, bool directoryFilter = false)
     {
         await ValidateOptionsSourceParents2062361618137833473Async(parentId, actor, cancellationToken);
         if (targetParentId is not null) throw new ArgumentException("当前关联不使用 targetParentId。");
@@ -227,7 +240,12 @@ public partial class ConfigCustomPageService
         var query = session.Select<global::Metarill.Platform.Generated.Entities.ConfigMenu>();
         query = query.Where(entity => entity.DeleteNo == null);
         query = query.Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
-        query = OptionsCondition2062361618137833473_2122976771870691328.Apply(query, session, new Dictionary<string, object?> { ["current_yz_project_id"] = actor.ProjectId, ["formParameters.yzAdminTypeId"] = Metarill.Core.Contracts.FixedConditionFormValue.Require(formValues, "formParameters.yzAdminTypeId") }, "options_2062361618137833473_2122976771870691328");
+        // 列表独立于详情后台；项目、活动状态及页面权限仍由公共范围限制。
+        if (directoryFilter) query = query.Where(entity => entity.Kind == "DIRECTORY" && entity.ParentMenuId == null);
+        else
+        {
+            query = OptionsCondition2062361618137833473_2122976771870691328.Apply(query, session, new Dictionary<string, object?> { ["current_yz_project_id"] = actor.ProjectId, ["formParameters.yzAdminTypeId"] = Metarill.Core.Contracts.FixedConditionFormValue.Require(formValues, "formParameters.yzAdminTypeId") }, "options_2062361618137833473_2122976771870691328");
+        }
         return query;
     }
     /// <summary>仅对本次已通过目录范围的候选补当前项目活动后台名称。</summary>
@@ -242,10 +260,11 @@ public partial class ConfigCustomPageService
     }
 
     /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>
-    public async Task<IReadOnlyList<GeneratedOption>> Options2062361618137833473_2122976771870691328Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null, bool includeOptionDetail = false)
+    public async Task<IReadOnlyList<GeneratedOption>> Options2062361618137833473_2122976771870691328Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null, bool includeOptionDetail = false, bool directoryFilter = false)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, targetParentId, actor, cancellationToken, formValues: ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters));
+        if (directoryFilter && request.FormParameters is not null) throw new ArgumentException("原一级菜单筛选不接受详情表单。");
+        var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, targetParentId, actor, cancellationToken, formValues: directoryFilter ? null : ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters), directoryFilter: directoryFilter);
         if (includeOptionDetail)
         {
             var rows = await query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Limit(5001).ToListAsync(entity => new { entity.Id, Name = entity.Name, Detail = entity.YzAdminTypeId }, cancellationToken);
@@ -262,10 +281,11 @@ public partial class ConfigCustomPageService
         return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
     }
     /// <summary>关键词参数化，分页和数量基于同一范围；固定声明排序追加主键，其余沿用名称和ID。</summary>
-    public async Task<PageResult<GeneratedOption>> OptionsPage2062361618137833473_2122976771870691328Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken)
+    public async Task<PageResult<GeneratedOption>> OptionsPage2062361618137833473_2122976771870691328Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken, bool directoryFilter = false)
     {
         ArgumentNullException.ThrowIfNull(request); request.Validate();
-        var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, request.TargetParentId, actor, cancellationToken, formValues: ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters));
+        if (directoryFilter && request.FormParameters is not null) throw new ArgumentException("原一级菜单筛选不接受详情表单。");
+        var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, request.TargetParentId, actor, cancellationToken, formValues: directoryFilter ? null : ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters), directoryFilter: directoryFilter);
         if (!string.IsNullOrEmpty(request.Keyword))
         {
             var keyword = request.Keyword;
@@ -286,10 +306,11 @@ public partial class ConfigCustomPageService
         return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
     }
     /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>
-    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected2062361618137833473_2122976771870691328Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken, bool includeOptionDetail = false)
+    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected2062361618137833473_2122976771870691328Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken, bool includeOptionDetail = false, bool directoryFilter = false)
     {
         ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();
-        var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, request.TargetParentId, actor, cancellationToken, formValues: ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters));
+        if (directoryFilter && request.FormParameters is not null) throw new ArgumentException("原一级菜单筛选不接受详情表单。");
+        var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, request.TargetParentId, actor, cancellationToken, formValues: directoryFilter ? null : ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters), directoryFilter: directoryFilter);
         if (selected.Length == 0) return [];
         if (includeOptionDetail)
         {

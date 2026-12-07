@@ -132,13 +132,15 @@ metarill cutover publication-check --snapshot .local/yzp-cutover-snapshot.json -
 
 配置字段的项目 ID 仍由下节元数据回填补齐。原应用停止写入后再执行接管，保留原快照和本次变更回执。2026-12-08 原配置回放识别 9 条重绑定，接管专项 85 项通过，实际库升级及使用者验证继续跟踪。
 
-### 自定义页面详情的一级菜单选择器
+### 自定义页面的一级菜单选择器
 
 保留原自定义页面、一级菜单字段及「创建菜单」按钮 ID。接管用单表菜单替换旧一级菜单控件来源，候选限定当前项目、所选后台和顶级目录。新增的所属后台字段及其页面字段复用发布种子，保留原按钮入口和业务记录里存储的目录 ID。回放会核对旧目录 ID 仍指向同项目、同后台的顶级目录。
 
 发布报告中的 `customPickerBindingCount` 和 `customPickerSeedCount` 分别为 2。数据预览的 `changes.customPickerRebindings` 和 `changes.customPickerSeeds` 列出实际待写记录。执行与工作台种子、菜单及归属共用同一事务。发布条件改变、原按钮入口改变、存在同名不同 ID 的字段、种子冲突或提交前回读不符时停止。
 
-物理列 `config_custom_page.config_first_menu_id` 与 `yz_admin_type_id` 均须可空且为有符号 BIGINT。结构步骤支持补缺，以及经预览确认的旧 `config_first_menu_id` 文本改型。原列表「一级菜单」筛选的发布差异和实库接管验证继续跟踪，继续保留旧页面的筛选配置。
+物理列 `config_custom_page.config_first_menu_id` 与 `yz_admin_type_id` 均须可空且为有符号 BIGINT。结构步骤支持补缺，以及经预览确认的旧 `config_first_menu_id` 文本改型。
+
+原列表「一级菜单」筛选在 PC 和移动 Web 复用原下拉控件，按当前项目读取各后台的活动顶级目录，显示所属后台，按目录 ID 精确筛选。候选分页及已选回读均核对来源与目标页面的读取权限。详情仍按所选后台限选。已有 Metarill 详情配置可在数据预览中补列表开关及候选辅助文字，使用原两条重绑定，无需新增配置 ID。原 ID、页面名称及页面路径筛选，以及实库接管演练继续跟踪。
 
 ## 目标库数据预览与写入
 

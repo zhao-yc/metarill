@@ -33,13 +33,27 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         Assert.Equal("config_menu", directory.To["join_table"]);
         Assert.Equal("bigint", directory.To["column_type"]);
         Assert.Contains("yz_admin_type_id=@formParameters.yzAdminTypeId", Assert.IsType<string>(directory.To["control_detail"]));
-        Assert.Equal("""{"optionDetailField":"yz_admin_type_id"}""",
-            Assert.Single(review.Changes.CustomPickerRebindings, row => row.Id == CustomDirectoryFieldId).To["control_detail"]);
+        Assert.Contains("\"optionDetailInFilter\":true", Assert.IsType<string>(directory.To["control_detail"]));
+        var field = Assert.Single(review.Changes.CustomPickerRebindings, row => row.Id == CustomDirectoryFieldId);
+        Assert.Equal("""{"optionDetailField":"yz_admin_type_id"}""", field.To["control_detail"]);
+        Assert.Equal(1, field.To["is_in_filter"]);
 
         await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
         Assert.Equal(Root, target.Rows[("config_custom_page", Id(ExampleCustomPage))]["config_first_menu_id"]);
         Assert.Equal(20, target.Rows[("config_column", Id(CustomDirectoryColumnId))]["sort_no"]);
         Assert.Equal("/admin/custom/config_custom_page/create_menu", target.Rows[("config_button", 2122980145554919424L)]["sql"]);
+        Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
+
+        // 已安装详情的库只补筛选配置，保留原目录和按钮绑定。
+        target.Rows[("config_column", Id(CustomDirectoryColumnId))]["control_detail"] = PreviousCustomDirectoryControl;
+        target.Rows[("config_page_column", Id(CustomDirectoryFieldId))]["is_in_filter"] = 0;
+        var filterUpgrade = await PreviewAsync(plan, Database, target, default);
+        Assert.Empty(filterUpgrade.Changes.CustomPickerSeeds);
+        Assert.Equal(new[] { CustomDirectoryColumnId, CustomDirectoryFieldId },
+            filterUpgrade.Changes.CustomPickerRebindings.Select(row => row.Id));
+        Assert.Equal("control_detail", Assert.Single(filterUpgrade.Changes.CustomPickerRebindings[0].To).Key);
+        Assert.Equal("is_in_filter", Assert.Single(filterUpgrade.Changes.CustomPickerRebindings[1].To).Key);
+        await ApplyAsync(plan, Database, target, ReviewDigest(filterUpgrade), default);
         Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
     }
 

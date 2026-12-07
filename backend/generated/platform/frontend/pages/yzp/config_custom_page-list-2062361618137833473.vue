@@ -6,7 +6,9 @@
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="自定义页面"></uni-nav-bar>
       <view class="list-page-pc-body" :aria-busy="load_more_status === 'loading' ? 'true' : undefined" :aria-label="showListSkeleton ? '正在加载列表' : undefined">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
-            
+            <uni-forms-item label='一级菜单'>
+<zxz-uni-data-select v-model='filters.configFirstMenuId' :localdata='config_first_menu_list' filterable dataKey='name' dataValue='id' remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')" show-option-detail /></uni-forms-item>
+
             <view class="pc-filters-buttons">
               <button class='cancel-btn' size="mini" @click='resetFilter'>重置</button>
               <button size="mini" type='primary' @click='filterList'>筛选</button>
@@ -108,7 +110,9 @@
       <uni-section title='筛选条件' type='line'>
         <view class='section-view'>
           <uni-forms :modelValue='filters'>
-            
+            <uni-forms-item label='一级菜单'>
+<zxz-uni-data-select v-model='filters.configFirstMenuId' :localdata='config_first_menu_list' filterable dataKey='name' dataValue='id' remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')" show-option-detail /></uni-forms-item>
+
           </uni-forms>
         </view>
       </uni-section>
@@ -126,11 +130,12 @@ import project from '@/common/project';
 import { menuBoolean } from '@/common/yzp_runtime/menuRuntime';
 import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';
 import { createOriginalListOptionsMixin } from '@/common/yzp_runtime/originalListOptionsMixin';
+import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
 import config_custom_page_detail_2062361618137833473 from '@/pages/yzp/config_custom_page-detail-2062361618137833473.vue';
-export default {mixins:[createOriginalListOptionsMixin({targetParentFields:[],optionFields:[]}),createListPageMixin({skeleton:true,canLoad(){return !!uni.getStorageSync('loginStateId');},url:"/admin/auto/config_custom_page/2062361618137833473/page",pageSize:20,request(options){return yzp.request(options);},onParentChanged(){if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}if(this.closeChildDetailPopup)this.closeChildDetailPopup();},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}}),],props:{parent_id:{type:String},parent_page_sn:{type:String},is_son_page:{type:Boolean,default:false},child_page_open_type:{type:Number,default:1},parentReadOnlyCondition:{type:Boolean,default:false}},components:{config_custom_page_detail_2062361618137833473},
+export default {mixins:[createOriginalListOptionsMixin({targetParentFields:[],optionFields:[]}),createOriginalRemoteOptionsMixin([{"id":"2122976771870691328","field":"configFirstMenuId","list":"config_first_menu_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328Filter","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":null,"includeOptionDetail":true}],'filters'),createListPageMixin({skeleton:true,canLoad(){return !!uni.getStorageSync('loginStateId');},url:"/admin/auto/config_custom_page/2062361618137833473/page",pageSize:20,request(options){return yzp.request(options);},onParentChanged(){if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}if(this.closeChildDetailPopup)this.closeChildDetailPopup();},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}}),],props:{parent_id:{type:String},parent_page_sn:{type:String},is_son_page:{type:Boolean,default:false},child_page_open_type:{type:Number,default:1},parentReadOnlyCondition:{type:Boolean,default:false}},components:{config_custom_page_detail_2062361618137833473},
   data() {
     return {
-      page_sn:"2062361618137833473",page_is_new:true,page_is_update:true,page_is_edit:true,page_is_filter:false,permissionVersion:0,childDetailPopupVisible:false,childDetailPopupId:'',childDetailPopupKey:0,
+      page_sn:"2062361618137833473",page_is_new:true,page_is_update:true,page_is_edit:true,page_is_filter:true,permissionVersion:0,childDetailPopupVisible:false,childDetailPopupId:'',childDetailPopupKey:0,config_first_menu_list:[],
       
       
       isShowCount: false,
@@ -191,7 +196,7 @@ handleChildDetailChange(change){this.handleDetailChange(change);},
     },
     initLists: function () {
       var that = this;
-      
+      that.loadOriginalRemoteOptions("2122976771870691328");
     },
     filterList() {
       this.refreshData();
