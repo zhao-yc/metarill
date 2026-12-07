@@ -530,6 +530,13 @@ uni-main {
 	}
 }
 
+/* #ifdef H5 */
+/* 附件摘要可在窄屏收缩，给管理按钮保留原宽度。 */
+.detail-page.ismobile .uni-forms-item__content:has(> .yzp-file-library) {
+	min-width: 0;
+}
+/* #endif */
+
 .detail-page .select-page-input-row {
 	display: flex;
 	align-items: center;
@@ -743,6 +750,43 @@ uni-page-body > .detail-page.ispc > .yzp-child-content > * > .list-page.main-pag
 	justify-content: center;
 	flex-wrap: wrap;
 }
+
+/* #ifdef H5 */
+/* 父栏贴底并占据实际高度，子表新增在原列表末尾，滚动到底可完整点击。 */
+.detail-page.ismobile:has(> .yzp-child-inline-actions):has(> .yzp-detail-fixed-spacer) {
+	display: flex;
+	flex-direction: column;
+	min-height: 100vh;
+
+	> .yzp-detail-fixed-spacer {
+		display: none;
+	}
+
+	> .yzp-detail-fixed-actions {
+		position: sticky;
+		bottom: 0;
+		z-index: 2;
+		margin-top: auto;
+
+		> .bottom-buttons {
+			position: static;
+			padding-bottom: calc(#{$uni-spacing-sm} + env(safe-area-inset-bottom));
+		}
+	}
+
+	> .yzp-child-inline-actions {
+		> .list-page > .list-page-mobile:has(> .bottom-buttons),
+		> .yzp-child-content > * > .list-page > .list-page-mobile:has(> .bottom-buttons) {
+			padding-bottom: 0;
+
+			> .bottom-buttons {
+				position: static;
+				padding-bottom: 6px;
+			}
+		}
+	}
+}
+/* #endif */
 
 .detail-page .bottom-buttons button{
 	margin: 0 $uni-spacing-sm;

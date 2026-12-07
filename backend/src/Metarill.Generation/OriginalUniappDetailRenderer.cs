@@ -112,7 +112,12 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             c.Imports.AppendLine("import { isTextParentKey } from '@/common/yzp_runtime/listPageRuntime';");
         if (c.UsesInt32ParentKeyCheck)
             c.Imports.AppendLine("import { isInt32ParentKey } from '@/common/yzp_runtime/listPageRuntime';");
-        var childMarkup=Children(c);var values=new Dictionary<string,string>
+        // H5 用实际子表和父操作栏的标记处理固定栏叠放，原新增／保存事件与权限完全复用。
+        var fixedButtonsWithChildren=position==0&&c.Children.Count>0;
+        var childMarkup=Children(c,fixedButtonsWithChildren);
+        var bottomSpacer=fixedButtonsWithChildren?" class='yzp-detail-fixed-spacer'":"";
+        var bottomActions=fixedButtonsWithChildren?" class='yzp-detail-fixed-actions'":"";
+        var values=new Dictionary<string,string>
         {
             ["##mobile_nav_bar##"]=$"<view v-if=\"!is_props\"><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-if='!readOnlyCondition' :border=\"false\" title=\"{Html(page.Source.Name)}\" @clickRight=\"showCustomerButtons\" :rightIcon=\"hasVisibleCustomerButtons ? 'more-filled' : ''\"></uni-nav-bar><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-else :border=\"false\" title=\"{Html(page.Source.Name)}\"></uni-nav-bar></view>",
             ["##detail_skeleton##"]=DetailSkeleton(c.FieldsMetadata),
@@ -120,7 +125,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             ["##edit_columns##"]=c.Fields.ToString(),["##child_tables##"]=c.Popups+childMarkup,
             ["##detail_page_top_buttons##"]=position==1?OriginalUniappDetailButtons.Container(custom,true,"!is_props"):"",
             ["##detail_page_embedded_top_buttons##"]=position==1?"<view v-if=\"is_props\">"+OriginalUniappDetailButtons.Container(custom,true)+"</view>":"",
-            ["##detail_page_bottom_buttons##"]=position==0?"<view style=\"height:150px;\" v-if=\"!is_props\"></view><view>"+OriginalUniappDetailButtons.Container(custom,false)+"</view>":"",
+            ["##detail_page_bottom_buttons##"]=position==0?$"<view{bottomSpacer} style=\"height:150px;\" v-if=\"!is_props\"></view><view{bottomActions}>"+OriginalUniappDetailButtons.Container(custom,false)+"</view>":"",
             ["//##detail_layout_import##"]=c.Imports+"\nconst originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';",
             ["//##detail_layout_mixin##"]=c.Mixins.Count==0?"":"mixins:["+string.Join(',',c.Mixins)+"],",
             ["//##import_child_tables_component##"]="",["//##defined_child_tables_component##"]=c.Components.ToString(),
@@ -234,9 +239,12 @@ if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
         return value;
     }
     /// <summary>原主子Tab/顺排结构，只有真实已读/已存父记录才能挂载；刷新子页不会写父表。</summary>
-    private static string Children(OriginalDetailContext c)
+    private static string Children(OriginalDetailContext c,bool fixedButtonsWithChildren)
     {
-        if(c.Children.Count==0)return "";var tabs=ChildrenCompilation.Tabs(c.Page);var output=new StringBuilder("<view v-if=\"originalChildrenReady\">");
+        if(c.Children.Count==0)return "";
+        var tabs=ChildrenCompilation.Tabs(c.Page);
+        var childActions=fixedButtonsWithChildren?" class='yzp-child-inline-actions'":"";
+        var output=new StringBuilder($"<view v-if=\"originalChildrenReady\"{childActions}>");
         if (tabs)
         {
             // 原项目扩展只控制页签的呈现。子页继续绑定已确认的父记录及原读写范围。

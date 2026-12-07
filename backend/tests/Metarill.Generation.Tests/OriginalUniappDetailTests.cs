@@ -142,16 +142,24 @@ public sealed class OriginalUniappDetailTests
     }
 
     /// <summary>原子表结构继续在表单之外，保存前不挂载；原props/打开方式与刷新事件全部保留。</summary>
-    [Fact]
-    public async Task Original_detail_keeps_parent_child_lifecycle_and_original_component_contract()
+    [Theory]
+    [InlineData(0,"Tab")]
+    [InlineData(0,"OneWithMany")]
+    [InlineData(1,"Tab")]
+    public async Task Original_detail_keeps_parent_child_lifecycle_and_original_component_contract(int buttonsPosition,string childPlace)
     {
         var catalog=Catalog();var table=catalog.ConfigTables.Single();var clone=JsonSerializer.Deserialize<TableMetadata>(JsonSerializer.Serialize(table))!;clone.Id="child";clone.TableName="original_child";catalog.ConfigTables.Add(clone);
         var childPage=new PageMetadata{Id="302",ConfigTableId=clone.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId=catalog.YzAdminTypes.Single().Id,Name="原子表",WhereSql="yz_project_id=@current_yz_project_id AND parent_id=@parentId"};catalog.ConfigPages.Add(childPage);
         catalog.ConfigColumns.AddRange(new[]{new ColumnMetadata{Id="childid",ConfigTableId=clone.Id,ColumnName="id",LogicalType="int64",IsDbNotNull=1},new ColumnMetadata{Id="childproject",ConfigTableId=clone.Id,ColumnName="yz_project_id",LogicalType="int64",IsDbNotNull=1},new ColumnMetadata{Id="childparent",ConfigTableId=clone.Id,ColumnName="parent_id",LogicalType="int64",LinkConfigTableId=table.Id}});
         catalog.ConfigPageColumns.Add(new(){Id="childfield",ConfigPageId=childPage.Id,ConfigColumnId="childparent",IsEdit=1,IsShow=1});
-        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new{id="88",parentConfigPageId=catalog.ConfigPages[0].Id,childConfigPageId=childPage.Id,childPageOpenType=2,sortNo=1,yzProjectId=catalog.YzProjectId}));catalog.ConfigPages[0].Extra["childPlace"]=JsonSerializer.SerializeToElement("Tab");
+        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new{id="88",parentConfigPageId=catalog.ConfigPages[0].Id,childConfigPageId=childPage.Id,childPageOpenType=2,sortNo=1,yzProjectId=catalog.YzProjectId}));catalog.ConfigPages[0].Extra["childPlace"]=JsonSerializer.SerializeToElement(childPlace);
+        catalog.ConfigPages[0].Extra["detailPageButtonsPosition"]=JsonSerializer.SerializeToElement(buttonsPosition);
         var model=GenerationModel.Create(catalog,"Example.Child");var parent=model.Tables.Single(item=>item.Source.Id==table.Id);var children=ChildrenCompilation.Compile(model);var detail=OriginalUniappDetailRenderer.Render(model,parent,parent.Pages.Single(),children);
-        Assert.Contains("v-if=\"originalChildrenReady\"",detail);Assert.Contains("class=\"yzp-child-content\"",detail);Assert.Contains(":parent_id='id'",detail);Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'",detail);Assert.Contains(":parent_page_sn='page_sn'",detail);Assert.Contains(":child_page_open_type='2'",detail);Assert.Contains("this.$refs.ChildList88?.refreshData()",detail);Assert.True(detail.IndexOf("</uni-forms>",StringComparison.Ordinal)<detail.IndexOf("<ChildList88",StringComparison.Ordinal));
+        // 固定底栏只标记实际有子页的生成详情，“子表上面”仍走原静态布局。
+        foreach(var marker in new[]{"yzp-child-inline-actions","yzp-detail-fixed-spacer","yzp-detail-fixed-actions"})
+            Assert.Equal(buttonsPosition==0,detail.Contains(marker,StringComparison.Ordinal));
+        Assert.Equal(childPlace=="Tab",detail.Contains("class=\"yzp-child-content\"",StringComparison.Ordinal));
+        Assert.Contains("v-if=\"originalChildrenReady\"",detail);Assert.Contains(":parent_id='id'",detail);Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'",detail);Assert.Contains(":parent_page_sn='page_sn'",detail);Assert.Contains(":child_page_open_type='2'",detail);Assert.Contains("this.$refs.ChildList88?.refreshData()",detail);Assert.True(detail.IndexOf("</uni-forms>",StringComparison.Ordinal)<detail.IndexOf("<ChildList88",StringComparison.Ordinal));
         await Probe(detail,"children");
     }
     /// <summary>选择页保留原弹层和props/events，内部多选仍使用已验证完整行回执。</summary>
