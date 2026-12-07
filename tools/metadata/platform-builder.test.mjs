@@ -18,7 +18,7 @@ const hash = value => createHash('sha256').update(JSON.stringify(normalize(value
 function withSandbox(action) {
   const workspace = mkdtempSync(join(tmpdir(), 'metarill-platform-builder-'));
   try {
-    for (const file of ['scripts/build-platform-metadata.mjs', 'tools/metadata/derive-files.mjs',
+    for (const file of ['scripts/build-platform-metadata.mjs', 'tools/metadata/derive-files.mjs', 'tools/metadata/yzp-legacy-menu.mjs',
       'backend/metadata/platform-source.json', 'backend/metadata/platform-schema-reference.json', 'backend/metadata/platform.json', 'backend/metadata/identifiers.json',
       'backend/metadata/demo.json', 'backend/metadata/files.json']) {
       mkdirSync(dirname(join(workspace, file)), { recursive: true }); cpSync(join(repository, file), join(workspace, file));

@@ -47,8 +47,8 @@ jobs:
         run: python -m unittest discover -s tools/performance -p 'test_*.py'
       - name: 核对管理页面私有预览传输边界
         run: node --test tools/acceptance/serve-management-browser.test.mjs tools/acceptance/serve-runtime-browser.test.mjs
-      - name: 核对平台元数据重建与已发布声明
-        run: node --test tools/metadata/platform-builder.test.mjs
+      - name: 核对平台元数据重建与旧库接管预检
+        run: node --test tools/metadata/platform-builder.test.mjs tools/metadata/plan-yzp-cutover.test.mjs
       - name: 核对文件基础表派生元数据
         run: node tools/metadata/derive-files.mjs --check
       - name: 核对安全基础表派生元数据与边界

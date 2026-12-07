@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { mapLegacyMenus, retiredRolePermissionPageId } from '../tools/metadata/yzp-legacy-menu.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 // 开源重建只读仓库内受控结构声明，不再从外部旧仓库可选补列。
 const schemaReference = JSON.parse(fs.readFileSync(path.join(root, 'backend/metadata/platform-schema-reference.json'),'utf8'));
@@ -48,16 +49,10 @@ let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(
 const allowedTables=new Set(tables.map(t=>t.id));
 let columns=input.configColumns.filter(c=>c.isVirtualColumn!==1 && allowedTables.has(c.configTableId) && c.columnName!=='config_first_menu_id' && c.columnName!=='config_first_menu_name').map(c=>({...c}));
 // 旧角色权限明细由权限工作台取代，保留权限表及业务授权。
-const retiredRolePermissionPageId='2063264600601714690';
 let pages=input.configPages.filter(p=>allowedTables.has(p.configTableId)&&p.id!==retiredRolePermissionPageId).map(p=>({...p, yzAdminTypeId:adminId, configFirstMenuId:undefined, configFirstMenuName:undefined, pageSize:Number(p.pageSize||20), sortNo:Number(p.sortNo||0)}));
 const allowedPages=new Set(pages.map(p=>p.id));
 const oldPageColumns=input.configPageColumns.filter(p=>allowedPages.has(p.configPageId));
-const firstMenus=new Map(input.configFirstMenus.map(m=>[m.id,m]));
-let menus=input.configFirstMenus.map(m=>({...m,kind:'DIRECTORY',parentMenuId:null,yzAdminTypeId:m.yzAdminTypeId||adminId,sortNo:Number(m.sortNo||0)}));
-for(const m of input.configSecondMenus) {
- if(m.configPageId && !allowedPages.has(m.configPageId)) continue;
- menus.push({...m,kind:m.configPageId?'GENERATED_PAGE':m.configCustomPageId?'CUSTOM_PAGE':'DIRECTORY',parentMenuId:m.parentConfigSecondMenuId||m.configFirstMenuId,yzAdminTypeId:firstMenus.get(m.configFirstMenuId)?.yzAdminTypeId||adminId,sortNo:Number(m.sortNo||0),configFirstMenuId:undefined,configFirstMenuName:undefined,parentConfigSecondMenuId:undefined,parentConfigSecondMenuName:undefined});
-}
+let menus=mapLegacyMenus(input.configFirstMenus,input.configSecondMenus.filter(menu=>!menu.configPageId||allowedPages.has(menu.configPageId)),adminId);
 function logical(c) {
  if(c.columnName==='id'||(/^(config_|yz_|parent_|insert_manager_|update_manager_)/.test(c.columnName)&&c.columnName.endsWith('_id'))) return 'int64';
  const type=(c.columnType||'').toLowerCase();

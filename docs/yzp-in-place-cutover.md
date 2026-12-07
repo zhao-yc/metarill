@@ -14,14 +14,37 @@
 
 登录成功只写原登录审计及新 Web 会话，旧密码摘要和盐保持原样。主动改密会写入 PBKDF2 并清除旧凭据。接管升级应先扩充 `yz_manager.password` 至随包模型的 255 字符长度。保留的旧密码可由 Java 回读。启用 Metarill 后发生主动改密的账号，需要纳入正式切换的备份恢复与回退演练。
 
+## 菜单与角色授权的离线转换
+
+使用 [接管预检工具](../tools/metadata/plan-yzp-cutover.mjs)读取一份 YZP V8 单项目 JSON 快照，输出菜单树、页面后台归属和按角色合并的菜单／页面／按钮授权。旧菜单标识、三级父链、排序、图标和绑定页面的原路由参数保留。未分配目录的自定义页面单列标识，供核对归属。
+
+```powershell
+node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
+```
+
+输入只包含转换所需的数据。标识统一为规范的 BIGINT 字符串，菜单及页面沿用 YZP 的 camelCase 字段，权限行的 `permissionValues` 使用库中原 JSON 字符串。导出时使用同一读取快照；`deleteNo` 非空的行保留在源数据但不参加转换。
+
+| 快照字段 | 来源与约束 |
+| --- | --- |
+| `schemaVersion`、`yzProjectId`、`permissionMode` | 版本 `1`、唯一项目 ID、原宿主已启用的 `RESOURCE` 模式。 |
+| `permissionFlags` | 三项布尔值。`supplementalEnabled` 对应 `yzp.permission.page-grants-enabled`，`childPageGrantsEnabled` 对应 `yzp.permission.child-page-grants-enabled`。`registeredMenuUsesPagePermission` 按实际部署的 Java 源码确认：旧版标准菜单独立授权为 `false`，新版已登记入口随页面查看权显示为 `true`。 |
+| `configFirstMenus`、`configSecondMenus`、`configTables`、`configPages`、`configCustomPages`、`configButtons`、`configChildren`、`yzAdminTypes` | 同项目的对应配置表行。自定义页使用 `config_custom_page` 的归属字段，项目生成配置中的 `menuCustomPages` 摘要可能缺少一级目录。 |
+| `yzRoles`、`yzRolePermissions`、`yzRolePageGrants` | 对应项目后台的角色、`yz_role_permission` 行及 `yz_role_page_grant` 补充文档。查实没有记录的表提供空数组。 |
+
+独立菜单模式保留有效的原入口勾选。随页面权限显示的源版本按旧查看规则为原入口补齐导航授权，保持同页多入口。页面动作与按钮按原有效资源转换，旧数组授权仅记录行 ID，避免把 V8 已忽略的权限恢复。无法等价表达的显式子页授权，包括空数组撤权，以及跨后台引用、双目标、旧地址与页面不一致等情形会停止预检。
+
+工具只读本机文件，输出 `sourceSha256` 和 `readyForApply: false`。相同快照重复生成相同结果。正式执行前仍需接入目标库结构、现有记录与已发布资源核对，以审查后的同一计划导入并验证登录和权限回放。预检材料保留在本机私有目录。
+
+2026-12-07 离线验证。以原 YZP 提交 `66ce0752` 的已生成项目配置回放菜单结构，自定义页面中的已链接记录用原入口目录补齐归属，输出 30 个菜单与 47 个页面归属，另列 4 个未分配目录的自定义页。该份源码快照没有实库角色授权文档。角色转换使用合成 V8 文档，验证两种导航规则、同页多入口、角色隔离、继承查询及显式空子页拒绝。22 项接管测试、52 项现有元数据回归及四个派生目录核对通过，平台发布快照两轮逐字一致。
+
 ## 当前差异与后续工作
 
 下表来自 YZP 与 Metarill 开发库结构的只读核对。正式目标库仍需单独预检。
 
 | 差异 | 接管时需要完成 |
 | --- | --- |
-| 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 按原菜单关系构建单表树，保留可映射的菜单标识、顺序及指向，逐项核对页面和权限引用。 |
-| 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | 根据原菜单、后台和页面关系补齐 `yz_admin_type_id`、`config_menu_id`、`config_page_id`，回放普通账号页面、按钮和数据权限。 |
+| 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 单表树及页面归属离线转换已接通。目标库执行及实际导航验证继续跟踪。 |
+| 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | V8 两种导航授权规则和有效资源文档已可生成离线计划。显式子页限制、目标授权写入及普通账号权限回放继续跟踪。 |
 | `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证已接通，登录保留原摘要，主动改密写 PBKDF2。密码列扩充、旧账号实库登录和回退演练继续跟踪。 |
 | 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 由显式升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
