@@ -138,6 +138,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
     [InlineData("source-button-grant")]
     [InlineData("source-menu-grant")]
     [InlineData("plan-grant")]
+    [InlineData("source-invalid-document")]
     [InlineData("source-route-parameters")]
     [InlineData("cross-page")]
     [InlineData("foreign-parent")]
@@ -154,7 +155,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         if (scenario == "source-menu-grant") oldGrant["menuIds"]!.AsArray().Add(FirstMenu);
         if (scenario.StartsWith("source-", StringComparison.Ordinal))
             source["yzRolePermissions"]!.AsArray().Add(new JsonObject
-                { ["id"] = "507", ["yzRoleId"] = "502", ["permissionValues"] = oldGrant.ToJsonString() });
+                { ["id"] = "507", ["yzRoleId"] = "502", ["permissionValues"] = scenario == "source-invalid-document" ? "原文无效" : oldGrant.ToJsonString() });
         if (scenario == "plan-grant") conversion["roleGrants"]![0]!["menuIds"]!.AsArray().Add(FirstMenu);
         if (scenario == "source-route-parameters")
             source["configSecondMenus"]![0]!["navigateUrl"] = "config_first_menu-list-1670722093902368769?filter=custom";
@@ -167,7 +168,17 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         var review = CheckPublication(snapshot, plan, Bytes(published));
         Assert.Null(review.WorkbenchReplacement);
         Assert.False(review.PublicationAligned);
-        Assert.Equal(4, review.Issues.Length);
+        Assert.Equal(4, review.Issues.Count(issue => issue.RoleId is null));
+        var roleIssue = scenario switch
+        {
+            "source-page-grant" => new PublicationIssue("page", FirstPage, "workbench-role-reference", RoleId: "502"),
+            "source-button-grant" => new PublicationIssue("button", "2124849416857849856", "workbench-role-reference", RoleId: "502"),
+            "source-menu-grant" or "plan-grant" => new PublicationIssue("menu", FirstMenu, "workbench-role-reference", RoleId: "502"),
+            "source-invalid-document" => new PublicationIssue("role-permission-document", "507", "workbench-role-document-invalid", RoleId: "502"),
+            _ => null,
+        };
+        if (roleIssue is null) Assert.DoesNotContain(review.Issues, issue => issue.RoleId is not null);
+        else Assert.Equal(roleIssue, Assert.Single(review.Issues, issue => issue.RoleId is not null));
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, Bytes(published)));
     }
 
@@ -219,12 +230,73 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         if (aligns)
         {
             Assert.IsType<PublicationReplacement>(review.WorkbenchReplacement);
+            Assert.Empty(review.Issues);
             Assert.Empty(Read(snapshot, plan, catalog).Grants);
         }
         else
         {
             Assert.Null(review.WorkbenchReplacement);
+            var expected = scenario == "enabled-child-override"
+                ? new PublicationIssue("child-page-rule", SecondPage, "workbench-role-reference", RoleId: "502")
+                : new PublicationIssue("page", FirstPage, "workbench-role-reference", RoleId: "502");
+            Assert.Equal(expected, Assert.Single(review.Issues, issue => issue.RoleId is not null));
             Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, catalog));
+        }
+    }
+
+    /// <summary>离线命令返回每个受影响角色的精确 ID，多处证据指向同一授权时去重。</summary>
+    [Fact]
+    public async Task Publication_command_reports_each_blocking_role_and_resource_once()
+    {
+        const string otherRole = "9007199254740993";
+        const string oldButton = "2124849416857849856";
+        var (source, conversion, published) = Fixture();
+        var role = source["yzRoles"]![0]!.DeepClone();
+        role["id"] = otherRole;
+        source["yzRoles"]!.AsArray().Add(role);
+        var convertedRole = conversion["roleGrants"]![0]!.DeepClone();
+        convertedRole["roleId"] = otherRole;
+        conversion["roleGrants"]!.AsArray().Add(convertedRole);
+        conversion["roleGrants"]![0]!["menuIds"]!.AsArray().Add(FirstMenu);
+        var original = source["yzRolePermissions"]!.AsArray();
+        original.Add(new JsonObject { ["id"] = "507", ["yzRoleId"] = "502", ["permissionValues"] = $$"""
+            {"schema":"yzp.permission.v8","version":1,"menuIds":["{{FirstMenu}}"],"pagePermissions":{},"buttonIds":["{{oldButton}}"]}
+            """ });
+        original.Add(new JsonObject { ["id"] = "508", ["yzRoleId"] = otherRole, ["permissionValues"] = $$"""
+            {"schema":"yzp.permission.v8","version":1,"menuIds":[],"pagePermissions":{"{{SecondPage}}":["is_query"]},"buttonIds":["{{oldButton}}"]}
+            """ });
+
+        var directory = Directory.CreateTempSubdirectory("metarill-publication-roles-");
+        try
+        {
+            var snapshotPath = Path.Combine(directory.FullName, "snapshot.json");
+            var planPath = Path.Combine(directory.FullName, "plan.json");
+            var publishedPath = Path.Combine(directory.FullName, "published.json");
+            var snapshot = Bytes(source);
+            File.WriteAllBytes(snapshotPath, snapshot);
+            File.WriteAllBytes(planPath, PlanBytes(conversion, snapshot));
+            File.WriteAllBytes(publishedPath, Bytes(published));
+            using var output = new StringWriter();
+            string[] args = ["cutover", "publication-check", "--snapshot", snapshotPath, "--plan", planPath, "--published", publishedPath];
+
+            Assert.Equal(3, await YzpCutoverSchemaCommand.RunAsync(args, output));
+            using var report = JsonDocument.Parse(output.ToString());
+            var issues = report.RootElement.GetProperty("issues").EnumerateArray().Where(issue => issue.TryGetProperty("roleId", out _))
+                .Select(issue => (issue.GetProperty("roleId").GetString(), issue.GetProperty("resource").GetString(),
+                    issue.GetProperty("id").GetString(), issue.GetProperty("reason").GetString())).ToArray();
+            Assert.Equal(new (string?, string?, string?, string?)[]
+            {
+                ("502", "button", oldButton, "workbench-role-reference"),
+                (otherRole, "button", oldButton, "workbench-role-reference"),
+                ("502", "menu", FirstMenu, "workbench-role-reference"),
+                (otherRole, "page", SecondPage, "workbench-role-reference"),
+            }, issues);
+            Assert.DoesNotContain("permissionValues", output.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("is_query", output.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 

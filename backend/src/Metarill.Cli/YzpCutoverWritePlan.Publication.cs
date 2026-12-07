@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Cli;
@@ -6,7 +7,8 @@ namespace Metarill.Cli;
 internal sealed partial class YzpCutoverWritePlan
 {
     internal sealed record PublicationIssue(string Resource, string Id, string Reason,
-        string? OriginalParentId = null, string? OriginalTargetId = null);
+        string? OriginalParentId = null, string? OriginalTargetId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RoleId = null);
     internal sealed record PublicationReplacement(string[] LegacyMenuIds, string MenuId, string PageId);
 
     internal sealed record PublicationReview(string Project, string SourceSha256, string PlanSha256, string PublishedSha256,
@@ -19,9 +21,10 @@ internal sealed partial class YzpCutoverWritePlan
     /// <summary>只报告受菜单或权限引用的发布差异。预检和正式写入共用同一套绑定校验。</summary>
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
         IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, IReadOnlyList<PickerBinding>? picker,
-        bool expectsCustomPicker, CustomPickerPlan? customPicker, string planSha256, string publishedSha256)
+        bool expectsCustomPicker, CustomPickerPlan? customPicker, string planSha256, string publishedSha256,
+        IReadOnlyList<PublicationIssue> workbenchIssues)
     {
-        var issues = new List<PublicationIssue>();
+        var issues = new List<PublicationIssue>(workbenchIssues);
         if (picker is null)
             issues.Add(new("copy-menu-picker", PlatformTableCopy.MenuPageId, "binding-changed"));
         if (expectsCustomPicker && customPicker is null)
@@ -130,7 +133,8 @@ internal sealed partial class YzpCutoverWritePlan
         }
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
-            issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray(),
+            issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal)
+                .ThenBy(issue => issue.RoleId, StringComparer.Ordinal).ThenBy(issue => issue.Reason, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
 

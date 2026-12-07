@@ -11,6 +11,8 @@ internal sealed partial class YzpCutoverWritePlan
     private const string WorkbenchMenuId = "2200000000000000305";
     private const string WorkbenchTableId = "2200000000000000281";
     private const string WorkbenchPageId = "2200000000000099000";
+    private const string RoleReference = "workbench-role-reference";
+    private const string InvalidGrantDocument = "workbench-role-document-invalid";
     private static readonly (string Menu, string Page, string Table)[] MenuAdministration =
     [
         ("1696344639628570626", "1670722093902368769", FirstMenuTableId),
@@ -24,7 +26,7 @@ internal sealed partial class YzpCutoverWritePlan
 
     /// <summary>平台已确认的双表管理入口只在原普通授权和跨范围关系无依赖时由单表工作台接替。</summary>
     private static MenuWorkbenchReplacement? ResolveMenuWorkbench(JsonElement source, Conversion plan, MetadataCatalog catalog,
-        IReadOnlyDictionary<string, MenuMetadata> menus)
+        IReadOnlyDictionary<string, MenuMetadata> menus, List<PublicationIssue> issues)
     {
         if (plan.YzProjectId != PlatformProjectId || menus.ContainsKey(WorkbenchMenuId) ||
             catalog.ConfigTables.SingleOrDefault(table => table.Id == WorkbenchTableId) is not
@@ -68,16 +70,15 @@ internal sealed partial class YzpCutoverWritePlan
             .Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
         var oldButtonIds = Index(source, "configButtons").Where(item => Contains(oldPageIds, Text(item.Value, "configPageId")))
             .Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
-        if (!oldPageIds.IsSubsetOf(KnownLegacyPages) ||
+        var roleIssues = WorkbenchRoleIssues(source, plan, oldMenuIds, oldPageIds, oldButtonIds);
+        issues.AddRange(roleIssues);
+        if (roleIssues.Count != 0 || !oldPageIds.IsSubsetOf(KnownLegacyPages) ||
             sourceMenus.Any(item => Contains(oldMenuIds, Text(item.Value, "parentConfigSecondMenuId")) ||
                 !oldMenuIds.Contains(item.Key) && Contains(oldPageIds, Text(item.Value, "configPageId"))) ||
             menus.Values.Any(menu => Contains(oldMenuIds, menu.ParentMenuId) ||
                 !oldMenuIds.Contains(menu.Id) && Contains(oldPageIds, menu.ConfigPageId)) ||
             source.GetProperty("configChildren").EnumerateArray().Where(Active).Any(link =>
-                Contains(oldPageIds, Text(link, "parentConfigPageId")) != Contains(oldPageIds, Text(link, "childConfigPageId"))) ||
-            plan.RoleGrants.Any(role => role.MenuIds.Any(oldMenuIds.Contains) || role.PagePermissions.Keys.Any(oldPageIds.Contains) ||
-                role.PageGrantDocuments?.Keys.Any(oldPageIds.Contains) == true || role.ButtonIds.Any(oldButtonIds.Contains)) ||
-            OriginalGrantsReference(source, plan, oldMenuIds, oldPageIds, oldButtonIds))
+                Contains(oldPageIds, Text(link, "parentConfigPageId")) != Contains(oldPageIds, Text(link, "childConfigPageId"))))
             return null;
 
         return new(WorkbenchPageId, WorkbenchTableId, target,
@@ -95,51 +96,96 @@ internal sealed partial class YzpCutoverWritePlan
         return new MenuMetadata { Kind = "GENERATED_PAGE", NavigateUrl = Text(sourceMenu, "navigateUrl") }.MatchTargetRoute(route) == route;
     }
 
-    /// <summary>独立复核原文档的有效引用，避免离线转换漏掉授权，也避免未启用的历史配置阻止替换。</summary>
-    private static bool OriginalGrantsReference(JsonElement source, Conversion plan, HashSet<string> menuIds,
+    /// <summary>从原授权和转换结果收集阻断替换的角色与资源，只输出标识和原因。</summary>
+    private static IReadOnlyCollection<PublicationIssue> WorkbenchRoleIssues(JsonElement source, Conversion plan, HashSet<string> menuIds,
         HashSet<string> pageIds, HashSet<string> buttonIds)
     {
+        var issues = new HashSet<PublicationIssue>();
         var flags = plan.PermissionFlags;
+        foreach (var role in plan.RoleGrants)
+        {
+            AddReferences("menu", role.RoleId, role.MenuIds, menuIds);
+            AddReferences("button", role.RoleId, role.ButtonIds, buttonIds);
+            // 一个显式子页规则也出现在普通动作投影里，只报告一次具体依赖。
+            var pages = role.PagePermissions.Keys.Concat(role.PageGrantDocuments?.Keys ?? Enumerable.Empty<string>())
+                .Where(pageIds.Contains).Distinct(StringComparer.Ordinal);
+            foreach (var page in pages)
+            {
+                var explicitChild = role.PageGrantDocuments?.TryGetValue(page, out var rule) == true &&
+                    rule.ValueKind == JsonValueKind.Object && rule.TryGetProperty("childOverride", out var value) &&
+                    value.ValueKind == JsonValueKind.True;
+                issues.Add(new(explicitChild ? "child-page-rule" : "page", page, RoleReference, RoleId: role.RoleId));
+            }
+        }
+
         var primary = source.GetProperty("yzRolePermissions").EnumerateArray().Where(Active)
             .Where(row => string.IsNullOrWhiteSpace(Text(row, "configSecondMenuId")));
-        if (primary.Any(row => References(row, supplemental: false))) return true;
-        return (flags.SupplementalEnabled || flags.ChildPageGrantsEnabled) &&
-            (!source.TryGetProperty("yzRolePageGrants", out var supplements) ||
-                supplements.EnumerateArray().Where(Active).Any(row => References(row, supplemental: true)));
-
-        bool References(JsonElement row, bool supplemental)
+        foreach (var row in primary) CollectDocument(row, supplemental: false);
+        if (flags.SupplementalEnabled || flags.ChildPageGrantsEnabled)
         {
-            var json = Text(row, "permissionValues");
-            if (json is null) return true;
+            if (source.TryGetProperty("yzRolePageGrants", out var supplements) && supplements.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in supplements.EnumerateArray().Where(Active))
+                    CollectDocument(row, supplemental: true);
+            }
+            else
+                issues.Add(new("role-permission-document", "yzRolePageGrants", InvalidGrantDocument));
+        }
+        return issues;
+
+        void AddReferences(string resource, string? roleId, IEnumerable<string> ids, HashSet<string> known)
+        {
+            foreach (var id in ids.Where(known.Contains))
+                issues.Add(new(resource, id, RoleReference, RoleId: roleId));
+        }
+
+        void CollectDocument(JsonElement row, bool supplemental)
+        {
+            var roleId = Text(row, "yzRoleId");
+            var documentId = Text(row, "id") ?? roleId ?? (supplemental ? "yzRolePageGrants" : "yzRolePermissions");
+            if (!row.TryGetProperty("permissionValues", out var json) || json.ValueKind != JsonValueKind.String)
+            {
+                Invalid();
+                return;
+            }
             try
             {
-                using var document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json.GetString()!);
                 var root = document.RootElement;
-                if (root.GetProperty("schema").GetString() != "yzp.permission.v8" ||
-                    root.GetProperty("version").GetInt32() != 1)
-                    return true;
-
-                // 这里已核对两条原菜单都是登记的标准页入口。只有独立菜单模式读取旧 menuIds。
-                if (root.GetProperty("menuIds").EnumerateArray().Any(value => value.ValueKind != JsonValueKind.String ||
-                    supplemental || !flags.RegisteredMenuUsesPagePermission && menuIds.Contains(value.GetString()!)))
-                    return true;
+                var menus = root.GetProperty("menuIds").EnumerateArray();
                 var buttons = root.GetProperty("buttonIds").EnumerateArray();
                 var pages = root.GetProperty("pagePermissions").EnumerateObject();
-                var ordinary = !supplemental || flags.SupplementalEnabled;
-                if (buttons.Any(value => value.ValueKind != JsonValueKind.String || ordinary && buttonIds.Contains(value.GetString()!)) ||
-                    pages.Any(value => value.Value.ValueKind != JsonValueKind.Array ||
-                        ordinary && pageIds.Contains(value.Name) && value.Value.GetArrayLength() != 0))
-                    return true;
+                var hasChildRules = root.TryGetProperty("childPagePermissions", out var children);
+                if (root.GetProperty("schema").GetString() != "yzp.permission.v8" ||
+                    root.GetProperty("version").GetInt32() != 1 ||
+                    menus.Any(value => supplemental || value.ValueKind != JsonValueKind.String) ||
+                    buttons.Any(value => value.ValueKind != JsonValueKind.String) ||
+                    pages.Any(page => page.Value.ValueKind != JsonValueKind.Array) ||
+                    hasChildRules && (!supplemental || children.EnumerateObject().Any(page => page.Value.ValueKind != JsonValueKind.Array)))
+                {
+                    Invalid();
+                    return;
+                }
+
+                // 这里已核对两条原菜单都是登记的标准页入口。只有独立菜单模式读取旧 menuIds。
+                if (!flags.RegisteredMenuUsesPagePermission && !supplemental)
+                    AddReferences("menu", roleId, menus.Select(value => value.GetString()!), menuIds);
+                if (!supplemental || flags.SupplementalEnabled)
+                {
+                    AddReferences("button", roleId, buttons.Select(value => value.GetString()!), buttonIds);
+                    AddReferences("page", roleId, pages.Where(page => page.Value.GetArrayLength() != 0).Select(page => page.Name), pageIds);
+                }
 
                 // 显式子页的空数组是撤权规则。启用时仍需保留，不能按空的普通授权跳过。
-                return root.TryGetProperty("childPagePermissions", out var children) &&
-                    (!supplemental || children.EnumerateObject().Any(value => value.Value.ValueKind != JsonValueKind.Array ||
-                        flags.ChildPageGrantsEnabled && pageIds.Contains(value.Name)));
+                if (hasChildRules && flags.ChildPageGrantsEnabled)
+                    AddReferences("child-page-rule", roleId, children.EnumerateObject().Select(page => page.Name), pageIds);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
             {
-                return true;
+                Invalid();
             }
+
+            void Invalid() => issues.Add(new("role-permission-document", documentId, InvalidGrantDocument, RoleId: roleId));
         }
     }
 }

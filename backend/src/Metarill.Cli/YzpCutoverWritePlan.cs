@@ -104,12 +104,13 @@ internal sealed partial class YzpCutoverWritePlan
         foreach (var role in plan.RoleGrants)
             if (role.MenuIds is null || role.PagePermissions is null || role.ButtonIds is null)
                 throw new InvalidOperationException("角色转换缺少完整的资源类型。");
-        var workbench = ResolveMenuWorkbench(root, plan, catalog, menus);
+        var workbenchIssues = new List<PublicationIssue>();
+        var workbench = ResolveMenuWorkbench(root, plan, catalog, menus, workbenchIssues);
         var picker = workbench is null ? [] : ResolveCopyPicker(root, catalog, workbench);
         var expectsCustomPicker = workbench is not null && Index(root, "configPages").ContainsKey(CustomEditorPageId);
         var customPicker = expectsCustomPicker ? ResolveCustomPicker(root, catalog, workbench!) : null;
         review = ComparePublication(root, plan, catalog, owners, workbench, picker, expectsCustomPicker, customPicker,
-            Digest(conversion), Digest(published));
+            Digest(conversion), Digest(published), workbenchIssues);
         if (!review.PublicationAligned) return null;
 
         var writes = plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
