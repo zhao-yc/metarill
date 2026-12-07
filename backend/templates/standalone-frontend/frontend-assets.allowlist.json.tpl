@@ -10,6 +10,7 @@
   "components/yzp-multi-select-summary/yzp-multi-select-summary.vue",
   "components/yzp-button-input-dialog/yzp-button-input-dialog.vue",
   "components/yzp-popup/yzp-popup.vue",
+  "components/yzp-project-config-reload/yzp-project-config-reload.vue",
   "components/yzp-relation-select/yzp-relation-select.vue",
   "components/yzp-rtf-preview/yzp-rtf-preview.vue",
   "components/zxz-uni-data-select/LICENSE",

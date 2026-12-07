@@ -54,6 +54,8 @@ dotnet run --project backend/Application.Host -- --initialize-security
 
 为项目监控提供明细时，在私有配置中设置 `ProjectMonitoring:HealthToken`。监控端向 `GET /api/runtime/health/check` 发送 `X-YZP-Monitor-Token`，返回数据库、Redis 和磁盘状态。`ProjectMonitoring:DiskPath` 可指定检查分区上的现有目录，默认使用文件目录。`ProjectMonitoring:DiskMinFreePercent` 默认 `10`。原 `/health` 仍用于应用存活检查。
 
+已发布原「系统维护」页面的完整包提供「重新加载项目配置」。私有配置 `ProjectConfigurationReload:Mode` 默认 `disable`，设为 `validate` 可异步复核编译绑定配置和本库结构。设 `ProjectConfigurationReload:ReloadSyncDatabase=false` 时只校验发布文件。普通角色需要在同一配置节绑定 `ReloadPageId` 和 `ReloadButtonId` 并取得对应权限。回执是任务编号，结果见宿主日志。结构更新使用本节的预览和确认命令。
+
 在包根启动宿主，日志输出到终端，按 Ctrl+C 停止。
 
 ```powershell

@@ -2,12 +2,18 @@
 	<view class="system-maintenance-page" :class="{ ispc: $deviceInfo.is_pc, ismobile: !$deviceInfo.is_pc }">
 		<uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="系统维护"></uni-nav-bar>
 
-		<view class="system-maintenance-content">
+		<view class="system-maintenance-card">
+			<yzp-project-config-reload />
+		</view>
+
+		<view class="system-maintenance-card">
 			<uni-section class="base-info" title="回填联接字段值" type="line">
 				<view class="section-view">
+					<view v-if="backfillUnavailable" class="maintenance-summary" role="status">当前账号没有联接字段回填权限</view>
 					<uni-forms label-width="96px">
 						<uni-forms-item label="配置表" required>
 							<zxz-uni-data-select v-model="configTableId" :localdata="tableList" filterable
+								:disabled="backfillUnavailable"
 								dataKey="name" dataValue="id" placeholder="请选择配置表" emptyTips="暂无冗余表"
 								@change="handleTableChange" />
 						</uni-forms-item>
@@ -37,7 +43,7 @@
 					</view>
 
 					<view class="maintenance-actions">
-						<button type="primary" size="mini" :disabled="!configTableId || backfilling"
+						<button type="primary" size="mini" :disabled="backfillUnavailable || !configTableId || backfilling"
 							@click="confirmBackfill">{{backfilling ? '回填中' : '回填联接字段值'}}</button>
 					</view>
 				</view>
@@ -48,8 +54,10 @@
 
 <script>
 	import systemMaintenance from "@/common/yzp_runtime/systemMaintenance";
+	import YzpProjectConfigReload from "@/components/yzp-project-config-reload/yzp-project-config-reload.vue";
 
 	export default {
+		components: { YzpProjectConfigReload },
 		mixins: [systemMaintenance],
 		onLoad() { this.loadTables(); }
 	}
@@ -61,16 +69,19 @@
 		background: #f5f5f5;
 	}
 
-	.system-maintenance-content {
+	.system-maintenance-card {
 		/* 主内容区作为独立圆角容器，和页面背景形成清晰边界。 */
 		margin: $uni-spacing-base;
 		padding: $uni-spacing-base;
 		background: $uni-white;
 		border-radius: $uni-border-radius;
-		min-height: 360px;
 		box-sizing: border-box;
 		/* 配置表下拉使用绝对定位，允许弹层越过卡片底部。 */
 		overflow: visible;
+	}
+
+	.system-maintenance-card + .system-maintenance-card {
+		margin-top: 0;
 	}
 
 	.maintenance-summary {

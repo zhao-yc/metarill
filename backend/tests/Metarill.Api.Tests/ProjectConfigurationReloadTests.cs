@@ -1,7 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Metarill.Api.Infrastructure;
+using Metarill.Runtime.Agent;
+using Metarill.Runtime.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -45,6 +46,59 @@ public sealed class ProjectConfigurationReloadTests
             services.RemoveAll<ProjectConfigurationReloadOptions>()
                 .AddSingleton(new ProjectConfigurationReloadOptions { Mode = "validate" });
         });
+
+    /// <summary>实际 HTTP 回执与后台读取分离。关闭数据库校验时，只执行发布文件检查。</summary>
+    [Fact]
+    public Task Manual_reload_can_check_the_file_and_accept_a_new_task_after_completion()
+    {
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            var accepted = await Reload(client, fixture.Token);
+            Assert.Equal(200, accepted.GetProperty("code").GetInt32());
+            Assert.False(await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            complete.SetResult();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                var next = await Reload(client, fixture.Token);
+                if (next.GetProperty("code").GetInt32() == 200)
+                {
+                    Assert.NotEqual(accepted.GetProperty("data").GetString(), next.GetProperty("data").GetString());
+                    break;
+                }
+                Assert.Equal("当前实例正在加载项目配置", next.GetProperty("msg").GetString());
+                await Task.Delay(30, deadline.Token);
+            }
+            Assert.All(fixture.Provider.Commands, sql => Assert.StartsWith("SELECT", sql, StringComparison.Ordinal));
+        }, customize: services =>
+        {
+            services.RemoveAll<ProjectConfigurationReload>();
+            services.AddSingleton(provider => new ProjectConfigurationReload(
+                new() { Mode = "validate", ReloadSyncDatabase = false },
+                provider.GetRequiredService<MetadataRegistry>().Platform, async (checkDatabase, token) =>
+                {
+                    entered.TrySetResult(checkDatabase);
+                    await complete.Task.WaitAsync(token);
+                    return new(true);
+                }, Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectConfigurationReload>.Instance));
+        });
+    }
+
+    /// <summary>旧 Java 重建模式不会被误解释成已接收的 C# 校验任务。</summary>
+    [Theory]
+    [InlineData("on-change")]
+    [InlineData("always")]
+    public Task Legacy_table_rebuild_modes_are_not_enabled_through_the_web_button(string mode) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            var response = await Reload(client, fixture.Token);
+            Assert.Equal(500, response.GetProperty("code").GetInt32());
+            Assert.Equal("当前实例的项目配置加载模式无效", response.GetProperty("msg").GetString());
+            Assert.All(fixture.Provider.Commands, sql => Assert.StartsWith("SELECT", sql, StringComparison.Ordinal));
+        }, customize: services => services.RemoveAll<ProjectConfigurationReloadOptions>()
+            .AddSingleton(new ProjectConfigurationReloadOptions { Mode = mode }));
 
     private static async Task<JsonElement> Reload(HttpClient client, string? session = null)
     {

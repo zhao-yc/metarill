@@ -116,13 +116,14 @@ public sealed partial class LocalGenerationUpdater
         // 旧工程可补齐新依赖；当前候选须同时提供拼音模块、离线字典和许可证。
         if (candidate) bootstrap = bootstrap.Concat(FrontendPackager.DropdownRuntimeAssets.Select(path => "frontend/" + path));
         if (candidate) bootstrap = bootstrap.Concat(new[] { ButtonInputCore, JavaWhitespaceCore, ButtonInputComponent,
-            "frontend/" + FrontendPackager.MultiSelectSummaryComponent });
+            "frontend/" + FrontendPackager.MultiSelectSummaryComponent, "frontend/" + FrontendPackager.ProjectConfigurationReloadComponent });
         // 旧Full仍可预览显式运行时升级；当前候选不能同时删源码和归属来伪造完整协调闭包。
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"backend/Application.Host/SessionPolicy.cs", "backend/Application.Host/AgentIntegration.cs", "backend/Application.Host/McpIntegration.cs", "src/Metarill.Agent/AgentFoundationCatalog.g.cs", "frontend/pages/custom/agent_authorize.vue", "frontend/pages/custom/agent_grants.vue","backend/Application.Host/WebSecurityCoordination.cs","backend/Application.Host/SystemMaintenanceController.cs", "backend/Application.Host/OriginalBusinessButtonController.cs", "src/Metarill.Core/Metadata/ButtonVisibilityRule.cs", "src/Metarill.Core/Metadata/ReadOnlyConditionRule.cs", "src/Metarill.Core/Metadata/JavaDecimalNumber.cs", "src/Metarill.Core/Contracts/GeneratedAgentWriteAccessAttribute.cs", "src/Metarill.Core/Contracts/IGeneratedRuleRecord.cs", "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.RecordStorage.cs", "src/Metarill.Agent/AgentRecordWriteBinding.cs", "src/Metarill.Agent/AgentRecordValues.cs", "src/Metarill.Agent/AgentButtonVisibility.cs", "src/Metarill.Core/Persistence/IBusinessButtonExecutionGuard.cs", "src/Metarill.Data/DatabaseExecutionLeases.cs", "src/Metarill.Data/MySqlExecutionLocks.cs", "src/Metarill.Data/Coordination/DatabaseButtonExecutionGuard.cs"});
         // 当前认证入口依赖失败审计partial及Cap验证器，旧目标可补齐，候选不能双删源码与归属冒充完整包。
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Security/AuthenticationService.LoginAudit.cs","src/Metarill.Security/LoginCapVerifier.cs","src/Metarill.Security/LoginAttemptState.cs","src/Metarill.Security/RedisLoginAttemptStore.cs","src/Metarill.Agent/TrustedProxyWebExtensions.cs"});
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{
-            "src/Metarill.Agent/RuntimeHealthEndpoints.cs","src/Metarill.Security/Monitoring/RuntimeHealthCheck.cs"});
+            "src/Metarill.Agent/RuntimeHealthEndpoints.cs","src/Metarill.Security/Monitoring/RuntimeHealthCheck.cs",
+            "src/Metarill.Agent/ProjectConfigurationReload.cs"});
         // 当前中央按钮模板引用初始化协议源；旧目标仍可预览升级，当前候选不能双删伪造闭包。
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Agent/AdminAccountInitializationHttp.cs","src/Metarill.Security/AdminAccountInitializationBusiness.cs",
             "src/Metarill.Security/CustomPageAccess.cs","src/Metarill.Security/PrincipalRolePolicy.CustomPages.cs",

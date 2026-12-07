@@ -63,6 +63,25 @@ public sealed class ManagementApplicationPackageTests
             Assert.Equal(app.YzProjectId,new LocalGenerationUpdater().InspectTarget(output).ProjectId);
             foreach(var relative in new[]{"pages/main/set_role_permission.vue","components/yzp-permission-workbench/yzp-permission-workbench.vue","components/yzp-permission-legacy/yzp-permission-legacy.vue"})
                 Assert.Equal(File.ReadAllText(Path.Combine(source,"frontend/metarill_uni_admin",relative)).Replace("\r\n","\n"),File.ReadAllText(Path.Combine(output,"frontend",relative)).Replace("\r\n","\n"));
+            // 匿名请求也会在不存在路由时被认证拦截，测试包额外读取实际宿主的路由表和后台任务注册。
+            await File.WriteAllTextAsync(Path.Combine(output, "backend/Application.Host/ReloadRouteProbe.cs"), """
+                using Metarill.Runtime.Agent;
+                using Microsoft.AspNetCore.Mvc;
+                using Microsoft.AspNetCore.Routing;
+
+                [ApiController]
+                public sealed class ReloadRouteProbe(EndpointDataSource routes, IEnumerable<IHostedService> services) : ControllerBase
+                {
+                    [HttpGet("/offline-reload-route-probe")]
+                    public object Get() => new
+                    {
+                        posts = routes.Endpoints.OfType<RouteEndpoint>().Count(endpoint =>
+                            endpoint.RoutePattern.RawText == "/api/admin/sys/system_maintenance/project_config/reload" &&
+                            endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST") == true),
+                        workers = services.OfType<ProjectConfigurationReload>().Count()
+                    };
+                }
+                """);
             var build=NonRedundantApplicationFixture.Start(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")??"dotnet",output);
             foreach(var argument in new[]{"build","backend/Application.Host/Application.Host.csproj","-c","Release","--nologo","--disable-build-servers","--verbosity","quiet","-warnaserror"})build.ArgumentList.Add(argument);await NonRedundantApplicationFixture.RunAsync(build);
             var hostDirectory=Path.Combine(output,"backend/Application.Host");var host=NonRedundantApplicationFixture.Start(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")??"dotnet",hostDirectory);host.ArgumentList.Add(Path.Combine(hostDirectory,"bin/Release/net10.0/Application.Host.dll"));
@@ -77,6 +96,13 @@ public sealed class ManagementApplicationPackageTests
             await using var running=await FreshHost.StartAsync(host,"/health");
             foreach(var route in new[]{"/api/admin/auto/yz_manager/6031906822946816/page","/api/admin/auto/yz_role/1692532858529329154/page","/api/admin/auto/yz_admin_type/1696799309006348290/page","/api/admin/custom/index/init_admin"})
                 await FreshWebHttp.SendAsync(running.Client,System.Net.Http.HttpMethod.Post,route,new{},HttpStatusCode.Unauthorized);
+            await FreshWebHttp.SendAsync(running.Client, HttpMethod.Post, "/api/admin/sys/system_maintenance/project_config/reload",
+                new { }, HttpStatusCode.Unauthorized);
+            using (var registration = JsonDocument.Parse(await running.Client.GetStringAsync("/offline-reload-route-probe")))
+            {
+                Assert.Equal(1, registration.RootElement.GetProperty("posts").GetInt32());
+                Assert.Equal(1, registration.RootElement.GetProperty("workers").GetInt32());
+            }
             // 正式包由独立监控令牌授权，无需当作普通网页登录；占位数据库仍保持失败状态。
             const string healthPath = "/api/runtime/health/check";
             using (var anonymous = await running.Client.GetAsync(healthPath)) Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);

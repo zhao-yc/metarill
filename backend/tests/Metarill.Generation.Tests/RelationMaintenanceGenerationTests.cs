@@ -244,6 +244,12 @@ public sealed class RelationMaintenanceGenerationTests
             Assert.Contains("回填联接字段值", pageText);
             Assert.Contains("<zxz-uni-data-select", pageText);
             Assert.Contains("@/common/yzp_runtime/systemMaintenance", pageText);
+            Assert.Contains("<yzp-project-config-reload />", pageText);
+            Assert.Contains("当前账号没有联接字段回填权限", pageText);
+            var component = FrontendPackager.ProjectConfigurationReloadComponent;
+            var releasedComponent = await File.ReadAllBytesAsync(Path.Combine(candidate, "frontend", component));
+            Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(root, "frontend/metarill_uni_admin", component)), releasedComponent);
+            Assert.Contains("/admin/sys/system_maintenance/project_config/reload", System.Text.Encoding.UTF8.GetString(releasedComponent));
             const string runtimePath = "frontend/common/yzp_runtime/systemMaintenance.js";
             var runtime = await File.ReadAllTextAsync(Path.Combine(candidate, runtimePath));
             Assert.Contains("/admin/sys/system_maintenance/tables", runtime);

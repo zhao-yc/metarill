@@ -86,7 +86,8 @@ if (developmentCors) builder.Services.AddCors(options => options.AddDefaultPolic
     && uri.UserInfo.Length == 0 && uri.AbsolutePath == "/" && uri.Query.Length == 0 && uri.Fragment.Length == 0).AllowAnyHeader().AllowAnyMethod()));
 var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 // 固定目录先核编译摘要并私有冻结；可变DI副本不能改变安全目录权威。
-var verifiedCatalog=VerifiedPackageSecurityCatalog.Load(Path.Combine(AppContext.BaseDirectory,"metadata/project.json"));
+var projectMetadataPath = Path.Combine(AppContext.BaseDirectory, "metadata/project.json");
+var verifiedCatalog=VerifiedPackageSecurityCatalog.Load(projectMetadataPath);
 var metadata=verifiedCatalog.Clone();
 var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "metadata/files.json")), jsonOptions)
     ?? throw new InvalidOperationException("缺少文件基础元数据。");
@@ -114,6 +115,18 @@ builder.Services.AddScoped<ApplicationWebAuthentication>();
 builder.Services.AddScoped<ApplicationSecurityInitialization>();
 builder.Services.AddSingleton<DevelopmentNavigation>();
 builder.Services.AddSingleton(provider => new DatabaseSession(builder.Configuration.GetSection("Database").Get<DatabaseOptions>() ?? new()));
+builder.Services.AddSingleton(provider => new ProjectConfigurationReload(
+    builder.Configuration.GetSection("ProjectConfigurationReload").Get<ProjectConfigurationReloadOptions>() ?? new(),
+    verifiedCatalog.Clone(), async (checkDatabase, token) =>
+    {
+        // 重新核对编译绑定目录，不以外部文件覆盖当前安全快照。
+        _ = VerifiedPackageSecurityCatalog.Load(projectMetadataPath);
+        if (!checkDatabase) return new(true);
+        var schema = new SchemaService(provider.GetRequiredService<DatabaseSession>());
+        var differences = await ProjectConfigurationReload.CountSchemaDifferencesAsync(schema, physicalMetadata, token);
+        return new(true, physicalMetadata.ConfigTables.Count, differences);
+    }, provider.GetRequiredService<ILogger<ProjectConfigurationReload>>()));
+builder.Services.AddHostedService(provider => provider.GetRequiredService<ProjectConfigurationReload>());
 builder.Services.AddSingleton<IIdGenerator>(new SnowflakeIdGenerator(builder.Configuration.GetValue<int?>("Ids:WorkerId") ?? 1));
 // 独立应用仅绑定本发布项目及本业务库；运行时缺少数据库租约能力时明确拒绝。
 builder.Services.AddScoped<global::Metarill.Core.Persistence.IBusinessButtonExecutionGuard>(provider=>new global::Metarill.Data.DatabaseButtonExecutionGuard(
@@ -271,6 +284,7 @@ app.UseRateLimiter();
 app.MapGet("/health", () => Results.Ok(new { status = "UP", application = metadata.YzProjectName }));
 app.MapRuntimeHealth(builder.Configuration.GetSection("ProjectMonitoring").Get<RuntimeHealthOptions>() ?? new(),
     app.Services.GetRequiredService<FileLibraryOptions>().RootDirectory);
+app.MapProjectConfigurationReload();
 app.MapPost("/api/admin/sys/yz_manager/login", async (HttpContext context) =>
 {
     var login=await ReadLogin(context.Request);var username=login.Username;var password=login.Password;
