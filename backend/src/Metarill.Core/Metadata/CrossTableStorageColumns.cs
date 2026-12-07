@@ -125,6 +125,21 @@ public static class CrossTableStorageColumns
             field.Extra.TryGetValue(key,out var enabled)?enabled.ValueKind==JsonValueKind.True||enabled.ToString()=="1":fallback==1;
     }
 
+    /// <summary>页面替换名称时沿用原层唯一候选页，并核对新名称的实际可读资格。</summary>
+    public static PageMetadata? DictionaryNameOverridePage(MetadataCatalog catalog, TableMetadata target,
+        ColumnMetadata original, ColumnMetadata replacement, string parentField)
+    {
+        if (target is not { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } ||
+            original.ConfigTableId != target.Id || replacement.ConfigTableId != target.Id ||
+            replacement.IsVirtualColumn != 0 || ExactDataManageValues.IsSensitiveField(replacement.ColumnName) ||
+            (replacement.LogicalType != "string" && !MultiValueLabel.IsTyped(replacement.LogicalType)) ||
+            ArrayFieldControl.UsesJsonArray(replacement.LogicalType, replacement.ControlKind))
+            return null;
+        var page = DictionaryListPage(catalog, target, original, parentField);
+        return page is not null && DictionaryListPage(catalog, target, replacement, parentField)?.Id == page.Id
+            ? page : null;
+    }
+
     /// <summary>下拉和级联共用同一发布字典页，名称和重复的固定条件均须通过实际存储证明。</summary>
     public static bool MatchesDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
         TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false,
@@ -534,11 +549,15 @@ public static class CrossTableStorageColumns
         DictionaryLevels(source).Select(level=>level.Prefix).ToArray();
 
     /// <summary>沿结构扩展的同一规则解析表级定义，供配置入口识别级联占用的槽位。</summary>
-    public static IReadOnlyList<CrossTableDictionaryLevel> DictionaryLevels(ColumnMetadata source)
+    public static IReadOnlyList<CrossTableDictionaryLevel> DictionaryLevels(ColumnMetadata source) =>
+        DictionaryLevels(source, source.ControlDetail);
+
+    /// <summary>解析同一来源的有效页面定义，保留实际名称、父字段及业务节点键。</summary>
+    public static IReadOnlyList<CrossTableDictionaryLevel> DictionaryLevels(ColumnMetadata source, string detail)
     {
         try
         {
-            using var json=JsonDocument.Parse(source.ControlDetail);var root=json.RootElement;if(!Object(root)||CascadeSourceMode.Read(root)!="crossTable"||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)return [];
+            using var json=JsonDocument.Parse(detail);var root=json.RootElement;if(!Object(root)||CascadeSourceMode.Read(root)!="crossTable"||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)return [];
             var result=new List<CrossTableDictionaryLevel>();var keys=new HashSet<string>(StringComparer.Ordinal);var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var level in levels.EnumerateArray())
             {

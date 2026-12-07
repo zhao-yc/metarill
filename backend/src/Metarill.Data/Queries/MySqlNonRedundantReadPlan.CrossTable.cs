@@ -126,8 +126,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     {
                         var parentField = index == 0 ? "" : Value(entry, "parentField");
                         if (!columns[target.Id].TryGetValue(baseName, out var originalDisplay) ||
-                            CrossTableStorageColumns.DictionaryListPage(catalog, target, originalDisplay, parentField)?.Id != page.Id ||
-                            CrossTableStorageColumns.DictionaryListPage(catalog, target, display, parentField)?.Id != page.Id)
+                            CrossTableStorageColumns.DictionaryNameOverridePage(catalog, target,
+                                originalDisplay, display, parentField)?.Id != page.Id)
                             throw new NotSupportedException("跨表页面名称须在原表级使用的同一字典页开放。");
                     }
                     if((display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))||ExactDataManageValues.IsSensitiveField(display.ColumnName))

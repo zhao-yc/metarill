@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Security;
 using Xunit;
@@ -9,6 +10,119 @@ namespace Metarill.Metadata.Tests;
 
 public sealed partial class ConfigurationMaterializedValueTests
 {
+    /// <summary>页级名称须由原候选页开放，原网页和 MCP 保存均保留失败前的配置。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cross_table_page_name_save_uses_the_original_dictionary_page(bool mcp)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = 0;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "CascadeTree";
+        source["column_name"] = "place_id";
+        source["column_type"] = "bigint";
+        source["logical_type"] = "int64";
+        source["control_detail"] = Definition("name");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        f.Get("config_page_column", 40)["is_in_grid"] = 1;
+        f.Get("config_page_column", 40)["control_detail"] = "";
+        AddColumn(21, 10, "id");
+        AddColumn(22, 10, "yz_project_id");
+        foreach (var (id, table) in new[] { (11L, "country"), (12L, "place") })
+        {
+            f.Add("config_table", Row(("id", id), ("yz_project_id", 1L), ("table_name", table), ("is_rongyu", 1)));
+            AddColumn(id * 10, id, "id");
+            AddColumn(id * 10 + 1, id, "yz_project_id");
+            AddColumn(id * 10 + 2, id, "name", "string");
+            f.Add("config_page", Row(("id", id + 20), ("yz_project_id", 1L), ("config_table_id", id)));
+            Publish(id + 100, id + 20, id * 10 + 2);
+        }
+        AddColumn(123, 12, "country_id");
+        AddColumn(124, 12, "page_label", "string");
+        AddColumn(125, 12, "other_label", "string");
+        Publish(320, 32, 123);
+        Publish(321, 32, 124);
+        f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 12L)));
+        Publish(330, 33, 123);
+        Publish(331, 33, 125);
+
+        var repository = new MetadataRepository(f.Store, f.Registry);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry,
+                new PlatformSecurityCurrentResources(f.Store, repository), new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var writer = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        foreach (var badName in new[] { "missing_label", "other_label" })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(Definition(badName)));
+            Assert.Contains("同一字典页", error.Message);
+            Assert.Contains(badName, error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        var valid = Definition("page_label");
+        await Save(valid);
+        Assert.Equal(valid, f.Get("config_page_column", 40)["control_detail"]);
+        Assert.Equal(Definition("name"), f.Get("config_column", 20)["control_detail"]);
+        var catalog = await repository.LoadProjectAsync("1");
+        var owner = catalog.ConfigTables.Single(table => table.Id == "10");
+        var page = catalog.ConfigPages.Single(candidate => candidate.Id == "30");
+        var plan = NonRedundantReads.CompilePageMembership(catalog, owner, page, ["place_name"],
+            new HashSet<string> { "place_name" }, new HashSet<string>());
+        Assert.Equal("int64", plan.OutputTypes["id"]);
+
+        var saved = f.Snapshot();
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var snapshot = await workbench.PageFieldsAsync("32");
+        await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(
+            JsonSerializer.SerializeToElement(new[] { new { id = "321", isInGrid = 0, isInEdit = 0 } }), snapshot.Revision));
+        Assert.Equal(saved, f.Snapshot());
+        await Save("");
+        Assert.Equal("", f.Get("config_page_column", 40)["control_detail"]);
+
+        Task Save(string detail) => mcp
+            ? writer.UpdateAsync("40", JsonSerializer.SerializeToElement(new { controlDetail = detail }), default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                const string table = "config_page_column";
+                const long id = 40;
+                var configTable = f.Registry.Platform.ConfigTables.Single(item => item.TableName == table);
+                var platformPage = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == configTable.Id);
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                await guard.BeforeMutationAsync(new(platformPage.Id, table, operation, actor, transaction));
+                var original = new Dictionary<string, object?>(f.Get(table, id));
+                var current = new Dictionary<string, object?>(original) { ["control_detail"] = detail };
+                var patch = Row(("control_detail", detail));
+                await guard.BeforeWriteAsync(new(platformPage.Id, table, operation, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+                await f.Observer.BeforeCommitAsync(new(platformPage.Id, table, id, actor.ProjectId, patch, false, transaction));
+                return true;
+            });
+
+        static string Definition(string name) => JsonSerializer.Serialize(new
+        {
+            sourceMode = "crossTable",
+            levels = new[]
+            {
+                new { table = "country", parentField = "", nameField = "name" },
+                new { table = "place", parentField = "country_id", nameField = name }
+            }
+        });
+
+        void AddColumn(long id, long table, string name, string type = "int64") =>
+            f.Add("config_column", Row(("id", id), ("config_table_id", table), ("yz_project_id", 1L), ("column_name", name),
+                ("logical_type", type), ("column_type", type == "string" ? "nvarchar" : "bigint"),
+                ("is_db_not_null", name == "id" ? 1 : 0)));
+
+        void Publish(long id, long pageId, long columnId) =>
+            f.Add("config_page_column", Row(("id", id), ("config_page_id", pageId), ("config_column_id", columnId),
+                ("yz_project_id", 1L), ("is_in_grid", 1), ("is_in_edit", 1)));
+    }
+
     /// <summary>已有的自树和跨表父列只能保留与当前层一致的物理关联，含页面实际覆盖。</summary>
     [Theory]
     [InlineData(true, false, false, false)]

@@ -36,6 +36,8 @@ internal static partial class ConfigurationCascadeRules
         }
         var levels = ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);
         if (owner is not { IsFunctionTable: 0, IsView: 0 } || levels.Count < 2) return;
+        if (owner.IsRongyu == 0)
+            await RequirePageNameOverrideScopeAsync(detail, column, owner, store, token);
 
         // 覆盖中的已有窄整型祖先依旧保存真实业务键，不能改用普通 BIGINT 主键。
         var slots = ManagedColumns(detail, column.ColumnName, column.LogicalType, allowInt32: true);
@@ -48,6 +50,38 @@ internal static partial class ConfigurationCascadeRules
         foreach (var field in fields.Select(MetadataRepository.DecodeRow<ColumnMetadata>).Where(field =>
             field.Id != column.Id && slots.TryGetValue(field.ColumnName, out var slot) && slot.IsId))
             await ValidateManagedColumnAsync(field, slots, store, owner, persistLink: false, token);
+    }
+
+    /// <summary>按实际层位在配置事务内核对页级名称，多个共享控件之间的匹配继续在生成时统一验证。</summary>
+    private static async Task RequirePageNameOverrideScopeAsync(string detail, ColumnMetadata column, TableMetadata owner,
+        SqlRowStore store, CancellationToken token)
+    {
+        if (column.IsVirtualColumn != 0 || IsJoinColumn(column)) return;
+        var baseline = CrossTableStorageColumns.DictionaryLevels(column);
+        var effective = CrossTableStorageColumns.DictionaryLevels(column, detail);
+        if (baseline.Count == 0 || baseline.Count != effective.Count) return;
+        var changes = baseline.Zip(effective).Where(pair =>
+            !pair.First.NameField.Equals(pair.Second.NameField, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (changes.Length == 0 ||
+            !CrossTableStorageColumns.KeepsDefinition(column.ControlDetail, detail, allowPageRoleAliases: true, allowPageNames: true))
+            return;
+
+        var catalog = await ReadConditionCatalogAsync(store, long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture), token);
+        foreach (var (original, replacement) in changes)
+        {
+            var targets = catalog.ConfigTables.Where(table => table.TableName == original.Table).Take(2).ToArray();
+            if (targets is [var target])
+            {
+                var fields = RelationStorageColumns.Expand(target,
+                    catalog.ConfigColumns.Where(field => field.ConfigTableId == target.Id))
+                    .ToLookup(field => field.ColumnName, StringComparer.OrdinalIgnoreCase);
+                if (fields[original.NameField].Take(2).ToArray() is [var previous] &&
+                    fields[replacement.NameField].Take(2).ToArray() is [var display] &&
+                    CrossTableStorageColumns.DictionaryNameOverridePage(catalog, target, previous, display, original.ParentField) is not null)
+                    continue;
+            }
+            throw Error($"页面名称字段 {original.Table}.{replacement.NameField} 须在原层使用的同一字典页开放。");
+        }
     }
 
     /// <summary>功能表级联的回写字段沿原定义和有效页面覆盖，不依赖物理辅助列。</summary>
