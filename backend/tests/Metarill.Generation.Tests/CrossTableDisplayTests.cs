@@ -439,6 +439,13 @@ public sealed class CrossTableDisplayTests
     public Task Project_multivalue_alternate_dictionary_uses_its_own_cascade_display(string kind, bool changeName) =>
         CheckOriginalSelection(kind, 0, 0, overrideName: changeName, nestedPageName: true, alternateProjectDictionary: true);
 
+    /// <summary>备用字典可以共用冗余名称缓存，前提是实际级联显示字段相同。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage")]
+    [InlineData("MultiCheckBoxDatabase")]
+    public Task Project_stored_multivalue_alternate_dictionary_requires_equivalent_cascade_display(string kind) =>
+        CheckOriginalSelection(kind, 1, 0, overrideName: false, nestedPageName: true, alternateProjectDictionary: true);
+
     /// <summary>原多值控件的级联名称和精确数据范围均来自实际发布页。</summary>
     [Theory]
     [InlineData("MultiSelectPage", 0, true, false)]
@@ -598,7 +605,16 @@ public sealed class CrossTableDisplayTests
                 catalog.ConfigPageColumns.Add(new() { Id = "301390", ConfigPageId = "301", ConfigColumnId = "390",
                     YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
                 var primaryDefinition = definition.DeepClone();
-                primaryDefinition["levels"]![0]!["nameField"] = "default_label";
+                if (sourceStorage == 0) primaryDefinition["levels"]![0]!["nameField"] = "default_label";
+                else
+                {
+                    // 共用国家名称缓存时，备用页可独立选择未被缓存读取的地区名称。
+                    catalog.ConfigColumns.Add(new() { Id = "490", ConfigTableId = "4", YzProjectId = catalog.YzProjectId,
+                        ColumnName = "area_label", LogicalType = "string", ColumnLength = "64" });
+                    catalog.ConfigPageColumns.Add(new() { Id = "401490", ConfigPageId = "401", ConfigColumnId = "490",
+                        YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
+                    definition["levels"]![1]!["nameField"] = "area_label";
+                }
                 catalog.ConfigPageColumns.Single(item => item.Id == "20125").Extra["controlDetail"] =
                     JsonSerializer.SerializeToElement(primaryDefinition.ToJsonString());
                 catalog.ConfigPageColumns.Single(item => item.Id == "90193").Extra["controlDetail"] =
@@ -661,12 +677,29 @@ public sealed class CrossTableDisplayTests
         {
             var hidden = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
             hidden.ConfigPageColumns.RemoveAll(item => item.ConfigPageId == dictionaryId && item.ConfigColumnId == "25");
-            var hiddenModel = GenerationModel.Create(hidden, projectNamespace);
-            var invalidOwner = hiddenModel.Tables.Single(table => table.Source.Id == "9");
-            var invalidPage = invalidOwner.Pages.Single(item => item.Source.Id == "901");
-            var invalidSource = invalidOwner.Columns.Single(item => item.Source.Id == "93");
-            if (checkbox) Assert.Null(DatabaseCheckboxCompilation.Resolve(hiddenModel, invalidOwner, invalidPage, invalidSource).Definition);
-            else Assert.Null(MultiSelectCompilation.Resolve(hiddenModel, invalidOwner, invalidPage, invalidSource).Definition);
+            if (sourceStorage == 1)
+            {
+                var conflict = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+                var mapping = conflict.ConfigPageColumns.Single(item => item.ConfigPageId == dictionaryId && item.ConfigColumnId == "25");
+                var detail = JsonNode.Parse(mapping.Extra["controlDetail"].GetString()!)!;
+                detail["levels"]![0]!["nameField"] = "default_label";
+                mapping.Extra["controlDetail"] = JsonSerializer.SerializeToElement(detail.ToJsonString());
+                RequireRejected(conflict);
+                var scoped = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+                scoped.ConfigPages.Single(item => item.Id == dictionaryId).WhereSql += " AND name <> '停用'";
+                RequireRejected(scoped);
+            }
+            RequireRejected(hidden);
+
+            void RequireRejected(MetadataCatalog invalid)
+            {
+                var invalidModel = GenerationModel.Create(invalid, projectNamespace);
+                var invalidOwner = invalidModel.Tables.Single(table => table.Source.Id == "9");
+                var invalidPage = invalidOwner.Pages.Single(item => item.Source.Id == "901");
+                var invalidSource = invalidOwner.Columns.Single(item => item.Source.Id == "93");
+                if (checkbox) Assert.Null(DatabaseCheckboxCompilation.Resolve(invalidModel, invalidOwner, invalidPage, invalidSource).Definition);
+                else Assert.Null(MultiSelectCompilation.Resolve(invalidModel, invalidOwner, invalidPage, invalidSource).Definition);
+            }
         }
         if (list)
         {

@@ -699,6 +699,39 @@ public static partial class MySqlNonRedundantReadCompiler
         }).ToArray();
     }
 
+    /// <summary>共享缓存的项目内字典须沿同一发布级联及实际名称列读取。</summary>
+    internal static bool ShareProjectMultiCrossName(MetadataCatalog catalog, TableMetadata target, PageMetadata baseline,
+        PageMetadata alternate, string field)
+    {
+        try
+        {
+            if (baseline.YzAdminTypeId != alternate.YzAdminTypeId ||
+                !CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog, target, baseline, field) ||
+                !CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog, target, alternate, field))
+                return false;
+            var fields = new HashSet<string>(StringComparer.Ordinal) { field };
+            var first = CrossMembershipBindings(catalog, target, baseline, fields);
+            var second = CrossMembershipBindings(catalog, target, alternate, fields);
+            return first.Count == second.Count && first.Zip(second).All(pair => SamePath(pair.First, pair.Second));
+
+            bool SamePath(NonRedundantCrossTableScope left, NonRedundantCrossTableScope right)
+            {
+                if (left.SourceColumnId != right.SourceColumnId || left.Levels.Count != right.Levels.Count) return false;
+                var layers = CrossTableStorageColumns.DictionaryLevels(
+                    catalog.ConfigColumns.Single(column => column.Id == left.SourceColumnId));
+                // 每层的发布页固定查询条件。名称只比较本次缓存实际读取的层位。
+                return layers.Count == left.Levels.Count && layers.Select((layer, index) =>
+                    left.Levels[index].PageId == right.Levels[index].PageId &&
+                    (layer.Prefix + "_name" != field || string.Equals(left.Levels[index].NameField,
+                        right.Levels[index].NameField, StringComparison.OrdinalIgnoreCase))).All(same => same);
+            }
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>在原业务页上复核直接级联联接；实时投影只能沿真实槽位及同页共享分支读取。</summary>
     internal static bool TryRequireRootCrossJoinProjection(MetadataCatalog catalog,TableMetadata table,ColumnMetadata output)
     {
@@ -789,7 +822,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var cachedGlobalSelection=owner.IsRongyu==1&&global&&table.IsRongyu==0&&
                 column.ControlKind=="MultiSelectPage";
             var cachedProjectSelection=owner is { IsRongyu: 1, IsFunctionTable: 0, IsView: 0 }&&
-                !GlobalCrossTableTarget.Declared(owner)&&!global&&table.IsRongyu==0&&column.ControlKind=="MultiSelectPage";
+                !GlobalCrossTableTarget.Declared(owner)&&!global&&table.IsRongyu==0;
             if(!functionCheckbox&&!cachedGlobalSelection&&!cachedProjectSelection&&(owner is not {IsRongyu:0}||
                 !globalSelection&&(GlobalCrossTableTarget.Declared(owner)||global)))
                 continue;
@@ -801,9 +834,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(functionCheckbox&&table.IsRongyu==1&&defaultPage is null&&
                     (selected is null||!IsProjectExactCheckboxGlobalParent(catalog,table,selected)))continue;
                 var display=actual?.Name??name;
-                // 冗余项目仅冻结实际已声明同页简称的配置，供维护目录重建名称路径。
-                if(cachedProjectSelection&&(actual is null||selected is null||selected.Id!=defaultPage?.Id||
-                    !CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,table,selected,display)))continue;
+                // 冗余项目保留同页简称及已证明可以共用名称缓存的备用页。
+                if(cachedProjectSelection&&(actual is null||selected is null||defaultPage is null||
+                    !CrossTableStorageColumns.PublishesProjectMultiCrossName(catalog,table,selected,display)||
+                    selected.Id!=defaultPage.Id&&(display!=name||
+                        !ShareProjectMultiCrossName(catalog,table,defaultPage,selected,display))))continue;
                 if(selected is not null&&(selected.Id!=defaultPage?.Id||display!=name||
                     HasCompoundMultiSelectSource(catalog,owner,sourcePage,column,selected)))
                     yield return (owner,table,display,column,sourcePage,selected);

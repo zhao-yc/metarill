@@ -715,6 +715,11 @@ public static class NonRedundantReads
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)=>
         CompileScopedMultiLabel(metadata,tableId,pageId,field,outputs,dependencies,null);
 
+    /// <summary>核对同项目的默认与备用字典是否可以共用级联名称副本。</summary>
+    public static bool ShareProjectMultiCrossName(MetadataCatalog metadata, TableMetadata target, PageMetadata baseline,
+        PageMetadata alternate, string field) =>
+        MySqlNonRedundantReadCompiler.ShareProjectMultiCrossName(metadata, target, baseline, alternate, field);
+
     /// <summary>目标自身的逻辑范围和中间单值范围同时固定。</summary>
     public static NonRedundantReadPlan CompileScopedMultiLabel(MetadataCatalog metadata,string tableId,string pageId,string field,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets)=>

@@ -161,14 +161,20 @@ internal static class MultiSelectCompilation
                 (target.Source.IsRongyu == 0 || target.Source.IsRongyu == 1 && !derived);
             var int32CrossDictionary = projectCrossDictionary && (storedInt32Parent is not null ||
                 target.Source.IsRongyu == 0 && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage));
+            var primary = cachePageOverride ? target.Pages.SingleOrDefault(candidate => candidate.Source.Id == fixedPage) : null;
+            var storedCrossName = projectCrossDictionary &&
+                (CrossTableStorageColumns.PublishesProjectMultiCrossName(model.Catalog,target.Source,targetPage.Source,name.Source.ColumnName)||
+                    primary is not null&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
+                        model.Catalog,target.Source,primary.Source,name.Source.ColumnName));
             var cachedDictionaryOverride = cachePageOverride &&
-                (storedProjectName || projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));
+                (storedProjectName || storedCrossName || projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));
             if (cachedDictionaryOverride)
             {
                 // 两页即使写了相同父条件，也须分别证明与来源共用同一条业务父路径。
-                var primary = target.Pages.SingleOrDefault(candidate => candidate.Source.Id == fixedPage);
                 if (changedName || primary is null ||
                     !EquivalentCacheDictionary(model, target, primary, targetPage, name, root, effective) ||
+                    storedCrossName && !NonRedundantReads.ShareProjectMultiCrossName(
+                        model.Catalog,target.Source,primary.Source,targetPage.Source,name.Source.ColumnName) ||
                     sharedTextParent is not null &&
                         SharedRedundantParentCompilation.CommonTextParent(model, table, page, target, primary,
                             allowSparseTarget:true,allowCompoundSource:true) != sharedTextParent ||

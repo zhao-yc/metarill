@@ -268,6 +268,19 @@ internal static class DatabaseCheckboxCompilation
             if(alternateProjectCross&&(namePage is null||
                 !CrossTableStorageColumns.PublishesPageField(model.Catalog,target.Source,namePage.Source,name.Source.ColumnName)))
                 return Gap("备用字典页必须开放实际读取的级联名称。");
+            if(!functionForm&&table.Source.IsRongyu==1&&!table.IsGlobal&&!target.IsGlobal&&
+                explicitPage!=fixedPage&&namePage is not null)
+            {
+                var primary=target.Pages.SingleOrDefault(candidate=>candidate.Source.Id==fixedPage);
+                var fieldName=name.Source.ColumnName;
+                var storedCrossName=CrossTableStorageColumns.PublishesProjectMultiCrossName(
+                    model.Catalog,target.Source,namePage.Source,fieldName)||
+                    primary is not null&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
+                        model.Catalog,target.Source,primary.Source,fieldName);
+                if(storedCrossName&&(usesNameOverride||primary is null||!SameConditions(baseline.WhereSql,definition.WhereSql,namePage)||
+                    !NonRedundantReads.ShareProjectMultiCrossName(model.Catalog,target.Source,primary.Source,namePage.Source,fieldName)))
+                    return Gap("备用字典的级联名称和固定范围须与默认字典一致才能共用名称副本。");
+            }
             var projectJoinedScope=projectStoredScope&&ProjectScopedSingleRelationTarget.JoinedPageFields(
                 model.Catalog,target.Source,namePage!.Source).Count>0;
             // 发布页的联接条件必须进入固定读计划，即使显示值本身是物理标量。
