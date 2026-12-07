@@ -1,0 +1,118 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Metarill.Cli;
+using Xunit;
+using static Metarill.Cli.YzpCutoverWriteCommand;
+using static Metarill.Cli.YzpCutoverWritePlan;
+
+namespace Metarill.Metadata.Tests;
+
+public sealed partial class YzpCutoverMenuWorkbenchTests
+{
+    [Fact]
+    public async Task Picker_rebinds_the_original_ids_and_clears_only_the_old_control_override()
+    {
+        var (source, conversion, published) = Fixture();
+        var snapshot = Bytes(source);
+        var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
+        var target = new YzpCutoverWriteTests.MemoryTarget(plan);
+        InstallLegacyPicker(plan, target);
+        target.Rows[("config_page_column", 1762697713650044929)]["description"] = "保留原说明";
+
+        var review = await PreviewAsync(plan, Database, target, default);
+        var changes = review.Changes.CopyPickerRebindings;
+        Assert.Equal(9, changes.Count);
+        Assert.Equal("2092484830187962370", changes[0].Id);
+        Assert.Equal("2200000000000000281", changes[0].To["config_table_id"]);
+        Assert.Equal(0, changes[0].To["is_new"]);
+        Assert.Equal("config_menu", changes[1].To["join_table"]);
+        Assert.Equal("2092484830187962370", changes[1].To["link_config_page_id"]);
+        Assert.Equal("", Assert.Single(changes[2].To).Value);
+        Assert.All(changes.Skip(3), row => Assert.Equal(0, row.To["is_in_edit"]));
+        await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
+        Assert.Equal(1, target.Commits);
+        Assert.Equal("保留原说明", target.Rows[("config_page_column", 1762697713650044929)]["description"]);
+        Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
+    }
+
+    [Theory]
+    [InlineData("drift")]
+    [InlineData("deleted")]
+    [InlineData("write")]
+    [InlineData("readback")]
+    public async Task Picker_conflict_failure_or_missing_readback_cannot_commit_workbench_or_rebindings(string scenario)
+    {
+        var (source, conversion, published) = Fixture();
+        var snapshot = Bytes(source);
+        var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
+        var target = new YzpCutoverWriteTests.MemoryTarget(plan);
+        InstallLegacyPicker(plan, target);
+
+        var review = await PreviewAsync(plan, Database, target, default);
+        var field = target.Rows[("config_page_column", 1762697713650044929)];
+        if (scenario == "drift") field["control_detail"] = """{"table":"other_table"}""";
+        if (scenario == "deleted") field["delete_no"] = DateTime.UnixEpoch;
+        target.FailAt = scenario == "write" ? 65 : null;
+        target.SkipLastPickerBinding = scenario == "readback";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, target, ReviewDigest(review), default));
+        Assert.Equal(0, target.Commits);
+        Assert.DoesNotContain(("config_menu", long.Parse(Workbench)), target.Rows.Keys);
+        Assert.Equal("1670722093885591553", target.Rows[("config_page", 2092484830187962370)]["config_table_id"]);
+        if (scenario is "deleted" or "drift") Assert.Equal(0, target.Writes);
+    }
+
+    [Theory]
+    [InlineData("control")]
+    [InlineData("table")]
+    [InlineData("field")]
+    public void Publication_reports_an_incompatible_original_picker_replacement(string scenario)
+    {
+        var (source, conversion, published) = Fixture();
+        var configuration = published["configColumns"]!.AsArray().Single(row => row!["id"]!.GetValue<string>() == "1762697713180282881")!;
+        var field = published["configPageColumns"]!.AsArray().Single(row => row!["id"]!.GetValue<string>() == "2092484832490635266")!;
+        if (scenario == "control") configuration["controlDetail"] = """{"pageId":"101","nameField":"name"}""";
+        if (scenario == "table") published["configPages"]![1]!["configTableId"] = "103";
+        if (scenario == "field") field["configColumnId"] = "2200000000000000294";
+
+        var snapshot = Bytes(source);
+        var review = CheckPublication(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
+        Assert.Contains(review.Issues, issue => issue.Resource == "copy-menu-picker" && issue.Id == "2092484830187962370");
+    }
+
+    [Fact]
+    public void Snapshot_projection_replays_only_the_planned_original_picker_values()
+    {
+        var (source, conversion, published) = Fixture();
+        var snapshot = Bytes(source);
+        var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
+        var actual = new Dictionary<string, object?>
+        {
+            ["id"] = "2092484830187962370", ["configTableId"] = "2200000000000000281",
+            ["isNew"] = 0, ["isUpdate"] = 0, ["isDelete"] = 0, ["isCopy"] = 1,
+        };
+        var data = new Dictionary<string, object> { ["configPages"] = new List<Dictionary<string, object?>> { actual } };
+        YzpCutoverMySqlTarget.RestorePickerSnapshotProjection(data, plan.Source, plan.CopyPickerBindings[0].Target);
+        Assert.Equal("1670722093885591553", Assert.IsType<JsonElement>(actual["configTableId"]).GetString());
+        Assert.Equal(1, Assert.IsType<JsonElement>(actual["isNew"]).GetInt32());
+        Assert.Equal(1, actual["isCopy"]);
+
+        actual["configTableId"] = "101";
+        YzpCutoverMySqlTarget.RestorePickerSnapshotProjection(data, plan.Source, plan.CopyPickerBindings[0].Target);
+        Assert.Equal("101", actual["configTableId"]);
+    }
+
+    private static void InstallLegacyPicker(YzpCutoverWritePlan plan, YzpCutoverWriteTests.MemoryTarget target)
+    {
+        foreach (var binding in plan.CopyPickerBindings)
+        {
+            var row = binding.Target;
+            var key = (row.Table, row.Id);
+            if (!target.Rows.TryGetValue(key, out var actual))
+                target.Rows[key] = actual = new() { ["delete_no"] = null };
+            foreach (var field in row.Values)
+                actual[field.Key] = binding.Legacy.GetValueOrDefault(field.Key,
+                    binding.OptionalLegacy?.Contains(field.Key) == true ? null : field.Value);
+        }
+    }
+}

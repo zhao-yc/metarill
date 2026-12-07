@@ -60,6 +60,11 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         if (workbench is not null) await RequireMenuWorkbenchAsync(workbench, token);
         var liveSource = await YzpCutoverDataCommand.ReadSnapshotAsync(connection, transaction, provider, plan.Policy, upgraded: true, lockRows, token);
         if (workbench is not null) OmitInstalledWorkbenchFromLegacySnapshot(liveSource, plan.Source, workbench);
+        if (plan.CopyPickerBindings.Count != 0)
+        {
+            await RequireCopyPickerFamiliesAsync(token);
+            RestorePickerSnapshotProjection(liveSource, plan.Source, plan.CopyPickerBindings[0].Target);
+        }
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
@@ -67,17 +72,22 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             await RequireLegacyMetadataReadyAsync(token);
         var metadata = plan.LegacyColumnTypes is not null ? await ReadLegacyMetadataAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
-        foreach (var row in plan.WorkbenchSeeds.Concat(plan.Menus).Concat(plan.Owners))
+        var projections = plan.WorkbenchSeeds.Concat(plan.Menus).Concat(plan.Owners)
+            .Concat(plan.CopyPickerBindings.Select(binding => binding.Target)).GroupBy(row => (row.Table, row.Id));
+        foreach (var group in projections)
         {
-            var fields = row.Values.Keys.Append("delete_no").ToArray();
-            await using var command = Command($"SELECT {Columns(fields)} FROM {Q(row.Table)} WHERE `id` = @p0" + LockClause, Text(row.Id));
+            var (table, id) = group.Key;
+            var expected = group.SelectMany(row => row.Values).ToDictionary();
+            var fields = expected.Keys.Append("delete_no").ToArray();
+            await using var command = Command($"SELECT {Columns(fields)} FROM {Q(table)} WHERE id = @p0 " +
+                "AND CAST(id AS BINARY) = CAST(@p0 AS BINARY)" + LockClause, Text(id));
             await using var reader = await command.ExecuteReaderAsync(token);
             if (!await reader.ReadAsync(token)) continue;
             var values = new Dictionary<string, object?>(StringComparer.Ordinal);
             for (var index = 0; index < fields.Length; index++)
-                values.Add(fields[index], reader.IsDBNull(index) ? null : Normalize(reader.GetValue(index), row.Values.GetValueOrDefault(fields[index])));
+                values.Add(fields[index], reader.IsDBNull(index) ? null : Normalize(reader.GetValue(index), expected.GetValueOrDefault(fields[index])));
             if (await reader.ReadAsync(token)) throw new InvalidOperationException("目标配置标识重复。");
-            found.Add((row.Table, row.Id), values);
+            found.Add((table, id), values);
         }
         return new(found, await ReadGrantsAsync(token), template, metadata);
     }
@@ -233,6 +243,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         foreach (var backfill in changes.MetadataBackfills)
             await WriteBackfillAsync(backfill, token);
+        foreach (var binding in changes.CopyPickerRebindings)
+            await WriteBackfillAsync(binding, token);
         if (changes.ProjectVersion is { } template)
         {
             // 只赋值模板列，旧值用二进制文本比较，避免长标识被转成浮点数。

@@ -36,6 +36,7 @@ internal sealed partial class YzpCutoverWritePlan
     internal IReadOnlyDictionary<(long Table, long Column, string Name), string>? LegacyColumnTypes { get; init; }
     internal MenuWorkbenchReplacement? MenuWorkbench { get; init; }
     internal IReadOnlyList<Row> WorkbenchSeeds { get; init; } = [];
+    internal IReadOnlyList<PickerBinding> CopyPickerBindings { get; init; } = [];
 
     internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion = false,
         bool backfillLegacyMetadata = false)
@@ -102,7 +103,8 @@ internal sealed partial class YzpCutoverWritePlan
             if (role.MenuIds is null || role.PagePermissions is null || role.ButtonIds is null)
                 throw new InvalidOperationException("角色转换缺少完整的资源类型。");
         var workbench = ResolveMenuWorkbench(root, plan, catalog, menus);
-        review = ComparePublication(root, plan, catalog, owners, workbench, Digest(conversion), Digest(published));
+        var picker = workbench is null ? [] : ResolveCopyPicker(root, catalog, workbench);
+        review = ComparePublication(root, plan, catalog, owners, workbench, picker, Digest(conversion), Digest(published));
         if (!review.PublicationAligned) return null;
 
         var writes = plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
@@ -161,6 +163,7 @@ internal sealed partial class YzpCutoverWritePlan
             Source = root.Clone(), Policy = policy, SwitchTemplateVersion = switchTemplateVersion, MenuWorkbench = workbench,
             LegacyColumnTypes = backfillLegacyMetadata ? YzpCutoverLegacyMetadata.ReadPublishedTypes(published, plan.YzProjectId) : null,
             WorkbenchSeeds = workbench is null ? [] : BuildWorkbenchSeeds(catalog, workbench),
+            CopyPickerBindings = picker!,
             Menus = menus.Values.OrderBy(menu => Depth(menu, menus)).ThenBy(menu => Id(menu.Id)).Select(MenuRow).ToArray(),
             Owners = writes.OrderBy(row => row.Table, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),
             Grants = grants.OrderBy(grant => grant.Role).ThenBy(grant => grant.Column, StringComparer.Ordinal).ThenBy(grant => grant.Resource).ToArray(),

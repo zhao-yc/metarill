@@ -11,7 +11,6 @@ internal sealed partial class YzpCutoverWritePlan
     private const string WorkbenchMenuId = "2200000000000000305";
     private const string WorkbenchTableId = "2200000000000000281";
     private const string WorkbenchPageId = "2200000000000099000";
-    private const string CopyTableMenuPageId = "2092484830187962370";
     private static readonly (string Menu, string Page, string Table)[] MenuAdministration =
     [
         ("1696344639628570626", "1670722093902368769", FirstMenuTableId),
@@ -48,10 +47,6 @@ internal sealed partial class YzpCutoverWritePlan
 
         var sourcePages = Index(source, "configPages");
         var sourceMenus = Index(source, "configSecondMenus");
-        if (sourcePages.ContainsKey(CopyTableMenuPageId) &&
-            !catalog.ConfigPages.Any(page => page.Id == CopyTableMenuPageId && page.ConfigTableId == WorkbenchTableId &&
-                page.YzProjectId == plan.YzProjectId && page.YzAdminTypeId == target.YzAdminTypeId))
-            return null;
         foreach (var (menuId, pageId, tableId) in MenuAdministration)
         {
             var originalRoute = "/pages/yzp/" + Text(sourceTables[tableId], "tableName") + "-list-" + pageId;

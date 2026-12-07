@@ -9,7 +9,7 @@ using static Metarill.Cli.YzpCutoverWritePlan;
 
 namespace Metarill.Metadata.Tests;
 
-public sealed class YzpCutoverMenuWorkbenchTests
+public sealed partial class YzpCutoverMenuWorkbenchTests
 {
     private const string Root = "1669251197366845441";
     private const string FirstMenu = "1696344639628570626";
@@ -35,7 +35,9 @@ public sealed class YzpCutoverMenuWorkbenchTests
         Assert.Equal(long.Parse(Root), write.Menus[1].Values["parent_menu_id"]);
         Assert.Equal(long.Parse(WorkbenchPage), write.Menus[1].Values["config_page_id"]);
         Assert.Empty(write.Grants);
-        Assert.Equal(2092484830187962370L, Assert.Single(write.Owners).Id);
+        Assert.Contains(write.Owners, row => row.Id == 2092484830187962370L);
+        Assert.Equal(9, review.CopyPickerBindingCount);
+        Assert.Equal(9, write.CopyPickerBindings.Count);
         Assert.Equal(52, write.WorkbenchSeeds.Count);
         Assert.Equal(new[] { "config_table", "config_column", "config_index", "config_index_column", "config_page", "config_page_column" },
             write.WorkbenchSeeds.Select(row => row.Table).Distinct());
@@ -48,6 +50,7 @@ public sealed class YzpCutoverMenuWorkbenchTests
         var snapshot = Bytes(source);
         var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
         var target = new YzpCutoverWriteTests.MemoryTarget(plan);
+        InstallLegacyPicker(plan, target);
         var seed = plan.WorkbenchSeeds[0];
         var first = await PreviewAsync(plan, Database, target, default);
         Assert.Equal(52, first.Changes.WorkbenchSeeds.Count);
@@ -60,7 +63,7 @@ public sealed class YzpCutoverMenuWorkbenchTests
         Assert.Equal(51, review.Changes.WorkbenchSeeds.Count);
         await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
         Assert.Equal(1, target.Commits);
-        Assert.Equal(54, target.Writes);
+        Assert.Equal(65, target.Writes);
         Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
         Assert.Equal("config_menu", target.Rows[(seed.Table, seed.Id)]["table_name"]);
     }
@@ -88,6 +91,7 @@ public sealed class YzpCutoverMenuWorkbenchTests
         var snapshot = Bytes(source);
         var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
         var target = new YzpCutoverWriteTests.MemoryTarget(plan);
+        InstallLegacyPicker(plan, target);
         var expected = plan.WorkbenchSeeds[0];
         var review = await PreviewAsync(plan, Database, target, default);
         if (scenario == "write-failed")
@@ -175,10 +179,13 @@ public sealed class YzpCutoverMenuWorkbenchTests
          "configSecondMenus":[{"id":"1696344639628570626","configFirstMenuId":"1669251197366845441","configPageId":"1670722093902368769"},
                               {"id":"1871196227772186626","configFirstMenuId":"1669251197366845441","configPageId":"1871196124827189249"}],
          "configTables":[{"id":"1670722093885591553","configFirstMenuId":"1669251197366845441","tableName":"config_first_menu"},
-                         {"id":"1692453113676627970","configFirstMenuId":"1669251197366845441","tableName":"config_second_menu"}],
+                         {"id":"1692453113676627970","configFirstMenuId":"1669251197366845441","tableName":"config_second_menu"},
+                         {"id":"1762697476550234114","configFirstMenuId":"1669251197366845441","tableName":"copy_table"}],
          "configPages":[{"id":"1670722093902368769","configFirstMenuId":"1669251197366845441","configTableId":"1670722093885591553"},
                         {"id":"1871196124827189249","configFirstMenuId":"1669251197366845441","configTableId":"1692453113676627970"},
-                        {"id":"2092484830187962370","configFirstMenuId":"1669251197366845441","configTableId":"1670722093885591553"}],
+                        {"id":"2092484830187962370","configFirstMenuId":"1669251197366845441","configTableId":"1670722093885591553",
+                         "isNew":1,"isUpdate":1,"isDelete":1},
+                        {"id":"1762697476680257537","configFirstMenuId":"1669251197366845441","configTableId":"1762697476550234114"}],
          "configButtons":[{"id":"2124849416857849856","configPageId":"1670722093902368769"}],
          "configChildren":[{"id":"505","parentConfigPageId":"1670722093902368769","childConfigPageId":"1871196124827189249"}],
          "configCustomPages":[],"yzRoles":[{"id":"502","yzAdminTypeId":"1762777514515656705"}],"yzRolePermissions":[]}
@@ -189,10 +196,12 @@ public sealed class YzpCutoverMenuWorkbenchTests
          "configMenus":[{"id":"1669251197366845441","yzProjectId":"1608097412978577409","yzAdminTypeId":"1762777514515656705","kind":"DIRECTORY","name":"管理"},
                         {"id":"1696344639628570626","parentMenuId":"1669251197366845441","yzProjectId":"1608097412978577409","yzAdminTypeId":"1762777514515656705","kind":"GENERATED_PAGE","configPageId":"1670722093902368769"},
                         {"id":"1871196227772186626","parentMenuId":"1669251197366845441","yzProjectId":"1608097412978577409","yzAdminTypeId":"1762777514515656705","kind":"GENERATED_PAGE","configPageId":"1871196124827189249"}],
-         "tableOwners":[{"id":"1670722093885591553","yzAdminTypeId":"1762777514515656705"},{"id":"1692453113676627970","yzAdminTypeId":"1762777514515656705"}],
+         "tableOwners":[{"id":"1670722093885591553","yzAdminTypeId":"1762777514515656705"},{"id":"1692453113676627970","yzAdminTypeId":"1762777514515656705"},
+                        {"id":"1762697476550234114","yzAdminTypeId":"1762777514515656705"}],
          "pageOwners":[{"id":"1670722093902368769","kind":"GENERATED_PAGE","yzAdminTypeId":"1762777514515656705"},
                        {"id":"1871196124827189249","kind":"GENERATED_PAGE","yzAdminTypeId":"1762777514515656705"},
-                       {"id":"2092484830187962370","kind":"GENERATED_PAGE","yzAdminTypeId":"1762777514515656705"}],
+                       {"id":"2092484830187962370","kind":"GENERATED_PAGE","yzAdminTypeId":"1762777514515656705"},
+                       {"id":"1762697476680257537","kind":"GENERATED_PAGE","yzAdminTypeId":"1762777514515656705"}],
          "roleGrants":[{"roleId":"502","yzAdminTypeId":"1762777514515656705","menuIds":[],"buttonIds":[],"pagePermissions":{}}],
          "unassignedCustomPageIds":[]}
         """)!.AsObject(),
@@ -221,6 +230,9 @@ public sealed class YzpCutoverMenuWorkbenchTests
             var published = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             foreach (var key in new[] { "configTables", "configColumns", "configPageColumns", "configIndexes", "configIndexColumns" })
                 fixture[key] = published[key]!.DeepClone();
+            var pages = published["configPages"]!.AsArray();
+            fixture["configPages"]![1] = pages.Single(page => page!["id"]!.GetValue<string>() == "2092484830187962370")!.DeepClone();
+            fixture["configPages"]!.AsArray().Add(pages.Single(page => page!["id"]!.GetValue<string>() == "1762697476680257537")!.DeepClone());
             return fixture;
         }
         throw new InvalidOperationException("无法定位正式平台元数据。");

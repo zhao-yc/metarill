@@ -10,16 +10,19 @@ internal sealed partial class YzpCutoverWritePlan
     internal sealed record PublicationReplacement(string[] LegacyMenuIds, string MenuId, string PageId);
 
     internal sealed record PublicationReview(string Project, string SourceSha256, string PlanSha256, string PublishedSha256,
-        int MenuCount, PublicationIssue[] Issues, PublicationReplacement? WorkbenchReplacement)
+        int MenuCount, PublicationIssue[] Issues, PublicationReplacement? WorkbenchReplacement, int CopyPickerBindingCount)
     {
         public bool PublicationAligned => Issues.Length == 0;
     }
 
     /// <summary>只报告受菜单或权限引用的发布差异。预检和正式写入共用同一套绑定校验。</summary>
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
-        IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, string planSha256, string publishedSha256)
+        IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, IReadOnlyList<PickerBinding>? picker,
+        string planSha256, string publishedSha256)
     {
         var issues = new List<PublicationIssue>();
+        if (picker is null)
+            issues.Add(new("copy-menu-picker", PlatformTableCopy.MenuPageId, "binding-changed"));
         var referencedPages = new HashSet<string>(StringComparer.Ordinal);
         var releasedAdmins = catalog.YzAdminTypes.ToDictionary(admin => admin.Id, StringComparer.Ordinal);
         var activeAdmins = plan.ConfigMenus.Select(menu => menu.YzAdminTypeId)
@@ -110,7 +113,7 @@ internal sealed partial class YzpCutoverWritePlan
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray(),
-            workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId));
+            workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0);
 
         void RequirePage(string id, string admin, string? kind = null)
         {

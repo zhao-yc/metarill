@@ -17,10 +17,11 @@ internal static class YzpCutoverWriteCommand
         IReadOnlyList<FoundGrant> Grants, ProjectTemplate? Template = null, YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata = null);
     internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
     internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants,
-        Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> MetadataBackfills)
+        Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> MetadataBackfills,
+        IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> CopyPickerRebindings)
     {
         public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0 &&
-            ProjectVersion is null && WorkbenchSeeds.Count == 0 && MetadataBackfills.Count == 0;
+            ProjectVersion is null && WorkbenchSeeds.Count == 0 && MetadataBackfills.Count == 0 && CopyPickerRebindings.Count == 0;
     }
     internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
         string PublishedSha256, bool SwitchTemplateVersion, bool BackfillLegacyMetadata, Pending Changes);
@@ -146,7 +147,39 @@ internal static class YzpCutoverWriteCommand
         }
         return new(menus, owners, plan.Grants.Where(grant => !matched.Contains(Key(grant))).ToArray(),
             plan.SwitchTemplateVersion ? CompareTemplate(plan.Project, current.Template) : null, seeds,
-            plan.LegacyColumnTypes is null ? [] : YzpCutoverLegacyMetadata.Compare(plan.Project, plan.LegacyColumnTypes, current.LegacyMetadata));
+            plan.LegacyColumnTypes is null ? [] : YzpCutoverLegacyMetadata.Compare(plan.Project, plan.LegacyColumnTypes, current.LegacyMetadata),
+            ComparePicker(plan.CopyPickerBindings, current));
+    }
+
+    /// <summary>严格匹配原绑定和发布绑定，只审查需要更新的列。保留其它配置和原记录标识。</summary>
+    private static IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> ComparePicker(IReadOnlyList<PickerBinding> bindings, State current)
+    {
+        var changes = new List<YzpCutoverLegacyMetadata.Backfill>();
+        foreach (var binding in bindings)
+        {
+            var row = binding.Target;
+            var id = row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!current.Rows.TryGetValue((row.Table, row.Id), out var actual) || actual["delete_no"] is not null)
+                throw new InvalidOperationException($"复制表菜单选择配置 {row.Table}/{id} 不存在或已删除。");
+            var from = new Dictionary<string, object?>();
+            var to = new Dictionary<string, object?>();
+            foreach (var (field, expected) in row.Values)
+            {
+                var value = actual[field];
+                if (Same(field, value, expected)) continue;
+                if ((!binding.Legacy.TryGetValue(field, out var legacy) || !Same(field, value, legacy)) &&
+                    !(binding.OptionalLegacy?.Contains(field, StringComparer.Ordinal) == true && value is null or ""))
+                    throw new InvalidOperationException($"复制表菜单选择配置 {row.Table}/{id} 的 {field} 与原配置不符。");
+                from.Add(field, value);
+                to.Add(field, expected);
+            }
+            if (to.Count != 0) changes.Add(new(row.Table, id, from, to, row.Values));
+        }
+        return changes;
+
+        static bool Same(string field, object? actual, object? expected) => Equals(actual, expected) ||
+            field is ("where_sql" or "control_detail") && expected is "" && actual is null ||
+            field == "control_detail" && actual is string text && expected is string json && SamePickerJson(text, json);
     }
 
     /// <summary>已存在的配置只核对。遇到异值或逻辑删除记录时保留原数据并停止。</summary>

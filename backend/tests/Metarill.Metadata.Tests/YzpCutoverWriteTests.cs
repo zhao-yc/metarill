@@ -310,6 +310,7 @@ public sealed partial class YzpCutoverWriteTests
         internal bool SkipLastGrant { get; set; }
         internal bool SkipTemplateWrite { get; set; }
         internal bool ChangeIndexReadback { get; set; }
+        internal bool SkipLastPickerBinding { get; set; }
 
         public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
             workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata));
@@ -357,6 +358,13 @@ public sealed partial class YzpCutoverWriteTests
                         row with { Unique = ChangeIndexReadback ? 1 - (int)backfill.To["is_unique"]! : (int)backfill.To["is_unique"]! }).ToArray() },
                     _ => throw new InvalidOperationException("测试回填表不在范围内。"),
                 };
+            }
+            foreach (var binding in changes.CopyPickerRebindings.Take(SkipLastPickerBinding ?
+                changes.CopyPickerRebindings.Count - 1 : changes.CopyPickerRebindings.Count))
+            {
+                Write();
+                var row = workingRows[(binding.Table, Id(binding.Id))];
+                foreach (var (key, value) in binding.To) row[key] = value;
             }
             if (changes.ProjectVersion is { } template && !SkipTemplateWrite)
             {
