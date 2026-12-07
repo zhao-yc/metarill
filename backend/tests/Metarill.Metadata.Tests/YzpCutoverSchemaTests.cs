@@ -283,6 +283,23 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains(new("addColumn", "yz_admin_type", "update_user_name", null, "varchar(100)"), review.Changes);
     }
 
+    /// <summary>旧安全模型缺列时，使用当前发布模型补齐精确字段。</summary>
+    [Fact]
+    public void Legacy_security_preview_adds_project_keys_for_existing_accounts_roles_and_grants()
+    {
+        var source = Legacy();
+        var security = new[] { "yz_role", "yz_role_permission", "yz_manager" };
+        var tables = source.Schema.Tables.Select(table => !security.Contains(table.Name) ? table : table with
+        {
+            Columns = table.Columns.Where(column => column.Name is not ("yz_project_id" or "ding_userid" or "ding_unionid" or "appearance_theme_key")).ToArray(),
+        }).ToArray();
+        var review = YzpCutoverSchemaCommand.Build(Snapshot(tables), PlatformModel());
+        Assert.All(security, table => Assert.Contains(new("addColumn", table, "yz_project_id", null, "bigint"), review.Changes));
+        Assert.Contains(new("addColumn", "yz_manager", "appearance_theme_key", null, "varchar(16)"), review.Changes);
+        Assert.Contains(new("addColumn", "yz_manager", "ding_userid", null, "varchar(50)"), review.Changes);
+        Assert.Contains(new("addColumn", "yz_manager", "ding_unionid", null, "varchar(50)"), review.Changes);
+    }
+
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true),
@@ -292,7 +309,8 @@ public sealed class YzpCutoverSchemaTests
             new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true)),
         RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
-        RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
+        RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),
+        RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),
         RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true)),
         RowTable("config_page_column", new ColumnSchema("config_column_id", "bigint", true), new("config_page_id", "bigint", true)),
         RowTable("config_index", new ColumnSchema("config_table_id", "bigint", false), new("yz_project_id", "bigint", false)),
@@ -300,7 +318,9 @@ public sealed class YzpCutoverSchemaTests
             new("yz_project_id", "bigint", false)),
         RowTable("yz_admin_type", new ColumnSchema("yz_project_id", "bigint", true), new("insert_user_name", "varchar(100)", true),
             new("update_user_name", "varchar(100)", true)),
-        RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true)),
+        RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true),
+            new("yz_project_id", "bigint", true), new("appearance_theme_key", "varchar(16)", true),
+            new("ding_userid", "varchar(50)", true), new("ding_unionid", "varchar(50)", true)),
         RowTable("yz_manager_devices", new ColumnSchema("yz_manager_id", "bigint", true), new("token", "varchar(500)", true)),
         RowTable("yz_manager_devices_project", new ColumnSchema("yz_manager_id", "bigint", true),
             new("yz_manager_devices_id", "bigint", true), new("yz_project_id", "bigint", true)),

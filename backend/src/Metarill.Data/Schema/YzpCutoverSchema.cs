@@ -14,18 +14,20 @@ public static partial class YzpCutoverSchema
         ("config_child", ["sort_no"]),
         ("config_button", ["type", "config_custom_page_id"]),
         ("config_custom_page", ["yz_admin_type_id", "is_query", "config_first_menu_id"]),
-        ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
+        ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id", "yz_project_id"]),
+        ("yz_role", ["yz_project_id"]),
         ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default", "config_table_id", "yz_project_id"]),
         ("config_page_column", ["yz_project_id", "config_column_id", "config_page_id"]),
         ("config_index", ["is_unique", "config_table_id", "yz_project_id"]),
         ("config_index_column", ["config_index_id", "config_column_id", "yz_project_id"]),
         ("yz_admin_type", ["yz_project_id", "insert_user_name", "update_user_name"]),
+        ("yz_manager", ["yz_project_id", "appearance_theme_key", "ding_userid", "ding_unionid"]),
         ("yz_manager_devices", ["yz_manager_id"]),
         ("yz_manager_devices_project", ["yz_manager_id", "yz_manager_devices_id", "yz_project_id"]),
     ];
 
     public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(
-        ["config_first_menu", "config_second_menu", "yz_manager", .. CutoverColumns.Select(item => item.Table), .. FoundationTables]);
+        ["config_first_menu", "config_second_menu", .. CutoverColumns.Select(item => item.Table), .. FoundationTables]);
 
     public sealed record Change(string Kind, string Table, string? Column, string? From, string? To);
     public sealed record Inspection(string Database, string SnapshotFingerprint, string PlatformSchemaFingerprint, IReadOnlyList<Change> Changes);
@@ -153,7 +155,8 @@ public static partial class YzpCutoverSchema
             statements.Add(change);
             changes.Add(new("widenColumn", manager.Name, password.Name, password.StoreType, targetPassword.StoreType));
         }
-        desired.Add(passwords);
+        var managerPlan = desired.FindIndex(table => table.Name == manager.Name);
+        desired[managerPlan] = desired[managerPlan] with { Columns = [.. desired[managerPlan].Columns, desiredPassword] };
         return new(new(current.Database, desired.ToArray()), MySqlSchemaPlanner.Fingerprint(platform), statements.OrderBy(change => IsReferenceConversion(change) ? 0 : 1).ToArray(),
             changes.OrderBy(change => IsNumericConversion(change.Kind) ? 0 : 1).ToArray());
 

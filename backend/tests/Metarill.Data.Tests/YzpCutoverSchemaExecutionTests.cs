@@ -102,6 +102,25 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, fixture.Provider.Ddl);
     }
 
+    /// <summary>旧安全列和密码扩宽在同一计划生成并回读，重复预览时无需再添加。</summary>
+    [Fact]
+    public async Task Yzp_cutover_fills_missing_security_columns_on_the_existing_tables()
+    {
+        var fixture = new CutoverFixture(legacySecurityFields: true);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.All(new[] { "yz_manager", "yz_role", "yz_role_permission" }, table =>
+            Assert.Contains(review.Plan.Changes, change => change.Table == table && change.Sql.EndsWith("`yz_project_id` bigint NULL", StringComparison.Ordinal)));
+        Assert.Equal(25, review.Plan.Changes.Count);
+        Assert.Equal(25, (await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).AppliedStatements);
+        Assert.Contains("`appearance_theme_key` varchar(16)", fixture.Definition("yz_manager"));
+        Assert.Contains("`ding_userid` varchar(50)", fixture.Definition("yz_manager"));
+        Assert.Contains("`ding_unionid` varchar(50)", fixture.Definition("yz_manager"));
+        Assert.Contains("`password` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", fixture.Definition("yz_manager"));
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
     /// <summary>模拟只提供 SHOW CREATE、信息模式及 DDL 后状态，实际比较器、结构锁和执行器仍为产品实现。</summary>
     private sealed partial class CutoverFixture
     {
@@ -115,7 +134,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? ChangeOtherTableAt { get; set; }
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
-            bool textButtonType = false, bool textPlatformReferences = false)
+            bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false)
         {
             foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
                 tables.Add(table, [new("id", "bigint", false)]);
@@ -126,7 +145,7 @@ public sealed partial class DescendingIndexSchemaTests
             tables["yz_manager"].Add(new("password", "varchar(50)", false, "utf8mb4", "utf8mb4_bin", "old", "旧列"));
             tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
 
-            foreach (var table in Foundations.Concat(["config_page", "config_child", "config_button", "config_table", "config_custom_page", "yz_role_permission", "yz_manager",
+            foreach (var table in Foundations.Concat(["config_page", "config_child", "config_button", "config_table", "config_custom_page", "yz_role_permission", "yz_manager", "yz_role",
                 "config_column", "config_page_column", "config_index", "config_index_column", "yz_admin_type",
                 "yz_manager_devices", "yz_manager_devices_project"]))
             {
@@ -139,6 +158,16 @@ public sealed partial class DescendingIndexSchemaTests
             foreach (var column in new[] { "config_menu_id", "config_page_id", "config_button_id" })
                 Field("yz_role_permission", column, "int64");
             Field("yz_manager", "password", "string", length: "255");
+            foreach (var table in new[] { "yz_manager", "yz_role", "yz_role_permission" })
+            {
+                Field(table, "yz_project_id", "int64");
+                if (!legacySecurityFields) tables[table].Add(new("yz_project_id", "bigint"));
+            }
+            foreach (var (column, length) in new[] { ("appearance_theme_key", "16"), ("ding_userid", "50"), ("ding_unionid", "50") })
+            {
+                Field("yz_manager", column, "string", length: length);
+                if (!legacySecurityFields) tables["yz_manager"].Add(new(column, $"varchar({length})"));
+            }
             Field("config_table", "scope_kind", "string", length: "30");
             Field("config_column", "logical_type", "string", required: true, length: "30", defaultValue: "string");
             Field("config_column", "precision", "int32");

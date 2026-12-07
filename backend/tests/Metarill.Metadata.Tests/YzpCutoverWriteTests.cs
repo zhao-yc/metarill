@@ -216,6 +216,53 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Equal(2, db.Commits);
     }
 
+    /// <summary>项目归属按同一回执写入，已正确归属的账号无需修改，复查不再重复回填。</summary>
+    [Fact]
+    public async Task Realm_projects_are_filled_with_the_same_migration_transaction()
+    {
+        var plan = Create();
+        var db = new MemoryTarget(plan)
+        {
+            RealmRows = [new("yz_manager", "9007199254740993", "102", null), new("yz_manager", "9007199254740994", "102", "101"),
+                new("yz_role", "107", "102", null)],
+        };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        Assert.Equal([db.RealmRows[0] with { ProjectId = "101" }, db.RealmRows[2] with { ProjectId = "101" }],
+            preview.Changes.RealmProjectBackfills);
+        using var review = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(preview, YzpCutoverDataCommand.Json));
+        Assert.Equal("9007199254740993", review.RootElement.GetProperty("changes").GetProperty("realmProjectBackfills")[0].GetProperty("id").GetString());
+        Assert.Equal(0, db.Writes);
+        await ApplyAsync(plan, Database, db, ReviewDigest(preview), default);
+        Assert.Equal(12, db.Writes);
+        Assert.Equal(1, db.Commits);
+        Assert.Equal(4, db.Grants.Count);
+        Assert.All(db.RealmRows, row => Assert.Equal("101", row.ProjectId));
+        Assert.True((await PreviewAsync(plan, Database, db, default)).Changes.Empty);
+    }
+
+    /// <summary>已有跨项目值、审核后后台漂移、写入失败或回读脱离原后台均阻止整笔提交。</summary>
+    [Theory]
+    [InlineData("conflict")]
+    [InlineData("drift")]
+    [InlineData("write")]
+    [InlineData("readback")]
+    public async Task Realm_project_migration_does_not_commit_an_unproved_binding(string scenario)
+    {
+        var plan = Create();
+        var db = new MemoryTarget(plan) { RealmRows = [new("yz_manager", "9007199254740993", "102", null)] };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        if (scenario == "conflict") db.RealmRows = [db.RealmRows[0] with { ProjectId = "301" }];
+        if (scenario == "drift") db.RealmRows = [db.RealmRows[0] with { AdminTypeId = "104" }];
+        db.FailAt = scenario == "write" ? 11 : null;
+        db.HideRealmReadback = scenario == "readback";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, db, ReviewDigest(preview), default));
+        Assert.Equal(0, db.Commits);
+        Assert.Empty(db.Grants);
+        Assert.DoesNotContain(("config_menu", 109L), db.Rows.Keys);
+        Assert.Equal(scenario == "conflict" ? "301" : null, db.RealmRows[0].ProjectId);
+        if (scenario is "conflict" or "drift") Assert.Equal(0, db.Writes);
+    }
+
     [Theory]
     [InlineData("database")]
     [InlineData("row")]
@@ -300,10 +347,12 @@ public sealed partial class YzpCutoverWriteTests
         internal List<FoundGrant> Grants { get; private set; } = [];
         internal ProjectTemplate? Template { get; set; }
         internal YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata { get; set; }
+        internal IReadOnlyList<RealmRow> RealmRows { get; set; } = [];
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
         private List<FoundGrant>? workingGrants;
         private ProjectTemplate? workingTemplate;
         private YzpCutoverLegacyMetadata.Snapshot? workingLegacyMetadata;
+        private IReadOnlyList<RealmRow>? workingRealmRows;
         internal int Writes { get; private set; }
         internal int Commits { get; private set; }
         internal int? FailAt { get; set; }
@@ -312,9 +361,10 @@ public sealed partial class YzpCutoverWriteTests
         internal bool ChangeIndexReadback { get; set; }
         internal bool SkipLastPickerBinding { get; set; }
         internal bool SkipLastCustomPickerBinding { get; set; }
+        internal bool HideRealmReadback { get; set; }
 
         public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
-            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata));
+            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows));
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {
@@ -360,6 +410,18 @@ public sealed partial class YzpCutoverWriteTests
                     _ => throw new InvalidOperationException("测试回填表不在范围内。"),
                 };
             }
+            if (changes.RealmProjectBackfills.Count != 0)
+            {
+                var changed = RealmRows.ToList();
+                foreach (var realm in changes.RealmProjectBackfills)
+                {
+                    Write();
+                    var index = changed.FindIndex(current => current.Table == realm.Table && current.Id == realm.Id && current.AdminTypeId == realm.AdminTypeId);
+                    Assert.True(index >= 0);
+                    changed[index] = realm;
+                }
+                workingRealmRows = HideRealmReadback ? [] : changed;
+            }
             foreach (var binding in changes.CopyPickerRebindings.Take(SkipLastPickerBinding ?
                 changes.CopyPickerRebindings.Count - 1 : changes.CopyPickerRebindings.Count)
                 .Concat(changes.CustomPickerRebindings.Take(SkipLastCustomPickerBinding ?
@@ -389,10 +451,12 @@ public sealed partial class YzpCutoverWriteTests
             if (workingGrants is not null) Grants = workingGrants;
             if (workingTemplate is not null) Template = workingTemplate;
             if (workingLegacyMetadata is not null) LegacyMetadata = workingLegacyMetadata;
+            if (workingRealmRows is not null) RealmRows = workingRealmRows;
             workingRows = null;
             workingGrants = null;
             workingTemplate = null;
             workingLegacyMetadata = null;
+            workingRealmRows = null;
             return Task.CompletedTask;
         }
     }

@@ -80,7 +80,7 @@ public sealed partial class SchemaService
     private static string ConfirmCutover(PendingPlan pending) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Version = 5,
+            Version = 6,
             pending.Identity,
             pending.Plan.Provider,
             pending.Plan.Database,

@@ -14,7 +14,7 @@ namespace Metarill.Cli;
 internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
     DbTransaction transaction, MySqlDatabaseProvider provider, bool lockRows) : ITargetTransaction
 {
-    private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_role_permission"];
+    private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
@@ -92,7 +92,25 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             if (await reader.ReadAsync(token)) throw new InvalidOperationException("目标配置标识重复。");
             found.Add((table, id), values);
         }
-        return new(found, await ReadGrantsAsync(token), template, metadata);
+        return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token));
+    }
+
+    /// <summary>按账号或角色的有效后台确认项目，只读取接管所需的标识列。</summary>
+    private async Task<IReadOnlyList<RealmRow>> ReadRealmProjectsAsync(CancellationToken token)
+    {
+        var rows = new List<RealmRow>();
+        foreach (var table in new[] { "yz_manager", "yz_role" })
+        {
+            await using var command = Command(
+                $"SELECT r.id, a.id, r.yz_project_id FROM {Q(table)} r JOIN yz_admin_type a " +
+                "ON CAST(r.yz_admin_type_id AS BINARY) = CAST(a.id AS BINARY) " +
+                "WHERE r.delete_no IS NULL AND a.delete_no IS NULL AND CAST(a.yz_project_id AS BINARY) = CAST(@p0 AS BINARY) " +
+                "ORDER BY r.id" + LockClause, plan.Project);
+            await using var reader = await command.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token))
+                rows.Add(new(table, Text(ReadId(reader, 0)), Text(ReadId(reader, 1)), ReadText(reader, 2)));
+        }
+        return rows;
     }
 
     /// <summary>旧项目切换模板前确认新增列已回填，避免字段变成文本、页面字段漏读或索引丢失唯一性。</summary>
@@ -202,7 +220,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         var fields = Columns([.. PermissionTargets, "permission_values", "config_second_menu_id", "yz_project_id", "delete_no"]);
         foreach (var role in plan.Roles)
         {
-            await using var command = Command($"SELECT {fields} FROM `yz_role_permission` WHERE `yz_role_id` = @p0 AND ({filters})" + LockClause, Text(role));
+            await using var command = Command($"SELECT {fields} FROM `yz_role_permission` WHERE `yz_role_id` = @p0 " +
+                $"AND CAST(yz_role_id AS BINARY) = CAST(@p0 AS BINARY) AND ({filters})" + LockClause, role);
             await using var reader = await command.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token))
             {
@@ -246,6 +265,14 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         foreach (var backfill in changes.MetadataBackfills)
             await WriteBackfillAsync(backfill, token);
+        foreach (var backfill in changes.RealmProjectBackfills)
+        {
+            // 再次限定原后台和缺失值，显式保留账号或角色的业务更新时间。
+            await using var command = Command($"UPDATE {Q(backfill.Table)} SET yz_project_id = @p0, update_time = update_time " +
+                "WHERE id = @p1 AND CAST(yz_admin_type_id AS BINARY) = CAST(@p2 AS BINARY) " +
+                "AND yz_project_id IS NULL AND delete_no IS NULL", Id(backfill.ProjectId!), Id(backfill.Id), backfill.AdminTypeId);
+            await RequireOneAsync(command, token);
+        }
         foreach (var binding in changes.CopyPickerRebindings.Concat(changes.CustomPickerRebindings))
             await WriteBackfillAsync(binding, token);
         if (changes.ProjectVersion is { } template)
