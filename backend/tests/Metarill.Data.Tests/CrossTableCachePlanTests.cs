@@ -216,7 +216,7 @@ public sealed class CrossTableCachePlanTests
             sourcePage.WhereSql="yz_project_id=@current_yz_project_id";
         }
         Assert.Matches(@"r\d+\.\x60enabled\x60=@[A-Za-z0-9_]+",read.From);
-        var targetJoin=Assert.Single(read.From.Split(" LEFT JOIN ").Where(sql=>sql.StartsWith("`cross_cache_country` ",StringComparison.Ordinal)));
+        var targetJoin=Assert.Single(read.From.Split(" LEFT JOIN "),sql=>sql.StartsWith("`cross_cache_country` ",StringComparison.Ordinal));
         Assert.DoesNotContain("yz_project_id",targetJoin);
         if(storedProject)
         {

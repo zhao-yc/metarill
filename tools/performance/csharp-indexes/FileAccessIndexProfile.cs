@@ -73,7 +73,7 @@ public static class FileAccessIndexProfile
             var keys=Desired(table.Name,target).SelectMany(i=>i.Columns).Append("id").Distinct(StringComparer.Ordinal);
             foreach(var name in keys)
             {
-                var column=table.Columns.Single(c=>c.Name==name);var type=name=="status"?(target=="java"?"varchar(50)":"varchar(20)"):name=="delete_no"?(target=="java"?"datetime":"datetime(6)"):"bigint";
+                var column=table.Columns.Single(c=>c.Name==name);var type=IndexColumnStoreType(name,target);
                 if(column.StoreType!=type||column.PrimaryKey!=(name=="id")||name=="id"&&column.Nullable)throw new InvalidOperationException("文件访问索引字段物理类型不匹配。");
             }
             if(IndexSignature(table.Indexes??[])!=IndexSignature(desired?Desired(table.Name,target):Original(table.Name,target)))throw new InvalidOperationException("文件表索引不属于固定原态或共同态。");
@@ -82,14 +82,33 @@ public static class FileAccessIndexProfile
     /// <summary>只生成白名单旧索引删除及共同索引新增；通用规划器继续不自动删索引。</summary>
     public static IReadOnlyList<SchemaChange> ExpectedChanges(string target)
     {
-        RequireDatabase("metarill_fresh_"+new string('a',16)+"_paired_"+target,target);var changes=new List<SchemaChange>();
-        foreach(var table in Tables)
+        RequireDatabase("metarill_fresh_" + new string('a', 16) + "_paired_" + target, target);
+        var changes = new List<SchemaChange>();
+        foreach (var table in Tables)
         {
-            foreach(var index in Original(table,target).OrderBy(x=>x.Name,StringComparer.Ordinal))changes.Add(new("dropIndex",table,null,$"ALTER TABLE {MySqlSchemaPlanner.Quote(table)} DROP INDEX {MySqlSchemaPlanner.Quote(index.Name)}"));
-            var before=new DatabaseSchema("fixed_fixture",[new(table,[],Indexes:[])]);var after=new DatabaseSchema("fixed_fixture",[new(table,[],Indexes:Desired(table,target))]);changes.AddRange(MySqlSchemaPlanner.Compare(before,after));
+            foreach (var index in Original(table, target).OrderBy(index => index.Name, StringComparer.Ordinal))
+                changes.Add(new("dropIndex", table, null, $"ALTER TABLE {MySqlSchemaPlanner.Quote(table)} DROP INDEX {MySqlSchemaPlanner.Quote(index.Name)}"));
+
+            // 用实际结构校验约定的物理类型构造离线模型，供规划器检查新增索引的键长。
+            var desired = Desired(table, target);
+            var columns = desired.SelectMany(index => index.Columns).Distinct(StringComparer.Ordinal)
+                .Select(name => new ColumnSchema(name, IndexColumnStoreType(name, target), Nullable: true))
+                .ToArray();
+            var beforeTable = new TableSchema(table, columns, Indexes: []);
+            var before = new DatabaseSchema("fixed_fixture", [beforeTable]);
+            var after = before with { Tables = [beforeTable with { Indexes = desired }] };
+            changes.AddRange(MySqlSchemaPlanner.Compare(before, after));
         }
         return changes;
     }
+
+    /// <summary>固定索引方案和实际快照校验共用物理字段类型。</summary>
+    private static string IndexColumnStoreType(string name, string target) => name switch
+    {
+        "status" => target == "java" ? "varchar(50)" : "varchar(20)",
+        "delete_no" => target == "java" ? "datetime" : "datetime(6)",
+        _ => "bigint"
+    };
     /// <summary>列定义和SHOW CREATE的非二级索引部分逐字保留；只消除索引行及其分隔逗号。</summary>
     public static string ProtectedFingerprint(DatabaseSchema schema)
     {
