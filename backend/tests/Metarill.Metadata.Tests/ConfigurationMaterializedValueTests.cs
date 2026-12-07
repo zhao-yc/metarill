@@ -7786,6 +7786,69 @@ public sealed partial class ConfigurationMaterializedValueTests
             ("yz_project_id", project), ("table_name", name), ("name", name)));
     }
 
+    /// <summary>旧下拉按原关联页、表名或字段名绑定；普通目标页可以来自新旧两种类型写法。</summary>
+    [Theory]
+    [InlineData("fieldName")]
+    [InlineData("joinTable")]
+    [InlineData("linkedPage", null, 0)]
+    [InlineData("linkedPage", 0, null)]
+    public async Task Copy_table_resolves_legacy_list_dictionary_and_ordinary_page_type(string mode, int? sourceType = null, int? destinationType = null)
+    {
+        using var f = new Fixture();
+        f.Add("yz_project", Row(("id", 2L), ("name", "目标项目")));
+        f.Add("yz_admin_type", Row(("id", 92L), ("yz_project_id", 2L), ("name", "目标后台")));
+        f.Add("config_menu", Row(("id", 101L), ("yz_project_id", 2L), ("kind", "DIRECTORY"),
+            ("name", "目标目录"), ("yz_admin_type_id", 92L)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "dictionary"), ("name", "来源字典")));
+        var linkedPage = mode == "linkedPage";
+        if (linkedPage)
+            AddPage(31, 1, 12, sourceType);
+
+        const string detail = """{"table":"","tableId":"","nameField":"name","whereSql":"active=1","orderBy":"name DESC"}""";
+        var original = f.Get("config_column", 20);
+        original["column_name"] = mode == "fieldName" ? "dictionary_id" : "selection_id";
+        original["logical_type"] = "int64";
+        original["column_type"] = "bigint";
+        original["control_kind"] = "List";
+        original["control_detail"] = detail;
+        if (mode == "joinTable") original["join_table"] = "dictionary";
+        if (linkedPage)
+        {
+            original["link_config_page_id"] = 31L;
+            original["join_table"] = "previous_dictionary";
+        }
+
+        var form = new ConfigurationCopyTableRequest("1", "10", "2", "101");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions(f).CopyTableAsync(form));
+        Assert.Contains("关联表 dictionary", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        f.Add("config_table", Row(("id", 212L), ("yz_project_id", 2L), ("table_name", "dictionary"), ("name", "目标字典")));
+        if (linkedPage)
+        {
+            // 同名选择页不能成为旧普通页的目标。
+            AddPage(213, 2, 212, 1);
+            var beforePage = f.Snapshot();
+            var wrongType = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions(f).CopyTableAsync(form));
+            Assert.Contains("关联页 dictionary/字典页面", wrongType.Message);
+            Assert.Equal(beforePage, f.Snapshot());
+            AddPage(214, 2, 212, destinationType);
+        }
+
+        await Actions(f).CopyTableAsync(form);
+        var table = Assert.Single(f.Provider.Rows["config_table"], row =>
+            SqlRowStore.Id(row, "yz_project_id") == 2 && SqlRowStore.Text(row, "table_name") == "actual_table");
+        var copied = Assert.Single(f.Provider.Rows["config_column"], row =>
+            SqlRowStore.Id(row, "config_table_id") == SqlRowStore.Id(table));
+        Assert.Equal(detail, SqlRowStore.Text(copied, "control_detail"));
+        Assert.Equal(linkedPage ? 214L : 0L, SqlRowStore.Id(copied, "link_config_page_id"));
+        Assert.Equal(linkedPage ? 31L : 0L, SqlRowStore.Id(f.Get("config_column", 20), "link_config_page_id"));
+
+        void AddPage(long id, long project, long owner, int? type) => f.Add("config_page", Row(("id", id),
+            ("yz_project_id", project), ("config_table_id", owner), ("name", "字典页面"), ("type", type)));
+    }
+
     /// <summary>引用列表定位稳定归属字段，跟随表级控件而不匹配其他表的同名列。</summary>
     [Fact]
     public async Task Fixed_list_parent_owner_appears_in_the_original_field_reference_view()

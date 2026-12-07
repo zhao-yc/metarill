@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
+using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Compatibility;
@@ -67,6 +68,13 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
         _ = Table(definition.Id);
     }
 
+    /// <summary>明确的表、页 ID 由原引用重绑。旧下拉只有表名或字段名时沿用配置保存的字典查找规则。</summary>
+    internal void RequireListTable(ColumnMetadata column)
+    {
+        if (ConfigurationListRules.ReadDefinition(column, null) is { TableId: "", PageId: "" } definition)
+            RequireTableName(definition.TargetLookup(column, null).Name);
+    }
+
     /// <summary>使用复选发布时的目标规则。旧表名和列名只在没有明确关联时决定字典。</summary>
     internal void RequireCheckboxTables(ColumnMetadata column)
     {
@@ -114,10 +122,13 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
     {
         var page = SourcePage(id);
         var owner = Table(page.ConfigTableId);
-        var type = page.Extra.GetValueOrDefault("type").ToString();
+        var type = PageType(page);
         return RequireUnique(target.ConfigPages.Where(item => item.ConfigTableId == owner.Id && item.Name == page.Name
-            && item.Extra.GetValueOrDefault("type").ToString() == type), "关联页 " + owner.TableName + "/" + page.Name);
+            && PageType(item) == type), "关联页 " + owner.TableName + "/" + page.Name);
     }
+
+    /// <summary>旧页面未保存类型时，生成器同样使用普通页。单选和多选继续独立匹配。</summary>
+    private static string PageType(PageMetadata page) => page.Extra.GetValueOrDefault("type").ToString() is { Length: > 0 } type ? type : "0";
 
     private string Column(string id)
     {

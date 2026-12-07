@@ -67,7 +67,9 @@ public sealed partial class ConfigurationActionsBusiness
                 var control = SqlRowStore.Text(field, "control_kind");
                 if (control is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree")
                 {
-                    if (control == "MultiCheckBoxDatabase")
+                    if (control == "List")
+                        references.RequireListTable(MetadataRepository.DecodeRow<ColumnMetadata>(column));
+                    else if (control == "MultiCheckBoxDatabase")
                         references.RequireCheckboxTables(MetadataRepository.DecodeRow<ColumnMetadata>(column));
                     else
                         references.RequireTableName(SqlRowStore.Text(field, "join_table"));
