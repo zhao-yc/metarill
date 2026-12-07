@@ -1,0 +1,23 @@
+# 现有 YZP 数据库接管
+
+2026-12-07 确认正式启用时继续使用现有 YZP 数据库。备份恢复到隔离库用于演练，正式启用仍连接原库。开源包的全新安装继续使用独立的首次安装流程。
+
+## 原设备 Token
+
+原设备页的「生成或重置 Token」和「停用 Token」接到 C# 的中央按钮执行入口，并保留原设备路由。设备所属账号才能操作，重置一次返回新 Token，停用清空原凭据，轮换前的凭据立即失效。`yz_manager_devices.token` 继续存储与 Java 兼容的 BCrypt 哈希。现有 `yzpmcp_` 格式的设备凭据可用于平台 MCP 的 Bearer 或旧 URL 查询参数方式，使用范围按设备绑定、账号当前访问权和项目权限核对。[原设备入口](../backend/src/Metarill.Api/Controllers/LegacyDeviceTokenController.cs)｜[验收用例](../backend/tests/Metarill.Api.Tests/LegacyDeviceTokenAcceptanceTests.cs)
+
+已使用 Java Spring Security 生成的合成哈希，在隔离 MySQL 验证旧 Token 登录 MCP、项目隔离、所属账号限制、原按钮轮换及停用。本轮 MCP 验证范围为仍具 Metarill 平台管理权限、且设备已绑定目标项目的账号。接管演练时逐项核对旧账号与设备绑定能否落入该范围。旧 URL 查询参数兼容时，上线代理需避免在访问日志中记录查询串凭据。设备 MCP Token 与现有 OAuth 和本地生成助手授权分别核对，Java 原助手的 WebSocket 协议单独验证。
+
+## 当前差异与后续工作
+
+下表来自 YZP 与 Metarill 开发库结构的只读核对。正式目标库仍需单独预检。
+
+| 差异 | 接管时需要完成 |
+| --- | --- |
+| 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 按原菜单关系构建单表树，保留可映射的菜单标识、顺序及指向，逐项核对页面和权限引用。 |
+| 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | 根据原菜单、后台和页面关系补齐 `yz_admin_type_id`、`config_menu_id`、`config_page_id`，回放普通账号页面、按钮和数据权限。 |
+| `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 扩充密码列，兼容旧密码验证并设计后续换哈希及回退策略，实测旧账号能用原密码登录。现阶段未实现。 |
+| 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 由显式升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
+| `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
+
+待实现显式、可重跑的升级程序。先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核；保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。

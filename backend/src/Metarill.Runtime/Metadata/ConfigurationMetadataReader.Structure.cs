@@ -15,7 +15,13 @@ public sealed partial class ConfigurationMetadataReader
     public async Task<IReadOnlyList<Dictionary<string, object?>>> ListProjectsAsync(CancellationToken token)
     {
         RequireProject();
-        var rows = await store.ReadProjectedAsync("yz_project", ProjectFields, cancellationToken: token);
+        var deviceProjects = authorization.RequireIdentity().LegacyDeviceProjects;
+        var rows = new List<Dictionary<string, object?>>();
+        if (deviceProjects is null)
+            rows = await store.ReadProjectedAsync("yz_project", ProjectFields, cancellationToken: token);
+        else
+            foreach (var ids in deviceProjects.Order().Chunk(1000))
+                rows.AddRange(await store.ReadProjectedByIdsAsync("yz_project", ProjectFields, ids, token: token));
         return rows.OrderByDescending(row => row.GetValueOrDefault("insert_time") as DateTime?)
             .ThenByDescending(row => SqlRowStore.Id(row)).Select(ProjectItem).ToArray();
     }
@@ -24,8 +30,11 @@ public sealed partial class ConfigurationMetadataReader
     public async Task<Dictionary<string, object?>> GetProjectAsync(string projectId, CancellationToken token)
     {
         RequireProject();
+        var id = ParseId(projectId);
+        if (authorization.RequireIdentity().LegacyDeviceProjects is { } projects && !projects.Contains(id))
+            throw new UnauthorizedAccessException("当前设备无权访问该项目。");
         var rows = await store.ReadProjectedAsync("yz_project", ProjectFields,
-            new Dictionary<string, object?> { ["id"] = ParseId(projectId) }, token);
+            new Dictionary<string, object?> { ["id"] = id }, token);
         return ProjectItem(rows.SingleOrDefault() ?? throw Unavailable());
     }
 

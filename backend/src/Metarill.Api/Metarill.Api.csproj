@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <PackageReference Include="BCrypt.Net-Next" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
     <ProjectReference Include="../Metarill.Runtime/Metarill.Runtime.csproj" />
     <ProjectReference Include="../Metarill.Mcp/Metarill.Mcp.csproj" />
@@ -7,4 +8,5 @@
     <Compile Include="../../generated/platform/**/*.cs" />
     <Compile Include="../../generated/demo/**/*.cs" />
   </ItemGroup>
+  <ItemGroup><None Update="licenses/*.txt" TargetPath="licenses/Metarill.Api/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
 </Project>

@@ -55,6 +55,8 @@ python scripts/build-release.py verify --output metarill-linux-candidate
 
 ## 首次安装
 
+以下流程用于新库。准备在现有 YZP 库启用 Metarill 时，先完成[原库接管升级与回退演练](yzp-in-place-cutover.md)，再按演练通过的步骤切换连接。
+
 1. 为平台库、业务库及独立应用库配置明确的 MySQL 目标和库级授权，确保连接串的 `Database` 与 `ExpectedDatabase` 一致。平台按 [示例配置](../backend/appsettings.Example.json)设置 `Metarill:Database`、`Metarill:BusinessDatabase`。额外业务项目用服务端的 `Metarill:ProjectDatabases` 绑定。独立 Full 以 `backend/Application.Host/appsettings.example.json` 为样例，将私有配置保存为发行根的 `appsettings.local.json`，设置顶层 `Database`。连接参数见 [MySQL 严格 TLS](mysql-connection-tls.md)。
 2. 配置 Redis DB0、初始化用户名及随机密码。平台配置 `Metarill:Authentication:LoginFailures:ConnectionString` 和 `Metarill:Bootstrap`。独立 Full 配置 `Authentication:Mode=Web`、`Authentication:LoginFailures:ConnectionString` 和 `Authentication:Bootstrap`。多后台应用另指定 `Authentication:Bootstrap:AdminTypeId`。不同进程分配独立的 `Metarill:WorkerId` 或 `Ids:WorkerId`。
 3. 核对目标库归属后，从相应的发行根执行命令。平台首次 `--initialize` 显式同步固定基础结构并补种子。独立 Full 先核对结构预览及目标库，再应用计划并初始化安全表中的项目、后台和账号。普通宿主启动只启动服务。

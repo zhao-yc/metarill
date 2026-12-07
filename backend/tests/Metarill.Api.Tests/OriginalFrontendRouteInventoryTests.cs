@@ -163,8 +163,9 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
     [Fact]
     public async Task Original_list_payloads_match_actual_page_request_contract_and_program_routes()
     {
-        var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(22,inventory.ScannedFiles);
-        Assert.Equal(20,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(20,inventory.MixinFiles);
+        // 旧角色权限明细已移除，扫描继续覆盖其余原列表及菜单工作台包装。
+        var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(21,inventory.ScannedFiles);
+        Assert.Equal(19,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(19,inventory.MixinFiles);
         Assert.Equal(3,inventory.Unresolved.Length);Assert.All(inventory.Unresolved,item=>{Assert.EndsWith("config_menu-list-2200000000000099000.vue",item.File);Assert.Contains("菜单工作台",item.Reason);});
         var directory=Path.Combine(Path.GetTempPath(),"metarill-original-list-body-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var settings=Path.Combine(directory,"settings.json");var previous=Environment.GetEnvironmentVariable("METARILL_SETTINGS");
         var database=new{ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;Connection Timeout=1"};
@@ -190,7 +191,8 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.NotNull(parsed.OrderBy);Assert.Null(parsed.OrderBy.Column);Assert.Null(parsed.OrderBy.Field);Assert.Null(parsed.OrderBy.Order);
                 Assert.Equal(body.TryGetProperty("parentId",out var parent)&&parent.ValueKind!=JsonValueKind.Null?parent.GetString():null,parsed.ParentId);decoded++;
             }
-            Assert.Equal(21,routes.Count);Assert.Contains("/admin/custom/copy_table/menu_options",routes);
+            Assert.Equal(20,routes.Count);Assert.Contains("/admin/custom/copy_table/menu_options",routes);
+            Assert.DoesNotContain("/admin/auto/yz_role_permission/2063264600601714690/page",routes);
             Assert.Contains("/admin/auto/config_button/2123324900609867777/page",routes);
             Assert.Equal(inventory.Fixed.Length,decoded);Assert.True(decoded>1500);
             foreach(var bad in new[]{"{\"filters\":[]}","{\"pageNo\":\"NaN\"}","{\"pageSize\":1.5}"})Assert.Throws<JsonException>(()=>JsonSerializer.Deserialize<PageRequest>(bad,options));

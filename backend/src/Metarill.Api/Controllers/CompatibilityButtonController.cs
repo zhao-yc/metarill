@@ -35,6 +35,11 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
     public async Task<IActionResult> Execute(ExecuteCompatibilityButtonRequest request,CancellationToken cancellationToken)
     {
         var original = request.ToOriginal();
+        if (request.ButtonId is LegacyDeviceTokenService.ResetButton or LegacyDeviceTokenService.RevokeButton)
+        {
+            OriginalBusinessButtonExecutor.RejectUnexpectedInput(original);
+            return Ok(await LegacyDeviceTokenController.ExecuteButtonAsync(HttpContext, request.ButtonId, request.EntityId, cancellationToken));
+        }
         var initialized=await AdminAccountInitializationHttp.TryExecuteAsync(original,HttpContext,cancellationToken);
         if(initialized is not null)return initialized;
         if(request.ButtonId==CompatibilityButtonBusiness.ProjectRuntimeButtonId)

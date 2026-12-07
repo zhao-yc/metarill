@@ -25,6 +25,8 @@ public sealed record AuthenticatedIdentity(RuntimeActor Actor,IReadOnlySet<strin
     /// <summary>真实后台仅声明一项账号匹配值，永不参与HTTP或会话序列化。</summary>
     [System.Text.Json.Serialization.JsonIgnore] public string ExactDataManageMatchField {get;init;}="";
     [System.Text.Json.Serialization.JsonIgnore] public System.Text.Json.JsonElement? ExactDataManageMatchValue {get;init;}
+    /// <summary>旧设备凭据仅在平台 MCP 使用，限制在当前设备登记的项目集合。</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlySet<long>? LegacyDeviceProjects { get; init; }
     public IReadOnlySet<string> MenuIds {get;init;}=new HashSet<string>();
     public IReadOnlySet<string> ButtonIds {get;init;}=new HashSet<string>();
     internal CustomPagePermissionContext CustomPages { get; init; } = CustomPagePermissionContext.Empty;
@@ -147,6 +149,30 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
             if(!await sessionPolicy.ValidateAgentSessionAsync(new(grant,SqlRowStore.Id(account),SqlRowStore.Text(session,"project_id")),cancellationToken))return null;
         }
         else if(grantId is not null)return null;
+        return CreateIdentity(account, realm, project, SqlRowStore.Id(session), grantId);
+    }
+
+    /// <summary>平台宿主已证明设备凭据与项目绑定后，只为有效的真实平台管理员构造旧 MCP 身份。</summary>
+    public async Task<AuthenticatedIdentity?> AuthenticateLegacyDeviceMcpAsync(long accountId, long projectId,
+        IReadOnlySet<long> deviceProjects, CancellationToken token)
+    {
+        if (accountId <= 0 || projectId <= 0 || !deviceProjects.Contains(projectId)) return null;
+        var account = (await store.ReadAsync("yz_manager", new Dictionary<string, object?> { ["id"] = accountId }, token)).SingleOrDefault();
+        if (account is null || !AccountActive(account)) return null;
+        var realm = await PrincipalRolePolicy.LoadAsync(store, registry, account, token);
+        if (realm is not { IsPlatformAdministrator: true }) return null;
+        var access = await ProjectAccountAccessProof.ReadAsync(accountAccess, accountId, realm.ProjectId, realm.AdminTypeId, token);
+        if (!access.Active) return null;
+        var projects = (await store.ReadProjectedAsync("yz_project", ["id"], new Dictionary<string, object?> { ["id"] = projectId }, token));
+        if (projects.Count != 1) return null;
+        // 没有创建 Web 或 OAuth 会话，依赖这两类有效会话的能力继续走原流程。
+        return CreateIdentity(account, realm, projectId.ToString(CultureInfo.InvariantCulture), 0, null)
+            with { LegacyDeviceProjects = deviceProjects };
+    }
+
+    private static AuthenticatedIdentity CreateIdentity(IReadOnlyDictionary<string,object?> account,
+        PrincipalRoleRealm realm, string project, long sessionId, long? grantId)
+    {
         var actor=new RuntimeActor(SqlRowStore.Id(account),SqlRowStore.Text(account,"name"),realm.IsPlatformAdministrator,project,realm.AdminTypeId)
         {
             AccountRealName=SqlRowStore.Text(account,"real_name"),
@@ -155,7 +181,7 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
             MainDealerId=ReadAccountScopeId(account,"main_dealer_id"),
             StoreId=ReadAccountScopeId(account,"store_id")
         };
-        return new AuthenticatedIdentity(actor,realm.Permissions,SqlRowStore.Id(session),grantId){PrincipalAdminTypeId=realm.AdminTypeId,PrincipalProjectId=realm.ProjectId,IsRealmSuper=realm.IsSuper}.WithPermissionContext(realm);
+        return new AuthenticatedIdentity(actor,realm.Permissions,sessionId,grantId){PrincipalAdminTypeId=realm.AdminTypeId,PrincipalProjectId=realm.ProjectId,IsRealmSuper=realm.IsSuper}.WithPermissionContext(realm);
     }
     /// <summary>从真实账号读可选归属，只接受规范正整数；旧库没有该列时保留缺省，由实际条件决定是否需要。</summary>
     internal static long? ReadAccountScopeId(IReadOnlyDictionary<string,object?> row,string field)

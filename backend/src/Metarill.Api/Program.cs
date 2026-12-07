@@ -1,3 +1,4 @@
+using Metarill.Api.Controllers;
 using Metarill.Runtime.Mcp;
 using System.Text.Json;
 using ModelContextProtocol.AspNetCore;
@@ -28,6 +29,8 @@ var builder=WebApplication.CreateBuilder(args.Where(a=>a!="--initialize"&&a!="--
 var root=FindRoot(builder.Environment.ContentRootPath);
 var settings=Environment.GetEnvironmentVariable("METARILL_SETTINGS")??Path.Combine(root,".local","development.settings.json");
 builder.Configuration.AddJsonFile(settings,optional:true,reloadOnChange:false).AddEnvironmentVariables();
+// 保留旧 MCP query 令牌兼容时，禁止 ASP.NET 请求起止日志打印查询串。
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 if(string.IsNullOrEmpty(builder.Configuration["urls"]))builder.WebHost.UseUrls("http://127.0.0.1:8088");
 var registry=new MetadataRegistry(Path.Combine(root,"backend","metadata","platform.json"),Path.Combine(root,"backend","metadata","demo.json"),
     typeof(Metarill.Platform.Generated.GeneratedRegistration).Assembly);
@@ -88,6 +91,9 @@ builder.Services.AddScoped<IBusinessButtonExecutionGuard>(provider=>provider.Get
 builder.Services.AddSingleton(new AgentTaskOptions());
 builder.Services.AddSingleton<AgentTaskStore>();
 builder.Services.AddScoped<CompatibilityButtonBusiness>();
+builder.Services.AddScoped<LegacyDeviceTokenService>();
+builder.Services.AddSingleton<LegacyDeviceCredentialCache>();
+builder.Services.AddScoped<LegacyDeviceMcpAuthenticator>();
 builder.Services.AddScoped<ConfigurationActionsBusiness>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer().WithHttpTransport(options=>options.SessionMode=HttpServerSessionMode.Stateless)
@@ -207,7 +213,9 @@ app.Use(async(context,next)=>
     }
 });
 app.UseFrontendRuntimeConfiguration(() => builder.Configuration.GetValue("Metarill:Agent:Enabled", true));
-app.UseMiddleware<AgentAuthenticationMiddleware>();
+app.UseMiddleware<LegacyDeviceMcpMiddleware>();
+app.UseWhen(context => context.Items[typeof(AgentRequestIdentity)] is not AgentRequestIdentity { Kind: "legacy-device" },
+    pipeline => pipeline.UseMiddleware<AgentAuthenticationMiddleware>());
 app.UseMiddleware<AgentTaskMiddleware>();
 app.Use(async(context,next)=>
 {
