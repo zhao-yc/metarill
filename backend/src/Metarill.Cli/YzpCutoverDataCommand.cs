@@ -11,7 +11,7 @@ namespace Metarill.Cli;
 /// <summary>在一个只读事务中采集单项目的旧菜单及授权材料，供离线转换。</summary>
 internal static class YzpCutoverDataCommand
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private const string Audit = "insert_time update_time insert_manager_id update_manager_id insert_manager_real_name update_manager_real_name";
     private const string Admins = "SELECT id FROM yz_admin_type WHERE delete_no IS NULL AND yz_project_id = @project";
     private const string Roots = "SELECT id FROM config_first_menu WHERE delete_no IS NULL AND (yz_project_id = @project OR yz_admin_type_id IN (" + Admins + "))";
@@ -99,11 +99,30 @@ internal static class YzpCutoverDataCommand
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, isReadOnly: true, cancellationToken: token);
         var identity = await provider.ReadPhysicalDatabaseIdentityAsync(options, transaction, token);
         if (identity.ServerId != uuid.ToString("D")) throw new InvalidOperationException("MySQL服务器身份与调用方审查范围不符。");
+        var snapshot = await ReadSnapshotAsync(connection, transaction, provider, policy, upgraded: null, lockRows: false, token);
+        await transaction.CommitAsync(token);
+        return snapshot;
+    }
+
+    /// <summary>写入前在同一事务复读原数据。升级后只比较原授权行，新类型引用行不进入旧快照。</summary>
+    internal static async Task<Dictionary<string, object>> ReadSnapshotAsync(DbConnection connection, DbTransaction transaction,
+        MySqlDatabaseProvider provider, SourcePolicy policy, bool? upgraded, bool lockRows, CancellationToken token)
+    {
         var queries = Queries(policy.PermissionFlags);
         foreach (var table in queries.Select(query => query.Table).Prepend("yz_project").Order(StringComparer.Ordinal))
             await RequireSnapshotTableAsync(table, connection, transaction, provider, token);
+        if (upgraded is null)
+        {
+            await using var shape = Command("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() " +
+                "AND BINARY TABLE_NAME = 'yz_role_permission' AND COLUMN_NAME IN ('config_menu_id','config_page_id','config_button_id')",
+                connection, transaction, provider);
+            var columns = Convert.ToInt32(await shape.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
+            if (columns is not (0 or 3)) throw new InvalidOperationException("旧权限表处于未完成的结构升级，请先核对三个目标引用列。");
+            upgraded = columns == 3;
+        }
 
-        await using (var project = Command("SELECT id FROM yz_project WHERE id = @project AND delete_no IS NULL", connection, transaction, provider, "@project", policy.YzProjectId))
+        var lockClause = lockRows ? " FOR UPDATE" : "";
+        await using (var project = Command("SELECT id FROM yz_project WHERE id = @project AND delete_no IS NULL" + lockClause, connection, transaction, provider, "@project", policy.YzProjectId))
         {
             var actual = Convert.ToString(await project.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
             if (actual != policy.YzProjectId) throw new InvalidOperationException("指定的旧项目不存在或已删除。");
@@ -117,16 +136,18 @@ internal static class YzpCutoverDataCommand
         };
         foreach (var query in queries)
         {
-            await using var command = Command(query.Sql, connection, transaction, provider, "@project", policy.YzProjectId);
+            var actual = upgraded == true && query.Table == "yz_role_permission"
+                ? query with { Where = "(" + query.Where + ") AND t.config_menu_id IS NULL AND t.config_page_id IS NULL AND t.config_button_id IS NULL" }
+                : query;
+            await using var command = Command(actual.Sql + lockClause, connection, transaction, provider, "@project", policy.YzProjectId);
             await using var reader = await command.ExecuteReaderAsync(token);
             snapshot[query.Property] = await ReadRowsAsync(query, reader, token);
         }
-        await transaction.CommitAsync(token);
         return snapshot;
     }
 
     /// <summary>先取得各表的读元数据锁，再检查实体类型。读取期间的结构变化不能混入快照。</summary>
-    private static async Task RequireSnapshotTableAsync(string table, DbConnection connection, DbTransaction transaction,
+    internal static async Task RequireSnapshotTableAsync(string table, DbConnection connection, DbTransaction transaction,
         MySqlDatabaseProvider provider, CancellationToken token)
     {
         await using var probe = Command("SELECT 1 FROM " + provider.QuoteIdentifier(table) + " LIMIT 0", connection, transaction, provider);

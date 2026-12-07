@@ -26,6 +26,7 @@ internal static class YzpCutoverSchemaCommand
     {
         "schema-capture" => CaptureAsync(args, output),
         "data-capture" => YzpCutoverDataCommand.RunAsync(args, output),
+        "data-preview" or "data-apply" => YzpCutoverWriteCommand.RunAsync(args, output),
         _ => Task.FromResult(Run(args, output)),
     };
 

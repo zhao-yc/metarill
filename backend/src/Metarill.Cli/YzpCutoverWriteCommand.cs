@@ -1,0 +1,148 @@
+using System.Data;
+using System.Data.Common;
+using System.Text.Json;
+using Metarill.Data;
+using MySqlConnector;
+using static Metarill.Cli.YzpCutoverWritePlan;
+
+namespace Metarill.Cli;
+
+/// <summary>接管数据先在准确库预览，执行时锁定并复核同一份计划，最后在一个事务提交。</summary>
+internal static class YzpCutoverWriteCommand
+{
+    internal sealed record FoundGrant(Grant Grant, string LegacyMenu, string Project, bool Deleted);
+    internal sealed record State(IReadOnlyDictionary<(string Table, long Id), Dictionary<string, object?>> Rows,
+        IReadOnlyList<FoundGrant> Grants);
+    internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
+    internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants)
+    {
+        public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0;
+    }
+    internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
+        string PublishedSha256, Pending Changes);
+
+    internal interface ITargetTransaction
+    {
+        Task<State> ReadAsync(CancellationToken token);
+        Task WriteAsync(Pending changes, CancellationToken token);
+        Task CommitAsync(CancellationToken token);
+    }
+
+    internal static async Task<int> RunAsync(string[] args, TextWriter output)
+    {
+        var apply = args.ElementAtOrDefault(1) == "data-apply";
+        var keys = new[] { "--settings", "--server-uuid", "--snapshot", "--plan", "--published" };
+        if (apply) keys = [.. keys, "--confirm-sha"];
+        if (args.Length != 2 + keys.Length * 2 || keys.Where((key, index) => args[2 + index * 2] != key).Any() ||
+            !Guid.TryParseExact(args[5], "D", out var uuid) || uuid == Guid.Empty ||
+            apply && !IsDigest(args[13]))
+            throw new ArgumentException("用法：metarill cutover data-preview 或 data-apply --settings 私有配置.json --server-uuid MySQL服务器UUID --snapshot 原快照.json --plan 转换计划.json --published 发布元数据.json；data-apply 另需 --confirm-sha 审查摘要。");
+
+        var plan = Read(File.ReadAllBytes(args[7]), File.ReadAllBytes(args[9]), File.ReadAllBytes(args[11]));
+        var options = YzpCutoverSchemaCommand.ReadDatabaseSettings(args[3]);
+        var provider = new MySqlDatabaseProvider();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = deadline.Token;
+        try
+        {
+            await using var connection = (MySqlConnection)provider.CreateConnection(options);
+            await connection.OpenAsync(token);
+            // 写入事务中的旧范围 SELECT 也持锁，防止原配置与授权在审核后、应用前改变。
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, isReadOnly: !apply, cancellationToken: token);
+            var identity = await provider.ReadPhysicalDatabaseIdentityAsync(options, transaction, token);
+            if (identity.ServerId != uuid.ToString("D"))
+                throw new InvalidOperationException("MySQL 服务器身份与调用方审查范围不符。");
+            var target = new YzpCutoverMySqlTarget(plan, connection, transaction, provider, lockRows: apply);
+            var review = apply
+                ? await ApplyAsync(plan, identity, target, args[13], token)
+                : await PreviewAsync(plan, identity, target, token);
+            output.WriteLine(JsonSerializer.Serialize(new { reviewSha256 = ReviewDigest(review), applied = apply, review }, YzpCutoverDataCommand.Json));
+            return 0;
+        }
+        catch (Exception error) when (error is DbException or OperationCanceledException)
+        {
+            throw new InvalidOperationException("接管数据操作未确认完成。请重新只读预览核对当前结果和库结构；若提交时断开连接，应以重新读取为准。");
+        }
+    }
+
+    internal static async Task<Review> PreviewAsync(YzpCutoverWritePlan plan, PhysicalDatabaseIdentity identity,
+        ITargetTransaction target, CancellationToken token)
+    {
+        var current = await target.ReadAsync(token);
+        return new(identity, plan.Project, plan.PlanSha256, plan.PublishedSha256, Compare(plan, current));
+    }
+
+    /// <summary>以事务内当前读重新计算审核摘要，写入后逐项回读通过才提交。</summary>
+    internal static async Task<Review> ApplyAsync(YzpCutoverWritePlan plan, PhysicalDatabaseIdentity identity,
+        ITargetTransaction target, string confirmed, CancellationToken token)
+    {
+        var review = await PreviewAsync(plan, identity, target, token);
+        if (confirmed != ReviewDigest(review))
+            throw new InvalidOperationException("目标或待写数据已变化，请重新预览并审查摘要。");
+        if (!review.Changes.Empty)
+        {
+            await target.WriteAsync(review.Changes, token);
+            if (!(await PreviewAsync(plan, identity, target, token)).Changes.Empty)
+                throw new InvalidOperationException("提交前回读与审核数据不一致。");
+        }
+        await target.CommitAsync(token);
+        return review;
+    }
+
+    internal static string ReviewDigest(Review review) =>
+        Digest(JsonSerializer.SerializeToUtf8Bytes(review, YzpCutoverDataCommand.Json));
+
+    /// <summary>已存在的匹配行幂等跳过。旧权限行由读取层隔离，异值、墓碑或重复授权均拒绝。</summary>
+    internal static Pending Compare(YzpCutoverWritePlan plan, State current)
+    {
+        var menus = new List<Row>();
+        var owners = new List<Assignment>();
+        foreach (var menu in plan.Menus)
+        {
+            if (!current.Rows.TryGetValue((menu.Table, menu.Id), out var actual))
+                menus.Add(menu);
+            else if (actual["delete_no"] is not null || menu.Values.Any(field => !Equals(actual[field.Key], field.Value)))
+                throw new InvalidOperationException($"菜单 {menu.Id} 已有不同记录或墓碑。");
+        }
+        foreach (var row in plan.Owners)
+        {
+            if (!current.Rows.TryGetValue((row.Table, row.Id), out var actual) || actual["delete_no"] is not null)
+                throw new InvalidOperationException($"配置 {row.Table}/{row.Id} 不存在或已删除。");
+            var before = new Dictionary<string, object?>();
+            foreach (var (field, expected) in row.Values)
+            {
+                var value = actual[field];
+                if (Equals(value, expected)) continue;
+                if (field == "yz_admin_type_id" && value is not null)
+                    throw new InvalidOperationException($"配置 {row.Table}/{row.Id} 已归属其他后台。");
+                before.Add(field, value);
+            }
+            if (before.Count != 0) owners.Add(new(row, before));
+        }
+
+        var desired = plan.Grants.ToDictionary(Key);
+        var matched = new HashSet<(long, string, long)>();
+        foreach (var found in current.Grants)
+        {
+            var key = Key(found.Grant);
+            if (found.Deleted || found.LegacyMenu != "0" || found.Project != plan.Project ||
+                !desired.TryGetValue(key, out var expected) || !SameDocument(found.Grant.Document, expected.Document) || !matched.Add(key))
+                throw new InvalidOperationException($"角色 {found.Grant.Role} 存在不同、重复或已删除的目标授权，请人工核对。");
+        }
+        return new(menus, owners, plan.Grants.Where(grant => !matched.Contains(Key(grant))).ToArray());
+    }
+
+    private static bool SameDocument(string left, string right)
+    {
+        try
+        {
+            using var leftDocument = JsonDocument.Parse(left);
+            using var rightDocument = JsonDocument.Parse(right);
+            return JsonElement.DeepEquals(leftDocument.RootElement, rightDocument.RootElement);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool IsDigest(string value) => value.Length == 64 &&
+        value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+}

@@ -1,0 +1,289 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Metarill.Core.Metadata;
+
+namespace Metarill.Cli;
+
+/// <summary>把已审核的离线转换绑定原快照及目标发布目录，并编译到固定的写入字段。</summary>
+internal sealed class YzpCutoverWritePlan
+{
+    private static readonly JsonSerializerOptions Json = YzpCutoverDataCommand.Json;
+
+    internal sealed record Row(string Table, long Id, Dictionary<string, object?> Values);
+    internal sealed record Grant(long Role, string Column, long Resource, string Document);
+    internal sealed record Owner(string Id, string? YzAdminTypeId, string? Kind = null, int? IsQuery = null);
+    internal sealed record RoleGrant(string RoleId, string YzAdminTypeId,
+        string[] MenuIds, Dictionary<string, string[]> PagePermissions, string[] ButtonIds,
+        Dictionary<string, JsonElement>? PageGrantDocuments = null);
+
+    private sealed record Conversion(int SchemaVersion, [property: JsonRequired] bool ReadyForApply,
+        string YzProjectId, string SourceSha256, YzpCutoverDataCommand.SourceFlags PermissionFlags, MenuMetadata[] ConfigMenus,
+        Owner[] TableOwners, Owner[] PageOwners, RoleGrant[] RoleGrants, string[] UnassignedCustomPageIds);
+
+    internal required string Project { get; init; }
+    internal required string PlanSha256 { get; init; }
+    internal required string PublishedSha256 { get; init; }
+    internal required JsonElement Source { get; init; }
+    internal required YzpCutoverDataCommand.SourcePolicy Policy { get; init; }
+    internal required IReadOnlyList<Row> Menus { get; init; }
+    internal required IReadOnlyList<Row> Owners { get; init; }
+    internal required IReadOnlyList<Grant> Grants { get; init; }
+    internal required IReadOnlyList<long> Roles { get; init; }
+
+    internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published)
+    {
+        using var source = JsonDocument.Parse(Utf8(snapshot));
+        var policy = YzpCutoverDataCommand.ReadSourcePolicy(Encoding.UTF8.GetBytes(source.RootElement.GetRawText()));
+        var plan = JsonSerializer.Deserialize<Conversion>(Utf8(conversion), Json)
+            ?? throw new InvalidOperationException("接管转换计划为空。");
+        if (plan.SchemaVersion != 1 || plan.ReadyForApply || plan.SourceSha256 != Digest(snapshot) ||
+            plan.YzProjectId != policy.YzProjectId || plan.PermissionFlags != policy.PermissionFlags)
+            throw new InvalidOperationException("接管转换与原快照的项目、规则或摘要不一致。");
+        if (plan.ConfigMenus is null || plan.TableOwners is null || plan.PageOwners is null || plan.RoleGrants is null ||
+            plan.UnassignedCustomPageIds is null)
+            throw new InvalidOperationException("接管转换缺少完整的菜单、归属或角色材料。");
+        var catalog = JsonSerializer.Deserialize<MetadataCatalog>(Utf8(published), Json);
+        if (catalog is null || catalog.YzProjectId != policy.YzProjectId || catalog.DatabaseProvider != "mysql")
+            throw new InvalidOperationException("目标发布目录必须是同项目 MySQL 元数据。");
+
+        var root = source.RootElement;
+        var menus = plan.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
+        var owners = plan.PageOwners.ToDictionary(owner => owner.Id, StringComparer.Ordinal);
+        var roles = ActiveIds(root, "yzRoles");
+        RequireCoverage(menus.Keys, ActiveIds(root, "configFirstMenus").Concat(ActiveIds(root, "configSecondMenus")), "菜单");
+        RequireCoverage(plan.TableOwners.Select(owner => owner.Id), ActiveIds(root, "configTables"), "配置表");
+        RequireCoverage(plan.PageOwners.Where(owner => owner.Kind == "GENERATED_PAGE").Select(owner => owner.Id),
+            ActiveIds(root, "configPages"), "标准页");
+        RequireCoverage(plan.PageOwners.Where(owner => owner.Kind == "CUSTOM_PAGE").Select(owner => owner.Id)
+            .Concat(plan.UnassignedCustomPageIds), ActiveIds(root, "configCustomPages"), "自定义页");
+        RequireCoverage(plan.RoleGrants.Select(role => role.RoleId), roles, "角色");
+
+        var admins = ActiveIds(root, "yzAdminTypes").ToHashSet(StringComparer.Ordinal);
+        void RequireAdmin(string? id)
+        {
+            if (id is null || !admins.Contains(id) || !catalog.YzAdminTypes.Any(admin => admin.Id == id && admin.YzProjectId == plan.YzProjectId))
+                throw new InvalidOperationException("后台归属超出原快照及目标发布目录。");
+        }
+        var roleOwners = root.GetProperty("yzRoles").EnumerateArray().Where(Active)
+            .ToDictionary(role => role.GetProperty("id").GetString()!, role => role.GetProperty("yzAdminTypeId").GetString(), StringComparer.Ordinal);
+        foreach (var role in plan.RoleGrants)
+        {
+            RequireAdmin(role.YzAdminTypeId);
+            if (roleOwners[role.RoleId] != role.YzAdminTypeId)
+                throw new InvalidOperationException("角色的归属与原快照不一致。");
+        }
+        foreach (var owner in plan.PageOwners) RequireAdmin(owner.YzAdminTypeId);
+        foreach (var owner in plan.TableOwners.Where(owner => owner.YzAdminTypeId is not null)) RequireAdmin(owner.YzAdminTypeId);
+        ValidateOwnership(root, plan);
+        var releasedMenus = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
+        var inconsistentMenus = new List<string>();
+        foreach (var menu in menus.Values)
+        {
+            RequireAdmin(menu.YzAdminTypeId);
+            if (!releasedMenus.TryGetValue(menu.Id, out var released) || menu.YzProjectId != plan.YzProjectId || released.YzProjectId != menu.YzProjectId ||
+                released.YzAdminTypeId != menu.YzAdminTypeId || released.Kind != menu.Kind ||
+                Empty(released.ParentMenuId) != Empty(menu.ParentMenuId) || Empty(released.ConfigPageId) != Empty(menu.ConfigPageId) ||
+                Empty(released.ConfigCustomPageId) != Empty(menu.ConfigCustomPageId))
+                inconsistentMenus.Add(menu.Id);
+        }
+        if (inconsistentMenus.Count != 0)
+            throw new InvalidOperationException($"有 {inconsistentMenus.Count} 个菜单与目标发布目录的身份或绑定不一致。标识 {string.Join("、", inconsistentMenus.Order(StringComparer.Ordinal).Take(20))}。");
+        foreach (var menu in menus.Values)
+        {
+            var pageId = Empty(menu.ConfigPageId) ?? Empty(menu.ConfigCustomPageId);
+            if (pageId is not null) _ = PageActions(catalog, owners[pageId], menu.YzAdminTypeId, plan.YzProjectId);
+        }
+
+        var writes = plan.TableOwners.Select(owner => OwnerRow("config_table", owner)).ToList();
+        foreach (var owner in plan.PageOwners)
+        {
+            if (owner.Kind == "GENERATED_PAGE" && owner.IsQuery is null)
+                writes.Add(OwnerRow("config_page", owner));
+            else if (owner.Kind == "CUSTOM_PAGE" && owner.IsQuery is 0 or 1)
+            {
+                var row = OwnerRow("config_custom_page", owner);
+                row.Values.Add("is_query", owner.IsQuery);
+                writes.Add(row);
+            }
+            else throw new InvalidOperationException("页面归属计划类型无效。");
+        }
+
+        var grants = new List<Grant>();
+        foreach (var role in plan.RoleGrants.OrderBy(role => Id(role.RoleId)))
+        {
+            if (role.MenuIds is null || role.PagePermissions is null || role.ButtonIds is null)
+                throw new InvalidOperationException("角色转换缺少完整的资源类型。");
+            var roleId = Id(role.RoleId);
+            foreach (var menuId in role.MenuIds)
+            {
+                if (!menus.TryGetValue(menuId, out var menu) || menu.YzAdminTypeId != role.YzAdminTypeId || Empty(menu.ParentMenuId) is null)
+                    throw new InvalidOperationException("角色菜单授权超出当前后台。");
+                grants.Add(new(roleId, "config_menu_id", Id(menuId), "[]"));
+            }
+            foreach (var button in role.ButtonIds)
+            {
+                var definition = catalog.ConfigButtons.SingleOrDefault(item => item.GetProperty("id").ToString() == button);
+                var pageId = definition.ValueKind != JsonValueKind.Object ? null :
+                    (definition.TryGetProperty("configCustomPageId", out var custom) ? Empty(custom.ToString()) : null) ??
+                    (definition.TryGetProperty("configPageId", out var standard) ? Empty(standard.ToString()) : null);
+                if (pageId is null || !owners.TryGetValue(pageId, out var owner))
+                    throw new InvalidOperationException("角色按钮未在目标项目发布。");
+                _ = PageActions(catalog, owner, role.YzAdminTypeId, plan.YzProjectId);
+                grants.Add(new(roleId, "config_button_id", Id(button), "[]"));
+            }
+            foreach (var (pageId, actions) in role.PagePermissions)
+            {
+                var owner = owners[pageId];
+                var enabled = PageActions(catalog, owner, role.YzAdminTypeId, plan.YzProjectId);
+                if (actions is null || actions.Distinct(StringComparer.Ordinal).Count() != actions.Length || actions.Any(action => !enabled.Contains(action)))
+                    throw new InvalidOperationException($"角色 {role.RoleId} 的页面动作未在目标目录发布。");
+                if (role.PageGrantDocuments?.TryGetValue(pageId, out var rule) == true)
+                    grants.Add(new(roleId, "config_page_id", Id(pageId), Rule(catalog, owner, actions, rule)));
+                else if (actions.Length > 0)
+                    grants.Add(new(roleId, "config_page_id", Id(pageId), JsonSerializer.Serialize(actions.Order(StringComparer.Ordinal))));
+            }
+            if (role.PageGrantDocuments?.Keys.Any(page => !role.PagePermissions.ContainsKey(page)) == true)
+                throw new InvalidOperationException("页面接管规则缺少对应的页面动作。");
+        }
+        if (grants.Select(Key).Distinct().Count() != grants.Count)
+            throw new InvalidOperationException("角色授权计划包含重复对象。");
+        return new()
+        {
+            Project = plan.YzProjectId, PlanSha256 = Digest(conversion), PublishedSha256 = Digest(published),
+            Source = root.Clone(), Policy = policy,
+            Menus = menus.Values.OrderBy(menu => Depth(menu, menus)).ThenBy(menu => Id(menu.Id)).Select(MenuRow).ToArray(),
+            Owners = writes.OrderBy(row => row.Table, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),
+            Grants = grants.OrderBy(grant => grant.Role).ThenBy(grant => grant.Column, StringComparer.Ordinal).ThenBy(grant => grant.Resource).ToArray(),
+            Roles = roles.Select(Id).Order().ToArray(),
+        };
+    }
+
+    /// <summary>后台更新只沿原一级菜单推导，避免离线计划改写无关后台归属。</summary>
+    private static void ValidateOwnership(JsonElement source, Conversion plan)
+    {
+        var roots = source.GetProperty("configFirstMenus").EnumerateArray().Where(Active)
+            .ToDictionary(row => row.GetProperty("id").GetString()!, row => row.GetProperty("yzAdminTypeId").GetString(), StringComparer.Ordinal);
+        Check("configTables", plan.TableOwners);
+        Check("configPages", plan.PageOwners.Where(owner => owner.Kind == "GENERATED_PAGE"));
+        Check("configCustomPages", plan.PageOwners.Where(owner => owner.Kind == "CUSTOM_PAGE")
+            .Concat(plan.UnassignedCustomPageIds.Select(id => new Owner(id, null))));
+
+        void Check(string field, IEnumerable<Owner> owners)
+        {
+            var rows = source.GetProperty(field).EnumerateArray().Where(Active)
+                .ToDictionary(row => row.GetProperty("id").GetString()!, StringComparer.Ordinal);
+            foreach (var owner in owners)
+            {
+                var row = rows[owner.Id];
+                var parent = row.TryGetProperty("configFirstMenuId", out var value) ? value.GetString() : null;
+                if (string.IsNullOrWhiteSpace(parent) ? owner.YzAdminTypeId is not null :
+                    !roots.TryGetValue(parent, out var admin) || admin != owner.YzAdminTypeId)
+                    throw new InvalidOperationException($"配置 {owner.Id} 的后台归属与原一级目录不一致。");
+            }
+        }
+    }
+
+    private static string Rule(MetadataCatalog catalog, Owner owner, string[] actions, JsonElement rule)
+    {
+        if (owner.Kind != "GENERATED_PAGE" || rule.ValueKind != JsonValueKind.Object || rule.EnumerateObject().Count() != 3 ||
+            !rule.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.String || schema.GetString() != "metarill.yzp-page.v1" ||
+            !rule.TryGetProperty("actions", out var values) || !JsonElement.DeepEquals(values, JsonSerializer.SerializeToElement(actions)))
+            throw new InvalidOperationException("接管页面规则与已审核动作不一致。");
+        if (rule.TryGetProperty("childOverride", out var child) && child.ValueKind == JsonValueKind.True &&
+            catalog.ConfigChildren.Any(item => item.TryGetProperty("childConfigPageId", out var id) && id.ToString() == owner.Id))
+            return JsonSerializer.Serialize(new { schema = "metarill.yzp-page.v1", actions, childOverride = true });
+        if (rule.TryGetProperty("childSourceActions", out var sources) && sources.ValueKind == JsonValueKind.Array &&
+            sources.EnumerateArray().All(action => action.ValueKind == JsonValueKind.String && actions.Contains(action.GetString(), StringComparer.Ordinal)))
+            return JsonSerializer.Serialize(new { schema = "metarill.yzp-page.v1", actions, childSourceActions = sources });
+        throw new InvalidOperationException("接管页面规则缺少已发布的父子关系或携带额外的继承动作。");
+    }
+
+    private static HashSet<string> PageActions(MetadataCatalog catalog, Owner owner, string admin, string project)
+    {
+        if (admin != owner.YzAdminTypeId) throw new InvalidOperationException("页面授权超出角色后台。");
+        if (owner.Kind == "CUSTOM_PAGE")
+        {
+            var custom = catalog.ConfigCustomPages.SingleOrDefault(page => page.Id == owner.Id &&
+                page.YzProjectId == project && page.YzAdminTypeId == admin && page.IsQuery == owner.IsQuery)
+                ?? throw new InvalidOperationException($"自定义页 {owner.Id} 未以相同的归属及查询开关发布。");
+            var actions = new HashSet<string>(StringComparer.Ordinal);
+            if (custom.IsQuery == 1) actions.Add("is_query");
+            if (custom.IsNew == 1) actions.Add("is_new");
+            if (custom.IsUpdate == 1) actions.Add("is_update");
+            if (custom.IsDelete == 1) actions.Add("is_delete");
+            if (custom.IsExport == 1) actions.Add("is_export");
+            return actions;
+        }
+        var page = catalog.ConfigPages.SingleOrDefault(page => page.Id == owner.Id && page.YzProjectId == project && page.YzAdminTypeId == admin)
+            ?? throw new InvalidOperationException($"页面 {owner.Id} 未以相同的项目和后台发布。");
+        var table = catalog.ConfigTables.Single(table => table.Id == page.ConfigTableId);
+        var result = new HashSet<string>(StringComparer.Ordinal) { "is_query", "is_all" };
+        if (page.IsNew == 1) result.Add("is_new");
+        if (PageUpdatePolicy.CanUpdate(page)) result.Add("is_update");
+        if (page.IsDelete == 1) result.Add("is_delete");
+        if (PageExcelPolicy.CanExport(page)) result.Add("is_export");
+        if (PageExcelPolicy.SupportsRecordTransfer(table) && page.IsCopy == 1) result.Add("is_copy");
+        if (PageExcelPolicy.SupportsRecordTransfer(table) && PageExcelPolicy.CanImport(page)) result.Add("is_import");
+        return result;
+    }
+
+    private static Row OwnerRow(string table, Owner owner) =>
+        new(table, Id(owner.Id), new() { ["yz_admin_type_id"] = OptionalId(owner.YzAdminTypeId) });
+
+    private static Row MenuRow(MenuMetadata menu)
+    {
+        var values = new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = Id(menu.YzProjectId), ["yz_admin_type_id"] = Id(menu.YzAdminTypeId),
+            ["parent_menu_id"] = OptionalId(menu.ParentMenuId), ["name"] = menu.Name, ["kind"] = menu.Kind,
+            ["config_page_id"] = OptionalId(menu.ConfigPageId), ["config_custom_page_id"] = OptionalId(menu.ConfigCustomPageId),
+            ["navigate_url"] = menu.NavigateUrl, ["sort_no"] = menu.SortNo, ["icon_name"] = menu.IconName,
+            ["is_hidden"] = menu.IsHidden, ["is_show_count"] = menu.IsShowCount, ["visible_scheme"] = menu.VisibleScheme,
+        };
+        foreach (var (json, sql) in new[] { ("insertTime", "insert_time"), ("updateTime", "update_time"),
+            ("insertManagerId", "insert_manager_id"), ("updateManagerId", "update_manager_id"),
+            ("insertManagerRealName", "insert_manager_real_name"), ("updateManagerRealName", "update_manager_real_name") })
+        {
+            if (!menu.Extra.TryGetValue(json, out var value) || value.ValueKind == JsonValueKind.Null) continue;
+            values[sql] = sql.EndsWith("_time", StringComparison.Ordinal) ? value.GetDateTime() :
+                sql.EndsWith("_id", StringComparison.Ordinal) ? AuditId(value.GetString()) : value.GetString();
+        }
+        return new("config_menu", Id(menu.Id), values);
+    }
+
+    private static int Depth(MenuMetadata menu, IReadOnlyDictionary<string, MenuMetadata> menus)
+    {
+        var depth = 0;
+        while (Empty(menu.ParentMenuId) is { } parent)
+        {
+            if (++depth > 2 || !menus.TryGetValue(parent, out var group) || group.YzAdminTypeId != menu.YzAdminTypeId || group.Kind != "DIRECTORY")
+                throw new InvalidOperationException("菜单树存在循环、跨后台或超出三级的归属。");
+            menu = group;
+        }
+        return depth;
+    }
+
+    private static void RequireCoverage(IEnumerable<string> actual, IEnumerable<string> source, string label)
+    {
+        if (!actual.Order(StringComparer.Ordinal).SequenceEqual(source.Order(StringComparer.Ordinal), StringComparer.Ordinal))
+            throw new InvalidOperationException($"接管计划的{label}范围与原快照不一致。");
+    }
+
+    private static IEnumerable<string> ActiveIds(JsonElement root, string table) =>
+        root.GetProperty(table).EnumerateArray().Where(Active).Select(row => row.GetProperty("id").GetString()!);
+    private static bool Active(JsonElement row) => !row.TryGetProperty("deleteNo", out var deleted) || deleted.ValueKind == JsonValueKind.Null;
+    private static string? Empty(string? id) => string.IsNullOrEmpty(id) ? null : id;
+    private static long? OptionalId(string? id) => Empty(id) is { } value ? Id(value) : null;
+    private static long? AuditId(string? id) => string.IsNullOrWhiteSpace(id) ? null :
+        long.TryParse(id, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value :
+        throw new InvalidOperationException("原菜单审计标识无法按 BIGINT 保留。");
+    internal static long Id(string id) => long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var value) &&
+        value > 0 && value.ToString(CultureInfo.InvariantCulture) == id
+            ? value : throw new InvalidOperationException("接管计划含无效 BIGINT 标识。");
+    internal static (long, string, long) Key(Grant grant) => (grant.Role, grant.Column, grant.Resource);
+    internal static string Digest(byte[] value) => Convert.ToHexStringLower(SHA256.HashData(value));
+    private static string Utf8(byte[] bytes) => Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+}

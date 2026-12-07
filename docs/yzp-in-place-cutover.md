@@ -50,7 +50,7 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 旧宿主启用显式子页授权时，转换结果在 `roleGrants[].pageGrantDocuments` 中保留该角色对应页面的规则。将该对象序列化到同一角色、同一标准页的 `yz_role_permission.permission_values`，覆盖该页的普通动作数组。显式空数组继续阻断该角色从父页、选择来源继承；其他明确授权的角色仍按自身数据范围生效。通过旧补充授权直接获得的标准页动作，也用此文档保留其中可以作为真实父页继承来源的动作。原工作台继续收发原动作数组，保存时从已存在的授权行保留覆盖和来源语义。
 
-工具只读本机文件，输出 `sourceSha256` 和 `readyForApply: false`。相同快照重复生成相同结果。正式执行前仍需接入目标库结构、现有记录与已发布资源核对，以审查后的同一计划导入并验证登录和权限回放。预检材料保留在本机私有目录。
+工具只读本机文件，输出 `sourceSha256` 和 `readyForApply: false`。相同快照重复生成相同结果。目标库现状及实际发布目录通过下一节的命令核对。预检材料保留在本机私有目录。
 
 2026-12-07 离线验证。以原 YZP 提交 `66ce0752` 的已生成项目配置回放菜单结构，自定义页面中的已链接记录用原入口目录补齐归属，输出 30 个菜单、29 个表归属与 47 个页面归属，另列 4 个未分配目录的自定义页。该份源码快照没有实库角色授权文档。角色转换使用合成 V8 文档验证两种导航规则、角色隔离、继承查询、显式允许和空撤权。28 项接管转换测试通过。现有 52 项元数据回归和四个派生目录已在菜单转换引入时核对，平台发布快照两轮逐字一致。
 
@@ -65,17 +65,37 @@ metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --sour
 
 预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则跳过。已有基础表或归属列存在不兼容的结构差异时停止。输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。结构核验先于实际 DDL，正式扩宽仍需重新核对物理属性和索引。
 
+## 目标库数据预览与写入
+
+目标库须已具备预检列及单表菜单，使用本次部署的同项目发布元数据。预览核对物理库和服务器 UUID、原快照、转换摘要、发布的菜单与页面、角色所在后台以及已有目标行。所有指定的配置和权限表均通过实体表与 InnoDB 检查，五张写入表另须有单列 `id` 主键。菜单归属与绑定冲突、目标授权重复或已撤销、目标配置缺失等情况下停止。
+
+```powershell
+node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json > .local/yzp-cutover-plan.json
+$cutover = @('--settings', '.local/yzp-target.settings.json', '--server-uuid', $yzpServerUuid,
+  '--snapshot', '.local/yzp-cutover-snapshot.json', '--plan', '.local/yzp-cutover-plan.json',
+  '--published', '.local/yzp-published-metadata.json')
+metarill cutover data-preview @cutover
+# 完成备份与切换确认后，使用已审核预览返回的 reviewSha256。
+metarill cutover data-apply @cutover --confirm-sha $reviewSha256
+```
+
+执行阶段锁定读取原配置与授权，重新计算摘要后在单个事务插入新菜单、补归属和写入目标授权。旧授权文档保留，新增授权使用非空的旧菜单键 `0`，使原 V8 的空键文档查询继续识别原记录。提交前重新比较预期数据。成功后再次预览应显示零变更，遇到提交回执不确定时也先重新预览。数据命令只涉及菜单、归属及授权，结构升级仍按上节执行。
+
+2026-12-08，以 Release 严格编译运行元数据测试，1,592 项通过、42 项条件跳过，其中接管专项 22 项全部通过。离线事务用例覆盖预览与确认之间的漂移、写到一半失败、提交前回读不符和重复预览零变化，实库专项继续跟踪。
+
+基于已提交的旧 YZP 配置离线核对时，旧 30 个菜单中有 19 个与当前公开发布目录的身份和绑定一致。剩余 11 个涉及旧菜单管理入口、版本页、项目监控和部分业务模块。正式接管前须用实际部署的发布目录核对这些项目，确认哪些继续发布、哪些沿用经确认的替代入口。
+
 ## 当前差异与后续工作
 
 下表来自 YZP 与 Metarill 开发库结构的只读核对。正式目标库仍需单独预检。
 
 | 差异 | 接管时需要完成 |
 | --- | --- |
-| 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 单表树及页面归属离线转换已接通。目标库执行及实际导航验证继续跟踪。 |
-| 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | V8 两种导航规则、显式子页限制和有效资源文档已可生成离线计划。目标授权写入及普通账号权限回放继续跟踪。 |
+| 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 单表树、页面归属的离线转换和事务写入入口已实现。实际发布目录对齐及导航验证继续跟踪。 |
+| 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | V8 两种导航规则、显式子页限制和有效资源文档可生成离线计划，事务写入已实现。实库执行及普通账号权限回放继续跟踪。 |
 | `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证和扩宽预检已接通。登录保留原摘要，主动改密写 PBKDF2。实际扩宽、旧账号登录和回退演练继续跟踪。 |
 | 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 已纳入结构预检。实际升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
-待实现显式、可重跑的升级程序。先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核；保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。
+继续实现显式、可重跑的结构升级。先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核；保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。

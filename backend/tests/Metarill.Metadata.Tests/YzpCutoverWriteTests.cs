@@ -1,0 +1,212 @@
+using System.Text;
+using System.Text.Json;
+using Metarill.Cli;
+using Metarill.Data;
+using Xunit;
+using static Metarill.Cli.YzpCutoverWriteCommand;
+using static Metarill.Cli.YzpCutoverWritePlan;
+
+namespace Metarill.Metadata.Tests;
+
+public sealed class YzpCutoverWriteTests
+{
+    private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
+    private static readonly byte[] Source = Bytes("""
+        {"schemaVersion":1,"yzProjectId":"101","permissionMode":"RESOURCE",
+         "permissionFlags":{"supplementalEnabled":true,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true},
+         "yzAdminTypes":[{"id":"102"}],"configFirstMenus":[{"id":"109","yzAdminTypeId":"102"}],"configSecondMenus":[{"id":"110"}],
+         "configTables":[{"id":"103","configFirstMenuId":"109"}],
+         "configPages":[{"id":"104","configFirstMenuId":"109"},{"id":"105","configFirstMenuId":"109"}],
+         "configCustomPages":[{"id":"106","configFirstMenuId":"109"}],"yzRoles":[{"id":"107","yzAdminTypeId":"102"}]}
+        """);
+    private static readonly byte[] Published = Bytes("""
+        {"yzProjectId":"101","databaseProvider":"mysql","yzAdminTypes":[{"id":"102","yzProjectId":"101"}],
+         "configTables":[{"id":"103","tableName":"record","yzProjectId":"101"}],
+         "configPages":[{"id":"104","configTableId":"103","yzProjectId":"101","yzAdminTypeId":"102"},
+                        {"id":"105","configTableId":"103","yzProjectId":"101","yzAdminTypeId":"102"}],
+         "configCustomPages":[{"id":"106","yzProjectId":"101","yzAdminTypeId":"102","isQuery":1}],
+         "configMenus":[{"id":"109","yzProjectId":"101","yzAdminTypeId":"102","kind":"DIRECTORY"},
+                        {"id":"110","parentMenuId":"109","yzProjectId":"101","yzAdminTypeId":"102","kind":"GENERATED_PAGE","configPageId":"105"}],
+         "configButtons":[{"id":"112","configPageId":"104"}],
+         "configChildren":[{"id":"111","parentConfigPageId":"104","childConfigPageId":"105"}]}
+        """);
+
+    [Fact]
+    public void Write_plan_binds_source_and_publication_and_preserves_empty_override()
+    {
+        var plan = Create();
+        Assert.Equal([109L, 110L], plan.Menus.Select(row => row.Id));
+        Assert.Equal(0L, plan.Menus[0].Values["insert_manager_id"]);
+        Assert.Equal(4, plan.Owners.Count);
+        Assert.Equal(4, plan.Grants.Count);
+        var grant = Assert.Single(plan.Grants, grant => grant.Column == "config_page_id" && grant.Resource == 105);
+        using var document = JsonDocument.Parse(grant.Document);
+        Assert.True(document.RootElement.GetProperty("childOverride").GetBoolean());
+        Assert.Empty(document.RootElement.GetProperty("actions").EnumerateArray());
+        Assert.Throws<InvalidOperationException>(() => Read([.. Source, (byte)' '], Conversion(), Published));
+        Assert.Throws<InvalidOperationException>(() => Read(Source, Conversion(),
+            Bytes(Encoding.UTF8.GetString(Published).Replace("\"configPageId\":\"105\"", "\"configPageId\":\"104\"", StringComparison.Ordinal))));
+        Assert.Throws<InvalidOperationException>(() => Read(Source,
+            Bytes(Encoding.UTF8.GetString(Conversion()).Replace("\"buttonIds\":[\"112\"]", "\"buttonIds\":[\"500\"]", StringComparison.Ordinal)), Published));
+    }
+
+    [Fact]
+    public async Task Apply_entry_requires_a_review_digest_before_accessing_input_or_database()
+    {
+        using var output = new StringWriter();
+        string[] args = ["cutover", "data-apply", "--settings", "unused-settings", "--server-uuid", Database.ServerId,
+            "--snapshot", "unused-source", "--plan", "unused-plan", "--published", "unused-catalog"];
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(args, output));
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync([.. args, "--confirm-sha", "bad"], output));
+        Assert.Empty(output.ToString());
+    }
+
+    [Fact]
+    public async Task Preview_writes_nothing_and_fresh_review_after_commit_is_a_noop()
+    {
+        var plan = Create();
+        var db = new MemoryTarget(plan);
+        var preview = await PreviewAsync(plan, Database, db, default);
+        Assert.Equal(2, preview.Changes.Menus.Count);
+        Assert.Equal(4, preview.Changes.Owners.Count);
+        Assert.Equal(4, preview.Changes.Grants.Count);
+        Assert.Equal(0, db.Writes);
+        await ApplyAsync(plan, Database, db, ReviewDigest(preview), default);
+        Assert.Equal(10, db.Writes);
+        Assert.Equal(1, db.Commits);
+
+        var next = await PreviewAsync(plan, Database, db, default);
+        Assert.True(next.Changes.Empty);
+        await ApplyAsync(plan, Database, db, ReviewDigest(next), default);
+        Assert.Equal(10, db.Writes);
+        Assert.Equal(2, db.Commits);
+    }
+
+    [Theory]
+    [InlineData("database")]
+    [InlineData("row")]
+    [InlineData("write")]
+    [InlineData("readback")]
+    public async Task Apply_never_commits_drift_or_a_partial_transaction(string scenario)
+    {
+        var plan = Create();
+        var db = new MemoryTarget(plan);
+        var preview = await PreviewAsync(plan, Database, db, default);
+        var target = scenario == "database" ? Database with { ServerId = Guid.Empty.ToString("D") } : Database;
+        if (scenario == "row") db.Rows[("config_custom_page", 106)]["is_query"] = 1;
+        db.FailAt = scenario == "write" ? 3 : null;
+        db.SkipLastGrant = scenario == "readback";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, target, db, ReviewDigest(preview), default));
+        Assert.Equal(0, db.Commits);
+        Assert.DoesNotContain(("config_menu", 109L), db.Rows.Keys);
+        Assert.Empty(db.Grants);
+        if (scenario is "row" or "database") Assert.Equal(0, db.Writes);
+    }
+
+    [Theory]
+    [InlineData("menu-tombstone")]
+    [InlineData("foreign-owner")]
+    [InlineData("legacy-document-marker")]
+    [InlineData("revoked-grant")]
+    [InlineData("duplicate-grant")]
+    public async Task Preview_rejects_existing_conflicts_and_revoked_target_grants(string scenario)
+    {
+        var plan = Create();
+        var db = new MemoryTarget(plan);
+        var grant = plan.Grants[0];
+        switch (scenario)
+        {
+            case "menu-tombstone":
+                db.Rows[("config_menu", 109)] = new() { ["delete_no"] = DateTime.UnixEpoch };
+                break;
+            case "foreign-owner":
+                db.Rows[("config_page", 104)]["yz_admin_type_id"] = 200L;
+                break;
+            case "legacy-document-marker":
+                db.Grants.Add(new(grant, "", plan.Project, Deleted: false));
+                break;
+            case "revoked-grant":
+                db.Grants.Add(new(grant, "0", plan.Project, Deleted: true));
+                break;
+            case "duplicate-grant":
+                db.Grants.AddRange([new(grant, "0", plan.Project, Deleted: false), new(grant, "0", plan.Project, Deleted: false)]);
+                break;
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PreviewAsync(plan, Database, db, default));
+        Assert.Equal(0, db.Writes);
+    }
+
+    private static YzpCutoverWritePlan Create() => Read(Source, Conversion(), Published);
+    private static byte[] Bytes(string value) => Encoding.UTF8.GetBytes(value);
+    private static byte[] Conversion() => Bytes("""
+        {"schemaVersion":1,"readyForApply":false,"sourceSha256":"SOURCE_SHA","yzProjectId":"101",
+         "permissionFlags":{"supplementalEnabled":true,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true},
+         "configMenus":[{"id":"110","parentMenuId":"109","yzProjectId":"101","yzAdminTypeId":"102","name":"子页","kind":"GENERATED_PAGE","configPageId":"105"},
+                        {"id":"109","yzProjectId":"101","yzAdminTypeId":"102","name":"目录","kind":"DIRECTORY","insertManagerId":"0"}],
+         "tableOwners":[{"id":"103","yzAdminTypeId":"102"}],
+         "pageOwners":[{"id":"104","kind":"GENERATED_PAGE","yzAdminTypeId":"102"},{"id":"105","kind":"GENERATED_PAGE","yzAdminTypeId":"102"},
+                       {"id":"106","kind":"CUSTOM_PAGE","yzAdminTypeId":"102","isQuery":1}],
+         "roleGrants":[{"roleId":"107","yzAdminTypeId":"102","menuIds":["110"],"buttonIds":["112"],
+                        "pagePermissions":{"104":["is_query"],"105":[]},
+                        "pageGrantDocuments":{"105":{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}}}],
+         "unassignedCustomPageIds":[]}
+        """.Replace("SOURCE_SHA", Digest(Source), StringComparison.Ordinal));
+
+    /// <summary>模拟事务只在确认提交时发布数据。测试执行真实的摘要比较和回读协调流程。</summary>
+    private sealed class MemoryTarget(YzpCutoverWritePlan plan) : ITargetTransaction
+    {
+        internal Dictionary<(string, long), Dictionary<string, object?>> Rows { get; private set; } =
+            plan.Owners.ToDictionary(row => (row.Table, row.Id), row =>
+            {
+                var values = row.Values.Keys.ToDictionary(key => key, _ => (object?)null);
+                values.Add("delete_no", null);
+                return values;
+            });
+        internal List<FoundGrant> Grants { get; private set; } = [];
+        private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
+        private List<FoundGrant>? workingGrants;
+        internal int Writes { get; private set; }
+        internal int Commits { get; private set; }
+        internal int? FailAt { get; set; }
+        internal bool SkipLastGrant { get; set; }
+
+        public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants));
+
+        public Task WriteAsync(Pending changes, CancellationToken token)
+        {
+            workingRows = Rows.ToDictionary(entry => entry.Key, entry => new Dictionary<string, object?>(entry.Value));
+            workingGrants = [.. Grants];
+            foreach (var menu in changes.Menus)
+            {
+                Write();
+                workingRows[(menu.Table, menu.Id)] = new(menu.Values) { ["delete_no"] = null };
+            }
+            foreach (var owner in changes.Owners)
+            {
+                Write();
+                foreach (var (key, value) in owner.Row.Values) workingRows[(owner.Row.Table, owner.Row.Id)][key] = value;
+            }
+            foreach (var grant in changes.Grants.Take(SkipLastGrant ? changes.Grants.Count - 1 : changes.Grants.Count))
+            {
+                Write();
+                workingGrants.Add(new(grant, "0", plan.Project, Deleted: false));
+            }
+            return Task.CompletedTask;
+
+            void Write()
+            {
+                if (++Writes == FailAt) throw new InvalidOperationException("合成写入失败。");
+            }
+        }
+
+        public Task CommitAsync(CancellationToken token)
+        {
+            Commits++;
+            if (workingRows is not null) Rows = workingRows;
+            if (workingGrants is not null) Grants = workingGrants;
+            workingRows = null;
+            workingGrants = null;
+            return Task.CompletedTask;
+        }
+    }
+}
