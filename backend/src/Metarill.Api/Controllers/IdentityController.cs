@@ -1,4 +1,5 @@
 using Metarill.Core.Contracts;
+using Metarill.Core.Security;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Menus;
 using Metarill.Runtime.Persistence;
@@ -46,13 +47,40 @@ public sealed class IdentityController(AuthenticationService authentication,Http
             : identity.ButtonIds;
         return new{isSuper=identity.Actor.IsAdministrator,pagePermissions=pages,buttonPermissions=identity.AppendCustomPagePermissions(pages,buttons)};
     }
-    [HttpGet("edit_password")]public async Task<R<object>> ChangePassword([FromQuery]string oldPwd,[FromQuery]string pwd,CancellationToken cancellationToken)
+    /// <summary>原改密页区分密码校验和登录失败，密码摘要及旧会话在同一事务内更新。</summary>
+    [HttpGet("edit_password")]
+    public Task<R<object>> ChangePassword([FromQuery]string oldPwd, [FromQuery]string pwd, CancellationToken cancellationToken)
     {
-        var actor=authorization.RequireActor();var row=(await store.ReadAsync("yz_manager",new Dictionary<string,object?>{{"id",actor.AccountId}},cancellationToken)).Single();
-        if(!PasswordHasher.Verify(oldPwd,SqlRowStore.Text(row,"password")))throw new UnauthorizedAccessException("旧密码不正确。");
-        await store.UpdateAsync("yz_manager",actor.AccountId,new Dictionary<string,object?>{{"password",PasswordHasher.Hash(pwd)}},cancellationToken);
-        foreach(var session in await store.ReadAsync("sys_session",new Dictionary<string,object?>{{"account_id",actor.AccountId}},cancellationToken))await authentication.LogoutAsync(SqlRowStore.Id(session),cancellationToken);
-        return R<object>.Success();
+        var identity = authorization.RequireIdentity();
+        var accountId = identity.Actor.AccountId;
+        return store.Session.InTransactionAsync(async () =>
+        {
+            // 登录同样先锁账号，确保验证旧密码后的会话签发不会跨过本次改密提交。
+            var account = (await store.ReadForUpdateAsync("yz_manager", new Dictionary<string, object?> { ["id"] = accountId }, cancellationToken)).SingleOrDefault();
+            if (account is null || !AuthenticationService.AccountActive(account) ||
+                SqlRowStore.Text(account, "yz_admin_type_id") != identity.PrincipalAdminTypeId)
+                throw new WebSessionExpiredException();
+            var sessions = await store.ReadForUpdateAsync("sys_session", new Dictionary<string, object?> { ["account_id"] = accountId }, cancellationToken);
+            if (!sessions.Any(session => SqlRowStore.Id(session) == identity.SessionId &&
+                SqlRowStore.Text(session, "kind") == "web" && session.GetValueOrDefault("grant_id") is null &&
+                session.GetValueOrDefault("expires_at") is DateTime expiresAt && expiresAt > DateTime.UtcNow))
+                throw new WebSessionExpiredException();
+
+            if (!PasswordHasher.Verify(oldPwd, SqlRowStore.Text(account, "password")))
+                throw new BusinessRuleException("原密码不正确");
+            if (string.Equals(oldPwd, pwd, StringComparison.Ordinal))
+                throw new BusinessRuleException("新旧密码不能相同");
+
+            var changed = await store.UpdateAsync("yz_manager", accountId, new Dictionary<string, object?>
+                { ["password"] = PasswordHasher.Hash(pwd) }, cancellationToken);
+            if (changed != 1) throw new InvalidOperationException("密码修改失败，请重试。");
+            var revokedAt = DateTime.UtcNow;
+            foreach (var session in sessions)
+                if (await store.UpdateAsync("sys_session", SqlRowStore.Id(session), new Dictionary<string, object?>
+                    { ["delete_no"] = revokedAt }, cancellationToken) != 1)
+                    throw new InvalidOperationException("密码修改失败，请重试。");
+            return R<object>.Success();
+        }, cancellationToken);
     }
 }
 [ApiController,Route("api/admin/sys/index")]
