@@ -35,6 +35,17 @@ public sealed class NonRedundantFileValueTests
         var catalog=NonRedundantApplicationFixture.Catalog("mt_nrf_offline",true);var column=catalog.ConfigColumns.Single(column=>column.Id=="112");
         if(scenario=="multi")column.ControlKind="MultiCheckBoxDatabase";
         else{column.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);column.Extra["columnFullName"]=JsonSerializer.SerializeToElement("customer.attachments");}
-        var model=GenerationModel.Create(catalog,"Example.NonRedFiles");var table=model.Tables.Single(table=>table.Source.Id=="1");Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.ForPage(model,table,table.Pages[0]));
+        if (scenario == "multi")
+        {
+            // 保留附件专用配置时，复选解析在建模阶段就应拒绝，阻止生成宽候选。
+            var error = Assert.Throws<InvalidOperationException>(() => GenerationModel.Create(catalog, "Example.NonRedFiles"));
+            Assert.Contains("数据库复选配置包含未证明的查询", error.Message);
+        }
+        else
+        {
+            var model = GenerationModel.Create(catalog, "Example.NonRedFiles");
+            var table = model.Tables.Single(table => table.Source.Id == "1");
+            Assert.Throws<InvalidOperationException>(() => NonRedundantReadCompilation.ForPage(model, table, table.Pages[0]));
+        }
     }
 }

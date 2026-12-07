@@ -31,18 +31,15 @@ public sealed class NonRedundantCrossFullTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>未知导入模式、隐藏坏链和未发布目标都必须在创建输出目录前拒绝。</summary>
-    [Theory][InlineData("unknownImportMode")][InlineData("pageOrder")][InlineData("targetRealm")][InlineData("hiddenBad")][InlineData("targetGlobal")][InlineData("unknownContext")][InlineData("hiddenTargetRealm")][InlineData("targetTableRealm")][InlineData("idPropertyName")][InlineData("namePropertyName")][InlineData("propertyCase")][InlineData("propertyType")][InlineData("prefixEmpty")][InlineData("prefixUpper")][InlineData("keyWhitespace")][InlineData("joinerWhitespace")]
+    [Theory][InlineData("unknownImportMode")][InlineData("pageOrder")][InlineData("targetRealm")][InlineData("hiddenBad")][InlineData("targetGlobal")][InlineData("unknownContext")][InlineData("hiddenTargetRealm")][InlineData("targetTableRealm")][InlineData("idPropertyName")][InlineData("namePropertyName")][InlineData("propertyCase")][InlineData("propertyType")][InlineData("prefixUpper")]
     public void Full_cross_keeps_actual_unproven_uses_and_target_realms_gated(string kind)
     {
         var catalog=Catalog("string","int64",false);var page=catalog.ConfigPages.Single(page=>page.Id=="201");
-        if(kind.StartsWith("prefix",StringComparison.Ordinal)||kind is "keyWhitespace" or "joinerWhitespace")
+        if(kind=="prefixUpper")
         {
             var column=catalog.ConfigColumns.Single(column=>column.Id=="25");var json=JsonNode.Parse(column.ControlDetail)!;
-            if(kind.StartsWith("prefix",StringComparison.Ordinal))
-            {
-                json["levels"]![0]!["columnPrefix"]=kind=="prefixEmpty"?"":"COUNTRY";var removed=catalog.ConfigPages.Where(page=>page.ConfigTableId=="2"&&page.Id!="201").Select(page=>page.Id).ToHashSet();catalog.ConfigPages.RemoveAll(page=>removed.Contains(page.Id));catalog.ConfigPageColumns.RemoveAll(field=>removed.Contains(field.ConfigPageId));
-            }
-            else if(kind=="keyWhitespace")json["levels"]![0]!["key"]=" ";else json["displayJoiner"]=" ";column.ControlDetail=json.ToJsonString();
+            json["levels"]![0]!["columnPrefix"]="COUNTRY";var removed=catalog.ConfigPages.Where(page=>page.ConfigTableId=="2"&&page.Id!="201").Select(page=>page.Id).ToHashSet();catalog.ConfigPages.RemoveAll(page=>removed.Contains(page.Id));catalog.ConfigPageColumns.RemoveAll(field=>removed.Contains(field.ConfigPageId));
+            column.ControlDetail=json.ToJsonString();
         }
         if(kind is "idPropertyName" or "namePropertyName" or "propertyCase" or "propertyType")
         {
@@ -62,18 +59,24 @@ public sealed class NonRedundantCrossFullTests
         if(kind=="hiddenBad"){catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="80");catalog.ConfigColumns.Single(column=>column.Id=="80").ControlDetail="{\"sourceMode\":\"crossTable\",\"levels\":[]}";}
         if(kind=="hiddenTargetRealm"){catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId is "25" or "80");catalog.ConfigPages.Single(page=>page.Id=="301").YzProjectId="";}
         if(kind=="targetTableRealm")catalog.ConfigTables.Single(table=>table.Id=="3").YzProjectId="";
-        if(kind=="targetGlobal")catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(kind=="targetGlobal")
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND id=@unknown_global_scope";
+        }
         if(kind=="unknownContext")catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND status=@unknown";
         var output=Path.Combine(Path.GetTempPath(),"metarill-cross-full-gate",Guid.NewGuid().ToString("N"));Assert.Throws<InvalidOperationException>(()=>new ApplicationPackager().Create(catalog,output,"Example.CrossFullGate",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));if(Directory.Exists(Path.GetDirectoryName(output)))Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(output)!,Path.GetFileName(output)+".staging-*"));
     }
     /// <summary>表字段留空时原级联回退到斜杠，完整包仍保留原字段和发布边界。</summary>
-    [Fact]
-    public void Empty_table_display_joiner_uses_slash_in_the_original_full_package()
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Empty_table_display_joiner_uses_slash_in_the_original_full_package(string joiner)
     {
         var catalog = Catalog("string", "int64", false);
         var column = catalog.ConfigColumns.Single(item => item.Id == "25");
         var control = JsonNode.Parse(column.ControlDetail)!.AsObject();
-        control["displayJoiner"] = "";
+        control["displayJoiner"] = joiner;
         column.ControlDetail = control.ToJsonString();
         var model = GenerationModel.Create(catalog, "Example.CrossFullJoiner");
         var table = model.Tables.Single(item => item.Source.Id == "2");
@@ -81,6 +84,33 @@ public sealed class NonRedundantCrossFullTests
         var source = table.Columns.Single(item => item.Source.Id == column.Id);
         Assert.Equal("/", CrossTableReadCompilation.Resolve(model, table, page, source).Definition!.Joiner);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+    }
+
+    /// <summary>原配置的空标识和前缀分别沿实际目标表名，完整包验证继续使用解析后的层定义。</summary>
+    [Theory]
+    [InlineData("key", " ")]
+    [InlineData("columnPrefix", "")]
+    public void Blank_level_name_uses_the_target_table_in_full_application(string property, string value)
+    {
+        var catalog = Catalog("string", "int64", false);
+        var column = catalog.ConfigColumns.Single(item => item.Id == "25");
+        var control = JsonNode.Parse(column.ControlDetail)!;
+        control["levels"]![0]![property] = value;
+        column.ControlDetail = control.ToJsonString();
+        if (property == "columnPrefix")
+        {
+            var otherPages = catalog.ConfigPages.Where(page => page.ConfigTableId == "2" && page.Id != "201")
+                .Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
+            catalog.ConfigPages.RemoveAll(page => otherPages.Contains(page.Id));
+            catalog.ConfigPageColumns.RemoveAll(field => otherPages.Contains(field.ConfigPageId));
+        }
+        var model = GenerationModel.Create(catalog, "Example.CrossFullDefaultLevel");
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = table.Pages.Single(item => item.Source.Id == "201");
+        var source = table.Columns.Single(item => item.Source.Id == column.Id);
+        var layer = CrossTableReadCompilation.Resolve(model, table, page, source).Definition!.Levels[0];
+        Assert.Equal(layer.Target.Source.TableName, property == "key" ? layer.Key : layer.Prefix);
         new FrontendPackager().Validate(catalog);
     }
 

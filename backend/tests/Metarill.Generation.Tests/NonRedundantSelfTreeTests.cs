@@ -541,7 +541,21 @@ public sealed class NonRedundantSelfTreeTests
                 runtime.Add("NrTreeTree", row);
             }
 
-            targetPage.WhereSql = keepsProjectColumn&&!projectTarget ? "yz_project_id=@current_yz_project_id" : "status=@parent_id";
+            if (keepsProjectColumn && !projectTarget)
+            {
+                // 限定当前项目的全局树要求业务来源也能证明真实行项目。
+                targetPage.WhereSql = "yz_project_id=@current_yz_project_id";
+                if (globalSource && sourceProjectType is null)
+                {
+                    var failure = Assert.Throws<InvalidOperationException>(() => new FrontendPackager().Validate(catalog));
+                    Assert.Contains("限定项目的树需要来源表保留真实行项目归属", failure.Message);
+                }
+                else
+                {
+                    new FrontendPackager().Validate(catalog);
+                }
+            }
+            targetPage.WhereSql = "status=@parent_id";
             Assert.Throws<InvalidOperationException>(() => new FrontendPackager().Validate(catalog));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
@@ -646,9 +660,7 @@ public sealed class NonRedundantSelfTreeTests
             {
                 var targetCode=await File.ReadAllTextAsync(Path.Combine(output,"Services/GlobalBusinessTreeService.g.cs"));
                 Assert.Contains("[\"node_business_key\"] = entity.NodeBusinessKey",targetCode);
-                if(sourceScope=="ordinary")
-                    Assert.Equal("node_business_key",Assert.Single(RelationPropagationCompilation.Bindings(model)).TargetKey);
-                else DerivedSelfTreeTests.AssertBusinessKeyMaintenance(assembly,ns,"2","global_business_tree",nameTable:null,
+                DerivedSelfTreeTests.AssertBusinessKeyMaintenance(assembly,ns,"2","global_business_tree",nameTable:null,
                     expectedProjectType:projectTarget?targetProject.LogicalType:"");
             }
         }
@@ -920,7 +932,7 @@ public sealed class NonRedundantSelfTreeTests
             Assert.True(runtime.Snapshots > 0);
             foreach (var excluded in new[] { disabled, removed, "9007199254741994", foreignProjectParent })
             {
-                await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.Export(new PageRequest { ParentId = excluded }));
+                await Assert.ThrowsAsync<RecordParentScopeException>(() => runtime.Export(new PageRequest { ParentId = excluded }));
                 await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.Import([], excluded));
             }
             await Assert.ThrowsAsync<ArgumentException>(() => runtime.Export(new PageRequest { ParentId = "0" + accepted }));

@@ -319,7 +319,8 @@ public sealed class NonRedundantCrossTargetsTests
         if(kind=="credential"){c.ConfigColumns.Single(x=>x.Id=="62").ColumnName="password";c.ConfigColumns.Single(x=>x.Id=="32").Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.password");}
         if(kind=="array")c.ConfigColumns.Single(x=>x.Id=="62").ControlKind="FileLibrary";
         if(kind=="derivedParent"){var p=c.ConfigColumns.Single(x=>x.Id=="45");p.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);p.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.id");}
-        if(kind=="derivedScope")c.ConfigPages.Single(x=>x.Id=="301").WhereSql+=" AND name='未证明条件'";
+        // 已发布的派生名称可用于固定条件，未声明的逻辑字段必须继续拒绝。
+        if(kind=="derivedScope")c.ConfigPages.Single(x=>x.Id=="301").WhereSql+=" AND unpublished_derived_name='未证明条件'";
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-invalid-cross-target");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidCrossTarget",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }
     /// <summary>沿已接通的追加与首列覆盖规则验证独立 R0 派生目标的完整包。</summary>

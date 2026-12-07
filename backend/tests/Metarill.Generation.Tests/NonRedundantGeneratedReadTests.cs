@@ -437,7 +437,7 @@ public sealed class NonRedundantGeneratedReadTests
                 candidateSql.GetType().GetField("constants",instance)!.GetValue(candidateSql));
             Assert.Contains("停用品牌",candidateConstants.Values);
         }
-        if(labelType is null)Assert.Contains("""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+        if(labelType is null)Assert.Contains("""scope.Filters.Add(FixedReadFilter.ForTextLabel("short_name",cell.ToString()))""",service);
         var scope=Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,["customer_name"]),item=>item.ColumnId=="15");
         Assert.Equal(alternatePage?"202":"201",scope.PageId);
         var forged=scope with{DisplayNameColumnId="25"};
@@ -1726,7 +1726,7 @@ public sealed class NonRedundantGeneratedReadTests
             Assert.Contains("active",label);
             Assert.Contains("`name`",label);
         }
-        Assert.Contains("""scope.Filters.Add(new("area_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+        Assert.Contains("""scope.Filters.Add(FixedReadFilter.ForTextLabel("area_name",cell.ToString()))""",service);
     }
 
     /// <summary>原 List 绑定全局业务字典页时，只按实际物理父级和常量限定候选。</summary>
@@ -2358,8 +2358,8 @@ public sealed class NonRedundantGeneratedReadTests
                     }
                     if(alternateType is null)
                         Assert.Contains(excelOverride
-                            ?"""filters.Add(new("short_name",FixedReadComparison.Equal,label))"""
-                            :"""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+                            ?"""filters.Add(FixedReadFilter.ForTextLabel("short_name",cell.ToString()))"""
+                            :"""scope.Filters.Add(FixedReadFilter.ForTextLabel("short_name",cell.ToString()))""",service);
                 }
                 var alternatePage=table.Pages.Single(page=>page.Source.Id=="104");
                 if(alternateType is not null)
@@ -2584,7 +2584,7 @@ public sealed class NonRedundantGeneratedReadTests
                 sql.GetType().GetField("constants",instance)!.GetValue(sql));
             Assert.Contains("停用品牌",constants.Values);
         }
-        Assert.Contains("""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+        Assert.Contains("""scope.Filters.Add(FixedReadFilter.ForTextLabel("short_name",cell.ToString()))""",service);
     }
 
     /// <summary>简称经过另一份显式全局字典，实际发布页排除停用品牌。</summary>
