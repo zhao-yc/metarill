@@ -83,8 +83,24 @@ internal static class CrossTableReadCompilation
                     if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("父键未指向上一层。");
                 }
                 if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"))return Gap("目标缺少项目归属或明确全局声明。");
+                string? pageNameField = null;
+                string? boundPageId = null;
+                if (result.Count < storedLevels.Count &&
+                    !storedLevels[result.Count].NameField.Equals(name.Source.ColumnName, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 页级名称不重新挑选候选页，原字典页必须开放新名称。
+                    var stored = storedLevels[result.Count];
+                    var original = target.Columns.SingleOrDefault(column =>
+                        column.Source.ColumnName.Equals(stored.NameField, StringComparison.OrdinalIgnoreCase));
+                    if (original is null || CrossTableStorageColumns.DictionaryNameOverridePage(model.Catalog, target.Source,
+                            original.Source, name.Source, stored.ParentField) is not { } boundPage)
+                        return Gap("跨表页面名称须在原表级使用的同一字典页开放。");
+                    pageNameField = name.Source.ColumnName;
+                    boundPageId = boundPage.Id;
+                }
                 // 普通下拉附带的名称投影不能成为级联字典。已存联接名称须在实际页面配置中开放。
                 var pages=target.Pages.Where(candidate=>!candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&
+                    (boundPageId is null||candidate.Source.Id==boundPageId)&&
                     candidate.Readable.Any(column=>column.Source.Id==name.Source.Id)&&
                     (!storedName||candidate.ListColumns.Concat(candidate.DetailColumns).Any(column=>column.Source.Id==name.Source.Id))&&
                     (parent is null||candidate.Readable.Any(column=>column.Source.Id==parent.Source.Id))).ToArray();
@@ -110,9 +126,7 @@ internal static class CrossTableReadCompilation
                 result.Add(new(key, prefix, target, pages[0], name, parent, order, derived, nameDependencies, joinedOrder.Length > 0,keyColumn)
                 {
                     StorageRoleKey = storageRoles?.GetValueOrDefault(key) ?? key,
-                    PageNameField = result.Count < storedLevels.Count &&
-                        !storedLevels[result.Count].NameField.Equals(name.Source.ColumnName, StringComparison.OrdinalIgnoreCase)
-                        ? name.Source.ColumnName : null
+                    PageNameField = pageNameField
                 });
             }
             if(result[^1].Prefix+"_id"!=source.Source.ColumnName)return Gap("末级前缀与来源叶子字段不一致。");

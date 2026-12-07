@@ -101,21 +101,28 @@ public static class CrossTableStorageColumns
     /// <summary>查找层级使用的唯一可读字典页。中间层还须开放实际父键。</summary>
     public static PageMetadata? DictionaryListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string parentField)
     {
+        var pages = DictionaryListPages(catalog, target, name, parentField).Take(2).ToArray();
+        return pages is [var page] ? page : null;
+    }
+
+    /// <summary>有表级绑定时，只核对实际字典页的投影和范围。</summary>
+    private static IEnumerable<PageMetadata> DictionaryListPages(MetadataCatalog catalog, TableMetadata target,
+        ColumnMetadata name, string parentField, string? pageId = null)
+    {
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)).ToArray();
         var parent=columns.SingleOrDefault(column=>string.Equals(column.ColumnName,parentField,StringComparison.OrdinalIgnoreCase));
-        if(parentField.Length>0&&parent is null)return null;
+        if(parentField.Length>0&&parent is null)return [];
         // 实体主键本来就由生成页返回，仍按本层实际父字段确定唯一候选页。
         var primaryLabel = name.ColumnName == "id" && name.LogicalType == "int64" &&
             GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog, target), target, name);
         var namePages = primaryLabel ? null : ReadablePages(name.Id);
         var parentPages = parent is null ? null : ReadablePages(parent.Id);
-        var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&
+        return catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&(pageId is null||page.Id==pageId)&&
             namePages?.Contains(page.Id)!=false&&parentPages?.Contains(page.Id)!=false&&
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
             !FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName)).Variables.Any(variable=>
                 variable.Equals("parent_id",StringComparison.OrdinalIgnoreCase)||
-                variable.Equals("parentId",StringComparison.OrdinalIgnoreCase))).ToArray();
-        return pages.Length==1?pages[0]:null;
+                variable.Equals("parentId",StringComparison.OrdinalIgnoreCase)));
 
         HashSet<string> ReadablePages(string fieldId)=>catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==fieldId&&
             (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit)))
@@ -136,7 +143,7 @@ public static class CrossTableStorageColumns
             ArrayFieldControl.UsesJsonArray(replacement.LogicalType, replacement.ControlKind))
             return null;
         var page = DictionaryListPage(catalog, target, original, parentField);
-        return page is not null && DictionaryListPage(catalog, target, replacement, parentField)?.Id == page.Id
+        return page is not null && DictionaryListPages(catalog, target, replacement, parentField, page.Id).Any()
             ? page : null;
     }
 

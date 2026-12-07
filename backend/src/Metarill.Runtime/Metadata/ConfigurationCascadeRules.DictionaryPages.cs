@@ -391,7 +391,7 @@ internal static partial class ConfigurationCascadeRules
         if (removedColumnId is not null && (removed is null || removed.ColumnName == "id" || !projected[pageId].Contains(removed.Id))) return;
         await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
             (source, overlay) => Task.FromResult(survivingOwners.Contains(source.ConfigTableId)
-                ? Conflict(overlay ?? source.ControlDetail, source) : null), token,
+                ? Conflict(source, overlay) : null), token,
             deletedPages: deletedPages, requireActivePageOwner: true);
         if (newPage || activatingPage is not null || publishing is not null && !effectiveProjection.SetEquals(projected[pageId]))
         {
@@ -406,9 +406,16 @@ internal static partial class ConfigurationCascadeRules
                 columns.Values, newPage, token);
         }
 
-        string? Conflict(string detail, ColumnMetadata source)
+        string? Conflict(ColumnMetadata source, string? overlay)
         {
-            if (ReadTargetNodes(detail, source) is not { } parsed) return null;
+            if (ReadTargetNodes(overlay ?? source.ControlDetail, source) is not { } parsed) return null;
+            IReadOnlyList<CrossTableDictionaryLevel> baseline = [];
+            if (overlay is not null && parsed.CrossTable && source.IsVirtualColumn == 0 && !IsJoinColumn(source) &&
+                tables.SingleOrDefault(row => SqlRowStore.Text(row, "id") == source.ConfigTableId) is { } owner &&
+                MetadataRepository.DecodeRow<TableMetadata>(owner) is { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 } &&
+                CrossTableStorageColumns.KeepsDefinition(source.ControlDetail, overlay, allowPageRoleAliases: true, allowPageNames: true))
+                baseline = CrossTableStorageColumns.DictionaryLevels(source);
+
             for (var index = 0; index < parsed.Nodes.Length; index++)
             {
                 var node = parsed.Nodes[index];
@@ -416,6 +423,17 @@ internal static partial class ConfigurationCascadeRules
                 var name = StringValue(node, "nameField");
                 if (string.IsNullOrWhiteSpace(name)) name = "name";
                 var parent = !parsed.CrossTable || index > 0 ? StringValue(node, "parentField") : null;
+                if (index < baseline.Count && !baseline[index].NameField.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 页面名称只依赖表级已绑定的字典页。其他页可发布同名，仍须保留实际页的投影。
+                    if (!introducingCandidate && candidates.Where(candidate =>
+                            ReadsColumn(projected[candidate], baseline[index].NameField) &&
+                            ReadsColumn(projected[candidate], parent)).Take(2).ToArray() is [var bound] &&
+                        bound == pageId && ReadsColumn(projected[pageId], name) &&
+                        (removed is null || RemovesRequiredProjection(node, removed, name, parent)))
+                        return $"级联候选页 {pageId}（{tableName}）";
+                    continue;
+                }
                 if (introducingCandidate)
                 {
                     if (!ReadsColumn(effectiveProjection, name) || !ReadsColumn(effectiveProjection, parent) ||

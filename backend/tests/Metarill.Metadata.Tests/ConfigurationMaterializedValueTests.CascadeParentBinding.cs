@@ -46,6 +46,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 12L)));
         Publish(330, 33, 123);
         Publish(331, 33, 125);
+        Publish(332, 33, 124, visible: false);
 
         var repository = new MetadataRepository(f.Store, f.Registry);
         var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
@@ -65,6 +66,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         await Save(valid);
         Assert.Equal(valid, f.Get("config_page_column", 40)["control_detail"]);
         Assert.Equal(Definition("name"), f.Get("config_column", 20)["control_detail"]);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var other = await workbench.PageFieldsAsync("33");
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(
+            new[] { new { id = "332", isInGrid = 1, isInEdit = 0 } }), other.Revision);
+        await Save(valid);
         var catalog = await repository.LoadProjectAsync("1");
         var owner = catalog.ConfigTables.Single(table => table.Id == "10");
         var page = catalog.ConfigPages.Single(candidate => candidate.Id == "30");
@@ -73,11 +79,15 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("int64", plan.OutputTypes["id"]);
 
         var saved = f.Snapshot();
-        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var snapshot = await workbench.PageFieldsAsync("32");
         await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(
             JsonSerializer.SerializeToElement(new[] { new { id = "321", isInGrid = 0, isInEdit = 0 } }), snapshot.Revision));
         Assert.Equal(saved, f.Snapshot());
+        other = await workbench.PageFieldsAsync("33");
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(
+            new[] { new { id = "332", isInGrid = 0, isInEdit = 0 } }), other.Revision);
+        await Save(Definition("id"));
+        Assert.Equal(Definition("id"), f.Get("config_page_column", 40)["control_detail"]);
         await Save("");
         Assert.Equal("", f.Get("config_page_column", 40)["control_detail"]);
 
@@ -118,9 +128,9 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("logical_type", type), ("column_type", type == "string" ? "nvarchar" : "bigint"),
                 ("is_db_not_null", name == "id" ? 1 : 0)));
 
-        void Publish(long id, long pageId, long columnId) =>
+        void Publish(long id, long pageId, long columnId, bool visible = true) =>
             f.Add("config_page_column", Row(("id", id), ("config_page_id", pageId), ("config_column_id", columnId),
-                ("yz_project_id", 1L), ("is_in_grid", 1), ("is_in_edit", 1)));
+                ("yz_project_id", 1L), ("is_in_grid", visible ? 1 : 0), ("is_in_edit", visible ? 1 : 0)));
     }
 
     /// <summary>已有的自树和跨表父列只能保留与当前层一致的物理关联，含页面实际覆盖。</summary>

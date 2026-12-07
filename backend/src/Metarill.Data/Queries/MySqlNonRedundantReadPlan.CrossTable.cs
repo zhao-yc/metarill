@@ -122,7 +122,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var global=GlobalCrossTableTarget.Declared(target);if(!global&&(!columns[target.Id].TryGetValue("yz_project_id",out var project)||!storage[target.Id].IsPhysical(project)))throw new InvalidOperationException("跨表目标缺少真实物理项目范围。");
                     var baseName = CrossLevelName(entry);
                     var display=Column(target,CrossLevelName(entry,bindingLevel.NameField));
-                    if (!display.ColumnName.Equals(baseName, StringComparison.OrdinalIgnoreCase))
+                    var changedDisplay = !display.ColumnName.Equals(baseName, StringComparison.OrdinalIgnoreCase);
+                    if (changedDisplay)
                     {
                         var parentField = index == 0 ? "" : Value(entry, "parentField");
                         if (!columns[target.Id].TryGetValue(baseName, out var originalDisplay) ||
@@ -146,7 +147,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                     else if(!global&&!CrossPhysical(target,display)&&
                         (!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,display)||
-                            CrossTableStorageColumns.DictionaryListPage(catalog,target,display,index==0?"":Value(entry,"parentField"))?.Id!=page.Id))
+                            !changedDisplay&&CrossTableStorageColumns.DictionaryListPage(catalog,target,display,index==0?"":Value(entry,"parentField"))?.Id!=page.Id))
                         throw new NotSupportedException("冗余目标联接名称必须是实际级联页开放的物理副本。");
                     ColumnMetadata? parent=null;
                     if(index>0)

@@ -51,7 +51,12 @@ public sealed class NonRedundantCrossTableGenerationTests
     [InlineData(true)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task R0_page_role_aliases_keep_sparse_path_and_original_excel(bool shared, bool displayOverride = false)
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, true, true)]
+    public async Task R0_page_role_aliases_keep_sparse_path_and_original_excel(bool shared, bool displayOverride = false,
+        bool extraDictionary = false, bool primaryLabel = false)
     {
         const string app = "Example.R0PageRoles";
         var catalog = shared ? CrossTableExcelSharedGenerationTests.Catalog("shared-r0") :
@@ -71,6 +76,8 @@ public sealed class NonRedundantCrossTableGenerationTests
         catalog.ConfigPages.Add(alternate);
         var roles = new[] { "page-country", "page-area", "page-place" };
         var detail = JsonNode.Parse(control.ControlDetail)!.AsObject();
+        var expectedDisplayField = primaryLabel ? "id" : "page_label";
+        string? expectedDictionaryId = null;
         for (var index = 0; index < roles.Length; index++)
             detail["levels"]![index]!["key"] = roles[index];
         if (displayOverride)
@@ -78,6 +85,7 @@ public sealed class NonRedundantCrossTableGenerationTests
             var leafName = detail["levels"]![2]!["table"]!.GetValue<string>();
             var leaf = catalog.ConfigTables.Single(table => table.TableName == leafName);
             var dictionary = catalog.ConfigPages.Single(page => page.ConfigTableId == leaf.Id);
+            expectedDictionaryId = dictionary.Id;
             catalog.ConfigColumns.Add(new()
             {
                 Id = "690", ConfigTableId = leaf.Id, ColumnName = "page_label", Name = "页面名称",
@@ -87,7 +95,24 @@ public sealed class NonRedundantCrossTableGenerationTests
             {
                 Id = "691", ConfigPageId = dictionary.Id, ConfigColumnId = "690", IsShow = 1
             });
-            detail["levels"]![2]!["nameField"] = "page_label";
+            detail["levels"]![2]!["nameField"] = expectedDisplayField;
+            if (extraDictionary)
+            {
+                // 同表的停用字典也可公开简称和父键，原业务页仍只能使用已绑定的活动字典。
+                var other = new PageMetadata { Id = "695", ConfigTableId = leaf.Id, WhereSql = "status=0" };
+                catalog.ConfigPages.Add(other);
+                catalog.ConfigPageColumns.Add(new()
+                {
+                    Id = "696", ConfigPageId = other.Id, ConfigColumnId = "690", IsShow = 1
+                });
+                var parentName = detail["levels"]![2]!["parentField"]!.GetValue<string>();
+                catalog.ConfigPageColumns.Add(new()
+                {
+                    Id = "697", ConfigPageId = other.Id, IsShow = 1,
+                    ConfigColumnId = catalog.ConfigColumns.Single(field =>
+                        field.ConfigTableId == leaf.Id && field.ColumnName == parentName).Id
+                });
+            }
         }
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == original.Id).ToArray())
         {
@@ -108,14 +133,15 @@ public sealed class NonRedundantCrossTableGenerationTests
         Assert.True(definition.Definition is not null, definition.Reason);
         var plan = definition.Definition!;
         Assert.Equal(roles, plan.Read.Levels.Select(level => level.Key));
-        Assert.Equal(displayOverride ? "page_label" : "name", plan.Read.Levels[^1].Name.Source.ColumnName);
+        Assert.Equal(displayOverride ? expectedDisplayField : "name", plan.Read.Levels[^1].Name.Source.ColumnName);
+        if (displayOverride) Assert.Equal(expectedDictionaryId, plan.Read.Levels[^1].Page.Source.Id);
         Assert.Equal(new[] { "country_id", "area_id", "place_id" }, plan.Levels.Select(level => level.Id.Source.ColumnName));
         Assert.False(MetadataStoragePolicy.ForTable(catalog, source).IsPhysical(plan.Levels[0].Name.Source));
         var scopeField = displayOverride ? "place_name" : "country_name";
         var membership = NonRedundantReads.CompilePageMembership(catalog, source, alternate, [scopeField],
             new HashSet<string> { scopeField }, new HashSet<string>());
         Assert.Equal("int64", membership.OutputTypes["id"]);
-        if (displayOverride)
+        if (displayOverride && !extraDictionary)
         {
             // 同实体的另一张候选页即使公开别名，也不能替换原级联的固定范围。
             var moved = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
@@ -152,7 +178,7 @@ public sealed class NonRedundantCrossTableGenerationTests
             using var runtime = new SharedExcelReadTransport(assembly, app, table.Name, pageId: "290",
                 actor: actor, authorization: new RoleAuthorization(actor));
             var ids = new[] { 11L, 21L, 31L };
-            var names = new[] { "国甲", "区甲", displayOverride ? "旧城别称" : "城甲" };
+            var names = new[] { "国甲", "区甲", primaryLabel ? "31" : displayOverride ? "旧城别称" : "城甲" };
             for (var index = 0; index < plan.Read.Levels.Count; index++)
             {
                 var level = plan.Read.Levels[index];
@@ -164,6 +190,20 @@ public sealed class NonRedundantCrossTableGenerationTests
             }
             var option = Assert.Single(await runtime.CrossOptions("25", new CascadeTreeOptionsRequest { LevelKey = roles[0] }));
             Assert.Equal(("11", "国甲"), (option.Value, option.Name));
+            if (extraDictionary)
+            {
+                var leaf = plan.Read.Levels[^1];
+                runtime.Add(leaf.Target.Name, new Dictionary<string, object?>
+                {
+                    ["Id"] = 32L, ["Name"] = "停用城市", ["PageLabel"] = names[2], ["Status"] = 0,
+                    ["YzProjectId"] = catalog.YzProjectId, [leaf.Parent!.Property] = ids[1]
+                });
+                var leafOption = Assert.Single(await runtime.CrossOptions("25", new CascadeTreeOptionsRequest
+                {
+                    LevelKey = roles[2], SelectedPath = JsonSerializer.SerializeToElement(new { countryId = "11", areaId = "21" })
+                }));
+                Assert.Equal(("31", names[2]), (leafOption.Value, leafOption.Name));
+            }
             await Assert.ThrowsAsync<ArgumentException>(() => runtime.CrossOptions("25",
                 new CascadeTreeOptionsRequest { LevelKey = plan.Read.Levels[0].StorageRoleKey }));
             var request = new CascadeTreePathRequest { LeafId = JsonSerializer.SerializeToElement("31") };
@@ -182,7 +222,7 @@ public sealed class NonRedundantCrossTableGenerationTests
                 if (displayOverride && Regex.IsMatch(projection, @"\bAS place_name\b"))
                 {
                     readNameProjection = true;
-                    Assert.Contains(".`page_label`", sql[..projectionEnd]);
+                    Assert.Contains($".`{expectedDisplayField}`", sql[..projectionEnd]);
                 }
                 var row = new Dictionary<string, object?> { ["id"] = 51L, ["name"] = "记录",
                     ["country_id"] = 11L, ["country_name"] = "国甲", ["area_id"] = 21L, ["area_name"] = "区甲",

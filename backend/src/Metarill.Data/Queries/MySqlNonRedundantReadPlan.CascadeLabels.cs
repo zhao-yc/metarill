@@ -906,6 +906,7 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         using var effective = string.IsNullOrWhiteSpace(overlay) ? null : JsonDocument.Parse(overlay);
         var levels=(effective?.RootElement??Definition(source)).GetProperty("levels").EnumerateArray().ToArray();
+        var originalLevels = effective is null ? [] : CrossTableStorageColumns.DictionaryLevels(source);
         var scopes=new List<NonRedundantCrossTableTargetScope>();
         for(var index=0;index<levels.Length;index++)
         {
@@ -913,7 +914,22 @@ public static partial class MySqlNonRedundantReadCompiler
             var target=catalog.ConfigTables.Single(table=>table.TableName==Value(level,"table"));
             var name=CrossLevelName(level);
             var parent=index==0?"":Value(level,"parentField");
-            var (page,condition)=CascadeLabelPage(catalog,target,name,parent,allowSelfTree:true,implicitPrimaryLabel:true);
+            string? boundPageId = null;
+            if (index < originalLevels.Count && !originalLevels[index].NameField.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                // 固定条件和逻辑路径读取还原同一表级候选页，不能按简称重新搜索字典。
+                var fields = RelationStorageColumns.Expand(target,
+                    catalog.ConfigColumns.Where(column => column.ConfigTableId == target.Id));
+                var original = fields.SingleOrDefault(column =>
+                    column.ColumnName.Equals(originalLevels[index].NameField, StringComparison.OrdinalIgnoreCase));
+                var display = fields.SingleOrDefault(column => column.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (original is null || display is null ||
+                    CrossTableStorageColumns.DictionaryNameOverridePage(catalog, target, original, display, parent) is not { } bound)
+                    throw new NotSupportedException("跨表页面名称须在原表级使用的同一字典页开放。");
+                boundPageId = bound.Id;
+            }
+            var (page,condition)=CascadeLabelPage(catalog,target,name,parent,allowSelfTree:true,implicitPrimaryLabel:true,
+                boundPageId:boundPageId);
             scopes.Add(new(page.Id,condition){NameField=name});
         }
         return new(source.Id,scopes.ToArray());
@@ -926,7 +942,8 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>按原级联选择唯一读页，再用实际发布字段编译账号及固定条件。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan? Condition) CascadeLabelPage(
-        MetadataCatalog catalog, TableMetadata target, string name, string parent,bool allowSelfTree=false,bool implicitPrimaryLabel=false)
+        MetadataCatalog catalog, TableMetadata target, string name, string parent,bool allowSelfTree=false,bool implicitPrimaryLabel=false,
+        string? boundPageId=null)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
@@ -939,6 +956,7 @@ public static partial class MySqlNonRedundantReadCompiler
             .OfType<ColumnMetadata>().Select(column => column.Id).ToArray();
         var allFields=columns.Select(column=>column.ColumnName).ToArray();
         var candidates=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
+            (boundPageId is null||page.Id==boundPageId)&&
             required.All(id=>catalog.ConfigPageColumns.Any(column=>column.ConfigPageId==page.Id&&column.ConfigColumnId==id&&
                 ((column.Extra.ContainsKey("isInGrid")?CrossFlag(column,"isInGrid"):column.IsShow==1) ||
                 (column.Extra.ContainsKey("isInEdit")?CrossFlag(column,"isInEdit"):column.IsEdit==1)))))
