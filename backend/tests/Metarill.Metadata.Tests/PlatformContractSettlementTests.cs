@@ -251,7 +251,8 @@ public sealed partial class PlatformContractSettlementTests
             business = new(Session, this);
         }
 
-        public RuntimeActor RequireActor() => Actor;
+        internal RuntimeActor CurrentActor { get; init; } = Actor;
+        public RuntimeActor RequireActor() => CurrentActor;
         public void RequirePagePermission(string pageId, string operation)
         {
             PagePermissions.Add((pageId, operation));

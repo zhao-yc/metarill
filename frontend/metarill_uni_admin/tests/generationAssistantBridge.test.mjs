@@ -73,11 +73,19 @@ test('确认未入队的配置错误只提示一次，普通失败仍保留原�
  }
 })
 
-/** 在线助手只改原按钮必要handler，原YZP首页DOM/CSS保持e6fe956冻结原字节。 */
-test('在线接线保持原首页模板和样式逐字节不变',async()=>{
+/** 原按钮、搜索区保留既有冻结字节，补回的区块分别对照 YZP V8 66ce0752。 */
+test('在线接线保留原首页按钮和搜索，待回款区块与原版样式一致',async()=>{
  const source=await readFile(new URL('../pages/main/main.vue',import.meta.url),'utf8'); const digest=text=>createHash('sha256').update(text).digest('hex');
- assert.equal(digest(source.slice(source.indexOf('<template>'),source.indexOf('</template>')+'</template>'.length)),'1ef8c7d17c6be09567640af5c08e16a77ed7b91793bf05224591dc9fbf277379');
- assert.equal(digest(source.slice(source.indexOf('<style'))),'37c10b5c6ecdca8436199becfe769590384a71153d059a8a91c8dc3ee07ef7b5');
+ const template=source.slice(source.indexOf('<template>'),source.indexOf('\n</template>')+'\n</template>'.length);
+ const start=template.indexOf('\t\t<!-- 首页待回款只在未搜索时显示');
+ const end=template.indexOf('\t\t<!-- 搜索结果 -->',start);
+ assert.equal(digest(template.slice(start,end)),'52ad8cc2f5074848e6d61be32cfb2a2cd09b5c4540eace7c5ce6250274637094');
+ assert.equal(digest(template.slice(0,start)+template.slice(end)),'1ef8c7d17c6be09567640af5c08e16a77ed7b91793bf05224591dc9fbf277379');
+ const style=source.slice(source.indexOf('<style'));
+ const styleStart=style.indexOf('\n/* 待回款沿用后台表格与主题色');
+ const styleEnd=style.indexOf('</style>',styleStart);
+ assert.equal(digest(style.slice(styleStart+1,styleEnd)),'ffa0a2c86809518be0499020fa8ddc2b9572ee21dba2ae4e73dc2a23a27fb04d');
+ assert.equal(digest(style.slice(0,styleStart)+style.slice(styleEnd)),'37c10b5c6ecdca8436199becfe769590384a71153d059a8a91c8dc3ee07ef7b5');
 });
 
 /** HBuilderX按uni.方法按需导入；对象简写uni不会被转换，须验证桥接不依赖空全局对象。 */

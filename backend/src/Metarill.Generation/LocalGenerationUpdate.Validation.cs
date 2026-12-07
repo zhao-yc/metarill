@@ -38,6 +38,7 @@ public sealed partial class LocalGenerationUpdater
     private const string CutoverDirectoryRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.Directory.cs";
     private const string BankLedgerRuntime = "src/Metarill.Data/Finance/MySqlPlatformContractLedger.Bank.cs";
     private const string BankImportRuntime = "src/Metarill.Data/Finance/MySqlPlatformContractLedger.Import.cs";
+    private const string ReceivablesRuntime = "src/Metarill.Data/Finance/MySqlPlatformContractLedger.Receivables.cs";
     private static readonly HashSet<string> RuntimeFiles = new(StringComparer.Ordinal)
     {
       // 原登录失败审计partial仅登记这一固定路径，不开放任意多点源码。
@@ -48,7 +49,7 @@ public sealed partial class LocalGenerationUpdater
       // 结构同步和原单项结构工具的拆分源码按发布路径升级。
       "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs", SchemaOperationsRuntime, SchemaDropRuntime,
       CutoverSchemaServiceRuntime, CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime,
-      BankLedgerRuntime, BankImportRuntime,
+      BankLedgerRuntime, BankImportRuntime, ReceivablesRuntime,
       // 跨表读取partial只登记这一路径，未知多点源码继续拒绝。
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.CrossTable.cs",
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.RecordStorage.cs",
@@ -133,7 +134,8 @@ public sealed partial class LocalGenerationUpdater
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Files/FileLibraryService.ReferenceSync.cs","src/Metarill.Files/FileObjectStorage.Direct.cs"});
         // 当前 SchemaService 编译依赖这些文件，旧目标可在同步时补齐。
         if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime, CutoverSchemaServiceRuntime,
-            CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime, BankLedgerRuntime, BankImportRuntime });
+            CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime, BankLedgerRuntime, BankImportRuntime,
+            ReceivablesRuntime });
         // Data接口直接引用物理身份类型，当前候选必须带适配源码。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Data/MySqlDatabaseIdentity.cs"});
         // 本版生成的 Service 与两个宿主入口共用事务订阅运行时。

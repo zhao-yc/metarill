@@ -167,6 +167,7 @@ builder.Services.AddSingleton<IPageExportService>(sp=>sp.GetRequiredService<Exce
 builder.Services.AddHostedService<ExportCleanupWorker>();
 builder.Services.AddScoped<IRecordMutationObserver,ProjectFileReferenceMutationObserver>();
 builder.Services.AddScoped<Metarill.Runtime.Finance.PlatformContractSettlement>();
+builder.Services.AddScoped<Metarill.Runtime.Finance.ProjectPendingReceivableBusiness>();
 builder.Services.AddScoped<Metarill.Runtime.Finance.BankStatementImport>();
 builder.Services.AddScoped<IRecordMutationGuard>(sp=>sp.GetRequiredService<Metarill.Runtime.Finance.PlatformContractSettlement>());
 builder.Services.AddScoped<IRecordMutationObserver>(sp=>sp.GetRequiredService<Metarill.Runtime.Finance.PlatformContractSettlement>());

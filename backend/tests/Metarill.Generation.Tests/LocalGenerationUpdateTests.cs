@@ -81,6 +81,7 @@ public sealed partial class LocalGenerationUpdateTests : IAsyncLifetime
     [InlineData("src/Metarill.Security/Monitoring/RuntimeHealthCheck.cs")]
     [InlineData("src/Metarill.Data/Finance/MySqlPlatformContractLedger.Bank.cs")]
     [InlineData("src/Metarill.Data/Finance/MySqlPlatformContractLedger.Import.cs")]
+    [InlineData("src/Metarill.Data/Finance/MySqlPlatformContractLedger.Receivables.cs")]
     [InlineData("src/Metarill.Data/Schema/SchemaService.YzpCutoverDirectory.cs")]
     [InlineData("src/Metarill.Data/Schema/YzpCutoverSchema.Directory.cs")]
     public void Runtime_update_only_changes_runtime_and_manifest_files(string runtime)
