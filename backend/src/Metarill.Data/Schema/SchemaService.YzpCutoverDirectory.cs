@@ -2,14 +2,19 @@ using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Metarill.Core.Metadata;
 using static Metarill.Data.Schema.YzpCutoverSchema;
 
 namespace Metarill.Data.Schema;
 
-/// <summary>按主键排序的原值与预期值摘要只用于确认，回执不公开目录值。</summary>
+/// <summary>按主键排序的原值与预期值摘要只用于确认，回执不公开实际值。</summary>
 public sealed record YzpCutoverDirectoryReview(long RowCount, long NullCount, long EmptyCount, long IdCount,
-    string BeforeSha256, string ExpectedSha256);
+    string BeforeSha256, string ExpectedSha256)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ChildOrderSha256 { get; init; }
+}
 
 /// <summary>旧设备绑定，只回传表名、列名、行数与摘要。</summary>
 public sealed record YzpCutoverReferenceReview(string Table, string Column, YzpCutoverDirectoryReview Values);
@@ -22,13 +27,21 @@ public sealed partial class SchemaService
     private async Task<ReferenceReview> ReadReferenceReviewAsync(DbConnection connection, LegacyReference reference, CancellationToken token)
     {
         var values = await ReadReferenceValuesAsync(connection, reference, token);
+        if (reference == ChildSortOrder)
+        {
+            var original = await ReadChildOrderAsync(connection, afterConversion: false, token);
+            var numeric = await ReadChildOrderAsync(connection, afterConversion: true, token);
+            if (original != numeric)
+                throw new InvalidOperationException("子页排序号转为 INT 会改变已有父页面下的子页顺序，请核对原配置。");
+            values = values with { ChildOrderSha256 = original };
+        }
         var foreignKeys = await ScalarAsync(connection, """
             SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
             WHERE (TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table AND COLUMN_NAME=@column AND REFERENCED_TABLE_NAME IS NOT NULL)
                OR (REFERENCED_TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME=@table AND REFERENCED_COLUMN_NAME=@column)
             """, token, ("@table", reference.Table), ("@column", reference.Column));
         if (Convert.ToInt64(foreignKeys, CultureInfo.InvariantCulture) != 0)
-            throw new InvalidOperationException($"原引用 {reference.Description} 存在外键依赖，需先核对。");
+            throw new InvalidOperationException($"旧列 {reference.Description} 存在外键依赖，需先核对。");
         if (values.EmptyCount == 0) return new(values, null);
 
         await RequireReferenceCleanupVisibleAsync(connection, reference, token);
@@ -97,8 +110,8 @@ public sealed partial class SchemaService
                 case null: nulls++; break;
                 case "": empty++; break;
                 default:
-                    if (!IsLegacyReferenceId(value))
-                        throw new InvalidOperationException($"原引用 {reference.Description} 的主键 {id} 对应值不能无损转换为正有符号 BIGINT。");
+                    if (!reference.AcceptsValue(value))
+                        throw new InvalidOperationException($"旧列 {reference.Description} 的主键 {id} 对应值不能无损转换为{reference.ExpectedValue}。");
                     valid++;
                     break;
             }
@@ -106,6 +119,28 @@ public sealed partial class SchemaService
             expected.AppendData(Encoding.ASCII.GetBytes($"{id}\t{(string.IsNullOrEmpty(value) ? "-" : value)}\n"));
         }
         return new(rows, nulls, empty, valid, Convert.ToHexStringLower(before.GetHashAndReset()), Convert.ToHexStringLower(expected.GetHashAndReset()));
+    }
+
+    /// <summary>对照 V8 的空值优先、字典序与 C# 的数值顺序。用父级和记录标识绑定回读，无须公开历史内容。</summary>
+    private async Task<string> ReadChildOrderAsync(DbConnection connection, bool afterConversion, CancellationToken token)
+    {
+        const string number = "CAST(NULLIF(CAST(`sort_no` AS BINARY), X'') AS SIGNED)";
+        const string original = "CAST(`sort_no` AS BINARY), `id`";
+        var ordering = afterConversion ? $"{number} IS NULL, {number}, CAST(CAST(`id` AS CHAR) AS BINARY)" : original;
+        await using var command = session.Provider.CreateCommand(connection);
+        command.CommandText = "SELECT CAST(`id` AS CHAR),CAST(`parent_config_page_id` AS CHAR) FROM `config_child` " +
+            "WHERE `delete_no` IS NULL ORDER BY `parent_config_page_id`, " + ordering;
+        await using var reader = await command.ExecuteReaderAsync(token);
+        using var order = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        while (await reader.ReadAsync(token))
+        {
+            var id = reader.GetString(0);
+            var parent = reader.IsDBNull(1) ? null : reader.GetString(1);
+            if (!IsLegacyReferenceId(id) || parent is not null && !IsLegacyReferenceId(parent))
+                throw new InvalidOperationException("原子页表含无法审查的主键或父页面标识。");
+            order.AppendData(Encoding.ASCII.GetBytes($"{parent ?? "-"}\t{id}\n"));
+        }
+        return Convert.ToHexStringLower(order.GetHashAndReset());
     }
 
     /// <summary>按表加锁、复核每个引用，记录已确认提交的清理或改型，支持按现场状态续跑。</summary>
@@ -139,12 +174,12 @@ public sealed partial class SchemaService
                         change.Column == reference.Column && change.Kind == reference.NormalizationKind);
                     var live = await ReadReferenceReviewAsync(connection, reference, token);
                     if (live.Values != expected || live.Normalization?.Sql != normalization?.Sql)
-                        throw new InvalidOperationException($"原引用 {reference.Description} 的数据或清理范围在预览后发生变化，必须重新预览。");
+                        throw new InvalidOperationException($"旧列 {reference.Description} 的数据或清理范围在预览后发生变化，必须重新预览。");
 
                     if (normalization is not null)
                     {
                         if (await ExecuteAsync(normalization.Sql, token) != expected.EmptyCount)
-                            throw new InvalidOperationException($"原引用 {reference.Description} 的空串更新数量与预览不符。");
+                            throw new InvalidOperationException($"旧列 {reference.Description} 的空串更新数量与预览不符。");
                         await RequirePreservedIdsAsync(reference, expected);
                         await ExecuteAsync("COMMIT", token);
                         applied();
@@ -183,8 +218,9 @@ public sealed partial class SchemaService
         async Task RequirePreservedIdsAsync(LegacyReference reference, YzpCutoverDirectoryReview expected)
         {
             var after = await ReadReferenceValuesAsync(connection, reference, token);
-            if (after.BeforeSha256 != expected.ExpectedSha256 || after.EmptyCount != 0)
-                throw new InvalidOperationException($"原引用 {reference.Description} 回读与审核数据不符。");
+            if (after.BeforeSha256 != expected.ExpectedSha256 || after.EmptyCount != 0 ||
+                expected.ChildOrderSha256 is { } order && await ReadChildOrderAsync(connection, afterConversion: true, token) != order)
+                throw new InvalidOperationException($"旧列 {reference.Description} 回读与审核数据不符。");
         }
 
         async Task<int> ExecuteAsync(string sql, CancellationToken cancellationToken, params (string, object)[] parameters)

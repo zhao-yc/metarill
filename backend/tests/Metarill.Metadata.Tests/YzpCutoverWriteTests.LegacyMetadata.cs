@@ -100,6 +100,24 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Equal(7, amount.To["scale"]);
     }
 
+    /// <summary>物理改型完成后匹配同一旧排序字段，旧文本控件声明不必改写。</summary>
+    [Fact]
+    public void Platform_child_sort_metadata_backfill_requires_observed_int()
+    {
+        const long table = 1679390851269271554;
+        const long id = 1679391146179174402;
+        var types = new Dictionary<(long, long, string), string> { [(table, id, "sort_no")] = "int32" };
+        var field = new Column(id, table, "sort_no", "nvarchar", "50", null, null, null, new("varchar", "varchar(50)"));
+        Assert.Throws<InvalidOperationException>(() => Compare("101", types, new([field], [], [])));
+
+        var afterDdl = field with { Observed = new("int", "int") };
+        var change = Assert.Single(Compare("101", types, new([afterDdl], [], [])));
+        Assert.Equal("1679391146179174402", change.Id);
+        Assert.Equal("logical_type", Assert.Single(change.To).Key);
+        Assert.Equal("int32", change.To["logical_type"]);
+        Assert.Empty(Compare("101", types, new([afterDdl with { Logical = "int32" }], [], [])));
+    }
+
     [Theory]
     [InlineData("unknown-physical")]
     [InlineData("contradictory-physical")]

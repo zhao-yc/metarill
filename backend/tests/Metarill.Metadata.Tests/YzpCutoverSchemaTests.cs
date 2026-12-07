@@ -163,6 +163,29 @@ public sealed class YzpCutoverSchemaTests
         Assert.False(plan.ReadyForApply);
     }
 
+    /// <summary>用正式发布类型识别旧子页排序号，离线结构只能提出改型。</summary>
+    [Fact]
+    public void Existing_child_sort_order_requires_a_separately_reviewed_int_conversion()
+    {
+        var source = Legacy();
+        var before = Snapshot(source.Schema.Tables.Select(table => table.Name == "config_child"
+            ? table with
+            {
+                Columns = table.Columns.Select(column => column.Name == "sort_no"
+                    ? column with { StoreType = "varchar(50)" } : column).ToArray(),
+                SnapshotDefinition = """
+                    CREATE TABLE `config_child` (`id` bigint NOT NULL,`parent_config_page_id` bigint DEFAULT NULL,`delete_no` datetime DEFAULT NULL,`sort_no` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                    """,
+            } : table).ToArray());
+
+        var plan = YzpCutoverSchemaCommand.Build(before, PlatformModel());
+
+        Assert.Contains(new("convertChildSortOrder", "config_child", "sort_no", "varchar(50)", "int"), plan.Changes);
+        Assert.False(plan.ReadyForApply);
+        var missing = Snapshot(before.Schema.Tables.Where(table => table.Name != "config_child").ToArray());
+        Assert.Contains("config_child", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, PlatformModel())).Message);
+    }
+
     /// <summary>从正式发布物理模型核对四个设备引用及旧快照兼容边界。</summary>
     [Fact]
     public void Existing_device_bindings_report_exact_reference_conversions()
@@ -218,6 +241,8 @@ public sealed class YzpCutoverSchemaTests
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
+        RowTable("config_child", new ColumnSchema("sort_no", "int", true),
+            new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
         RowTable("config_column"), RowTable("config_page_column"), RowTable("config_index"),

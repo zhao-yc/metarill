@@ -11,6 +11,7 @@ public static partial class YzpCutoverSchema
     [
         ("config_table", ["yz_admin_type_id", "scope_kind"]),
         ("config_page", ["yz_admin_type_id"]),
+        ("config_child", ["sort_no"]),
         ("config_custom_page", ["yz_admin_type_id", "is_query", "config_first_menu_id"]),
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
         ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default"]),
@@ -97,10 +98,12 @@ public static partial class YzpCutoverSchema
                         return converted.Column;
                     }
                     // 改型失败续跑时，已完成的列保留核验后的默认值和原注释。
-                    if (stored is { StoreType: "bigint", Generated: false, PrimaryKey: false } &&
-                        configured.StoreType == "bigint" && stored.Nullable == configured.Nullable &&
-                        (stored.DefaultSql is null || IsLegacyReferenceId(stored.DefaultSql)))
+                    if (stored is { Generated: false, PrimaryKey: false } &&
+                        stored.StoreType == reference.TargetType && configured.StoreType == reference.TargetType &&
+                        stored.Nullable == configured.Nullable && (stored.DefaultSql is null || reference.AcceptsValue(stored.DefaultSql)))
                         return stored;
+                    if (reference == ChildSortOrder)
+                        throw new InvalidOperationException("子页排序号既不是可接管的旧文本列，也不是发布模型的可空有符号 INT。");
                 }
                 // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
                 if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)
@@ -149,7 +152,7 @@ public static partial class YzpCutoverSchema
         }
         desired.Add(passwords);
         return new(new(current.Database, desired.ToArray()), MySqlSchemaPlanner.Fingerprint(platform), statements.OrderBy(change => IsReferenceConversion(change) ? 0 : 1).ToArray(),
-            changes.OrderBy(change => change.Kind is DirectoryConversion or DeviceReferenceConversion ? 0 : 1).ToArray());
+            changes.OrderBy(change => IsNumericConversion(change.Kind) ? 0 : 1).ToArray());
 
         IReadOnlyList<SchemaChange> Compare(TableSchema expected) =>
             MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));

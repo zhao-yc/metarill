@@ -56,7 +56,7 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 ## 旧库结构预检
 
-使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、账号密码列、两张设备绑定表和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
+使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、子页排序号、账号密码列、两张设备绑定表和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
 
 ```powershell
 metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid $yzpServerUuid > .local/yzp-cutover-schema.json
@@ -107,6 +107,14 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 | `yz_manager_devices_project` | `yz_manager_id`、`yz_manager_devices_id`、`yz_project_id` |
 
 `schema-prepare` 的 `deviceReferenceIds` 为需要改型的列记录原值与预期值摘要。执行按表加锁复核，空串置 NULL 后保留完整 ID、原注释和普通索引。已有外键依赖、残缺结构和无法保留的旧值须先审查。Token、设备及项目的主键、路径和其它列均保留。单列改型失败后，重新预览将以已提交的空串清理及已完成列为基础续跑。当前已用离线夹具验证，实际旧库迁移及原 Token 登录纳入接管演练。
+
+#### 子页排序号改型
+
+原 YZP V8 的 `config_child.sort_no` 是 `varchar(50)`，Metarill 发布模型使用有符号 `INT`。旧结构快照缺少 `config_child` 时，需用包含该表的新版本命令重新采集。可空有符号 `INT` 已存在时仅核对结构。
+
+现场预览在 `childSortOrder` 中汇总原值、预期值以及各父页面活动子页的顺序摘要。仅接受规范的有符号 INT 文本、NULL 和精确空串。精确空串可转为 NULL，前提是每个父页面下的可见顺序保持一致。比如同一父页中旧文本 `10` 排在 `2` 前面，整数改型会反转两项，预览因此停止。任何越界、非整数、非规范文本或无法保留的默认值也停止。YZP V8 `66ce0752` 配置快照的 24 条排序号均为规范整数，17 个父页面分别对照两种顺序一致。
+
+执行在原表写锁内重新核对摘要和清理条件，沿用空串清理及严格改型步骤，保留原注释、可保留的整数默认值和原索引。改列后重新取锁并核对值及活动父级顺序。旧列原有索引或其它约束无法保持时先核对结构。结构升级完成后再执行旧元数据回填，由实际 INT 读值证明发布逻辑类型 `int32`。2026-12-08 在 Release 严格编译下，36 项结构执行和 96 项接管元数据测试全部通过。目标实库接管留待演练。
 
 ## 发布目录离线核对
 
@@ -231,7 +239,7 @@ metarill cutover data-apply @cutover --backfill-legacy-metadata --switch-templat
 - 页面字段的项目取当前活动父页的明确项目，已有不同项目时停止。索引唯一性按旧 `NORMAL`／`UNIQUE` 依次写入 `0`／`1`，已有合法标记继续使用。
 - `changes.metadataBackfills` 列出精确的字符串 ID、旧值、来源和目标赋值。项目及父记录按完整 ID 联接，兼容旧 VARCHAR 关联列。写入时复核旧值，提交前逐项回读新值，任一冲突或写入失败时整批回滚。完成后重复预览应无回填变化。
 
-2026-12-08 的 76 项接管专项通过。已覆盖缺失值、精度冲突、跨项目归属、未知索引、旧依据改变、末段回滚和有效但错误的回读值。旧结构参考中的 `config_child.sort_no` 类型与发布声明仍有差异，待按实际目标结构核对。实际库回填及类型差异处理继续跟踪。
+2026-12-08 的 76 项接管专项通过。已覆盖缺失值、精度冲突、跨项目归属、未知索引、旧依据改变、末段回滚和有效但错误的回读值。`config_child.sort_no` 的旧文本类型按上节先做结构核验及改型，之后再回填逻辑类型。实际库回填及其余类型差异处理继续跟踪。
 
 ### 接管时切换项目模板版本
 
@@ -256,6 +264,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证和扩宽预检已接通。登录保留原摘要，主动改密写 PBKDF2。实际扩宽、旧账号登录和回退演练继续跟踪。 |
 | 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 已纳入结构预检。实际升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，旧设备和项目绑定可能使用文本 ID | 四列的无损改型已接入结构计划，保留原哈希和值。实际改型及旧 Token 登录继续跟踪。 |
+| 原 `config_child.sort_no` 为文本，Metarill 发布形状为 `INT` | 已接入结构预览、父页面内顺序检查、无损改型及现有逻辑类型回填。实际库结构和历史值需在演练时核对。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
 接管演练先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核。保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。
