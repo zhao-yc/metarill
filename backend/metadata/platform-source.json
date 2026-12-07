@@ -23111,7 +23111,7 @@
       "isUpdateEditColumnsOnly": 0,
       "mobileListPageStyleType": 1,
       "mobileListPageStyleTypeShow": "传统样式",
-      "name": "Metarill版本",
+      "name": "YZP版本",
       "type": 0,
       "typeShow": "默认",
       "whereSql": "",
@@ -24265,7 +24265,7 @@
       "configPageName": "YZP版本",
       "id": "1696344282198331394",
       "isShowCount": 0,
-      "name": "Metarill版本",
+      "name": "YZP版本",
       "navigateUrl": "yz_yzp_version-list-6186339797041152",
       "sortNo": 10,
       "yzProjectId": "1608097412978577409",
@@ -24651,10 +24651,11 @@
       "isFunctionTable": 0,
       "isRongyu": 1,
       "isView": 0,
-      "name": "Metarill版本",
+      "name": "YZP版本",
       "tableName": "yz_yzp_version",
       "yzProjectId": "1608097412978577409",
-      "yzProjectName": "Metarill"
+      "yzProjectName": "Metarill",
+      "scopeKind": "global"
     },
     {
       "configFirstMenuId": "1669251197366845441",

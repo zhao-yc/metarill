@@ -99,12 +99,12 @@ test('平台路由同步保留复制表及选菜单弹层源码，缺少页面�
   const details=owned.map((page,index)=>[frontend+'pages/yzp/'+page+'.vue', '<template>原平台实现'+index+'</template>\n'])
   const generated='backend/generated/platform/frontend/'
   const metadata=await read('../../'+generated+'pages.generated.json')
-  const commercePages=JSON.parse(metadata).pages.filter(route=>
-   /^pages\/yzp\/(project_(?:customer|contract|payment_plan|payment_record|invoice_record)|bank_(?:account|transaction))-/.test(route.path))
-  assert.equal(commercePages.length,25)
-  const commerceSources=await Promise.all(commercePages.map(async route=>[
+  const restoredPages=JSON.parse(metadata).pages.filter(route=>
+   /^pages\/yzp\/(project_(?:customer|contract|payment_plan|payment_record|invoice_record)|bank_(?:account|transaction)|yz_yzp_version)-/.test(route.path))
+  assert.equal(restoredPages.length,27)
+  const restoredSources=await Promise.all(restoredPages.map(async route=>[
    generated+route.path+'.vue',await read('../../'+generated+route.path+'.vue')]))
-  input.pages=input.pages.filter(route=>!commercePages.some(page=>page.path===route.path))
+  input.pages=input.pages.filter(route=>!restoredPages.some(page=>page.path===route.path))
   const files=[
    [frontend+'scripts/merge-custom-routes.mjs',await read('scripts/merge-custom-routes.mjs')],
    [frontend+'scripts/custom-routes.json',await read('scripts/custom-routes.json')],
@@ -112,7 +112,7 @@ test('平台路由同步保留复制表及选菜单弹层源码，缺少页面�
    ['backend/templates/standalone-frontend/frontend-pages.json.tpl',JSON.stringify(shell)],
    ...details,
    [generated+'pages.generated.json',metadata],
-   ...commerceSources,
+   ...restoredSources,
    ...owned.map(page=>['backend/generated/platform/frontend/pages/yzp/'+page+'.vue','<template>未接平台候选的生成样板</template>\n'])
   ]
   for (const [relative,content] of files) {
@@ -126,10 +126,10 @@ test('平台路由同步保留复制表及选菜单弹层源码，缺少页面�
   const recorded=await readFile(routes,'utf8')
   for (const [relative,content] of details) assert.equal(await readFile(join(root,relative),'utf8'),content)
   for (const page of owned) assert.ok(JSON.parse(recorded).pages.some(route=>route.path==='pages/yzp/'+page))
-  for (const route of commercePages) {
+  for (const route of restoredPages) {
    assert.deepEqual(JSON.parse(recorded).pages.find(item=>item.path===route.path),route)
    assert.equal(await readFile(join(root,frontend+route.path+'.vue'),'utf8'),
-    commerceSources.find(([path])=>path===generated+route.path+'.vue')[1])
+    restoredSources.find(([path])=>path===generated+route.path+'.vue')[1])
   }
   assert.equal((await syncCustomRoutes()).changed,false)
   await rm(join(root,details[0][0]))

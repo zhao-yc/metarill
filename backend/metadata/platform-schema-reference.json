@@ -1961,6 +1961,10 @@
           "length": "200"
         }
       ]
+    },
+    {
+      "tableName": "yz_yzp_version",
+      "columns": []
     }
   ]
 }

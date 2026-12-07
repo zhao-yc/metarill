@@ -41,6 +41,23 @@ public sealed class TemplateVersionCatalogTests
     [InlineData("{\"targetParentId\":\"1\"}")] [InlineData("{\"formParameters\":[]}")]
     public void Candidate_input_rejects_unknown_or_malformed_fields(string text) => Assert.Throws<ArgumentException>(() => TemplateVersionCatalog.ReadOptions(Parse(text)));
 
+    /// <summary>发布元数据同时包含旧版本表和固定选项时，项目模板仍只使用 C# 目录。</summary>
+    [Fact]
+    public void Published_history_table_is_not_the_project_template_candidate_source()
+    {
+        var catalog = FixedConfigurationAdminNameTests.Catalog();
+        var model = GenerationModel.Create(catalog, "Example.PlatformVersion");
+        var project = model.Tables.Single(table => table.Source.Id == TemplateVersionCatalog.ProjectTableId);
+        var page = project.Pages.Single(entry => entry.Source.Id == PageId);
+        var version = project.Columns.Single(column => column.Source.Id == TemplateVersionCatalog.VersionColumnId);
+        var history = model.Tables.Single(table => TemplateVersionCatalog.IsLegacyHistoryTable(table.Source));
+        Assert.Contains(history.Pages, entry => TemplateVersionCatalog.IsLegacyHistoryPage(history.Source, entry.Source));
+        Assert.Null(ForeignValidationRenderer.Target(model, version));
+        Assert.NotNull(FixedOptionCatalogCompilation.Resolve(model, page, version).Definition);
+        Assert.Contains("TemplateVersionCatalog.RequireSupported(entity.YzYzpVersionId)",
+            ForeignValidationRenderer.Render(model, project, page));
+    }
+
     /// <summary>完整包与用途IR使用相同目录证明，未知声明不因目标表不存在而被降级放行。</summary>
     [Theory]
     [InlineData("unknown")] [InlineData("sql")] [InlineData("table")] [InlineData("duplicate")] [InlineData("type")] [InlineData("overlay")] [InlineData("physical-alias")] [InlineData("virtual")] [InlineData("join")] [InlineData("link")] [InlineData("link-page")] [InlineData("logical")] [InlineData("name-field")]
@@ -93,7 +110,7 @@ public sealed class TemplateVersionCatalogTests
         Assert.Contains("readonlyDisplayText(entity.yzYzpVersionName)", detail);
         Assert.Contains("this.entity.yzYzpVersionName=item ? item.name : ''", detail);
         Assert.Contains("findNameIdYzYzpVersion1669606903854936065", detail);
-        Assert.Contains("formParameters:uni.getStorageSync(that.formParametersName)", detail);
+        Assert.Contains("formParameters:that.originalOptionParameters()", detail);
         Assert.DoesNotContain("<uni-data-checkbox", detail);
         Assert.Contains("yzYzpVersionId:\"2300000000000000001\"", detail);
         var list = OriginalUniappListRenderer.Render(model, table, page);

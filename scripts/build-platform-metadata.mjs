@@ -43,7 +43,8 @@ const standard = [
  ['delete_no','删除时间','datetime',true]
 ];
 const appearanceThemeId='2119765246326476800';
-const excludedTables = new Set(['config_first_menu','config_second_menu','yz_yzp_version']);
+const excludedTables = new Set(['config_first_menu','config_second_menu']);
+const legacyVersionTableId='6186338421112832',legacyVersionPageId='6186339797041152';
 // 商务页保持原列映射。新增发布的旧表不改变既有基础模块的排序。
 const restoredCommerceTables=new Set(['2071000000000000001','2071000000000000002','2071000000000000003','2071000000000000004','2071000000000000005','2096805747525554176','2096805771093348352']);
 const restoredCommercePages=new Set(input.configPages.filter(page=>restoredCommerceTables.has(page.configTableId)).map(page=>page.id));
@@ -111,7 +112,7 @@ for(const t of tables) {
  if(t.tableName==='yz_manager') {const p=columns.find(c=>c.configTableId===t.id&&c.columnName==='password');p.columnLength='255';}
 }
 function newTable(tableName,name,specs,pageId=null) {
- const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId&&!restoredCommerceTables.has(table.id)).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
+ const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId&&table.id!==legacyVersionTableId&&!restoredCommerceTables.has(table.id)).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
  for(const [cn,label,type='string',nullable=true,len='255'] of [...standard,...specs])addColumn(t,cn,label,type,nullable,len);
  if(pageId){pages.push({id:pageId,name,configTableId:t.id,yzAdminTypeId:adminId,yzProjectId:projectId,sortNo:100,isNew:1,isSave:1,isDelete:1,pageSize:20,whereSql:'yz_project_id=@current_yz_project_id'});}
  return t;
@@ -250,7 +251,7 @@ for(const p of pages){
   // 外观由个人设置写入，显式空串由原结构编辑器维护。二者沿用已发布页面范围。
   if(c.id===appearanceThemeId||c.id==='2200000000000000913')continue;
   const old=oldFields.get(p.id+':'+c.id);
-  if((p.id===copyTableMenuPageId||restoredCommercePages.has(p.id))&&!old)continue;
+  if((p.id===copyTableMenuPageId||p.id===legacyVersionPageId||restoredCommercePages.has(p.id))&&!old)continue;
   // 仅恢复原账号三凭据控件；后端固定协议只写新口令，绝不回显摘要或允许客户端盐。
   const managerCredential=t.id==='6031906809708544'&&p.id==='6031906822946816'&&['1679698326770069505','1679698328187744257','1679698328317767681'].includes(c.id);
   // 原后台类型密码是初始化配置输入；仅恢复原表/页/列/页字段，不泛化公开其它秘密列。

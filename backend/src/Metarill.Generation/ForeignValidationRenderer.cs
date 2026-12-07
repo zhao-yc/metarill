@@ -11,6 +11,8 @@ internal static class ForeignValidationRenderer
     /// <summary>绑定元数据声明的目标，未知外部控件不会按任意表名查询。</summary>
     public static TableModel? Target(GenerationModel model, ColumnModel column)
     {
+        // 固定目录只认已声明的候选。历史表存在时，仍不能按字段名把 C# 目录推断成数据库外键。
+        if (FixedOptionCatalogCompilation.HasDeclaration(column)) return null;
         if (!string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId)) return model.Tables.SingleOrDefault(table => table.Source.Id == column.Source.LinkConfigTableId);
         if (column.Source.ControlKind == "MultiCheckBoxDatabase") return model.Tables.SingleOrDefault(table => table.Source.TableName == column.Source.ControlDetail);
         var list = column.Source.ControlKind == "List";

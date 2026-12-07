@@ -41,8 +41,9 @@ internal static class GlobalCachedSourceCompilation
     /// <summary>完整目录的全局来源存在时，所有生成服务均固定Actor项目，目标事件也不能切换消费者目录。</summary>
     internal static bool BindsActor(GenerationModel model)=>ForModel(model).Count>0||model.Tables.Any(HasProjectBoundReads);
 
-    /// <summary>旧商务物理表只绑定自己的服务。配置工具仍按实际选中的业务项目写入元数据。</summary>
+    /// <summary>旧商务及版本物理表只绑定自己的服务。配置工具仍按实际选中的业务项目写入元数据。</summary>
     internal static bool BindsActor(GenerationModel model,TableModel table)=>LegacyPlatformCommerce.IsTable(table.Source)||
+        TemplateVersionCatalog.IsLegacyHistoryTable(table.Source)||
         ForModel(model).Any(binding=>!LegacyPlatformCommerce.IsTable(binding.Source.Source))||
         model.Tables.Any(candidate=>!LegacyPlatformCommerce.IsTable(candidate.Source)&&HasProjectBoundReads(candidate));
 

@@ -43,7 +43,7 @@ export async function syncCustomRoutes() {
   const shell=JSON.parse(await readFile(new URL('../../../backend/templates/standalone-frontend/frontend-pages.json.tpl',import.meta.url),'utf8'))
   const document=mergePlatformShellNavigation(mergeCustomRoutes(JSON.parse(previous),routes),shell)
   await syncCopyTablePages(document)
-  await syncCommercePages(document)
+  await syncPlatformGeneratedPages(document)
   const output=JSON.stringify(document,null,2)+'\n'
   if(output!==previous) await writeFile(target,output)
   return {changed:output!==previous,routes:routes.length}
@@ -65,17 +65,17 @@ async function syncCopyTablePages(document) {
   }
 }
 
-/** 已发布商务页面一律取后端同一版原模板产物。原选择页按生成清单注册。 */
-async function syncCommercePages(document) {
+/** 按同一版生成清单恢复原商务和版本页，保留原选择页路由。 */
+async function syncPlatformGeneratedPages(document) {
   const pageIds=new Set(['2071000000000001005','2116392805189423104','2064211306860253185','2071000000000001001',
     '2071000000000001002','2071000000000001003','2064229779845943298','2071000000000001004','2097212944302608384',
-    '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224'])
+    '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224','6186339797041152'])
   const generated=new URL('../../../backend/generated/platform/frontend/',import.meta.url)
   const published=JSON.parse(await readFile(new URL('pages.generated.json',generated),'utf8'))
   const managed=new URL('../',import.meta.url)
   const routes=published.pages.filter(item=>/^pages\/yzp\/[a-z0-9_]+-(?:detail|list)-(\d+)$/.test(item.path)&&pageIds.has(item.path.split('-').at(-1)))
   for(const id of pageIds)
-    if(routes.filter(route=>route.path.endsWith('-list-'+id)).length!==1)throw Error('缺少唯一商务列表路由：'+id)
+    if(routes.filter(route=>route.path.endsWith('-list-'+id)).length!==1)throw Error('缺少唯一的原平台列表路由：'+id)
   const plan=await Promise.all(routes.map(async route=>{
     const path=route.path
     const content=await readFile(new URL(path+'.vue',generated),'utf8')

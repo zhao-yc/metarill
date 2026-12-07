@@ -65,6 +65,10 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
             Assert.Contains(ledger.Indexes!, index => index.Name == "yzp_uk_bank_transaction_fingerprint" && index.Unique);
             var chronological = Assert.Single(ledger.Indexes!, index => index.Name == "yzp_idx_bank_transaction_account_time");
             Assert.Equal(new[] { "bank_account_id", "transaction_time", "transaction_order" }, chronological.Columns);
+            var versions = Assert.Single(schema.Tables, table => table.Name == "yz_yzp_version");
+            Assert.Equal("varchar(500)", Assert.Single(versions.Columns, column => column.Name == "name").StoreType);
+            Assert.Equal("varchar(50)", Assert.Single(versions.Columns, column => column.Name == "notes").StoreType);
+            Assert.DoesNotContain(versions.Columns, column => column.Name == "yz_project_id");
         }
         foreach (var table in schema.Tables)
         {

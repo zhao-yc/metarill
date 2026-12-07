@@ -13,7 +13,8 @@ const utils={isBlank:value=>value===null||value===undefined||value===''}
 const script=descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
 const options=new Function('utils','yzp','project','uni','getApp',script)(utils,yzp,{},uni,()=>({globalData:{readOnly:false}}))
 options.render=compile(descriptor.template.content)
-const element=(tag,text='')=>({tag,text,props:{},parent:null,children:[]})
+// 原详情通过 v-show 保持表单实例，测试渲染宿主也需要接收 display 更新。
+const element=(tag,text='')=>({tag,text,style:{},props:{},parent:null,children:[]})
 const renderer=createRenderer({createElement:tag=>element(tag),createText:text=>element('text',text),createComment:text=>element('comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,old,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const index=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(index<0?parent.children.length:index,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1)},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
 const Stub={render(){return h('view',{},this.$slots.default?.())}}
 const app=renderer.createApp(options)

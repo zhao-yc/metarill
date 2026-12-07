@@ -502,6 +502,21 @@
         "navigationBarTitleText": "\u89D2\u8272",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/yzp/yz_yzp_version-list-6186339797041152",
+      "style": {
+        "navigationBarTitleText": "YZP\u7248\u672C",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/yz_yzp_version-detail-6186339797041152",
+      "style": {
+        "navigationBarTitleText": "YZP\u7248\u672C",
+        "navigationStyle": "custom"
+      }
     }
   ]
 }

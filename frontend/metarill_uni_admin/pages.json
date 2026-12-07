@@ -670,6 +670,21 @@
         "navigationBarTitleText": "回款记录",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/yzp/yz_yzp_version-list-6186339797041152",
+      "style": {
+        "navigationBarTitleText": "YZP版本",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/yz_yzp_version-detail-6186339797041152",
+      "style": {
+        "navigationBarTitleText": "YZP版本",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "tabBar": {

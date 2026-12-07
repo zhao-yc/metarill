@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "ec63cf8771805637390d1d18586611f8a018fd2549e4f8ea1a69bf3ce1896b3c",
+  "metadataSha256": "300ad12025202bbb28657e015ee87e4f57e70fce04a1e81c3ae15a1f757cba51",
   "files": [
     {
       "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
@@ -141,6 +141,10 @@
       "sha256": "a49bf47ca26d3932486914b6f7a6bcf85db4946138bb45640aebe43b42328e7f"
     },
     {
+      "path": "Controllers/YzYzpVersionPage6186339797041152Controller.g.cs",
+      "sha256": "827a22e45c2938b152ccdfa248913b80aad5511bbf350b63d900dde40beacd2c"
+    },
+    {
       "path": "DTOs/BankAccountPage2096805747772825601Requests.g.cs",
       "sha256": "b01912556533e93bd2079e7ba66c62029cc290f90d0f1f70eeb6374874fa35ae"
     },
@@ -277,6 +281,10 @@
       "sha256": "dc7c888274b3caee21cd6159a5cf7015c4f5219db9814086bf15a21f5b36a54c"
     },
     {
+      "path": "DTOs/YzYzpVersionPage6186339797041152Requests.g.cs",
+      "sha256": "c8a6b6c1e9db8ef67d949c3a35c8d5ed5e3adb0548d216ad7cd3756bab50a31a"
+    },
+    {
       "path": "Entities/BankAccount.g.cs",
       "sha256": "b442ee02b7228a5c89fe589db5c24d9c7b2e86e614964583795f306059da759b"
     },
@@ -397,12 +405,16 @@
       "sha256": "48c3e10682baffa024b01a68183ed0249825f2ae4cfc1203ce0ddeb27e746a9b"
     },
     {
+      "path": "Entities/YzYzpVersion.g.cs",
+      "sha256": "04b16c3e56bafefa6c5b3ddf1002b4ccaf6a2a40b8aa49a6a0fa9b604485bfaa"
+    },
+    {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "baa137978ce43dc0f6c630523e18ace4c74fb03abdc484923a4c9e52010416bb"
+      "sha256": "0089d669bf34659f8a7fb3d5fdba238d4d58fa1fb8ed89baac4be829858b5394"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
-      "sha256": "47865cca38302100dc51a3ee6b5434662a707caccae069ae3681edda8a52ffc1"
+      "sha256": "cf83a7f4593a86da371b9e5faebfe4d1d424f3cac0820ca7022cfe2c3d9dc285"
     },
     {
       "path": "Mappers/BankAccountMapper.g.cs",
@@ -525,6 +537,10 @@
       "sha256": "14b9503ad81422954eaedc70d2d1ce770baeaf3d6820a468584467d4c51aac63"
     },
     {
+      "path": "Mappers/YzYzpVersionMapper.g.cs",
+      "sha256": "58f4c306d009aa8933ffbb393a07aa6b28415f2485e7c1325840008450d6ec08"
+    },
+    {
       "path": "Services/BankAccountService.g.cs",
       "sha256": "8b35c600bbe20d68cd92d6ffbb247877e66fc137d1510aae389fcf993d91d4e0"
     },
@@ -643,6 +659,10 @@
     {
       "path": "Services/YzRoleService.g.cs",
       "sha256": "c4f7f50d09e475c05bf33003d6ff954cf400d794d3e3c534d14cabd806af00c5"
+    },
+    {
+      "path": "Services/YzYzpVersionService.g.cs",
+      "sha256": "8d6e02e162b4ecae7a0b42a712cb35805239611a02486295d68f78ef10b70c98"
     },
     {
       "path": "VOs/BankAccountPage2096805747772825601Vo.g.cs",
@@ -785,12 +805,16 @@
       "sha256": "2a35c65f3ce91af08217e1d96779313ead565756a560e99c4464626410dc914b"
     },
     {
+      "path": "VOs/YzYzpVersionPage6186339797041152Vo.g.cs",
+      "sha256": "972ac78d2bfe662e39734c083f9c04eeb2ee9170589a4e86d91be438038b7010"
+    },
+    {
       "path": "frontend/common/yzp_runtime/page-write-schema.generated.json",
-      "sha256": "f8523ce57e6aeeebcdad8e8979e033367794d5b7c49f88c5cd7e75d3d8ec77ff"
+      "sha256": "0c0200099b866ee2519375cf63cc3318da0e68c55a8cdd7814f8b4b88b63de3f"
     },
     {
       "path": "frontend/pages.generated.json",
-      "sha256": "e3d495d3c0e0aafb06866829317f3f2bbf55ddcd98d5efcb46fceea2a034482c"
+      "sha256": "bdf41a0653f034b1cc2e8b34ebe2ea56fbdeb3a7cc440735a28b9e8cc6720896"
     },
     {
       "path": "frontend/pages/yzp/bank_account-detail-2096805747772825601.vue",
@@ -1059,6 +1083,14 @@
     {
       "path": "frontend/pages/yzp/yz_role-list-1692532858529329154.vue",
       "sha256": "aacd0846c01e953c689616ea7119ffea697325b7c546d7dfcf570120492113a7"
+    },
+    {
+      "path": "frontend/pages/yzp/yz_yzp_version-detail-6186339797041152.vue",
+      "sha256": "04e77a54dc7ae2d50633efaa1fad348e4bde31cf24d08c89dd083a8cc3921bdf"
+    },
+    {
+      "path": "frontend/pages/yzp/yz_yzp_version-list-6186339797041152.vue",
+      "sha256": "b93bf4b708fa886e3380e52e88abed66b2626ce226769eb24a81261966c49ee0"
     },
     {
       "path": "generation-capabilities.json",

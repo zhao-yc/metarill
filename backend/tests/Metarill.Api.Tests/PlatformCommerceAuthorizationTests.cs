@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Security;
@@ -42,6 +43,29 @@ public sealed class PlatformCommerceAuthorizationTests
         Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(customerId, "list"));
         context.Items[typeof(AuthenticatedIdentity)] = identity with { Permissions = new HashSet<string> { customerId + ":is_query" } };
         Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(paymentsId, "detail"));
+    }
+
+    [Fact]
+    public void PublishedVersionHistoryUsesItsOwnOriginalRoleGrants()
+    {
+        var registry = Load();
+        const string pageId = TemplateVersionCatalog.LegacyHistoryPageId;
+        var page = registry.Platform.ConfigPages.Single(entry => entry.Id == pageId);
+        var actor = new RuntimeActor(17, "版本记录账号", false, page.YzProjectId, page.YzAdminTypeId);
+        var identity = new AuthenticatedIdentity(actor, new HashSet<string> { pageId + ":is_query", pageId + ":is_update" }, 1, null)
+        { PrincipalProjectId = actor.ProjectId, PrincipalAdminTypeId = actor.AdminTypeId };
+        var context = new DefaultHttpContext();
+        context.Items[typeof(AuthenticatedIdentity)] = identity;
+        var authorization = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, registry);
+
+        authorization.RequirePagePermission(pageId, "detail");
+        authorization.RequirePagePermission(pageId, "update");
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(pageId, "create"));
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(pageId, "delete"));
+        context.Items[typeof(AuthenticatedIdentity)] = identity with { PrincipalAdminTypeId = "42" };
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(pageId, "list"));
+        context.Items[typeof(AuthenticatedIdentity)] = identity with { Actor = actor with { ProjectId = "42" } };
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(pageId, "list"));
     }
 
     /// <summary>直接使用当前发布目录，避免测试夹具放宽表或后台的归属。</summary>

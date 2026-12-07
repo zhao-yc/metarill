@@ -4,7 +4,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { definition, blankFunction, isCommercePage } from './original-detail-requests.mjs'
+import { definition, blankFunction, usesGeneratedPlatformRuntime } from './original-detail-requests.mjs'
 import { preprocess } from './original-frontend-routes.mjs'
 
 const platforms={H5:['H5','WEB','VUE3'],APP:['APP','APP-PLUS','APP-VUE','VUE3'],WEIXIN:['MP','MP-WEIXIN','VUE3']}
@@ -35,9 +35,9 @@ export function mixinOptions(script,parser,file) {
   const imports=ast.program.body.filter(item=>item.type==='ImportDeclaration').flatMap(item=>item.specifiers.map(specifier=>({item,specifier}))).filter(value=>value.specifier.local.name==='createListPageMixin')
   assert.equal(imports.length,1,'列表工厂必须来自原精确运行时模块');assert.equal(imports[0].item.source.value,'@/common/yzp_runtime/listPageRuntime');assert.equal(imports[0].specifier.type,'ImportSpecifier');assert.equal(imports[0].specifier.imported.name,'createListPageMixin')
   assert.equal(fields.length,1);const field=fields[0];assert.equal(field.value?.type,'ArrayExpression')
-  const commerce=isCommercePage(file),hasCandidates=file===copyTablePicker||file===columnList||commerce
-  const commerceRemote=commerce&&field.value.elements[1]?.callee?.name==='createOriginalRemoteOptionsMixin'
-  const remoteOptions=file===customPageList||commerceRemote
+  const generated=usesGeneratedPlatformRuntime(file),hasCandidates=file===copyTablePicker||file===columnList||generated
+  const generatedRemote=generated&&field.value.elements[1]?.callee?.name==='createOriginalRemoteOptionsMixin'
+  const remoteOptions=file===customPageList||generatedRemote
   assert.equal(field.value.elements.length,1+Number(hasCandidates)+Number(remoteOptions),'列表混入数量变化：'+file)
   if (hasCandidates) {
     // 候选由独立运行时加载，分页捕获只执行下面审查过的列表工厂。
@@ -50,11 +50,11 @@ export function mixinOptions(script,parser,file) {
     const candidate=field.value.elements[1]
     assert.equal(candidate?.type,'CallExpression');assert.equal(candidate.callee.type,'Identifier');assert.equal(candidate.callee.name,'createOriginalRemoteOptionsMixin')
   }
-  const call=field.value.elements[Number(hasCandidates)+Number(commerceRemote)];assert.equal(call?.type,'CallExpression');assert.equal(call.callee.type,'Identifier');assert.equal(call.callee.name,'createListPageMixin');assert.equal(call.arguments.length,1)
+  const call=field.value.elements[Number(hasCandidates)+Number(generatedRemote)];assert.equal(call?.type,'CallExpression');assert.equal(call.callee.type,'Identifier');assert.equal(call.callee.name,'createListPageMixin');assert.equal(call.arguments.length,1)
   const options=call.arguments[0];assert.equal(options.type,'ObjectExpression')
   const names=new Set()
   const literalOptions=new Map([['url','StringLiteral'],['pageSize','NumericLiteral'],['showNetworkError','BooleanLiteral']])
-  if(commerce)literalOptions.set('skeleton','BooleanLiteral')
+  if(generated)literalOptions.set('skeleton','BooleanLiteral')
   const allowed=[...literalOptions.keys(),'request','onLoaded','onParentChanged',...(hasCandidates?['canLoad']:[])]
   let routeExpression
   for(const member of options.properties){

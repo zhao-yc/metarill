@@ -828,6 +828,18 @@
         "yzYzpVersionId"
       ]
     },
+    "6186339797041152": {
+      "route": "/admin/auto/yz_yzp_version/6186339797041152",
+      "createFields": [
+        "name",
+        "notes"
+      ],
+      "updateFields": [
+        "id",
+        "name",
+        "notes"
+      ]
+    },
     "6191083005411328": {
       "route": "/admin/auto/config_table/6191083005411328",
       "createFields": [

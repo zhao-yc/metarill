@@ -12,7 +12,15 @@ public static class TemplateVersionCatalog
     public const string CurrentName = "Metarill C# v1";
     public const string ProjectTableId = "1669251289347932162";
     public const string VersionColumnId = "1669606903854936065";
+    public const string LegacyHistoryPageId = "6186339797041152";
     private static readonly IReadOnlyList<TemplateVersionOption> Options = Array.AsReadOnly(new[] { new TemplateVersionOption(CurrentId, CurrentName, CurrentId, CurrentName) });
+
+    /// <summary>原 Java 版本历史是平台共享业务表，保留原操作授权，与固定 C# 模板目录各自独立。</summary>
+    public static bool IsLegacyHistoryTable(TableMetadata table) =>
+        table is { Id: "6186338421112832", TableName: "yz_yzp_version", YzProjectId: "1608097412978577409" };
+
+    public static bool IsLegacyHistoryPage(TableMetadata table, PageMetadata page) => IsLegacyHistoryTable(table) &&
+        page.Id == LegacyHistoryPageId && page.ConfigTableId == table.Id && page.YzProjectId == table.YzProjectId;
 
     /// <summary>只允许当前目录中的确切版本，不能把旧Java ID或缺失值自动转换为C#版本。</summary>
     public static void RequireSupported(long? value)
