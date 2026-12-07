@@ -226,8 +226,14 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     /// <summary>只读事务固定一代项目元数据；返回精确结构映射定位，不返回原配置文本。</summary>
     public Task<ConfigurationColumnReferences> ReferencesAsync(JsonElement request, CancellationToken token = default)
     {
-        MetadataWorkbenchRules.Object(request, "id"); var id = MetadataWorkbenchRules.Id(request, "id").ToString(CultureInfo.InvariantCulture);
-        var actor = RequireAdministrator();
+        MetadataWorkbenchRules.Object(request, "id");
+        if (MetadataWorkbenchRules.MissingId(request, "id"))
+        {
+            _ = authorization.RequireIdentity();
+            throw new BusinessRuleException("字段ID不能为空");
+        }
+        var actor = RequireAdministrator(fieldWorkbench: true);
+        var id = MetadataWorkbenchRules.Id(request, "id").ToString(CultureInfo.InvariantCulture);
         return store.Session.InReadSnapshotAsync(async () => ConfigurationReferenceRules.Build(await metadata.LoadProjectAsync(actor.ProjectId, token), id), token);
     }
 
@@ -271,9 +277,12 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     }
 
     /// <summary>配置工作台仅允许真实网页登录管理员，不能将设备或项目选择当作授权。</summary>
-    private RuntimeActor RequireAdministrator()
+    private RuntimeActor RequireAdministrator(bool fieldWorkbench = false)
     {
-        if (authorization.RequireIdentity().GrantId is not null) throw new UnauthorizedAccessException("控件配置需要网页登录管理员身份。");
+        var identity = authorization.RequireIdentity();
+        if (fieldWorkbench && (identity.GrantId is not null || !identity.Actor.IsAdministrator))
+            throw new FieldWorkbenchAccessException();
+        if (identity.GrantId is not null) throw new UnauthorizedAccessException("控件配置需要网页登录管理员身份。");
         var actor = authorization.RequireAdministrator(); MetadataWorkbenchRules.ParseId(actor.ProjectId); return actor;
     }
 

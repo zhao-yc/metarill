@@ -17,19 +17,15 @@ public sealed partial class MetadataWorkbenchBusiness
     public Task<BatchColumnPreview> PreviewBatchColumnsAsync(JsonElement request,CancellationToken cancellationToken=default)
     {
         var input=BatchRequest(request);
-        return InMetadataTransactionAsync(async()=>
-        {
-            var scope=await ReadTableScopeAsync(input.TableId,cancellationToken);
-            return (await PrepareColumnsAsync(scope, input.Content, cancellationToken)).Preview;
-        },cancellationToken);
+        return InFieldWorkbenchScopeAsync(input.TableId,
+            async scope => (await PrepareColumnsAsync(scope, input.Content, cancellationToken)).Preview, cancellationToken);
     }
     /// <summary>专门配置领域入口保留原禁用的普通新增页；锁内重检、配置行与afterAdd整体提交。</summary>
     public Task<object> SaveBatchColumnsAsync(JsonElement request,CancellationToken cancellationToken=default)
     {
         var input=BatchRequest(request);
-        return InMetadataTransactionAsync<object>(async()=>
+        return InFieldWorkbenchScopeAsync<object>(input.TableId, async scope =>
         {
-            var scope=await ReadTableScopeAsync(input.TableId,cancellationToken);
             var (preview, maximum) = await PrepareColumnsAsync(scope, input.Content, cancellationToken);
             if (!preview.Valid) throw new BatchColumnValidationException(preview);
             var actor = authorization.RequireAdministrator();
@@ -43,16 +39,39 @@ public sealed partial class MetadataWorkbenchBusiness
     /// <summary>原字段工作台读取当前表配置，不能按任意客户端SQL查询。</summary>
     public Task<object> WorkbenchColumnsAsync(JsonElement request,CancellationToken cancellationToken=default)
     {
-        MetadataWorkbenchRules.Object(request,"config_table_id");var tableId=MetadataWorkbenchRules.Id(request,"config_table_id");
-        return InMetadataTransactionAsync<object>(async()=>
+        MetadataWorkbenchRules.Object(request, "config_table_id");
+        var tableId = FieldWorkbenchTableId(request);
+        return InFieldWorkbenchScopeAsync<object>(tableId, scope => Task.FromResult<object>(scope.Columns
+            .OrderBy(row=>Convert.ToInt32(row.GetValueOrDefault("sort_no")??0,CultureInfo.InvariantCulture)).ThenBy(row=>SqlRowStore.Id(row))
+            .Select(row=>new{id=SqlRowStore.Text(row,"id"),name=SqlRowStore.Text(row,"name"),columnName=SqlRowStore.Text(row,"column_name"),
+                columnType=SqlRowStore.Text(row,"column_type"),controlKind=SqlRowStore.Text(row,"control_kind")}).ToArray()),cancellationToken);
+    }
+
+    /// <summary>保持原项目锁及字段读取顺序，只把工作台权限和不可访问的表转换成明确的拒绝原因。</summary>
+    private Task<T> InFieldWorkbenchScopeAsync<T>(long tableId, Func<TableScope, Task<T>> operation, CancellationToken token)
+    {
+        if (!authorization.RequireActor().IsAdministrator) throw new FieldWorkbenchAccessException();
+        return InMetadataTransactionAsync(async () =>
         {
-            var scope=await ReadTableScopeAsync(tableId,cancellationToken);
-            return scope.Columns.OrderBy(row=>Convert.ToInt32(row.GetValueOrDefault("sort_no")??0,CultureInfo.InvariantCulture)).ThenBy(row=>SqlRowStore.Id(row)).Select(row=>new{id=SqlRowStore.Text(row,"id"),name=SqlRowStore.Text(row,"name"),columnName=SqlRowStore.Text(row,"column_name"),columnType=SqlRowStore.Text(row,"column_type"),controlKind=SqlRowStore.Text(row,"control_kind")}).ToArray();
-        },cancellationToken);
+            var scope = await ReadTableScopeAsync(tableId, token, static () => new FieldWorkbenchAccessException());
+            return await operation(scope);
+        }, token);
     }
     /// <summary>保持原表单字段名，同时严格拒绝客户端注入归属或系统字段。</summary>
-    private static (long TableId,string Content) BatchRequest(JsonElement request)
-    {MetadataWorkbenchRules.Object(request,"config_table_id","content");return(MetadataWorkbenchRules.Id(request,"config_table_id"),MetadataWorkbenchRules.Text(request,"content"));}
+    private (long TableId, string Content) BatchRequest(JsonElement request)
+    {
+        MetadataWorkbenchRules.Object(request, "config_table_id", "content");
+        return (FieldWorkbenchTableId(request), MetadataWorkbenchRules.Text(request, "content"));
+    }
+
+    /// <summary>未选表返回原范围拒绝提示，未登录仍使用宿主的会话提示。</summary>
+    private long FieldWorkbenchTableId(JsonElement request)
+    {
+        if (!MetadataWorkbenchRules.MissingId(request, "config_table_id"))
+            return MetadataWorkbenchRules.Id(request, "config_table_id");
+        _ = authorization.RequireActor();
+        throw new FieldWorkbenchAccessException();
+    }
 
     /// <summary>先写入整批字段配置，再执行新增联动，同批引用可在任意顺序下由同一事务读到。</summary>
     private async Task<IReadOnlyList<long>> InsertBatchColumnsAsync(

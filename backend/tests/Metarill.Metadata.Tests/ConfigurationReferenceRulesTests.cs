@@ -34,7 +34,7 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
         source.ControlKind = "SelectPage"; source.ControlDetail = "{\"pageId\":\"999\",\"nameField\":\"title\"}";
         Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
-        Assert.Throws<UnauthorizedAccessException>(() => ConfigurationReferenceRules.Build(catalog, "999"));
+        Assert.True(Assert.Throws<FieldWorkbenchAccessException>(() => ConfigurationReferenceRules.Build(catalog, "999")).FieldMissing);
     }
 
     /// <summary>明确的下拉表名、表标识和页面都应指向同一活动表。</summary>
@@ -541,7 +541,7 @@ public sealed class ConfigurationReferenceRulesTests
         joined.Extra["columnFullName"] = JsonSerializer.SerializeToElement("relation.deep.title");
         Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
         catalog.ConfigTables.Single(table => table.Id == "1").YzProjectId = "2";
-        Assert.Throws<UnauthorizedAccessException>(() => ConfigurationReferenceRules.Build(catalog, "11"));
+        Assert.False(Assert.Throws<FieldWorkbenchAccessException>(() => ConfigurationReferenceRules.Build(catalog, "11")).FieldMissing);
     }
 
     /// <summary>多级联接报告实际中间外键和末端字段，也能经过已经保存的联接别名。</summary>

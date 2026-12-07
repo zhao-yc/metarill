@@ -32,7 +32,10 @@ public sealed class ConfigurationCandidatesAuthorizationTests
             business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "11" })));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.PagesAsync(empty));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.ControlMetadataAsync(id));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.ReferencesAsync(id));
+        if (authenticated)
+            Assert.False((await Assert.ThrowsAsync<FieldWorkbenchAccessException>(() => business.ReferencesAsync(id))).FieldMissing);
+        else
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.ReferencesAsync(id));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.ClearPageControlDetailAsync(id));
     }
 }

@@ -22,9 +22,10 @@ internal static class ConfigurationReferenceRules
     internal static ConfigurationColumnReferences Build(MetadataCatalog catalog, string columnId)
     {
         MetadataValidation.Validate(catalog);
-        var target = catalog.ConfigColumns.SingleOrDefault(column => column.Id == columnId) ?? throw new UnauthorizedAccessException("字段不存在或不属于当前项目。");
+        var target = catalog.ConfigColumns.SingleOrDefault(column => column.Id == columnId) ??
+            throw new FieldWorkbenchAccessException(fieldMissing: true);
         var tables = catalog.ConfigTables.Where(table => Owned(table, catalog)).ToDictionary(table => table.Id, StringComparer.Ordinal);
-        if (!tables.TryGetValue(target.ConfigTableId, out var owner) || !Owned(target, catalog)) throw new UnauthorizedAccessException("字段所属配置不属于当前项目。");
+        if (!tables.TryGetValue(target.ConfigTableId, out var owner) || !Owned(target, catalog)) throw new FieldWorkbenchAccessException();
         var columns = catalog.ConfigColumns.Where(column => Owned(column, catalog) && tables.ContainsKey(column.ConfigTableId)).OrderBy(column => Id(column.Id)).ToArray();
         var byId = columns.ToDictionary(column => column.Id, StringComparer.Ordinal);
         var pages = catalog.ConfigPages.Where(page => Owned(page, catalog) && tables.ContainsKey(page.ConfigTableId)).ToDictionary(page => page.Id, StringComparer.Ordinal);

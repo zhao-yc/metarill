@@ -21,6 +21,11 @@ public sealed class MetadataLayoutInputException:InvalidOperationException
 }
 
 public sealed class MetadataRevisionConflictException() : InvalidOperationException("版本冲突：页面或字段配置已变化，请刷新后重试。");
+/// <summary>字段工作台用原业务回执区分权限拒绝与当前项目中未找到字段，保护真实归属。</summary>
+public sealed class FieldWorkbenchAccessException(bool fieldMissing = false) : UnauthorizedAccessException("无权查看或维护当前表的字段配置")
+{
+    public bool FieldMissing { get; } = fieldMissing;
+}
 public sealed record MetadataRowsSnapshot(IReadOnlyList<Dictionary<string, object?>> Rows, string Revision);
 public sealed record DetailLayoutGroup(string Key, string Name);
 public sealed record DetailLayoutDefinition(int Version, string Mode, IReadOnlyList<DetailLayoutGroup> Groups);
@@ -236,19 +241,20 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
     { authorization.RequireAdministrator(); return store.Session.InTransactionAsync(operation, cancellationToken); }
 
     /// <summary>每条聚合先锁当前项目行，锁定身份来自服务端认证上下文。</summary>
-    private async Task<Dictionary<string, object?>> LockProjectAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<string, object?>> LockProjectAsync(CancellationToken cancellationToken, Func<Exception>? unavailable = null)
     {
         var actor = authorization.RequireAdministrator();
         var rows = await store.ReadForUpdateAsync("yz_project", new Dictionary<string, object?> { ["id"] = MetadataWorkbenchRules.ParseId(actor.ProjectId) }, cancellationToken);
-        return rows.SingleOrDefault() ?? throw new UnauthorizedAccessException("当前项目不存在。");
+        return rows.SingleOrDefault() ?? throw (unavailable?.Invoke() ?? new UnauthorizedAccessException("当前项目不存在。"));
     }
     /// <summary>按项目归属读取真实原记录，不能用客户端关联标识替换所有权。</summary>
-    private async Task<Dictionary<string, object?>> FindOwnedRowAsync(string table, long id, bool locking, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, object?>> FindOwnedRowAsync(string table, long id, bool locking, CancellationToken cancellationToken,
+        Func<Exception>? unavailable = null)
     {
         var actor = authorization.RequireAdministrator();
         var filters = new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = MetadataWorkbenchRules.ParseId(actor.ProjectId) };
         var rows = locking ? await store.ReadForUpdateAsync(table, filters, cancellationToken) : await store.ReadAsync(table, filters, cancellationToken);
-        return rows.SingleOrDefault() ?? throw new InvalidOperationException("记录不存在或不属于当前项目。");
+        return rows.SingleOrDefault() ?? throw (unavailable?.Invoke() ?? new InvalidOperationException("记录不存在或不属于当前项目。"));
     }
     /// <summary>页面、物理表、页面字段和原列全部核验归属，并锁住参与版本的原记录。</summary>
     private async Task<PageScope> ReadPageScopeAsync(long pageId, CancellationToken cancellationToken)
@@ -263,10 +269,10 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
         return new(project, page, table, columns, fields);
     }
     /// <summary>锁定排序聚合并拒绝混入归属不一致的元数据。</summary>
-    private async Task<TableScope> ReadTableScopeAsync(long tableId, CancellationToken cancellationToken)
+    private async Task<TableScope> ReadTableScopeAsync(long tableId, CancellationToken cancellationToken, Func<Exception>? unavailable = null)
     {
-        var project = await LockProjectAsync(cancellationToken);
-        var table = await FindOwnedRowAsync("config_table", tableId, true, cancellationToken);
+        var project = await LockProjectAsync(cancellationToken, unavailable);
+        var table = await FindOwnedRowAsync("config_table", tableId, true, cancellationToken, unavailable);
         var columns = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?> { ["config_table_id"] = tableId }, cancellationToken);
         if (columns.Any(row => SqlRowStore.Text(row, "yz_project_id") != authorization.RequireActor().ProjectId)) throw new InvalidOperationException("表字段的项目引用不一致。");
         return new(project, table, columns);
@@ -351,6 +357,10 @@ internal static class MetadataWorkbenchRules
     }
     /// <summary>读取显式提交的字符串或数字标识。</summary>
     internal static long Id(JsonElement row, string field) => row.TryGetProperty(field, out var value) && value.ValueKind is JsonValueKind.Number or JsonValueKind.String ? ParseId(value.ToString()) : throw new InvalidOperationException("缺少有效标识：" + field);
+    /// <summary>原字段工作台把缺省、显式空值和空白输入视为未选择标识。</summary>
+    internal static bool MissingId(JsonElement row, string field) =>
+        !row.TryGetProperty(field, out var value) || value.ValueKind == JsonValueKind.Null ||
+        value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString());
     /// <summary>缺失和null不能隐式变成空字符串。</summary>
     internal static string Text(JsonElement row, string field) => row.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : throw new InvalidOperationException("缺少字符串字段或显式null不被允许：" + field);
     /// <summary>版本必须来自服务端快照的确定性哈希。</summary>

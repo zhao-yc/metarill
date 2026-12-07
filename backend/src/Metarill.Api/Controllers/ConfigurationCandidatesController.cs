@@ -27,7 +27,18 @@ public sealed class ConfigurationCandidatesController(ConfigurationCandidatesBus
     public async Task<R<ConfigurationControlMetadata>> ControlMetadata(CancellationToken token) => R<ConfigurationControlMetadata>.Success(await business.ControlMetadataAsync(await RequestObject(token), token));
     /// <summary>批量字段工作台沿用 id 表单请求，同时接受严格 JSON 对象。</summary>
     [HttpPost("references")]
-    public async Task<R<ConfigurationColumnReferences>> References(CancellationToken token) => R<ConfigurationColumnReferences>.Success(await business.ReferencesAsync(await RequestObject(token), token));
+    public async Task<R<ConfigurationColumnReferences>> References(CancellationToken token)
+    {
+        var request = await RequestObject(token);
+        try { return R<ConfigurationColumnReferences>.Success(await business.ReferencesAsync(request, token)); }
+        catch (FieldWorkbenchAccessException error)
+        {
+            // 缺失字段与无权查看共用原提示，项目内查不到记录时不查询其他项目确认其存在。
+            var response = R<ConfigurationColumnReferences>.Error("字段不存在或无权查看");
+            if (!error.FieldMissing) response.Map["permissionDenied"] = true;
+            return response;
+        }
+    }
     /// <summary>清空明确 id 的页面覆盖，控制器不承担元数据写入或事务。</summary>
     [HttpPost("clear_page_control_detail")]
     [HttpPost("clear_view_control_detail")]

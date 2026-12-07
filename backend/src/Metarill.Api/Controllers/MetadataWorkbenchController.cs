@@ -43,17 +43,36 @@ public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness busine
     }
     /// <summary>原批量预览只读返回逐行校验，不能触发DDL。</summary>
     [HttpPost("/api/admin/custom/index/preview_batch_create_columns")]
-    public async Task<R<object>> PreviewBatch(CancellationToken cancellationToken) => R<object>.Success(await business.PreviewBatchColumnsAsync(await ReadConfigurationRequest(cancellationToken),cancellationToken));
+    public Task<R<object>> PreviewBatch(CancellationToken cancellationToken) =>
+        FieldWorkbenchResponseAsync(business.PreviewBatchColumnsAsync, "无权维护当前表的字段配置", cancellationToken);
     /// <summary>保存失败按原协议携带map.preview，成功仅说明配置写入完成。</summary>
     [HttpPost("/api/admin/custom/index/save_batch_create_columns")]
-    public async Task<R<object>> SaveBatch(CancellationToken cancellationToken)
-    {
-        try{return R<object>.Success(await business.SaveBatchColumnsAsync(await ReadConfigurationRequest(cancellationToken),cancellationToken));}
-        catch(BatchColumnValidationException exception){var response=R<object>.Error(exception.Message);response.Map["preview"]=exception.Preview;return response;}
-    }
+    public Task<R<object>> SaveBatch(CancellationToken cancellationToken) =>
+        FieldWorkbenchResponseAsync(business.SaveBatchColumnsAsync, "无权维护当前表的字段配置", cancellationToken);
     /// <summary>为现有批量字段工作台提供已有列列表。</summary>
     [HttpPost("/api/admin/custom/config_column/workbench_columns")]
-    public async Task<R<object>> WorkbenchColumns(CancellationToken cancellationToken) => R<object>.Success(await business.WorkbenchColumnsAsync(await ReadConfigurationRequest(cancellationToken),cancellationToken));
+    public Task<R<object>> WorkbenchColumns(CancellationToken cancellationToken) =>
+        FieldWorkbenchResponseAsync(business.WorkbenchColumnsAsync, "无权查看当前表的字段配置", cancellationToken);
+
+    /// <summary>原工作台用扩展字段区别权限拒绝和逐行校验错误，数据库异常仍交由宿主处理。</summary>
+    private async Task<R<object>> FieldWorkbenchResponseAsync<T>(Func<JsonElement, CancellationToken, Task<T>> execute,
+        string forbidden, CancellationToken token)
+    {
+        var request = await ReadConfigurationRequest(token);
+        try { return R<object>.Success(await execute(request, token)); }
+        catch (FieldWorkbenchAccessException)
+        {
+            var response = R<object>.Error(forbidden);
+            response.Map["permissionDenied"] = true;
+            return response;
+        }
+        catch (BatchColumnValidationException exception)
+        {
+            var response = R<object>.Error(exception.Message);
+            response.Map["preview"] = exception.Preview;
+            return response;
+        }
+    }
     /// <summary>原联接字段页面按关系分组读取当前配置候选，保留原JSON协议。</summary>
     [HttpPost("/api/admin/custom/config_table/join_column_candidates")]
     public async Task<R<JoinColumnCandidates>> JoinColumnCandidates([FromBody] JsonElement request,CancellationToken token) => R<JoinColumnCandidates>.Success(await business.JoinColumnCandidatesAsync(request,token));
