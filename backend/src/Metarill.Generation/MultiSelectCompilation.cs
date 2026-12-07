@@ -156,19 +156,23 @@ internal static class MultiSelectCompilation
             var exactTarget=functionForm?null:ExactDataManageCompilation.Resolve(model,target,targetPage);
             var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
-            var storedCrossParent = target.Source.IsRongyu == 1 && !table.IsGlobal && !target.IsGlobal && !derived &&
-                (sharedTextParent is not null || storedInt32Parent is not null);
-            var storedDictionaryOverride = !functionForm && table.Source.IsRongyu == 1 && pageOverride &&
-                (storedProjectName || storedCrossParent);
-            if (storedDictionaryOverride)
+            var cachePageOverride = !functionForm && table.Source.IsRongyu == 1 && pageOverride;
+            var projectCrossDictionary = cachePageOverride && !table.IsGlobal && !target.IsGlobal &&
+                (target.Source.IsRongyu == 0 || target.Source.IsRongyu == 1 && !derived);
+            var int32CrossDictionary = projectCrossDictionary && (storedInt32Parent is not null ||
+                target.Source.IsRongyu == 0 && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage));
+            var cachedDictionaryOverride = cachePageOverride &&
+                (storedProjectName || projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));
+            if (cachedDictionaryOverride)
             {
                 // 两页即使写了相同父条件，也须分别证明与来源共用同一条业务父路径。
                 var primary = target.Pages.SingleOrDefault(candidate => candidate.Source.Id == fixedPage);
                 if (changedName || primary is null ||
-                    !EquivalentStoredDictionary(model, target, primary, targetPage, name, root, effective) ||
+                    !EquivalentCacheDictionary(model, target, primary, targetPage, name, root, effective) ||
                     sharedTextParent is not null &&
-                        SharedRedundantParentCompilation.CommonTextParent(model, table, page, target, primary) != sharedTextParent ||
-                    storedInt32Parent is not null &&
+                        SharedRedundantParentCompilation.CommonTextParent(model, table, page, target, primary,
+                            allowSparseTarget:true,allowCompoundSource:true) != sharedTextParent ||
+                    int32CrossDictionary &&
                         !NonRedundantCrossParentCompilation.SharesInt32Parent(model, table, page, target, primary))
                     return Gap("冗余多选要求备用字典发布同一名称、同一父键及相同范围。");
             }
@@ -177,7 +181,7 @@ internal static class MultiSelectCompilation
                 NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog, target.Source, targetPage.Source);
             // 备用页仍须独立证明共用的树节点键和祖先，非冗余来源按实际字典条件读取。
             var sharedSelfTreeParent=!functionForm&&
-                (!pageOverride||storedDictionaryOverride||liveProjectStoredDictionary||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
+                (!pageOverride||cachedDictionaryOverride||liveProjectStoredDictionary||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
             var scoped=sharedSelfTreeParent is null&&storedInt32Parent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
@@ -190,7 +194,7 @@ internal static class MultiSelectCompilation
 
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
             // 冗余回填沿默认页，实时读取沿实际页。两种模式均须校验实际候选页的业务父键。
-            var unsupportedParentOverride=pageOverride&&!liveProjectStoredDictionary&&!storedDictionaryOverride;
+            var unsupportedParentOverride=pageOverride&&!liveProjectStoredDictionary&&!cachedDictionaryOverride;
             if(sharedTextParent is not null&&unsupportedParentOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
             if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
@@ -202,7 +206,7 @@ internal static class MultiSelectCompilation
             var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
                 (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||liveProjectStoredDictionary);
-            if(!functionForm&&pageOverride&&!pageRead&&!storedDictionaryOverride&&
+            if(!functionForm&&pageOverride&&!pageRead&&!cachedDictionaryOverride&&
                 (scoped||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate))))
                 return Gap("限定范围的目标页必须与表级读取和缓存绑定一致。");
             var query=FixedPageQueryCompilation.For(target,targetPage);
@@ -431,22 +435,51 @@ internal static class MultiSelectCompilation
     }
 
     /// <summary>备用弹窗沿实际页面授权，表级名称回填仍用默认页，两边必须发布同列及等价的固定范围。</summary>
-    private static bool EquivalentStoredDictionary(GenerationModel model, TableModel target, PageModel primary, PageModel alternate,
+    private static bool EquivalentCacheDictionary(GenerationModel model, TableModel target, PageModel primary, PageModel alternate,
         ColumnModel label, SelectionControlDetail root, SelectionControlDetail effective)
     {
         if (!SelectionPageRenderer.Enabled(primary) ||
             primary.Source.YzAdminTypeId != alternate.Source.YzAdminTypeId ||
             ExactDataManageCompilation.Declared(primary) || ExactDataManageCompilation.Declared(alternate) ||
             !primary.Readable.Any(column => column.Source.Id == label.Source.Id) ||
-            GenerationModel.Enabled(label.Source.Extra,"isJoinColumn") &&
+            target.Source.IsRongyu == 1 && GenerationModel.Enabled(label.Source.Extra,"isJoinColumn") &&
                 !ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, primary.Source, label.Source))
             return false;
 
         var types = target.Columns.ToDictionary(column => column.Source.ColumnName, column => column.Source.LogicalType,
             StringComparer.OrdinalIgnoreCase);
-        return FixedConditionSqlPlan.HaveEquivalentConditions(primary.Source.WhereSql, alternate.Source.WhereSql, types, null) &&
-            FixedConditionSqlPlan.HaveEquivalentConditions(root.WhereSql, effective.WhereSql, types, primary.Source.WhereSql);
+        if (!FixedConditionSqlPlan.HaveEquivalentConditions(primary.Source.WhereSql, alternate.Source.WhereSql, types, null) ||
+            !FixedConditionSqlPlan.HaveEquivalentConditions(root.WhereSql, effective.WhereSql, types, primary.Source.WhereSql))
+            return false;
+        if (target.Source.IsRongyu == 1) return true;
+
+        // 实时联接的实际内层字典也须一致，避免同名字段从不同发布页回填不同结果。
+        var fields = (primary.Condition?.Syntax.Fields ?? []).Append(label.Source.ColumnName).ToArray();
+        var primaryTargets = NonRedundantReadCompilation.ProjectPathTargets(model,target,primary,fields,multiValuePath:true);
+        var alternateTargets = NonRedundantReadCompilation.ProjectPathTargets(model,target,alternate,fields,multiValuePath:true);
+        return SameDictionaryTargets(primaryTargets,alternateTargets,primary.Source.Id,alternate.Source.Id,
+            columnId => ControlOverride(primary.Source.Id,columnId) == ControlOverride(alternate.Source.Id,columnId));
+
+        string ControlOverride(string pageId,string columnId) => model.Catalog.ConfigPageColumns
+            .SingleOrDefault(field => field.ConfigPageId == pageId && field.ConfigColumnId == columnId)
+            ?.Extra.GetValueOrDefault("controlDetail").ToString() ?? "";
     }
+
+    /// <summary>字典页自身的来源标记可随备用页改变，实际联接目标、条件和嵌套路径必须一致。</summary>
+    private static bool SameDictionaryTargets(IReadOnlyList<NonRedundantSingleTargetScope> first,
+        IReadOnlyList<NonRedundantSingleTargetScope> second, string? firstOrigin = null, string? secondOrigin = null,
+        Func<string,bool>? sameOuterControl = null) =>
+        first.Count == second.Count &&
+        first.OrderBy(scope => scope.ColumnId,StringComparer.Ordinal).Zip(second.OrderBy(scope => scope.ColumnId,StringComparer.Ordinal))
+            .All(pair => pair.First.ColumnId == pair.Second.ColumnId && pair.First.PageId == pair.Second.PageId &&
+                pair.First.SourceParentId == pair.Second.SourceParentId && pair.First.ApplyPageCondition == pair.Second.ApplyPageCondition &&
+                (pair.First.ControlSourcePageId == pair.Second.ControlSourcePageId ||
+                 pair.First.ControlSourcePageId == firstOrigin && pair.Second.ControlSourcePageId == secondOrigin &&
+                 sameOuterControl?.Invoke(pair.First.ColumnId) == true) &&
+                pair.First.DisplayNameColumnId == pair.Second.DisplayNameColumnId &&
+                (pair.First.SourcePageId == pair.Second.SourcePageId ||
+                 pair.First.SourcePageId == firstOrigin && pair.Second.SourcePageId == secondOrigin) &&
+                SameDictionaryTargets(pair.First.NestedTargets,pair.Second.NestedTargets));
 
     /// <summary>核对普通物理文本，类型化的显示字段另走物理标量检查。</summary>
     internal static bool PhysicalTextLabel(GenerationModel model,TableModel target,ColumnModel label)=>

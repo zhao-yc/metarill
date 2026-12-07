@@ -880,9 +880,21 @@ public sealed class TextCascadeParentRelationTests
     [InlineData(false,true,"OverWriteByFirstColumn","edit")]
     [InlineData(true,false,"OnlyNew","list")]
     [InlineData(true,true,"OverWriteByFirstColumn","edit")]
-    public async Task Stored_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32,bool joinedName,string import,string export)
+    public Task Stored_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32,bool joinedName,
+        string import,string export) => VerifyStoredAlternateCrossMulti(int32,joinedName,import,export,1);
+
+    /// <summary>非冗余目标发布等价的业务父路径和联接名称时，冗余来源也可选择备用页。</summary>
+    [Theory]
+    [InlineData(false,false,"OnlyNew","list")]
+    [InlineData(false,true,"OverWriteByFirstColumn","edit")]
+    [InlineData(true,false,"OnlyNew","list")]
+    [InlineData(true,true,"OverWriteByFirstColumn","edit")]
+    public Task Stored_multiselect_alternate_sparse_dictionary_keeps_cross_table_business_parent(bool int32,bool joinedName,
+        string import,string export) => VerifyStoredAlternateCrossMulti(int32,joinedName,import,export,0);
+
+    private static async Task VerifyStoredAlternateCrossMulti(bool int32,bool joinedName,string import,string export,int targetStorage)
     {
-        var catalog=AlternateCrossMultiCatalog(1,int32,import,export);
+        var catalog=AlternateCrossMultiCatalog(1,int32,import,export,targetStorage);
         var alternate=catalog.ConfigPages.Single(page=>page.Id=="831");
         if(joinedName)
         {
@@ -892,9 +904,11 @@ public sealed class TextCascadeParentRelationTests
             catalog.ConfigColumns.Add(new(){Id="8318",ConfigTableId="83",YzProjectId=catalog.YzProjectId,
                 ColumnName="label_item_id",LogicalType="int64",ControlKind="List",LinkConfigTableId="81",
                 ControlDetail="""{"tableId":"81","pageId":"810","nameField":"name"}"""});
+            if(targetStorage==0)
+                catalog.ConfigPages.Single(item=>item.Id=="810").WhereSql+=" AND id>17";
         }
 
-        const string ns="Example.StoredAlternateCrossMulti";
+        var ns=targetStorage==0?"Example.StoredAlternateSparseCrossMulti":"Example.StoredAlternateCrossMulti";
         var model=GenerationModel.Create(catalog,ns);
         var source=model.Tables.Single(table=>table.Source.Id=="2");
         var page=Assert.Single(source.Pages);
@@ -937,7 +951,29 @@ public sealed class TextCascadeParentRelationTests
             changedSource.Columns.Single(item=>item.Source.Id==column.Source.Id));
         Assert.Null(mismatched.Definition);
 
-        static string CacheProjection(Metarill.Data.Relations.RelationMaintenanceCatalog published)
+        if(joinedName&&targetStorage==0)
+        {
+            // 两个外层页面条件等价时，仍不能把实际备用页联接到另一份受限名称字典。
+            alternate.WhereSql=alternate.WhereSql.Replace("option_stage=2","option_stage=01",StringComparison.Ordinal);
+            var inner=catalog.ConfigPages.Single(item=>item.Id=="810");
+            var other=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(inner))!;
+            other.Id="811";
+            other.WhereSql=other.WhereSql.Replace("id>17","id>19",StringComparison.Ordinal);
+            catalog.ConfigPages.Add(other);
+            catalog.ConfigPageColumns.AddRange([
+                new(){Id="8118102",ConfigPageId="811",ConfigColumnId="8102",YzProjectId=catalog.YzProjectId,IsShow=1},
+                new(){Id="8318318",ConfigPageId="831",ConfigColumnId="8318",YzProjectId=catalog.YzProjectId,IsShow=1,
+                    Extra={["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"811"}""")}}
+            ]);
+            var changedJoin=GenerationModel.Create(catalog,ns);
+            var changedJoinSource=changedJoin.Tables.Single(table=>table.Source.Id=="2");
+            var changedJoinField=changedJoinSource.Columns.Single(item=>item.Source.Id==column.Source.Id);
+            var changedJoinPage=Assert.Single(changedJoinSource.Pages);
+            Assert.NotNull(MultiSelectCompilation.Resolve(changedJoin,changedJoinSource,changedJoinPage,changedJoinField,rootDefinition:true).Definition);
+            Assert.Null(MultiSelectCompilation.Resolve(changedJoin,changedJoinSource,changedJoinPage,changedJoinField).Definition);
+        }
+
+        string CacheProjection(Metarill.Data.Relations.RelationMaintenanceCatalog published)
         {
             const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
             var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",flags)!.GetValue(published));
@@ -951,19 +987,22 @@ public sealed class TextCascadeParentRelationTests
             var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
                 read.GetType().GetProperty("Constants",flags)!.GetValue(read));
             Assert.Equal(1,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            if(joinedName&&targetStorage==0)
+                Assert.Contains(constants.Values,value=>value is long id&&id==17);
             return expression;
         }
     }
 
     /// <summary>相同的跨表父路径用于两种来源模式，冗余来源的备用页沿用默认页的缓存范围。</summary>
-    private static MetadataCatalog AlternateCrossMultiCatalog(int storage,bool int32,string import,string export)
+    private static MetadataCatalog AlternateCrossMultiCatalog(int storage,bool int32,string import,string export,int targetStorage=1)
     {
-        var catalog=int32?Int32MultipleChoiceCatalog(import,export,targetStorage:1,sourceStorage:storage):Catalog(storage,import,export);
+        var catalog=int32?Int32MultipleChoiceCatalog(import,export,targetStorage,sourceStorage:storage):Catalog(storage,import,export);
         if(!int32)
-        {
-            ScopeTarget(catalog,"83");
-            ScopeTarget(catalog,"84");
-        }
+            foreach(var id in new[]{"83","84"})
+            {
+                ScopeTarget(catalog,id);
+                catalog.ConfigTables.Single(table=>table.Id==id).IsRongyu=targetStorage;
+            }
         var defaultPage=catalog.ConfigPages.Single(page=>page.Id=="830");
         var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(defaultPage))!;
         alternate.Id="831";
