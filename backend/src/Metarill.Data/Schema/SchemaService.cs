@@ -142,10 +142,28 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     {
         EnsureMySql();
         var desired = MySqlSchemaPlanner.Compile(catalog, session.Options.ExpectedDatabase);
+        return await ReadInspectedTablesAsync(desired.Tables.Select(t => t.Name).ToArray(), cancellationToken);
+    }
+
+    /// <summary>接管前可反查未在发布目录登记的旧表。沿用只读反查并要求调用者固定目标实例。</summary>
+    public async Task<SchemaInspectionSnapshot> InspectNamedTablesSnapshotAsync(IReadOnlyList<string> names, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        if (string.IsNullOrWhiteSpace(expectedServerUuid)) throw new InvalidOperationException("指定表的反查必须绑定 MySQL 服务器 UUID。");
+        if (names.Count is < 1 or > 16 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count)
+            throw new ArgumentException("指定表的反查要求 1 至 16 个不重复的表名。");
+        foreach (var name in names) MetadataValidation.RequireIdentifier(name);
+        EnsureMySql();
+        var schema = await ReadInspectedTablesAsync(names, token, requireExactNames: true);
+        return new(session.Provider.Name, schema, MySqlSchemaPlanner.Fingerprint(schema));
+    }
+
+    private async Task<DatabaseSchema> ReadInspectedTablesAsync(IReadOnlyList<string> tables, CancellationToken token, bool requireExactNames = false)
+    {
         await using var connection = session.Provider.CreateConnection(session.Options);
-        await connection.OpenAsync(cancellationToken);
-        await ValidateTargetAsync(connection, cancellationToken);
-        return await ReadSchemaAsync(connection, desired.Tables.Select(t => t.Name).ToArray(), cancellationToken);
+        await connection.OpenAsync(token);
+        await ValidateTargetAsync(connection, token);
+        return await ReadSchemaAsync(connection, tables, token, requireExactNames: requireExactNames);
     }
 
     /// <summary>结构快照指纹由适配层计算，HTTP/MCP不需要判断数据库品牌或拼接SQL。</summary>
@@ -180,7 +198,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         return uuid + ":" + database;
     }
 
-    private async Task<DatabaseSchema> ReadSchemaAsync(DbConnection connection, IReadOnlyList<string> managedTables, CancellationToken token, DbTransaction? transaction = null)
+    private async Task<DatabaseSchema> ReadSchemaAsync(DbConnection connection, IReadOnlyList<string> managedTables, CancellationToken token, DbTransaction? transaction = null, bool requireExactNames = false)
     {
         var tables = new List<TableSchema>();
         string? sqlMode = null;
@@ -246,6 +264,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 ddlCommand.CommandText = "SHOW CREATE TABLE " + MySqlSchemaPlanner.Quote(name);
                 await using var ddlReader = await ddlCommand.ExecuteReaderAsync(token);
                 if (!await ddlReader.ReadAsync(token)) throw new InvalidOperationException("结构反查期间表发生变化。");
+                if (requireExactNames && ddlReader.GetString(0) != name)
+                    throw new InvalidOperationException($"物理表 {name} 的大小写与指定名称不一致。");
                 ddl = ddlReader.GetString(1);
             }
             // 原表选项的当前序列值与结构无关，文本内容仍须留在快照和指纹中。

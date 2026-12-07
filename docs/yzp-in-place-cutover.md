@@ -37,6 +37,17 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 2026-12-07 离线验证。以原 YZP 提交 `66ce0752` 的已生成项目配置回放菜单结构，自定义页面中的已链接记录用原入口目录补齐归属，输出 30 个菜单与 47 个页面归属，另列 4 个未分配目录的自定义页。该份源码快照没有实库角色授权文档。角色转换使用合成 V8 文档，验证两种导航规则、同页多入口、角色隔离、继承查询及显式空子页拒绝。22 项接管测试、52 项现有元数据回归及四个派生目录核对通过，平台发布快照两轮逐字一致。
 
+## 旧库结构预检
+
+使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、账号密码列和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
+
+```powershell
+metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid <MySQL服务器UUID> > .local/yzp-cutover-schema.json
+metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --source-root .
+```
+
+预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则跳过。已有基础表或归属列存在不兼容的结构差异时停止。输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。结构核验先于实际 DDL，正式扩宽仍需重新核对物理属性和索引。
+
 ## 当前差异与后续工作
 
 下表来自 YZP 与 Metarill 开发库结构的只读核对。正式目标库仍需单独预检。
@@ -45,8 +56,8 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 | --- | --- |
 | 原 `config_first_menu`、`config_second_menu` 与 Metarill 的 `config_menu` | 单表树及页面归属离线转换已接通。目标库执行及实际导航验证继续跟踪。 |
 | 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | V8 两种导航授权规则和有效资源文档已可生成离线计划。显式子页限制、目标授权写入及普通账号权限回放继续跟踪。 |
-| `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证已接通，登录保留原摘要，主动改密写 PBKDF2。密码列扩充、旧账号实库登录和回退演练继续跟踪。 |
-| 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 由显式升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
+| `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证和扩宽预检已接通。登录保留原摘要，主动改密写 PBKDF2。实际扩宽、旧账号登录和回退演练继续跟踪。 |
+| 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 已纳入结构预检。实际升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 

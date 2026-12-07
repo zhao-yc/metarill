@@ -1,0 +1,140 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Metarill.Cli;
+using Metarill.Core.Metadata;
+using Metarill.Data.Schema;
+using Metarill.Runtime;
+using Metarill.Runtime.Metadata;
+using Xunit;
+
+namespace Metarill.Metadata.Tests;
+
+public sealed class YzpCutoverSchemaTests
+{
+    private const string LegacyDatabase = "legacy_yzp_preview";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly string SourceRoot = Repository();
+
+    /// <summary>用实际发布模型编译差异。旧表及其额外业务字段不进入变更清单。</summary>
+    [Fact]
+    public void Legacy_snapshot_reports_only_the_known_foundation_gaps()
+    {
+        var snapshot = Legacy();
+        var preview = YzpCutoverSchemaCommand.Build(snapshot, PlatformModel());
+        Assert.False(preview.ReadyForApply);
+        Assert.Equal(LegacyDatabase, preview.Database);
+        Assert.Equal(snapshot.Fingerprint, preview.SnapshotFingerprint);
+        Assert.Equal(11, preview.Changes.Count);
+        Assert.Equal(["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"],
+            preview.Changes.Where(change => change.Kind == "createTable").Select(change => change.Table));
+        Assert.Equal(["config_menu_id", "config_page_id", "config_button_id"],
+            preview.Changes.Where(change => change.Table == "yz_role_permission").Select(change => change.Column));
+        Assert.All(preview.Changes.Where(change => change.Kind == "addColumn"), change => Assert.Equal("bigint", change.To));
+        Assert.Contains(new("widenColumn", "yz_manager", "password", "varchar(50)", "varchar(255)"), preview.Changes);
+        Assert.DoesNotContain(preview.Changes, change => change.Table is "config_first_menu" or "config_second_menu" || change.Column == "legacy_notes");
+    }
+
+    /// <summary>可重跑预检忽略已正确补齐的列，并保留现有的更宽密码列。</summary>
+    [Fact]
+    public void Already_prepared_structure_needs_no_changes()
+    {
+        var physical = PlatformModel();
+        var compiled = MySqlSchemaPlanner.Compile(physical, LegacyDatabase);
+        var tables = compiled.Tables.Select(table => table.Name switch
+        {
+            "config_page" => table with { Columns = [.. table.Columns, new("config_first_menu_id", "varchar(50)", true)] },
+            "yz_role_permission" => table with { Columns = [.. table.Columns, new("config_second_menu_id", "varchar(50)", true)] },
+            "yz_manager" => table with { Columns = table.Columns.Select(column => column.Name == "password" ? column with { StoreType = "varchar(400)" } : column).ToArray() },
+            _ => table,
+        });
+        var source = Snapshot([.. tables, RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true))]);
+        Assert.Empty(YzpCutoverSchemaCommand.Build(source, physical).Changes);
+    }
+
+    /// <summary>拒绝绑定不一致的快照、旧库来源缺失和现有基础表差异。</summary>
+    [Fact]
+    public void Drift_and_conflicts_do_not_produce_an_upgrade_preview()
+    {
+        var physical = PlatformModel();
+        var source = Legacy();
+        Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(source with { Fingerprint = new string('0', 64) }, physical));
+        var withoutRoot = Snapshot(source.Schema.Tables.Where(table => table.Name != "config_first_menu").ToArray());
+        Assert.Contains("config_first_menu", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(withoutRoot, physical)).Message);
+        var existingWrong = Snapshot([.. source.Schema.Tables, RowTable("sys_session")]);
+        Assert.Contains("sys_session", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(existingWrong, physical)).Message);
+        var unknownColumn = Snapshot(source.Schema.Tables.Select(table => table.Name == "config_page"
+            ? table with { Columns = [.. table.Columns, new("yz_admin_type_id", "varchar(50)", true)] } : table).ToArray());
+        Assert.Contains("yz_admin_type_id", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(unknownColumn, physical)).Message);
+    }
+
+    /// <summary>正常命令入口只读本机快照，输出可重现的审查数据。</summary>
+    [Fact]
+    public void Command_emits_an_offline_review_without_executable_sql()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var bytes = JsonSerializer.Serialize(Legacy(), Json);
+            File.WriteAllText(file, bytes);
+            using var first = new StringWriter();
+            using var again = new StringWriter();
+            string[] args = ["cutover", "schema-preview", "--snapshot", file, "--source-root", SourceRoot];
+            Assert.Equal(0, YzpCutoverSchemaCommand.Run(args, first));
+            Assert.Equal(0, YzpCutoverSchemaCommand.Run(args, again));
+            Assert.Equal(first.ToString(), again.ToString());
+            Assert.Equal(bytes, File.ReadAllText(file));
+            using var result = JsonDocument.Parse(first.ToString());
+            Assert.False(result.RootElement.GetProperty("readyForApply").GetBoolean());
+            Assert.All(result.RootElement.GetProperty("changes").EnumerateArray(), change => Assert.False(change.TryGetProperty("sql", out _)));
+        }
+        finally { File.Delete(file); }
+    }
+
+    /// <summary>采集入口在创建连接前拒绝无效实例标识或库名绑定。</summary>
+    [Fact]
+    public async Task Capture_rejects_invalid_server_or_database_binding_before_connecting()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, """
+                {"Metarill":{"Database":{"Provider":"mysql","ExpectedDatabase":"legacy_yzp_preview",
+                  "ConnectionString":"Server=127.0.0.1;Port=1;Database=wrong_database;User ID=offline"}}}
+                """);
+            using var output = new StringWriter();
+            string[] args = ["cutover", "schema-capture", "--settings", file, "--server-uuid", "not-a-uuid"];
+            await Assert.ThrowsAsync<ArgumentException>(async () => await YzpCutoverSchemaCommand.RunAsync(args, output));
+            args[^1] = "13a90e19-9d86-4660-bf44-a50b66a510c9";
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => YzpCutoverSchemaCommand.RunAsync(args, output));
+            Assert.Contains("明确绑定非系统 MySQL 库名", error.Message);
+            Assert.Empty(output.ToString());
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static SchemaInspectionSnapshot Legacy() => Snapshot([
+        RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
+        RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
+        RowTable("config_custom_page"), RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
+        RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true)),
+    ]);
+
+    private static TableSchema RowTable(string name, params ColumnSchema[] columns) => new(name, [new("id", "bigint", false, true), .. columns]);
+
+    private static SchemaInspectionSnapshot Snapshot(IReadOnlyList<TableSchema> tables)
+    {
+        var schema = new DatabaseSchema(LegacyDatabase, tables);
+        return new("mysql", schema, MySqlSchemaPlanner.Fingerprint(schema));
+    }
+
+    private static MetadataCatalog PlatformModel()
+    {
+        var metadata = Path.Combine(SourceRoot, "backend", "metadata");
+        var registry = new MetadataRegistry(Path.Combine(metadata, "platform.json"), Path.Combine(metadata, "demo.json"));
+        return new ProjectPhysicalModels(MetadataRegistry.Load(Path.Combine(metadata, "files.json")),
+            MetadataRegistry.Load(Path.Combine(metadata, "security.json")), registry).Compose(registry.Platform);
+    }
+
+    private static string Repository([CallerFilePath] string file = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "..", "..", ".."));
+}

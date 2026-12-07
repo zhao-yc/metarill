@@ -46,6 +46,31 @@ public sealed partial class DescendingIndexSchemaTests
         provider.Directions=["A","A"];await Assert.ThrowsAsync<InvalidOperationException>(()=>service.PreviewAsync(Catalog()));Assert.Equal(0,provider.Ddl);
         provider.Directions=["?","A"];await Assert.ThrowsAsync<NotSupportedException>(()=>service.InspectAsync(Catalog()));Assert.Equal(0,provider.Ddl);Assert.True(provider.FactoryCommands>0);Assert.Equal(provider.CreatedCommands,provider.FactoryCommands);
     }
+    /// <summary>接管反查在读取表前约束库与实例，以现有结构服务产生可校验的快照。</summary>
+    [Fact]
+    public async Task Named_snapshot_checks_server_before_reading_tables_and_issues_no_ddl()
+    {
+        var provider = new RecordingProvider { TableExists = true };
+        using var session = Session(provider);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SchemaService(session).InspectNamedTablesSnapshotAsync(["record"]));
+        var wrongServer = new SchemaService(session, expectedServerUuid: "wrong-instance");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wrongServer.InspectNamedTablesSnapshotAsync(["record"]));
+        Assert.Equal(0, provider.IndexReads);
+
+        var service = new SchemaService(session, expectedServerUuid: provider.Uuid);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.InspectNamedTablesSnapshotAsync(["record", "RECORD"]));
+        var snapshot = await service.InspectNamedTablesSnapshotAsync(["record"]);
+        Assert.Equal("mysql", snapshot.Provider);
+        Assert.Equal("direction_offline", snapshot.Schema.Database);
+        Assert.Equal("record", Assert.Single(snapshot.Schema.Tables).Name);
+        Assert.Equal(MySqlSchemaPlanner.Fingerprint(snapshot.Schema), snapshot.Fingerprint);
+
+        provider.TableExists = false;
+        Assert.Empty((await service.InspectNamedTablesSnapshotAsync(["record"])).Schema.Tables);
+        Assert.Equal(0, provider.Ddl);
+        Assert.Equal(0, provider.Locks);
+    }
+
     /// <summary>已存在的物理索引换名后仍是等价定义，原结构服务在预览阶段拒绝追加。</summary>
     [Fact]
     public async Task Preview_rejects_duplicate_definition_from_physical_snapshot()
