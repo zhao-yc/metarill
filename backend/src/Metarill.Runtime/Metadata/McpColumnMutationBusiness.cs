@@ -53,9 +53,10 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
             if (!deleting)
             {
                 foreach (var (key, value) in patch) merged[key] = value;
-                var cascadeParent = await ConfigurationCascadeRules.CanKeepInt32ParentAsync(
-                    store, project, MetadataRepository.DecodeRow<ColumnMetadata>(merged), token);
-                NormalizePatch(original, merged, patch, ConfigurationPageDefaults.IsFunctionTable(owner), cascadeParent);
+                var column = MetadataRepository.DecodeRow<ColumnMetadata>(merged);
+                var cascadeParent = await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, column, token);
+                var projectionType = await ConfigurationJoinRules.ReadCrossScalarIdentifierTypeAsync(store, project, column, token);
+                NormalizePatch(original, merged, patch, ConfigurationPageDefaults.IsFunctionTable(owner), cascadeParent, projectionType);
                 await ValidateLinksAsync(project, merged, patch, token);
             }
             var submitted = patch.Keys.ToHashSet(StringComparer.Ordinal);
@@ -81,7 +82,7 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
 
     /// <summary>先归一物理类型和小数定义，再将可用于生成的同事务快照交给原守卫。</summary>
     private static void NormalizePatch(IReadOnlyDictionary<string, object?> original, Dictionary<string, object?> merged,
-        Dictionary<string, object?> patch, bool functionForm, bool cascadeParent)
+        Dictionary<string, object?> patch, bool functionForm, bool cascadeParent, string? projectionType)
     {
         if (string.IsNullOrWhiteSpace(SqlRowStore.Text(merged, "name")))
             throw BusinessRuleException.RequiredField("字段名称");
@@ -96,7 +97,7 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
         var newLogical = MetadataColumnTypePolicy.Resolve(name, explicitDouble ? "double" : logical, physical,
             creating: false, logicalSubmitted: explicitDouble,
             physicalSubmitted, allowTextCascadeLeaf: SqlRowStore.Text(merged, "control_kind") == "CascadeTree",
-            allowInt32FormParameter: functionForm, allowInt32CascadeParent: cascadeParent);
+            allowInt32FormParameter: functionForm, allowInt32CascadeParent: cascadeParent, crossScalarIdentifierType: projectionType);
         MetadataColumnTypePolicy.RequirePointDefault(newLogical, SqlRowStore.Text(merged, "default_value"));
         if (DecimalColumnShape.FromSubmission(physical, SqlRowStore.Text(merged, "column_length"), null, null,
             creating: false, lengthSubmitted: lengthSubmitted || physicalSubmitted, precisionSubmitted: false, scaleSubmitted: false) is { } shape)

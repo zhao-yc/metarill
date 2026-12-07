@@ -122,7 +122,8 @@ internal static class ConfigurationPageQueryRules
                 creating: false, logicalSubmitted: change.SubmittedFields.Contains("logical_type"),
                 physicalSubmitted: change.SubmittedFields.Contains("column_type"), allowTextCascadeLeaf: column.ControlKind == "CascadeTree",
                 allowInt32FormParameter: table.IsFunctionTable == 1,
-                allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, column, token));
+                allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, column, token),
+                crossScalarIdentifierType: await ConfigurationJoinRules.ReadCrossScalarIdentifierTypeAsync(store, project, column, token));
             newDeclared[index] = column;
         }
 

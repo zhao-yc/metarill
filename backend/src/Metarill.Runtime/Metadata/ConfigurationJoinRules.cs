@@ -11,6 +11,51 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>配置页和字段共用发布联接的事务目录及编译校验。</summary>
 internal static class ConfigurationJoinRules
 {
+    /// <summary>在项目事务中核对同层标量投影所用的真实字典编号，普通外键不采用此类型证明。</summary>
+    internal static async Task<string?> ReadCrossScalarIdentifierTypeAsync(SqlRowStore store, long project,
+        ColumnMetadata projection, CancellationToken token)
+    {
+        if (projection.IsVirtualColumn != 0 || !ConfigurationReferenceRules.IsJoinColumn(projection) ||
+            !projection.ColumnName.EndsWith("_id", StringComparison.Ordinal) || MetadataNames.IsSystemColumn(projection.ColumnName) ||
+            projection.ControlKind is not ("" or "Text") || projection.LinkConfigTableId.Length > 0 ||
+            projection.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length > 0 ||
+            projection.Extra.GetValueOrDefault("joinTable").ToString().Length > 0 ||
+            RelationStorageColumns.ReadJoinPath(projection).Split('.') is not [var prefix, var member] ||
+            !MetadataValidation.IsIdentifier(prefix) || !MetadataValidation.IsIdentifier(member)) return null;
+
+        var ownerId = MetadataWorkbenchRules.ParseId(projection.ConfigTableId);
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>(scope)
+            { ["id"] = ownerId }, token)).SingleOrDefault();
+        if (owner is null || MetadataRepository.DecodeRow<TableMetadata>(owner) is not { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 })
+            return null;
+
+        var sourceColumns = await ReadColumns(ownerId);
+        var levels = sourceColumns.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
+                !ConfigurationReferenceRules.IsJoinColumn(column) && column.LogicalType is ("int32" or "int64" or "string"))
+            .SelectMany(CrossTableStorageColumns.DictionaryLevels).Where(level =>
+                CrossTableStorageColumns.MatchesJoinLayer(prefix, level.Prefix) &&
+                projection.ColumnName.Equals(level.Prefix + "_" + member, StringComparison.OrdinalIgnoreCase))
+            .Distinct().ToArray();
+        if (levels is not [var level]) return null;
+
+        var targets = await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>(scope)
+            { ["table_name"] = level.Table }, token);
+        if (targets.Count != 1) return null;
+        var target = MetadataRepository.DecodeRow<TableMetadata>(targets[0]);
+        if (target is not { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } || target.TableName != level.Table) return null;
+
+        var fields = target.Id == projection.ConfigTableId ? sourceColumns : await ReadColumns(SqlRowStore.Id(targets[0]));
+        var members = fields.Where(column => column.ColumnName.Equals(member, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return members is [var value] && value.LogicalType is ("int32" or "string") &&
+            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.Compile(target, fields), target, value)
+            ? value.LogicalType : null;
+
+        async Task<ColumnMetadata[]> ReadColumns(long table) =>
+            (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(scope)
+                { ["config_table_id"] = table }, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+    }
+
     /// <summary>新页已在事务中插入。移除该页重建写前目录，再复核加入后的名称回填。</summary>
     internal static async Task<string?> CheckNewPageAsync(SqlRowStore store, long project, TableMetadata owner, long pageId,
         bool fromTable, CancellationToken token)

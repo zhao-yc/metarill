@@ -8237,8 +8237,12 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(0,false,false,false,false,true)]
     [InlineData(1,false,false,false,false,true)]
     [InlineData(1,true,false,false,false,true)]
+    [InlineData(0,false,false,false,false,true,"int32")]
+    [InlineData(1,false,false,false,false,true,"int32")]
+    [InlineData(0,false,false,false,false,false,"string")]
+    [InlineData(1,false,false,false,false,false,"string")]
     public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,
-        bool dictionaryJoin=false,bool derivedTarget=false,bool legacyLayerCase=false,bool int32Leaf=false)
+        bool dictionaryJoin=false,bool derivedTarget=false,bool legacyLayerCase=false,bool int32Leaf=false,string? scalarIdType=null)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = storage;
@@ -8256,6 +8260,18 @@ public sealed partial class ConfigurationMaterializedValueTests
         AddDictionary(12,32,"source_depot");
         AddField(125,12,"country_id","bigint","int64");
         Publish(325,32,125);
+        var depotFieldId = scalarIdType == "int32" ? 125L : 124L;
+        var depotField = scalarIdType switch { "int32" => "country_id", "string" => "external_id", _ => "rank_no" };
+        var depotProjection = "depot_" + depotField;
+        var depotType = scalarIdType ?? "int32";
+        if (scalarIdType is not null)
+        {
+            var terminal = f.Get("config_column", depotFieldId);
+            terminal["name"] = "业务编号";
+            terminal["column_name"] = depotField;
+            terminal["logical_type"] = depotType;
+            terminal["column_type"] = depotType == "string" ? "nvarchar" : "int";
+        }
         if (int32Leaf)
         {
             // 真实 INT 选值绑定字典的非空唯一业务键，实体主键仍为 BIGINT。
@@ -8266,6 +8282,18 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Add("config_index", Row(("id", 401L), ("config_table_id", 12L), ("yz_project_id", 1L),
                 ("index_name", "uk_depot_business_key"), ("is_unique", 1), ("is_enabled", 1)));
             f.Add("config_index_column", Row(("id", 402L), ("config_index_id", 401L), ("config_column_id", 136L),
+                ("yz_project_id", 1L), ("sort_no", 1)));
+        }
+        if (scalarIdType == "int32")
+        {
+            // 字典的 INT 父列已由级联实际引用，继续按已发布的 INT 业务键约束来源范围。
+            var detail = System.Text.Json.Nodes.JsonNode.Parse((string)control["control_detail"]!)!;
+            detail["levels"]![0]!["idField"] = "country_key";
+            control["control_detail"] = detail.ToJsonString();
+            AddField(137, 11, "country_key", "int", "int32")["is_db_not_null"] = 1;
+            f.Add("config_index", Row(("id", 403L), ("config_table_id", 11L), ("yz_project_id", 1L),
+                ("index_name", "uk_country_key"), ("is_unique", 1), ("is_enabled", 1)));
+            f.Add("config_index_column", Row(("id", 404L), ("config_index_id", 403L), ("config_column_id", 137L),
                 ("yz_project_id", 1L), ("sort_no", 1)));
         }
         if(dictionaryJoin)
@@ -8301,6 +8329,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("11",country.TargetTableId);
         var depot = Assert.Single(candidates.Groups, group => group.SourceColumnId=="23");
         Assert.Equal("12",depot.TargetTableId);
+        var depotTargetId = depotFieldId.ToString(CultureInfo.InvariantCulture);
+        Assert.Contains(depot.Fields, field => field.TargetColumnId == depotTargetId && field.ColumnFullName == "depot." + depotField);
         var countryTargetId=dictionaryJoin?"127":"114";
         var countryField=dictionaryJoin?"supplier_rank_no":"rank_no";
         var countryProjection="country_"+countryField;
@@ -8308,11 +8338,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         var request = JsonSerializer.SerializeToElement(new {configTableId="10",selections=new[]
         {
             new {sourceColumnId=country.SourceColumnId,targetColumnId=countryTargetId},
-            new {sourceColumnId=depot.SourceColumnId,targetColumnId="124"}
+            new {sourceColumnId=depot.SourceColumnId,targetColumnId=depotTargetId}
         }});
         if (staleTarget)
         {
-            f.Get("config_column",124)["delete_no"]=DateTime.UtcNow;
+            f.Get("config_column",depotFieldId)["delete_no"]=DateTime.UtcNow;
             var before = f.Snapshot();
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => workbench.SaveJoinColumnsAsync(request));
             Assert.Contains("候选已变化",error.Message);
@@ -8328,7 +8358,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         if (legacyLayerCase)
         {
             // 模拟已有项目的旧路径。引用检查和生成都须使用相同的物理层位，同时保留配置原文。
-            foreach (var (prefix, fieldName) in new[] { ("country", countryField), ("depot", "rank_no") })
+            foreach (var (prefix, fieldName) in new[] { ("country", countryField), ("depot", depotField) })
             {
                 var projection = Assert.Single(published.ConfigColumns, field =>
                     field.ConfigTableId == "10" && field.ColumnName == prefix + "_" + fieldName);
@@ -8337,12 +8367,26 @@ public sealed partial class ConfigurationMaterializedValueTests
             published = await metadata.LoadProjectAsync("1");
         }
         var owner = published.ConfigTables.Single(table=>table.Id=="10");
-        foreach(var projection in published.ConfigColumns.Where(field=>field.ConfigTableId==owner.Id&&field.ColumnName.EndsWith("_rank_no",StringComparison.Ordinal)))
+        foreach (var projection in published.ConfigColumns.Where(field => field.ConfigTableId == owner.Id &&
+                     (field.ColumnName == countryProjection || field.ColumnName == depotProjection)))
             NonRedundantReads.RequireJoinProjection(published,owner,projection);
         var guard = new ConfigurationMutationGuard(f.Store,f.Registry,f.Authorization,
             new(f.Store,f.Registry,f.Authorization,new(f.Store,f.Registry,new PlatformSecurityCurrentResources(f.Store,metadata),
                 new PlatformSecurityCurrentSessionPolicy(f.Store))));
         var fields = new McpColumnMutationBusiness(f.Store,f.Authorization,[guard],[f.Observer]);
+        if (scalarIdType is not null)
+        {
+            var projection = Assert.Single(published.ConfigColumns, column =>
+                column.ConfigTableId == owner.Id && column.ColumnName == depotProjection);
+            await fields.UpdateAsync(projection.Id, JsonSerializer.SerializeToElement(new { name = "已重存的编号" }), null, default);
+            var savedId = MetadataWorkbenchRules.ParseId(projection.Id);
+            Assert.Equal(depotType, SqlRowStore.Text(f.Get("config_column", savedId), "logical_type"));
+            var beforeWrongType = f.Snapshot();
+            var wrongType = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(projection.Id,
+                JsonSerializer.SerializeToElement(new { columnType = "bigint" }), null, default));
+            Assert.Contains("实际字典字段", wrongType.Message);
+            Assert.Equal(beforeWrongType, f.Snapshot());
+        }
         var beforeTypeChange = f.Snapshot();
         var mcpRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(countryTargetId,
             JsonSerializer.SerializeToElement(new {columnType="bigint"}),null,default));
@@ -8355,16 +8399,16 @@ public sealed partial class ConfigurationMaterializedValueTests
             var configTable = f.Registry.Platform.ConfigTables.Single(table=>table.TableName=="config_column");
             var page = f.Registry.Platform.ConfigPages.First(item=>item.ConfigTableId==configTable.Id);
             await guard.BeforeMutationAsync(new(page.Id,"config_column",RecordMutationOperation.Update,actor,f.Session.CurrentTransaction!));
-            var original = (await f.Store.ReadForUpdateAsync("config_column",Row(("id",124L)))).Single();
+            var original = (await f.Store.ReadForUpdateAsync("config_column",Row(("id",depotFieldId)))).Single();
             var patch = Row(("logical_type","int64"),("column_type","bigint"));
             var changed = new Dictionary<string,object?>(original);
             foreach (var (key,value) in patch) changed[key] = value;
-            await guard.BeforeWriteAsync(new(page.Id,"config_column",RecordMutationOperation.Update,124L,actor,
+            await guard.BeforeWriteAsync(new(page.Id,"config_column",RecordMutationOperation.Update,depotFieldId,actor,
                 original,changed,patch.Keys.ToHashSet(StringComparer.Ordinal),f.Session.CurrentTransaction!));
-            Assert.Equal(1,await f.Store.UpdateAsync("config_column",124L,patch));
+            Assert.Equal(1,await f.Store.UpdateAsync("config_column",depotFieldId,patch));
             return true;
         }));
-        Assert.Contains("depot_rank_no",webRejected.Message);
+        Assert.Contains(scalarIdType == "int32" ? depotField : depotProjection, webRejected.Message);
         Assert.Equal(beforeTypeChange,f.Snapshot());
 
         var pages = new McpPageConfigurationBusiness(f.Store,f.Authorization,f.Ids,[guard],[f.Observer]);
@@ -8431,17 +8475,24 @@ public sealed partial class ConfigurationMaterializedValueTests
         var physical = MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables.Single(table=>table.Id=="10"));
         if (int32Leaf)
             Assert.Equal("int32", Assert.Single(physical.PhysicalColumns, field => field.ColumnName == "depot_id").LogicalType);
-        foreach (var (prefix,fieldName) in new[]{("country",countryField),("depot","rank_no")})
+        foreach (var (prefix, fieldName, type) in new[] { ("country", countryField, "int32"), ("depot", depotField, depotType) })
         {
             var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_"+fieldName);
             Assert.Equal(ProjectionPath(prefix,fieldName),projection.Extra["columnFullName"].ToString());
-            Assert.Equal("int32",projection.LogicalType);
+            Assert.Equal(type,projection.LogicalType);
             Assert.Empty(projection.ControlKind);
             Assert.Equal(0,projection.IsDbNotNull);
             Assert.Equal(storage==1,physical.IsPhysical(projection));
             var mapping = Assert.Single(catalog.ConfigPageColumns, field => field.ConfigColumnId==projection.Id);
             Assert.Equal("30",mapping.ConfigPageId);
             Assert.Equal("1",mapping.Extra["isReadOnly"].ToString());
+        }
+        if (scalarIdType is not null)
+        {
+            var projection = Assert.Single(catalog.ConfigColumns, column => column.ConfigTableId == "10" && column.ColumnName == depotProjection);
+            Assert.Empty(projection.LinkConfigTableId);
+            Assert.Empty(projection.Extra.GetValueOrDefault("joinTable").ToString());
+            Assert.DoesNotContain(physical.PhysicalColumns, column => column.ColumnName == depotProjection[..^3] + "_name");
         }
         var output = Directory.CreateTempSubdirectory("metarill-join-cascade-");
         try
@@ -8453,7 +8504,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 var maintenance = await File.ReadAllTextAsync(Path.Combine(output.FullName,maintenanceFile));
                 Assert.Contains("CompileWithDerivedCrossTables",maintenance);
                 Assert.Contains(countryProjection,maintenance);
-                Assert.Contains("depot_rank_no",maintenance);
+                Assert.Contains(depotProjection,maintenance);
                 Assert.Contains("source_country",maintenance);
                 Assert.Contains("source_depot",maintenance);
             }
@@ -8464,7 +8515,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 Assert.Contains("ReadPlan30",service);
                 Assert.Contains("ExportReadPlan30",service);
                 Assert.Contains(countryProjection,service);
-                Assert.Contains("depot_rank_no",service);
+                Assert.Contains(depotProjection,service);
             }
         }
         finally

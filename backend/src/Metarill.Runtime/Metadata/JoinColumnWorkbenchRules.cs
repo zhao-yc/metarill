@@ -121,10 +121,18 @@ internal static class JoinColumnWorkbenchRules
         var storage=MetadataStoragePolicy.Compile(table,declared);
         var page=ProjectionPage();
         return declared.Where(column=>(column.LogicalType=="string"||MultiValueLabel.IsTyped(column.LogicalType))&&
-                (!column.ColumnName.EndsWith("_id",StringComparison.Ordinal)||column.LogicalType=="int64")&&
                 !(table.TableName=="yz_manager"&&column.ColumnName=="salt")&&
-                (GlobalPhysicalRelationValue.IsScalar(storage,table,column)||IsPublishedProjection(column)))
+                CanProject(column))
             .Select(column=>column.Id).ToHashSet(StringComparer.Ordinal);
+
+        bool CanProject(ColumnMetadata column)
+        {
+            var scalar = GlobalPhysicalRelationValue.IsScalar(storage, table, column);
+            // INT 或文本编号只从实际标量列投影，其类型在保存时按同一字典重证。
+            if (column.ColumnName.EndsWith("_id", StringComparison.Ordinal) && column.LogicalType != "int64")
+                return scalar && column.LogicalType is ("int32" or "string");
+            return scalar || IsPublishedProjection(column);
+        }
 
         // 草稿的其它字典页或上游尚未齐备时，仍保留普通物理字段候选。
         PageMetadata? ProjectionPage()

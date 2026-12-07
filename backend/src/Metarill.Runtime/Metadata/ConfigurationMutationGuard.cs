@@ -583,7 +583,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         parent.Id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
             physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree", allowInt32FormParameter: functionParameter,
-            allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, parent, token));
+            allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, parent, token),
+            crossScalarIdentifierType: await ConfigurationJoinRules.ReadCrossScalarIdentifierTypeAsync(store, project, parent, token));
         if (SqlRowStore.Text(original, "logical_type") == "int64" && resolved != "int64")
             await ConfigurationListRules.RequireUnusedFixedParentOwnerAsync(store, project, validation.RecordId, name, token);
         var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind, ColumnLength = length };

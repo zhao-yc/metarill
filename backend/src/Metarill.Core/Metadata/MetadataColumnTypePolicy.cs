@@ -13,7 +13,8 @@ public static class MetadataColumnTypePolicy
 
     /// <summary>无关编辑保持有效逻辑类型；显式逻辑值严格校验，旧物理类型推导保留原命名规则。</summary>
     public static string Resolve(string columnName,string? logicalType,string? physicalType,bool creating,bool logicalSubmitted,bool physicalSubmitted,
-        bool allowTextCascadeLeaf=false,bool allowInt32FormParameter=false,bool allowInt32CascadeParent=false)
+        bool allowTextCascadeLeaf=false,bool allowInt32FormParameter=false,bool allowInt32CascadeParent=false,
+        string? crossScalarIdentifierType=null)
     {
         // 即使同时提交逻辑类型，明确提交的未知物理值也不能借逻辑值绕过检查。
         var mapped=physicalSubmitted ? FromPhysical(physicalType) : null;
@@ -23,6 +24,14 @@ public static class MetadataColumnTypePolicy
         else if(physicalSubmitted) result=mapped!;
         else if(inferred) result=FromPhysical(physicalType);
         else result=RequireLogical(logicalType);
+        // 仅通过实际字典字段证明的级联投影可以保留非 BIGINT 的编号类型。
+        if (columnName.EndsWith("_id", StringComparison.Ordinal) && crossScalarIdentifierType is ("int32" or "string"))
+        {
+            if (result != crossScalarIdentifierType ||
+                !string.IsNullOrEmpty(physicalType) && (mapped ?? FromPhysical(physicalType)) != result)
+                throw new Metarill.Core.Contracts.BusinessRuleException("级联联接字段的类型必须与实际字典字段一致。");
+            return result;
+        }
         // 原表单只用int表示整数；仅已知物理类型推导时保持原ID/排序归一，不覆盖显式逻辑值或已有错误值。
         // 功能表参数和已核对实际节点键的物理父列保留自身 INT 位宽。
         var int32Identifier = (allowInt32FormParameter || allowInt32CascadeParent) && result == "int32" &&
