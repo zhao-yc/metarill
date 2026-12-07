@@ -14,6 +14,8 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
     private const string Root = "1669251197366845441";
     private const string FirstMenu = "1696344639628570626";
     private const string SecondMenu = "1871196227772186626";
+    private const string FirstPage = "1670722093902368769";
+    private const string SecondPage = "1871196124827189249";
     private const string Workbench = "2200000000000000305";
     private const string WorkbenchPage = "2200000000000099000";
     private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
@@ -167,6 +169,63 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         Assert.False(review.PublicationAligned);
         Assert.Equal(4, review.Issues.Length);
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, Bytes(published)));
+    }
+
+    /// <summary>按原规则区分有效引用与历史残留，允许替换时也不给任何角色增权。</summary>
+    [Theory]
+    [InlineData("registered-menu-only", true)]
+    [InlineData("empty-primary-page", true)]
+    [InlineData("registered-menu-with-query", false)]
+    [InlineData("disabled-supplement-page", true)]
+    [InlineData("enabled-supplement-page", false)]
+    [InlineData("disabled-child-override", true)]
+    [InlineData("enabled-child-override", false)]
+    public void Replacement_respects_the_original_host_permission_switches(string scenario, bool aligns)
+    {
+        var (source, conversion, published) = Fixture();
+        var supplemental = scenario.Contains("supplement", StringComparison.Ordinal) || scenario.Contains("override", StringComparison.Ordinal);
+        var document = JsonNode.Parse("""
+            {"schema":"yzp.permission.v8","version":1,"menuIds":[],"pagePermissions":{},"buttonIds":[]}
+            """)!.AsObject();
+        if (scenario.StartsWith("registered-menu", StringComparison.Ordinal))
+            document["menuIds"]!.AsArray().Add(FirstMenu);
+        if (scenario is "registered-menu-with-query" or "disabled-supplement-page" or "enabled-supplement-page")
+            document["pagePermissions"]![FirstPage] = new JsonArray(JsonValue.Create("is_query"));
+        if (scenario == "empty-primary-page")
+            document["pagePermissions"]![FirstPage] = new JsonArray();
+        if (scenario.Contains("override", StringComparison.Ordinal))
+            document["childPagePermissions"] = new JsonObject { [SecondPage] = new JsonArray() };
+
+        var flags = source["permissionFlags"]!;
+        flags["registeredMenuUsesPagePermission"] = scenario.StartsWith("registered-menu", StringComparison.Ordinal);
+        flags["supplementalEnabled"] = scenario is "enabled-supplement-page" or "disabled-child-override";
+        flags["childPageGrantsEnabled"] = scenario is "disabled-supplement-page" or "enabled-child-override";
+        conversion["permissionFlags"] = flags.DeepClone();
+        var row = new JsonObject { ["yzRoleId"] = "502", ["permissionValues"] = document.ToJsonString() };
+        if (supplemental)
+            source["yzRolePageGrants"] = new JsonArray(row);
+        else
+        {
+            row["id"] = "507";
+            source["yzRolePermissions"]!.AsArray().Add(row);
+        }
+
+        var snapshot = Bytes(source);
+        // 保持转换中的角色结果为空，确认原授权原文可独立拦截遗漏。
+        var plan = PlanBytes(conversion, snapshot);
+        var catalog = Bytes(published);
+        var review = CheckPublication(snapshot, plan, catalog);
+        Assert.Equal(aligns, review.PublicationAligned);
+        if (aligns)
+        {
+            Assert.IsType<PublicationReplacement>(review.WorkbenchReplacement);
+            Assert.Empty(Read(snapshot, plan, catalog).Grants);
+        }
+        else
+        {
+            Assert.Null(review.WorkbenchReplacement);
+            Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, catalog));
+        }
     }
 
     private static (JsonObject Source, JsonObject Conversion, JsonObject Published) Fixture() =>

@@ -95,16 +95,19 @@ internal sealed partial class YzpCutoverWritePlan
         return new MenuMetadata { Kind = "GENERATED_PAGE", NavigateUrl = Text(sourceMenu, "navigateUrl") }.MatchTargetRoute(route) == route;
     }
 
-    /// <summary>也核对采集到的原授权文档。删改离线转换中的引用无法跳过这道检查。</summary>
+    /// <summary>独立复核原文档的有效引用，避免离线转换漏掉授权，也避免未启用的历史配置阻止替换。</summary>
     private static bool OriginalGrantsReference(JsonElement source, Conversion plan, HashSet<string> menuIds,
         HashSet<string> pageIds, HashSet<string> buttonIds)
     {
+        var flags = plan.PermissionFlags;
         var primary = source.GetProperty("yzRolePermissions").EnumerateArray().Where(Active)
             .Where(row => string.IsNullOrWhiteSpace(Text(row, "configSecondMenuId")));
-        var documents = plan.PermissionFlags.SupplementalEnabled || plan.PermissionFlags.ChildPageGrantsEnabled
-            ? primary.Concat(source.GetProperty("yzRolePageGrants").EnumerateArray().Where(Active))
-            : primary;
-        foreach (var row in documents)
+        if (primary.Any(row => References(row, supplemental: false))) return true;
+        return (flags.SupplementalEnabled || flags.ChildPageGrantsEnabled) &&
+            (!source.TryGetProperty("yzRolePageGrants", out var supplements) ||
+                supplements.EnumerateArray().Where(Active).Any(row => References(row, supplemental: true)));
+
+        bool References(JsonElement row, bool supplemental)
         {
             var json = Text(row, "permissionValues");
             if (json is null) return true;
@@ -113,19 +116,30 @@ internal sealed partial class YzpCutoverWritePlan
                 using var document = JsonDocument.Parse(json);
                 var root = document.RootElement;
                 if (root.GetProperty("schema").GetString() != "yzp.permission.v8" ||
-                    root.GetProperty("version").GetInt32() != 1 ||
-                    root.GetProperty("menuIds").EnumerateArray().Any(value => menuIds.Contains(value.GetString()!)) ||
-                    root.GetProperty("buttonIds").EnumerateArray().Any(value => buttonIds.Contains(value.GetString()!)) ||
-                    root.GetProperty("pagePermissions").EnumerateObject().Any(value => pageIds.Contains(value.Name)) ||
-                    root.TryGetProperty("childPagePermissions", out var children) &&
-                    children.EnumerateObject().Any(value => pageIds.Contains(value.Name)))
+                    root.GetProperty("version").GetInt32() != 1)
                     return true;
+
+                // 这里已核对两条原菜单都是登记的标准页入口。只有独立菜单模式读取旧 menuIds。
+                if (root.GetProperty("menuIds").EnumerateArray().Any(value => value.ValueKind != JsonValueKind.String ||
+                    supplemental || !flags.RegisteredMenuUsesPagePermission && menuIds.Contains(value.GetString()!)))
+                    return true;
+                var buttons = root.GetProperty("buttonIds").EnumerateArray();
+                var pages = root.GetProperty("pagePermissions").EnumerateObject();
+                var ordinary = !supplemental || flags.SupplementalEnabled;
+                if (buttons.Any(value => value.ValueKind != JsonValueKind.String || ordinary && buttonIds.Contains(value.GetString()!)) ||
+                    pages.Any(value => value.Value.ValueKind != JsonValueKind.Array ||
+                        ordinary && pageIds.Contains(value.Name) && value.Value.GetArrayLength() != 0))
+                    return true;
+
+                // 显式子页的空数组是撤权规则。启用时仍需保留，不能按空的普通授权跳过。
+                return root.TryGetProperty("childPagePermissions", out var children) &&
+                    (!supplemental || children.EnumerateObject().Any(value => value.Value.ValueKind != JsonValueKind.Array ||
+                        flags.ChildPageGrantsEnabled && pageIds.Contains(value.Name)));
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
             {
                 return true;
             }
         }
-        return false;
     }
 }
