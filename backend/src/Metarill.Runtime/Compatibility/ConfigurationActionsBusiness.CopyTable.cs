@@ -32,7 +32,8 @@ public sealed partial class ConfigurationActionsBusiness
             var source = actor with { ProjectId = request.FromYzProjectId };
             var target = actor with { ProjectId = request.ToYzProjectId };
             var table = await Owned("config_table", sourceTableId, source, true, token);
-            var columns = (await Columns(table, source, token)).OrderBy(row => SqlRowStore.Id(row)).ToArray();
+            var columns = (await Columns(table, source, token)).OrderBy(row => SqlRowStore.Id(row))
+                .Select(row => (Row: row, Definition: MetadataRepository.DecodeRow<ColumnMetadata>(row))).ToArray();
             var menu = await Owned("config_menu", targetMenuId, target, true, token);
             if (SqlRowStore.Text(menu, "kind") != "DIRECTORY" || SqlRowStore.Id(menu, "parent_menu_id") != 0)
                 throw new InvalidOperationException("请选择目标项目的一级菜单目录。");
@@ -43,11 +44,13 @@ public sealed partial class ConfigurationActionsBusiness
                 { ["table_name"] = tableName, ["yz_project_id"] = targetProjectId }, token)).Count != 0)
                 throw new InvalidOperationException("目标项目已存在同名表配置。");
 
-            var sourceCatalog = await CopyReferenceCatalogAsync(sourceProjectId, token);
+            var legacyJoins = TableCopyReferences.LegacyJoinCandidates(columns.Select(column => column.Definition).ToArray());
+            var sourceCatalog = await CopyReferenceCatalogAsync(sourceProjectId, token, includeJoinPaths: legacyJoins.Count > 0);
             var targetCatalog = await CopyReferenceCatalogAsync(targetProjectId, token);
             var copiedId = ids.NextId();
-            var copiedColumns = columns.ToDictionary(row => SqlRowStore.Id(row), _ => ids.NextId());
+            var copiedColumns = columns.ToDictionary(column => SqlRowStore.Id(column.Row), _ => ids.NextId());
             var references = new TableCopyReferences(sourceCatalog, targetCatalog, sourceTableId, copiedId, copiedColumns);
+            references.RequireLegacyJoinTables(legacyJoins);
             var values = CopyValues(table, copiedId, target);
             values["yz_project_name"] = projectNames[targetProjectId];
             values["yz_admin_type_id"] = SqlRowStore.Id(admin);
@@ -56,7 +59,7 @@ public sealed partial class ConfigurationActionsBusiness
             references.Rebind(values, "edit_table_id", "edit_table_name", "edit_page_id", "edit_page_name");
 
             var fields = new List<Dictionary<string, object?>>(columns.Length);
-            foreach (var column in columns)
+            foreach (var (column, definition) in columns)
             {
                 var field = CopyValues(column, copiedColumns[SqlRowStore.Id(column)], target);
                 field["yz_project_name"] = projectNames[targetProjectId];
@@ -68,13 +71,17 @@ public sealed partial class ConfigurationActionsBusiness
                 if (control is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree")
                 {
                     if (control == "List")
-                        references.RequireListTable(MetadataRepository.DecodeRow<ColumnMetadata>(column));
+                        references.RequireListTable(definition);
                     else if (control == "MultiCheckBoxDatabase")
-                        references.RequireCheckboxTables(MetadataRepository.DecodeRow<ColumnMetadata>(column));
+                        references.RequireCheckboxTables(definition);
                     else
                         references.RequireTableName(SqlRowStore.Text(field, "join_table"));
                     if (detail.TrimStart().StartsWith('{'))
                         field["control_detail"] = references.RebindControl(detail, control);
+                }
+                else
+                {
+                    references.RequireNamedJoinTable(definition);
                 }
                 fields.Add(field);
             }
@@ -86,10 +93,15 @@ public sealed partial class ConfigurationActionsBusiness
         }, token);
     }
 
-    /// <summary>读引用限定在表、列、页的标识和归属字段，避免无关页面权限和配置参与复制事务。</summary>
-    private async Task<MetadataCatalog> CopyReferenceCatalogAsync(long project, CancellationToken token)
+    /// <summary>普通重绑只读标识和归属。旧联接按实际字段路径检查时才加载源项目配置。</summary>
+    private async Task<MetadataCatalog> CopyReferenceCatalogAsync(long project, CancellationToken token, bool includeJoinPaths = false)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        if (includeJoinPaths)
+        {
+            var columns = await store.ReadForUpdateAsync("config_column", scope, token);
+            return await ConfigurationJoinRules.ReadCatalogAsync(store, project, columns, token);
+        }
         async Task<List<T>> Read<T>(string table, string[] fields) =>
             (await store.ReadProjectedForUpdateAsync(table, fields, scope, token)).Select(MetadataRepository.DecodeRow<T>).ToList();
         return new MetadataCatalog

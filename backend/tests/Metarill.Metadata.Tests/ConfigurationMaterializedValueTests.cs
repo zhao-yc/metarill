@@ -7874,6 +7874,99 @@ public sealed partial class ConfigurationMaterializedValueTests
             ("yz_project_id", project), ("config_table_id", owner), ("name", "字典页面"), ("type", type)));
     }
 
+    /// <summary>复制表先核对原普通联接实际使用的字典，缺失时完整回滚并可重试。</summary>
+    [Theory]
+    [InlineData(0, "named")]
+    [InlineData(1, "named")]
+    [InlineData(0, "prefix")]
+    [InlineData(1, "prefix")]
+    [InlineData(0, "unreferenced")]
+    [InlineData(0, "array")]
+    public async Task Copy_table_preserves_named_and_legacy_join_targets(int storage, string binding)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = storage;
+        f.Add("yz_project", Row(("id", 2L), ("name", "目标项目")));
+        f.Add("yz_admin_type", Row(("id", 92L), ("yz_project_id", 2L), ("name", "目标后台")));
+        f.Add("config_menu", Row(("id", 101L), ("yz_project_id", 2L), ("kind", "DIRECTORY"), ("yz_admin_type_id", 92L)));
+        AddDictionary(12, 1);
+        AddField(21, 1, 10, "id");
+        AddField(22, 1, 10, "yz_project_id");
+        var prefix = binding == "named" ? "selection" : "dictionary";
+        var foreign = AddField(23, 1, 10, prefix + "_id");
+        foreign["control_kind"] = "Text";
+        if (binding == "named") foreign["join_table"] = "dictionary";
+        var path = " " + prefix.ToUpperInvariant() + "_ID.NaMe ";
+        var hasOrdinaryJoin = binding is "named" or "prefix";
+        var projectionName = binding == "array" ? "dictionary_names" : "shown_label";
+        if (binding == "array")
+        {
+            AddDictionary(13, 1, "member_dictionary");
+            AddDictionary(213, 2, "member_dictionary");
+            var members = AddField(25, 1, 10, "dictionary_ids", "string");
+            members["control_kind"] = "MultiCheckBoxDatabase";
+            members["control_detail"] = "member_dictionary";
+            path = "dictionary.name";
+        }
+        if (binding != "unreferenced")
+        {
+            var projection = AddField(24, 1, 10, projectionName, "string");
+            projection["is_join_column"] = 1;
+            projection["column_full_name"] = path;
+        }
+        var form = new ConfigurationCopyTableRequest("1", "10", "2", "101");
+        if (hasOrdinaryJoin)
+        {
+            // 目标同名软删字典不满足原复制关系的有效目标。
+            AddDictionary(212, 2);
+            f.Get("config_table", 212)["delete_no"] = DateTime.UtcNow;
+            var before = f.Snapshot();
+            var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions(f).CopyTableAsync(form));
+            Assert.Contains("关联表 dictionary", missing.Message);
+            Assert.Equal(before, f.Snapshot());
+            f.Get("config_table", 212).Remove("delete_no");
+        }
+
+        await Actions(f).CopyTableAsync(form);
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var copiedCatalog = await metadata.LoadProjectAsync("2");
+        var copied = Assert.Single(copiedCatalog.ConfigTables, table => table.TableName == "actual_table");
+        var copiedFields = copiedCatalog.ConfigColumns.Where(field => field.ConfigTableId == copied.Id).ToArray();
+        var copiedForeign = Assert.Single(copiedFields, field => field.ColumnName == prefix + "_id");
+        Assert.Equal(binding == "named" ? "dictionary" : "", copiedForeign.Extra.GetValueOrDefault("joinTable").ToString());
+        if (!hasOrdinaryJoin)
+        {
+            Assert.DoesNotContain(copiedCatalog.ConfigTables, table => table.TableName == "dictionary");
+            if (binding == "array")
+                Assert.Equal(path, Assert.Single(copiedFields, field => field.ColumnName == projectionName)
+                    .Extra.GetValueOrDefault("columnFullName").ToString());
+        }
+        else
+        {
+            var label = Assert.Single(copiedFields, field => field.ColumnName == projectionName);
+            Assert.Equal(path, label.Extra.GetValueOrDefault("columnFullName").ToString());
+            NonRedundantReads.RequireJoinProjection(copiedCatalog, copied, label);
+        }
+
+        void AddDictionary(long table, long project, string name = "dictionary")
+        {
+            f.Add("config_table", Row(("id", table), ("yz_project_id", project), ("table_name", name),
+                ("name", "字典"), ("is_rongyu", 1)));
+            AddField(table * 10, project, table, "id");
+            AddField(table * 10 + 1, project, table, "yz_project_id");
+            AddField(table * 10 + 2, project, table, "name", "string");
+        }
+
+        Dictionary<string, object?> AddField(long id, long project, long table, string name, string type = "int64")
+        {
+            var row = Row(("id", id), ("yz_project_id", project), ("config_table_id", table), ("column_name", name),
+                ("name", name), ("logical_type", type), ("column_type", type == "string" ? "nvarchar" : "bigint"),
+                ("is_db_not_null", name == "id" ? 1 : 0));
+            f.Add("config_column", row);
+            return row;
+        }
+    }
+
     /// <summary>引用列表定位稳定归属字段，跟随表级控件而不匹配其他表的同名列。</summary>
     [Fact]
     public async Task Fixed_list_parent_owner_appears_in_the_original_field_reference_view()

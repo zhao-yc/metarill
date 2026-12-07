@@ -68,6 +68,50 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
         _ = Table(definition.Id);
     }
 
+    /// <summary>普通字段也能声明关联表名。已有明确表或页 ID 时沿用原重绑结果。</summary>
+    internal void RequireNamedJoinTable(ColumnMetadata column)
+    {
+        if (column.IsVirtualColumn == 0 && column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
+            column.LinkConfigTableId.Length == 0 && column.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length == 0)
+            RequireTableName(column.Extra.GetValueOrDefault("joinTable").ToString());
+    }
+
+    /// <summary>只收集实际联接首段可能使用的旧整数键，未参加联接的同名业务键不推断字典。</summary>
+    internal static IReadOnlyList<(ColumnMetadata Foreign, string ProjectionId)> LegacyJoinCandidates(IReadOnlyList<ColumnMetadata> columns)
+    {
+        var byName = columns.ToLookup(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
+        var result = new List<(ColumnMetadata, string)>();
+        foreach (var projection in columns.Where(column => column.IsVirtualColumn == 0 && ConfigurationReferenceRules.IsJoinColumn(column)))
+        {
+            var path = RelationStorageColumns.ReadJoinPath(projection).Split('.');
+            if (path.Length < 2) continue;
+            var foreign = byName[path[0] + "_id"].FirstOrDefault() ?? byName[path[0]].FirstOrDefault();
+            if (foreign is { IsVirtualColumn: 0, LogicalType: "int64", ControlKind: "" or "Text" } &&
+                foreign.ColumnName.EndsWith("_id", StringComparison.Ordinal) && !MetadataStoragePolicy.IsRelationColumn(foreign))
+                result.Add((foreign, projection.Id));
+        }
+        return result;
+    }
+
+    /// <summary>用原字段引用规则复核真正使用的旧外键，避免同前缀多值或级联被当作普通字典。</summary>
+    internal void RequireLegacyJoinTables(IReadOnlyList<(ColumnMetadata Foreign, string ProjectionId)> candidates)
+    {
+        if (candidates.Count == 0) return;
+        var tables = source.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var pages = source.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        foreach (var uses in candidates.GroupBy(candidate => candidate.Foreign.Id, StringComparer.Ordinal))
+        {
+            var foreign = uses.First().Foreign;
+            var owner = tables[foreign.ConfigTableId];
+            if (RelationStorageColumns.LegacyStoredJoinTarget(tables.Values, source.YzProjectId, owner, foreign) is not { } dictionary)
+                continue;
+            var consumers = ConfigurationReferenceRules.FindRelationConsumers(source.ConfigColumns, tables, pages,
+                new(ConfigurationRelationReferenceKind.Column, foreign.Id));
+            if (uses.Any(use => consumers.Contains(use.ProjectionId)))
+                _ = Table(dictionary.Id);
+        }
+    }
+
     /// <summary>明确的表、页 ID 由原引用重绑。旧下拉只有表名或字段名时沿用配置保存的字典查找规则。</summary>
     internal void RequireListTable(ColumnMetadata column)
     {
