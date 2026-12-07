@@ -21,7 +21,7 @@ public sealed partial class GenerationAssistantDeviceScopeReader(SqlRowStore sto
         // 先按设备及项目取原配置，不过滤配置账号后回退到旧记录；最新配置账号不一致时明确拒绝。
         var rows=await store.ReadProjectedAsync("yz_manager_devices_project",["id","yz_manager_id","yz_project_id","yz_manager_devices_id","is_java","java_path","is_uniapp","uniapp_path","update_time"],
             new Dictionary<string,object?>{{"yz_manager_devices_id",device},{"yz_project_id",project}},token);
-        var row=rows.OrderByDescending(Updated).ThenByDescending(value=>SqlRowStore.Id(value)).FirstOrDefault()
+        var row=LatestConfiguration(rows)
             ??throw new InvalidOperationException("当前设备未配置该项目。");
         return ConfigurationScope(actor.AccountId,actor.ProjectId,deviceId,owned,row);
     }
@@ -57,6 +57,9 @@ public sealed partial class GenerationAssistantDeviceScopeReader(SqlRowStore sto
         if(!int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out var value)||value is not(0 or 1))throw new InvalidOperationException("设备生成开关配置无效。");return value==1;
     }
     /// <summary>原配置以更新时间倒序、主键倒序选最新，空更新时间排在已有时间之后。</summary>
+    internal static Dictionary<string,object?>? LatestConfiguration(IEnumerable<Dictionary<string,object?>> rows)=>
+        rows.OrderByDescending(Updated).ThenByDescending(row=>SqlRowStore.Id(row)).FirstOrDefault();
+
     private static DateTime Updated(Dictionary<string,object?> row)=>row.GetValueOrDefault("update_time") is{} value?Convert.ToDateTime(value,CultureInfo.InvariantCulture):DateTime.MinValue;
     /// <summary>只在内存计算真实配置摘要；设备凭据和目录不写HTTP响应、日志或队列状态。</summary>
     private static string Hash<T>(T value)=>Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value,new JsonSerializerOptions(JsonSerializerDefaults.Web))));

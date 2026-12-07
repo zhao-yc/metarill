@@ -40,7 +40,7 @@ public sealed partial class GenerationAssistantDeviceScopeReader
                 }
                 _=Id(group.Key);projectId=group.Key;
                 // 同项目只固定原最新配置；坏账号、坏时间或坏路径不能回退到旧记录继续写入。
-                var row=group.OrderByDescending(Updated).ThenByDescending(value=>SqlRowStore.Id(value)).First();
+                var row=LatestConfiguration(group)!;
                 configurationId=SqlRowStore.Text(row,"id");_=Id(configurationId);
                 if(SqlRowStore.Id(row,"yz_manager_id")!=actor.AccountId)
                 {

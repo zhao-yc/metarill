@@ -37,8 +37,8 @@ HBuilderX 自带条件编译预处理器与 Vue SFC 编译器检查了 74 个项
 | --- | --- | --- |
 | 登录 | POST /admin/sys/yz_manager/login | form-urlencoded: username,password,captchaVerification；R.data 为用户，R.map.loginStateId 为令牌 |
 | 登录验证配置 | GET /admin/sys/yz_manager/cap-config | R.data:{enabled,apiEndpoint}；禁用仍返回 enabled:false |
-| 设备候选 | GET /admin/sys/index/findNameIdYzManagerDevices | R.data:[{value,text}]，ID 为字符串 |
-| 项目候选 | GET /admin/sys/index/findNameIdYzProject | query yzManagerDevicesId；R.data:[{value,text}]；选择动作仅写本机 sysParams |
+| 设备候选 | GET /admin/sys/index/findNameIdYzManagerDevices | R.data 提供本人设备的 id、name、value、text，ID 为字符串 |
+| 项目候选 | GET /admin/sys/index/findNameIdYzProject | 按 yzManagerDevicesId 返回已配置的可用项目，字段与设备候选相同，选择动作写入本机 sysParams |
 | 菜单与权限 | GET /admin/sys/yz_manager/getMenu | 特例：顶层 menu 数组、permissions 对象，不能只装入 data |
 | 当前权限 | GET /admin/sys/yz_manager/getCurrentPermissions | R.data:{isSuper,pagePermissions:{页面ID:[动作]},buttonPermissions:[按钮ID]} |
 | 表配置列表 | POST /admin/auto/config_table/6191083005411328/page | JSON:{orderBy,pageNo,pageSize,filters,parentId}；R.data:{records,total} |

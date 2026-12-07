@@ -1,13 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Metarill.Agent.Tests;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace Metarill.Api.Tests;
@@ -20,7 +15,7 @@ public sealed class PlatformPasswordChangeTests
     /// <summary>原改密页收到可展示的校验消息，失败不改变密码和会话。</summary>
     [Fact]
     public Task Original_password_form_reports_validation_and_keeps_the_session() =>
-        WithHost(async (fixture, client) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
             var initial = JsonSerializer.Serialize(fixture.Provider.Rows);
             Assert.Equal((500, "登录超时"), await Change(client, null, Current, Replacement));
@@ -37,7 +32,7 @@ public sealed class PlatformPasswordChangeTests
     [InlineData(true)]
     [InlineData(false)]
     public Task Changing_the_password_and_revoking_sessions_are_atomic(bool failLastSession) =>
-        WithHost(async (fixture, client) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
             fixture.Add("sys_session", ("id", 21L), ("account_id", 8L), ("kind", "web"), ("expires_at", DateTime.UtcNow.AddHours(1)));
             fixture.Add("sys_session", ("id", 22L), ("account_id", 9L), ("kind", "web"), ("expires_at", DateTime.UtcNow.AddHours(1)));
@@ -81,32 +76,5 @@ public sealed class PlatformPasswordChangeTests
         Assert.Equal(JsonValueKind.Null, body.GetProperty("data").ValueKind);
         Assert.Empty(body.GetProperty("map").EnumerateObject());
         return (body.GetProperty("code").GetInt32(), body.GetProperty("msg").GetString());
-    }
-
-    /// <summary>启动实际平台管线，仅替换离线存储，避免读取个人开发库配置。</summary>
-    private static async Task WithHost(Func<PrincipalRealmFixture, HttpClient, Task> run)
-    {
-        var directory = Directory.CreateTempSubdirectory("metarill-password-");
-        var settings = Path.Combine(directory.FullName, "settings.json");
-        var previous = Environment.GetEnvironmentVariable("METARILL_SETTINGS");
-        var database = new { ExpectedDatabase = "offline", ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;" };
-        try
-        {
-            await File.WriteAllTextAsync(settings, JsonSerializer.Serialize(new { Metarill = new { Database = database, BusinessDatabase = database } }));
-            Environment.SetEnvironmentVariable("METARILL_SETTINGS", settings);
-            using var fixture = new PrincipalRealmFixture();
-            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-                builder.ConfigureTestServices(services => services
-                    .RemoveAll<SqlRowStore>().AddSingleton(fixture.Store)
-                    .RemoveAll<AuthenticationService>().AddSingleton(fixture.Authentication)));
-            using var client = factory.CreateClient();
-            await run(fixture, client);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("METARILL_SETTINGS", previous);
-            File.Delete(settings);
-            directory.Delete();
-        }
     }
 }
