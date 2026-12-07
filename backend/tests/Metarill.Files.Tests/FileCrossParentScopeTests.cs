@@ -16,7 +16,12 @@ public sealed class FileCrossParentScopeTests
     [InlineData(true)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public void File_parent_scope_accepts_page_roles_with_the_same_storage_path(bool shared, bool displayOverride = false)
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, true, true)]
+    public void File_parent_scope_accepts_page_roles_with_the_same_storage_path(bool shared, bool displayOverride = false,
+        bool extraDictionary = false, bool primaryLabel = false)
     {
         var catalog = shared ? FileSharedCrossParentScopeTests.Catalog("string", "int64") :
             Catalog("file_role", "string", "int64");
@@ -26,22 +31,62 @@ public sealed class FileCrossParentScopeTests
         var before = Assert.Single(FileReferenceScope.CompilePage(catalog, source, page).Crosses);
         var relation = JsonNode.Parse(control.ControlDetail)!.AsObject();
         relation["levels"]![0]!["key"] = "page-root";
+        var displayField = primaryLabel ? "id" : "page_label";
         if (displayOverride)
         {
             var leaf = relation["levels"]!.AsArray()[^1]!;
             var target = catalog.ConfigTables.Single(table => table.TableName == leaf["table"]!.GetValue<string>());
             var dictionary = catalog.ConfigPages.Single(item => item.ConfigTableId == target.Id);
-            catalog.ConfigColumns.Add(new()
-            { Id = "991", ConfigTableId = target.Id, ColumnName = "page_label", LogicalType = "string" });
-            catalog.ConfigPageColumns.Add(new()
-            { Id = "992", ConfigPageId = dictionary.Id, ConfigColumnId = "991", IsShow = 1 });
-            leaf["nameField"] = "page_label";
+            if (!primaryLabel)
+            {
+                catalog.ConfigColumns.Add(new()
+                { Id = "991", ConfigTableId = target.Id, ColumnName = displayField, LogicalType = "string" });
+                catalog.ConfigPageColumns.Add(new()
+                { Id = "992", ConfigPageId = dictionary.Id, ConfigColumnId = "991", IsShow = 1 });
+            }
+            var display = catalog.ConfigColumns.Single(field => field.ConfigTableId == target.Id && field.ColumnName == displayField);
+            leaf["nameField"] = displayField;
+            if (extraDictionary)
+            {
+                // 另一页可开放相同简称和父键，但只允许停用节点。
+                catalog.ConfigPages.Add(new() { Id = "993", ConfigTableId = target.Id, YzProjectId = catalog.YzProjectId,
+                    WhereSql = "yz_project_id=@current_yz_project_id AND enabled=0" });
+                var parent = catalog.ConfigColumns.Single(field => field.ConfigTableId == target.Id &&
+                    field.ColumnName == leaf["parentField"]!.GetValue<string>());
+                catalog.ConfigPageColumns.Add(new() { Id = "994", ConfigPageId = "993", ConfigColumnId = display.Id, IsShow = 1 });
+                catalog.ConfigPageColumns.Add(new() { Id = "995", ConfigPageId = "993", ConfigColumnId = parent.Id, IsShow = 1 });
+                if (primaryLabel)
+                    catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == dictionary.Id && field.ConfigColumnId == display.Id);
+            }
         }
         var pageColumn = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == page.Id && field.ConfigColumnId == control.Id);
         pageColumn.Extra["controlDetail"] = JsonSerializer.SerializeToElement(relation.ToJsonString());
         var after = Assert.Single(FileReferenceScope.CompilePage(catalog, source, page).Crosses);
         Assert.Equal((before.SourceId, before.Level, shared), (after.SourceId, after.Level, after.IsShared));
         Assert.Equal(before.StorageNames.ToArray(), after.StorageNames.ToArray());
+        if (displayOverride)
+        {
+            var original = before.ReadBindings.Single(binding => binding.SourceColumnId == control.Id).Levels[^1];
+            var actual = after.ReadBindings.Single(binding => binding.SourceColumnId == control.Id).Levels[^1];
+            Assert.Equal(original.PageId, actual.PageId);
+            Assert.Equal(displayField, actual.NameField);
+            using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+                ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;" });
+            using var originalCommand = new MySqlConnector.MySqlCommand();
+            using var actualCommand = new MySqlConnector.MySqlCommand();
+            Assert.Equal(original.Condition!.BindConstants(originalCommand, session, "file_cross"),
+                actual.Condition!.BindConstants(actualCommand, session, "file_cross"));
+            Assert.NotEmpty(actualCommand.Parameters);
+            Assert.Equal(originalCommand.Parameters.Cast<System.Data.Common.DbParameter>().Select(parameter => parameter.Value),
+                actualCommand.Parameters.Cast<System.Data.Common.DbParameter>().Select(parameter => parameter.Value));
+        }
+        if (extraDictionary && !primaryLabel)
+        {
+            var originalDisplay = catalog.ConfigPageColumns.Single(field => field.Id == "992");
+            catalog.ConfigPageColumns.Remove(originalDisplay);
+            Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
+            catalog.ConfigPageColumns.Add(originalDisplay);
+        }
 
         relation["levels"]![0]!["columnPrefix"] = "other_country";
         pageColumn.Extra["controlDetail"] = JsonSerializer.SerializeToElement(relation.ToJsonString());

@@ -87,16 +87,34 @@ internal sealed class FileCrossParentScope
         foreach(var level in definition.RootElement.GetProperty("levels").EnumerateArray())
         {
             var target=catalog.ConfigTables.Single(item=>item.TableName==level.GetProperty("table").GetString());var storage=MetadataStoragePolicy.ForTable(catalog,target);var columns=storage.PhysicalColumns;
-            // 附件沿表级物理父键读取。页级名称仍使用实际字典，并由跨表绑定核对位置。
             var displayedLevel=pageDefinition?.RootElement.GetProperty("levels")[targets.Count]??level;
-            var name=displayedLevel.TryGetProperty("nameField",out var label)&&!string.IsNullOrWhiteSpace(label.GetString())
-                ?CascadeTreeStorageColumns.NormalizePrimaryField(label.GetString()!):"name";
+            var name=LevelName(displayedLevel);
+            var originalName=LevelName(level);
             var parent=targets.Count==0?null:level.GetProperty("parentField").GetString();
             var display=catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&
                 column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase));
             // 名称可来自已证明的单值联接，父键仍必须物理；下方完整跨表编译继续证明类型、终点与范围。
-            var required=new[]{display.Id}.Concat(parent is null?Array.Empty<string>():new[]{columns.Single(column=>column.ColumnName==parent).Id}).ToArray();
-            var pages=catalog.ConfigPages.Where(candidate=>candidate.ConfigTableId==target.Id&&required.All(id=>catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==candidate.Id&&field.ConfigColumnId==id&&Readable(field)))).Select(candidate=>(Page:candidate,Condition:CrossTableParentCondition.CompileNestedCandidate(catalog,target,candidate,storage))).Where(item=>item.Condition.Allowed).ToArray();if(pages.Length!=1)throw new NotSupportedException("文件跨表每层需要唯一固定可读目标页。");
+            var parentColumn=parent is null ? null : columns.Single(column=>column.ColumnName==parent);
+            IEnumerable<PageMetadata> candidates;
+            if (!name.Equals(originalName, StringComparison.OrdinalIgnoreCase))
+            {
+                // 使用原字典页的父范围及条件。其它字典公开同一简称时也不能参与附件授权。
+                var original = catalog.ConfigColumns.Single(column => column.ConfigTableId == target.Id &&
+                    column.ColumnName.Equals(originalName, StringComparison.OrdinalIgnoreCase));
+                var bound = CrossTableStorageColumns.DictionaryNameOverridePage(catalog, target, original, display, parent ?? "");
+                if (bound is null) throw new NotSupportedException("附件级联名称须在原表级使用的同一字典页开放。");
+                candidates = [bound];
+            }
+            else
+            {
+                var required = parentColumn is null ? new[] { display.Id } : new[] { display.Id, parentColumn.Id };
+                candidates = catalog.ConfigPages.Where(candidate => candidate.ConfigTableId == target.Id &&
+                    required.All(id => catalog.ConfigPageColumns.Any(field => field.ConfigPageId == candidate.Id &&
+                        field.ConfigColumnId == id && Readable(field))));
+            }
+            var pages=candidates.Select(candidate=>(Page:candidate,Condition:CrossTableParentCondition.CompileNestedCandidate(catalog,target,candidate,storage)))
+                .Where(item=>item.Condition.Allowed).ToArray();
+            if(pages.Length!=1)throw new NotSupportedException("文件跨表每层需要唯一固定可读目标页。");
             var chosen=pages[0];bindings.Add(new(chosen.Page.Id,chosen.Condition.Plan){NameField=display.ColumnName});
             var global=GlobalCrossTableTarget.Declared(target);
             if(global)
@@ -121,6 +139,10 @@ internal sealed class FileCrossParentScope
         }
         var binding=new NonRedundantCrossTableScope(source.Id,bindings.AsReadOnly());
         return(new FileCrossParentScope(source.Id,levelIndex,selection,targets.ToArray(),binding),binding);
+
+        static string LevelName(JsonElement level) =>
+            level.TryGetProperty("nameField", out var label) && !string.IsNullOrWhiteSpace(label.GetString())
+                ? CascadeTreeStorageColumns.NormalizePrimaryField(label.GetString()!) : "name";
     }
     /// <summary>原页面显式显示／编辑标志优先，与文件可读列及生成目标页规则保持同一语义。</summary>
     private static bool Readable(PageColumnMetadata field)=>field.IsVisibleInGrid()||field.IsVisibleInEdit();
