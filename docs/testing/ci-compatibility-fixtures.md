@@ -41,3 +41,9 @@ dotnet test backend/tests/Metarill.Compatibility.Tests/Metarill.Compatibility.Te
 生成方法跟进派生规则预检后，新增可选参数exactLocking=true，反射Invoke不会自动省略实参数组长度。旧测试仍传三个参数，尚未进入真实事务检查。只修正该测试：先明确断言第四参数名称、可选标志及默认true，再传Type.Missing使用实际默认值，保留TargetInvocationException内层InvalidOperationException和“真实写事务”断言。生成器、产品权限、锁及数据库代码均未更改。
 
 本地Release执行整个ExactDataManageGenerationTests组，8通过、0失败、0跳过；缺事务必须拒绝的实际生成程序集断言已运行。日志/TRX保留在私有 `.local/exact-scope-ci-20261029`。这只关闭已知反射参数回归，不宣称全部生成测试、Windows/Linux最新提交CI、实库锁或最终首版验收完成。新提交仍须按具体SHA跟踪远端CI。
+
+## 2026-12-07 旧角色权限页下线后的 CI 断言
+
+[CI #3772](https://github.com/zhao-yc/metarill/actions/runs/47841719556) 的 Windows 和 Ubuntu 后端均在同三条 Agent 用例失败。C92 已从发布目录移除原「角色权限」页，旧夹具按表找页时返回空，提前终止授权断言。
+
+在显式指定当前平台元数据的本机离线环境复现三条失败。夹具改为按旧页 ID 检查发布目录缺席，并提交残留页面授权确认仍返回「页面未登记」。三个安全对象的当前页面授权和跨后台拒绝断言保持。Agent 项目全部运行，653 项通过、25 项实库集成条件跳过、零失败。双系统 CI 全量结果继续按修订提交核对。

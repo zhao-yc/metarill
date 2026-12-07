@@ -118,7 +118,12 @@ public sealed class SecurityRealmWiringTests
         auth.RequirePagePermission(page,"update");Assert.Throws<UnauthorizedAccessException>(()=>auth.RequirePagePermission(page,"delete"));
         Assert.Throws<UnauthorizedAccessException>(()=>auth.RequireAdministrator());Assert.Throws<UnauthorizedAccessException>(()=>auth.RequirePagePermission(f.DemoPage,"update"));
         var config=Page(f,"config_column");identity=identity with{Permissions=new HashSet<string>{config+":is_all"}};Assert.Throws<UnauthorizedAccessException>(()=>Authorization(f,identity).RequirePagePermission(config,"update"));
-        var raw=Page(f,"yz_role_permission");identity=identity with{Permissions=new HashSet<string>{raw+":is_all"}};Assert.Throws<UnauthorizedAccessException>(()=>Authorization(f,identity).RequirePagePermission(raw,"update"));
+        // 旧角色权限页已下线。即使还留有旧授权，发布目录也不能重新认出它。
+        const string retiredRolePermissionPage="2063264600601714690";
+        Assert.Null(f.Registry.FindPage(retiredRolePermissionPage));
+        identity=identity with{Permissions=new HashSet<string>{retiredRolePermissionPage+":is_all"}};
+        var retiredError=Assert.Throws<UnauthorizedAccessException>(()=>Authorization(f,identity).RequirePagePermission(retiredRolePermissionPage,"update"));
+        Assert.Equal("页面未登记。",retiredError.Message);
     }
 
     /// <summary>平台注册超级角色切工作区保留既有控制面含义，普通身份不由工作区升级。</summary>
