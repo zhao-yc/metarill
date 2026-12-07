@@ -5,6 +5,10 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using FreeSql;
+using FreeSql.Internal.CommonProvider;
+using FreeSql.Internal.Model;
+using FreeSql.Internal.ObjectPool;
+using FreeSql.MySql;
 using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
@@ -79,7 +83,8 @@ public sealed partial class DerivedRuleRecordGenerationTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory,includeAgent:true);var entityType=assembly.GetType(model.Namespace+".Generated.Entities."+table.Name,true)!;
             var serviceType=assembly.GetType(model.Namespace+".Generated.Services."+table.Name+"Service",true)!;
             var plan=(NonRedundantReadPlan)serviceType.GetField("RuleRecordPlan101",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
-            var transport=new Transport(plan.OutputTypes);using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+            var transport=new Transport(plan.OutputTypes){SupportsPhysicalParent=!webWithoutParent};
+            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
             var actor=new RuntimeActor(8,"派生条件",false,catalog.YzProjectId,page.YzAdminTypeId){StoreId=scopeTarget?storeId:null};var authorization=new Authorization(actor);
             var mapper=Activator.CreateInstance(assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!,session)!;
             var service=Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(947),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
@@ -117,6 +122,17 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 }
             }
             Assert.Equal(3,transport.Commands.Count);Assert.Equal(3,transport.Commits);Assert.Equal(0,transport.Rollbacks);Assert.Null(session.CurrentTransaction);
+            if(webWithoutParent)Assert.Empty(transport.ParentReads);
+            else
+            {
+                // 更新和删除由记录 SQL 一并验证父范围，复制另有写前父预检。
+                Assert.All(transport.Commands,command=>Assert.Contains("FROM `mt_exact_nr_group`",command.Sql));
+                var copyParent=Assert.Single(transport.ParentReads);
+                Assert.Same(transport.Commands[^1].Transaction,copyParent.Transaction);
+                Assert.DoesNotContain("FOR UPDATE",copyParent.Sql,StringComparison.OrdinalIgnoreCase);
+                Assert.Contains(copyParent.Values,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)=="71");
+                Assert.Contains(copyParent.Values,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)==actor.ProjectId);
+            }
             var forged=JsonSerializer.Deserialize("{\"id\":\"9007199254740993\",\"customerNotes\":\"允许\",\"generatedRuleValues\":{\"customer_notes\":\"允许\"}}",entityType,JsonDefaults.Options)!;
             Assert.False(((IGeneratedRuleRecord)forged).TryGetLoadedRuleValue(ruleColumn,out _));Assert.DoesNotContain("generatedRuleValues",JsonSerializer.Serialize(forged,entityType,JsonDefaults.Options));
             // 真正能力目录与实际生成Service一同执行；只有ADO响应和当前角色结论为夹具。
@@ -134,7 +150,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 await Assert.ThrowsAsync<BusinessRuleException>(ValidateAction);
             else
             {
-                // 先核对真实 Agent 入口的父查询。替身不能冒充 MySqlConnection，派生读取在后面独立执行。
+                // 用原捕获回执单独核对显式 Agent 入口也进入同一父查询。
                 void ParentQuery(object? sender, FreeSql.Aop.CurdBeforeEventArgs args)
                 {
                     Assert.Contains("FROM `mt_exact_nr_group`", args.Sql);
@@ -177,7 +193,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
             Assert.Equal("86000",authorization.LastButtonScope);
             AssertScopedTarget(transport.Commands[^1].Sql,transport.Commands[^1].Values);
             var lockTask=(Task)serviceType.GetMethod("LockButtonRecord101Async")!.Invoke(service,[Transport.Id,"71","86000",actor,CancellationToken.None])!;await Assert.ThrowsAsync<InvalidOperationException>(async()=>await lockTask);Assert.Null(session.CurrentTransaction);
-            // FreeSql MySQL驱动要求实际MySqlConnection；离线分别验证原排他SQL和同事务派生当前读。
+            // 原排他 SQL 和同事务派生当前读分别验证，锁行为留给真实 MySQL。
             transport.DerivedValue="禁止";transport.Commands.Clear();
             await session.InTransactionAsync(async()=>
             {
@@ -462,7 +478,12 @@ public sealed class RuleProbeController:ControllerBase
     internal sealed class Transport(IReadOnlyDictionary<string,string> outputs):IDatabaseProvider
     {
         internal const long Id=9007199254740993;internal string ProjectId="54";internal string? DerivedValue="禁止";internal string TargetIds="[101,102]";internal string[] TargetNames=["快照甲","快照乙"];internal Action? OnRootRead;internal Func<string,string,object?>? RowValue;internal bool HasRow=true;internal long? CountResult;internal int Commits,Rollbacks;internal readonly List<(string Sql,object?[] Values,IsolationLevel Isolation,DbTransaction Transaction)> Commands=[];
-        public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}public IFreeSql CreateOrm(DatabaseOptions options)=>new MySqlDatabaseProvider().CreateOrm(options);public DbConnection CreateConnection(DatabaseOptions options)=>new Connection(this);public string QuoteIdentifier(string name)=>new MySqlDatabaseProvider().QuoteIdentifier(name);public string ParameterPlaceholder(string name)=>"@"+name;
+        internal bool SupportsPhysicalParent;
+        internal readonly List<(string Sql,object?[] Values,DbTransaction Transaction)> ParentReads=[];
+        public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}
+        public IFreeSql CreateOrm(DatabaseOptions options)=>SupportsPhysicalParent
+            ?new RuleTestMySqlProvider(this,options.ConnectionString):new MySqlDatabaseProvider().CreateOrm(options);
+        public DbConnection CreateConnection(DatabaseOptions options)=>new Connection(this);public string QuoteIdentifier(string name)=>new MySqlDatabaseProvider().QuoteIdentifier(name);public string ParameterPlaceholder(string name)=>"@"+name;
         public ValueTask<DbTransaction> BeginReadSnapshotAsync(DbConnection connection,CancellationToken cancellationToken=default)=>connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,cancellationToken);
         public Task EnsureReadSnapshotAsync(DbTransaction transaction,CancellationToken cancellationToken=default){Assert.Equal(IsolationLevel.RepeatableRead,transaction.IsolationLevel);return Task.CompletedTask;}
         /// <summary>分页和 Excel 用例可显式提供计数，其余用例继续拒绝意外 COUNT。</summary>
@@ -478,9 +499,20 @@ public sealed class RuleProbeController:ControllerBase
         {
             Assert.NotNull(transaction);Assert.StartsWith("SELECT ",command.CommandText);Commands.Add((command.CommandText,command.Parameters.Cast<DbParameter>().Select(value=>value.Value).ToArray(),transaction.IsolationLevel,transaction));
         }
-        internal DbDataReader Read(DbCommand command,DbTransaction? transaction)
+        internal DbDataReader Read(DbCommand command,DbTransaction? transaction,bool physicalParent)
         {
             var data=new DataTable();
+            // 普通物理父预检由 FreeSql 发出。保留实际参数和事务，父查询只回送合成的主键投影。
+            if(physicalParent)
+            {
+                Assert.Contains("FROM `mt_exact_nr_group`",command.CommandText);
+                Assert.NotNull(transaction);
+                Assert.Equal(IsolationLevel.RepeatableRead,transaction.IsolationLevel);
+                ParentReads.Add((command.CommandText,command.Parameters.Cast<DbParameter>().Select(value=>value.Value).ToArray(),transaction));
+                data.Columns.Add("id",typeof(long));
+                data.Rows.Add(71L);
+                return data.CreateDataReader();
+            }
             if(command.CommandText.StartsWith("SELECT COUNT(*)",StringComparison.Ordinal))
             {
                 var count=Count(command,transaction);
@@ -517,14 +549,57 @@ public sealed class RuleProbeController:ControllerBase
             }
         }
     }
+    /// <summary>借用实际 MySQL 翻译和参数，只把 ORM 的命令工厂换成与固定查询共用的离线传输。</summary>
+    private sealed class RuleTestMySqlProvider : MySqlProvider<RuleTestMySqlProvider>
+    {
+        private readonly AdoProvider original;
+        private int disposed;
+        public RuleTestMySqlProvider(Transport transport,string connectionString)
+            :base(connectionString,[],()=>new Connection(transport))
+        {
+            original=(AdoProvider)Ado;
+            Ado=new RuleTestAdo(original,transport);
+            CodeFirst.IsAutoSyncStructure=false;
+            CodeFirst.IsGenerateCommandParameterWithLambda=true;
+        }
+
+        public override void Dispose()
+        {
+            if(Interlocked.Exchange(ref disposed,1)!=0)return;
+            try{base.Dispose();}
+            finally{original.Dispose();}
+        }
+    }
+
+    private sealed class RuleTestAdo : AdoProvider
+    {
+        private readonly AdoProvider original;
+        private readonly Transport transport;
+        internal RuleTestAdo(AdoProvider original,Transport transport)
+            :base(original.DataType,original.ConnectionString,original.SlaveConnectionStrings)
+        {
+            this.original=original;
+            this.transport=transport;
+            _util=original._util;
+            MasterPool=original.MasterPool;
+            Identifier=original.Identifier;
+        }
+
+        public override DbCommand CreateCommand()=>new Command(null,transport,physicalParent:true);
+        public override DbParameter[] GetDbParamtersByObject(string sql,object obj)=>original.GetDbParamtersByObject(sql,obj);
+        public override object AddslashesProcessParam(object param,Type mapType,ColumnInfo mapColumn)=>original.AddslashesProcessParam(param,mapType,mapColumn);
+        public override void ReturnConnection(IObjectPool<DbConnection> pool,FreeSql.Internal.ObjectPool.Object<DbConnection> connection,Exception error)
+            =>original.ReturnConnection(pool,connection,error);
+    }
+
     private sealed class Connection(Transport owner):DbConnection
     {
         private ConnectionState state;[AllowNull]public override string ConnectionString{get;set;}="";public override string Database=>"offline";public override string DataSource=>"offline";public override string ServerVersion=>"8.4";public override ConnectionState State=>state;public override void Open()=>state=ConnectionState.Open;public override void Close()=>state=ConnectionState.Closed;public override void ChangeDatabase(string databaseName)=>throw new NotSupportedException();protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel)=>new Transaction(this,owner,isolationLevel);protected override DbCommand CreateDbCommand()=>new Command(this,owner);
     }
     private sealed class Transaction(DbConnection connection,Transport owner,IsolationLevel isolation):DbTransaction
     {internal readonly string[] Names=owner.TargetNames.ToArray();public override IsolationLevel IsolationLevel=>isolation;protected override DbConnection DbConnection=>connection;public override void Commit()=>owner.Commits++;public override void Rollback()=>owner.Rollbacks++;}
-    private sealed class Command(DbConnection connection,Transport owner):DbCommand
+    private sealed class Command(DbConnection? connection,Transport owner,bool physicalParent=false):DbCommand
     {
-        private readonly MySqlCommand parameters=new();[AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override void Cancel(){}public override void Prepare(){}public override object? ExecuteScalar()=>owner.Count(this,DbTransaction);public override int ExecuteNonQuery()=>throw new NotSupportedException("禁止DML");protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>owner.Read(this,DbTransaction);
+        private readonly MySqlCommand parameters=new();[AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override void Cancel(){}public override void Prepare(){}public override object? ExecuteScalar()=>owner.Count(this,DbTransaction);public override int ExecuteNonQuery()=>throw new NotSupportedException("禁止DML");protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>owner.Read(this,DbTransaction,physicalParent);
     }
 }
