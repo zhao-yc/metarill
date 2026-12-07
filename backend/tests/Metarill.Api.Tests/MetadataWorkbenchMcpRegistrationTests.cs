@@ -93,7 +93,7 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
             }
             const string pageFlags = "isEdit isNew isSave isDelete isSearch isUpdate isLazyQuery isSum isPrintPreview isImport isExport " +
                 "isBatchDelete isMultiSelect isListEdit isExportEdit isCopy isAfterAdd isAfterDelete isAfterSave isBeforeSave isBeforeDelete " +
-                "isRepeatPwd isNoCheck isAutoHide isBeforeQuery isBeforeGet isNotGenerateDetailPage isAutoBackOnMobileSave isUpdateEditColumnsOnly";
+                "isRepeatPwd isAutoHide isBeforeQuery isBeforeGet isNotGenerateDetailPage isAutoBackOnMobileSave isUpdateEditColumnsOnly";
             const string pageOptions = "name title type exactDataManageMatchField orderBy whereSql pageSize cols childPlace detailPageButtonsPosition detailLayout ";
             var pageTools = new Dictionary<string, (string[] Properties, string[] Required)>
             {

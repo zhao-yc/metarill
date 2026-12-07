@@ -24,7 +24,7 @@ public sealed class McpPageConfigurationBusiness(SqlRowStore store, HttpRuntimeA
     private static readonly HashSet<string> Switches =
         [..EnabledByDefault, "isLazyQuery", "isSum", "isPrintPreview", "isImport", "isExport", "isBatchDelete", "isMultiSelect",
          "isListEdit", "isExportEdit", "isCopy", "isAfterAdd", "isAfterDelete", "isAfterSave", "isBeforeSave", "isBeforeDelete",
-         "isRepeatPwd", "isNoCheck", "isAutoHide", "isBeforeQuery", "isBeforeGet", "isNotGenerateDetailPage", "isAutoBackOnMobileSave"];
+         "isRepeatPwd", "isAutoHide", "isBeforeQuery", "isBeforeGet", "isNotGenerateDetailPage", "isAutoBackOnMobileSave"];
 
     /// <summary>原 MCP 普通建页只保存页面本身，保留手工配置字段的流程。</summary>
     public Task<Dictionary<string, object?>> CreateAsync(string tableId, string? projectId, string? firstMenuId, JsonElement options,
@@ -158,8 +158,6 @@ public sealed class McpPageConfigurationBusiness(SqlRowStore store, HttpRuntimeA
             {
                 if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number) || !AllowsNumber(name, number))
                     throw new ArgumentException("页面配置参数超出允许范围。");
-                if (name == "isNoCheck" && number == 1)
-                    throw new BusinessRuleException("当前生成宿主要求页面鉴权，暂不支持启用 isNoCheck。");
                 parsed = number;
             }
             result.Add(MetadataRegistry.Snake(name), parsed);

@@ -120,9 +120,6 @@ public partial class ConfigPage
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_before_delete", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isBeforeDelete")]
     public int? IsBeforeDelete { get; set; }
-    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_no_check", IsPrimary = false, IsIdentity = false, IsNullable = true)]
-    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isNoCheck")]
-    public int? IsNoCheck { get; set; }
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "config_table_name", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("configTableName")]
     public string? ConfigTableName { get; set; }

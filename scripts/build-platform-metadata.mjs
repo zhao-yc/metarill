@@ -74,8 +74,9 @@ function logical(c) {
 function addColumn(table,name,label,type='string',nullable=true,length='255',physicalType=null) {
  let c=columns.find(c=>c.configTableId===table.id&&c.columnName===name);
  if(!c){
-  // 主题字段后增于已发布账号列，已有系统字段的排序沿原编号。
-  const sortNo=columns.filter(x=>x.configTableId===table.id&&x.id!==appearanceThemeId).length*10;
+  // 保留已发布主题字段和已移除的页面开关所占的排序位置，避免其余控件换位。
+  const retiredSlots=table.tableName==='config_page'?1:0;
+  const sortNo=(columns.filter(x=>x.configTableId===table.id&&x.id!==appearanceThemeId).length+retiredSlots)*10;
   c={id:id('column:'+table.tableName+':'+name),configTableId:table.id,configTableName:table.name,columnName:name,name:label,yzProjectId:projectId,sortNo};columns.push(c);
  }
  c.logicalType=type;

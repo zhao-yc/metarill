@@ -29,7 +29,7 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
                 Fields("config_table_id yz_admin_type_id name title type exact_data_manage_match_field order_by where_sql page_size cols " +
                     "is_edit is_new is_save is_delete is_search is_update is_lazy_query is_sum is_print_preview is_import is_export " +
                     "is_batch_delete is_multi_select is_list_edit is_export_edit is_copy is_after_add is_after_delete is_after_save " +
-                    "is_before_save is_repeat_pwd is_before_delete is_no_check is_auto_hide is_before_query is_before_get " +
+                    "is_before_save is_repeat_pwd is_before_delete is_auto_hide is_before_query is_before_get " +
                     "is_not_generate_detail_page child_place is_auto_back_on_mobile_save is_update_edit_columns_only " +
                     "mobile_list_page_style_type detail_page_buttons_position detail_layout read_only_condition import_method export_method insert_time")),
             [ConfigurationMetadataKind.PageColumn] = new("config_page_column", "config_page_id",

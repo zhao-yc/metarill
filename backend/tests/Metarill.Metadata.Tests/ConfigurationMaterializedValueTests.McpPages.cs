@@ -49,7 +49,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("0", noMenu["pageSize"]);
     }
 
-    /// <summary>普通 null 不覆盖布局，已有分组不能被普通修改移除，跨项目和未接通鉴权开关明确拒绝。</summary>
+    /// <summary>普通 null 不覆盖布局，已有分组不能被普通修改移除，跨项目和未知参数明确拒绝。</summary>
     [Fact]
     public async Task Mcp_pages_update_validates_scope_and_layout_and_rolls_back()
     {
@@ -67,7 +67,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.CreateAsync("10", "2", null, Patch("""{"name":"越权"}"""), default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => business.CreateAsync("10", null, "91", Patch("""{"name":"越权"}"""), default));
         await Assert.ThrowsAsync<BusinessRuleException>(() => business.CreateAsync("10", null, "92", Patch("""{"name":"子目录"}"""), default));
-        await Assert.ThrowsAsync<BusinessRuleException>(() => business.UpdateAsync("30", Patch("""{"isNoCheck":1}"""), default));
+        await Assert.ThrowsAsync<ArgumentException>(() => business.UpdateAsync("30", Patch("""{"isNoCheck":1}"""), default));
         await Assert.ThrowsAsync<InvalidOperationException>(() => business.UpdateAsync("30",
             JsonSerializer.SerializeToElement(new { name = "应回滚", detailLayout = "" }), default));
         Assert.Equal(snapshot, f.Snapshot());

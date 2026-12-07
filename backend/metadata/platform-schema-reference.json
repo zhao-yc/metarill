@@ -680,11 +680,6 @@
           "length": "50"
         },
         {
-          "name": "is_no_check",
-          "type": "int",
-          "length": null
-        },
-        {
           "name": "import_no",
           "type": "varchar",
           "length": "45"
