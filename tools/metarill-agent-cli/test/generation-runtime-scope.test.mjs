@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import { runtimePartsEqual,validateRuntimeOrigin,validateRuntimeSnapshot,validateRuntimePlan } from '../lib/generation-runtime-scope.mjs';
+import { UNIAPP_PATHS_PROTOCOL,runtimePartsEqual,validateRuntimeOrigin,validateRuntimeSnapshot,validateRuntimePlan } from '../lib/generation-runtime-scope.mjs';
 const binding={accountId:'1',projectId:'2'};
 const origin=()=>({device:{accountId:'1',deviceId:'11',projectId:'2',configurationId:'21',deviceSha256:'2'.repeat(64),configurationSha256:'3'.repeat(64),parts:{backend:true,frontend:false},backendPathSha256:'4'.repeat(64),frontendPathSha256:null},associationSha256:'5'.repeat(64)});
 /** 固定网络协议向量，不读取本机profile/凭据，不把纯校验当作实际OAuth或磁盘应用。 */
@@ -18,8 +18,15 @@ test('明确双端/单端与v1无来源分别保持原合同',()=>{
 });
 for(const kind of ['v1-origin','v1-parts','v2-no-origin','v2-other-action','v2-expand','unknown-version'])test('快照拒绝混用：'+kind,()=>{
  const value=origin();let snapshot={schemaVersion:2,action:'sync-runtime',runtimeParts:value.device.parts};let source=value;
- if(kind==='v1-origin')snapshot={schemaVersion:1};if(kind==='v1-parts'){snapshot={schemaVersion:1,runtimeParts:value.device.parts};source=null}if(kind==='v2-no-origin')source=null;if(kind==='v2-other-action')snapshot.action='generate-all-page';if(kind==='v2-expand')snapshot.runtimeParts={backend:true,frontend:true};if(kind==='unknown-version')snapshot.schemaVersion=3;
+ if(kind==='v1-origin')snapshot={schemaVersion:1};if(kind==='v1-parts'){snapshot={schemaVersion:1,runtimeParts:value.device.parts};source=null}if(kind==='v2-no-origin')source=null;if(kind==='v2-other-action')snapshot.action='generate-all-page';if(kind==='v2-expand')snapshot.runtimeParts={backend:true,frontend:true};if(kind==='unknown-version')snapshot.schemaVersion=UNIAPP_PATHS_PROTOCOL+1;
  assert.throws(()=>validateRuntimeSnapshot(snapshot,source,binding),{code:'helper_invalid_runtime_origin'});
+});
+test('原单页协议接受已发布页面，拒绝混入设备同步范围',()=>{
+ const action='generate-single-page',configPageId='2123324900609867777';
+ assert.equal(validateRuntimeSnapshot({schemaVersion:3,action,configPageId},null,binding),null);
+ const value=origin();
+ assert.throws(()=>validateRuntimeSnapshot({schemaVersion:3,action,configPageId,runtimeParts:value.device.parts},value,binding),
+  {code:'helper_invalid_work'});
 });
 for(const kind of ['downgrade','parts','actions','v1-scope'])test('原准备计划拒绝替换范围：'+kind,()=>{
  let value=origin();const plan={schemaVersion:2,actions:['sync-runtime'],runtimeParts:value.device.parts};if(kind==='downgrade')plan.schemaVersion=1;if(kind==='parts')plan.runtimeParts={backend:true,frontend:true};if(kind==='actions')plan.actions=['sync-runtime','generate-all-page'];if(kind==='v1-scope'){value=null;plan.schemaVersion=1}
