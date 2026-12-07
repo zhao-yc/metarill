@@ -186,7 +186,10 @@ export async function syncOriginalPlatformLists(sourceRoot,{check=false}={}) {
   const target=path.join(original,name);let stat
   try{stat=await lstat(target)}catch(error){if(error.code==='ENOENT')continue;throw error}
   if(!stat.isFile()||stat.isSymbolicLink())throw Error('原页面不是普通受管文件')
-  const before=await readFile(target,'utf8'),result=planOriginalPlatformLists(before,await readFile(path.join(generated,name),'utf8'))
+  const before=await readFile(target,'utf8'),compiled=await readFile(path.join(generated,name),'utf8')
+  // 相同的生成页面已带有元数据候选接线，旧页面差异同步只处理仍由原宿主维护的页面。
+  if(before===compiled)continue
+  const result=planOriginalPlatformLists(before,compiled)
   skipped.push(...result.skipped.map(item=>({page:name,...item})))
   if(result.columns.length)plans.push({path:target,page:name,before,...result})
  }

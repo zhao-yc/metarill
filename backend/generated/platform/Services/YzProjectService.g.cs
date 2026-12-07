@@ -26,6 +26,8 @@ public partial class YzProjectService
     private static JsonSerializerOptions CreateJsonOptions() { var options = new JsonSerializerOptions(JsonSerializerDefaults.Web); options.Converters.Add(new StringLongJsonConverter()); return options; }
     /// <summary>服务层再次检查身份来源，不能用客户端项目选择代替真实身份。</summary>
     private static void ValidateActor(RuntimeActor actor) { if (actor.AccountId <= 0 || string.IsNullOrWhiteSpace(actor.ProjectId)) throw new UnauthorizedAccessException("登录身份无效。"); }
+    /// <summary>先核验发布身份再获取读快照，不向错误项目打开数据库连接。</summary>
+    private DatabaseSession PublishedReadSession(RuntimeActor actor) { ValidateActor(actor); return session; }
     /// <summary>所有单对象写入共用手写校验和归一化钩子。</summary>
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzProject entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
@@ -426,6 +428,7 @@ public partial class YzProjectService
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
     private async Task NotifyYzProjectAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzProject entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.YzProject? originalEntity = null, global::Metarill.Platform.Generated.Entities.YzProject? changeBefore = null)
     {
+        var relationPatch=await new Metarill.Data.Relations.ProjectRelationMutationPropagator(session).AfterMutationAsync(global::Metarill.Platform.Generated.GeneratedRelationMaintenance.Catalog, "yz_project",entity.Id,actor.ProjectId,new HashSet<string>(submitted,StringComparer.Ordinal),deleting||allFields,!deleting,cancellationToken);
         var values = new Dictionary<string, object?>
         {
             ["name"] = entity.Name,

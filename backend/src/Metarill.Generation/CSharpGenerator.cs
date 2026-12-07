@@ -188,7 +188,7 @@ internal sealed record ColumnModel(ColumnMetadata Source, string Property, strin
     /// <summary>日期和原日期／年月控件在页面响应中共用 yyyy-MM-dd 文本。</summary>
     internal bool UsesOriginalDateText => Type == "DateTime?" &&
         (IsDateColumn || Source.ControlKind is "date" or "Date" or "month" or "Month");
-    public bool IsSystem => MetadataNames.IsSystemColumn(Source.ColumnName);
+    public bool IsSystem => MetadataNames.IsSystemColumn(Source.ColumnName) && !LegacyPlatformCommerce.IsContractProjectColumn(Source);
 }
 internal sealed record PageModel(PageMetadata Source, string Name, IReadOnlyList<ColumnModel> Readable, IReadOnlyList<ColumnModel> Writable, IReadOnlyList<ColumnModel> Searchable, IReadOnlyList<ColumnModel> Sortable, IReadOnlyList<(ColumnModel Column, string Source)> Scopes, IReadOnlyList<ColumnModel> ListColumns, IReadOnlyList<ColumnModel> DetailColumns)
 {

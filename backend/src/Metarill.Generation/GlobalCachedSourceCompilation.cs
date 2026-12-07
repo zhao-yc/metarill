@@ -39,9 +39,15 @@ internal static class GlobalCachedSourceCompilation
                 throw new NotSupportedException("全局单值来源尚未形成完整保存/传播/维护计划："+binding.Source.Source.TableName+"."+cache.Source.ColumnName);
     }
     /// <summary>完整目录的全局来源存在时，所有生成服务均固定Actor项目，目标事件也不能切换消费者目录。</summary>
-    internal static bool BindsActor(GenerationModel model)=>ForModel(model).Count>0||
-        model.Tables.Any(table=>table.IsGlobal&&(table.Source.IsRongyu==0||table.HasScopedGlobalCache||table.Columns.Any(column=>
-            column.Source.ControlKind=="CascadeTree"&&!NonRedundantCrossTableSubset.Declared(column))));
+    internal static bool BindsActor(GenerationModel model)=>ForModel(model).Count>0||model.Tables.Any(HasProjectBoundReads);
+
+    /// <summary>旧商务物理表只绑定自己的服务。配置工具仍按实际选中的业务项目写入元数据。</summary>
+    internal static bool BindsActor(GenerationModel model,TableModel table)=>LegacyPlatformCommerce.IsTable(table.Source)||
+        ForModel(model).Any(binding=>!LegacyPlatformCommerce.IsTable(binding.Source.Source))||
+        model.Tables.Any(candidate=>!LegacyPlatformCommerce.IsTable(candidate.Source)&&HasProjectBoundReads(candidate));
+
+    private static bool HasProjectBoundReads(TableModel table)=>table.IsGlobal&&(table.Source.IsRongyu==0||table.HasScopedGlobalCache||
+        table.Columns.Any(column=>column.Source.ControlKind=="CascadeTree"&&!NonRedundantCrossTableSubset.Declared(column)));
     /// <summary>快照获取连接前先核验原发布身份；普通目录保持原表达式和事务语义。</summary>
     internal static string ReadSession(GenerationModel model)=>BindsActor(model)?"PublishedReadSession(actor)":"session";
     /// <summary>只为固定发布身份的生成服务添加轻量守卫，不重写正文或元数据字面量。</summary>

@@ -302,7 +302,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine("    /// <summary>查询筛选值沿用字符串 ID 协议。</summary>")
             .AppendLine("    private static JsonSerializerOptions CreateJsonOptions() { var options = new JsonSerializerOptions(JsonSerializerDefaults.Web); options.Converters.Add(new StringLongJsonConverter());"+(table.Columns.Any(column=>column.Type=="double?")?" options.Converters.Add(new global::Metarill.Core.Contracts.FiniteDoubleJsonConverter());":"")+(table.Columns.Any(column=>column.Type=="decimal?")?" options.Converters.Add(new global::Metarill.Core.Contracts.ExactDecimalJsonConverter());":"")+(table.Columns.Any(column=>column.Type=="TimeSpan?")?" options.Converters.Add(new global::Metarill.Core.Contracts.SqlTimeJsonConverter());":"")+" return options; }")
             .AppendLine("    /// <summary>服务层再次检查身份来源，不能用客户端项目选择代替真实身份。</summary>")
-            .AppendLine("    private static void ValidateActor(RuntimeActor actor) { if (actor.AccountId <= 0 || string.IsNullOrWhiteSpace(actor.ProjectId)) throw new UnauthorizedAccessException(\"登录身份无效。\");"+(GlobalCachedSourceCompilation.BindsActor(model)||PlatformCustomerHistory.IsPlatformTable(table)?$" if(actor.ProjectId!={Literal(model.Catalog.YzProjectId)})throw new UnauthorizedAccessException(\"当前身份不属于已发布全局来源目录。\");":"")+" }")
+            .AppendLine("    private static void ValidateActor(RuntimeActor actor) { if (actor.AccountId <= 0 || string.IsNullOrWhiteSpace(actor.ProjectId)) throw new UnauthorizedAccessException(\"登录身份无效。\");"+(GlobalCachedSourceCompilation.BindsActor(model,table)?$" if(actor.ProjectId!={Literal(model.Catalog.YzProjectId)})throw new UnauthorizedAccessException(\"当前身份不属于已发布全局来源目录。\");":"")+" }")
             .Append(GlobalCachedSourceCompilation.ReadSessionDeclaration(model))
             .AppendLine("    /// <summary>所有单对象写入共用手写校验和归一化钩子。</summary>")
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeSave({table.EntityType} entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);")
@@ -440,6 +440,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 result.Append(PlatformCustomerHistory.ParentCheck(parent));
                 continue;
             }
+            if (PlatformCommerceParent.Allows(model, table, page, column, parent))
+            {
+                result.Append(PlatformCommerceParent.WriteCheck(parent,locking));
+                continue;
+            }
             var project = parent.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == "yz_project_id");
             result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");");
             if (project is null) result.AppendLine("        throw new InvalidOperationException(\"父表未声明项目归属，当前页面需要明确的父记录访问规则。\");");
@@ -534,6 +539,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
             if(source=="project")result.AppendLine($"        {(selectionRows?"if (!candidateRows) ":"")}query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "actor.ProjectId")});");
+            else if(RelationCompilation.PhysicalParent(model,column) is { } commerceParent && PlatformCommerceParent.Allows(model,table,page,column,commerceParent))
+                result.Append(PlatformCommerceParent.ReadScope(commerceParent))
+                    .AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
             else if(SharedRedundantParentCompilation.IsText(model,table,page,column)||
                 CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column))
                 result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!,businessKey:true);");
@@ -1061,7 +1069,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             : "";
 
     /// <summary>读取实体真实项目归属，缺省时使用当前身份。</summary>
-    private static string ProjectExpression(TableModel table) => table.Columns.Any(c => c.Source.ColumnName == "yz_project_id") ? "Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty" : "actor.ProjectId";
+    private static string ProjectExpression(TableModel table) => !LegacyPlatformCommerce.IsTable(table.Source) && table.Columns.Any(c => c.Source.ColumnName == "yz_project_id") ? "Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty" : "actor.ProjectId";
     /// <summary>由真实身份补齐管理员审计字段，旧 App 用户列由其自身的写入链维护。</summary>
     private static string Audit(TableModel table, bool creating)
     {
@@ -1074,7 +1082,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         {
             assignments["insert_time"] = "BusinessCalendar.Now"; assignments["insert_manager_id"] = "actor.AccountId"; assignments["insert_manager_name"] = "actor.AccountName"; assignments["insert_manager_real_name"] = "actor.AccountRealName";
             var project = table.Columns.SingleOrDefault(c => c.Source.ColumnName == "yz_project_id");
-            if (project is not null) assignments["yz_project_id"] = ScopeValue(project, "actor.ProjectId");
+            if (project is not null && !LegacyPlatformCommerce.HasContractProjectReference(table.Source))
+                assignments["yz_project_id"] = ScopeValue(project, "actor.ProjectId");
         }
         foreach (var column in table.Columns.Where(c => assignments.ContainsKey(c.Source.ColumnName)))
         {

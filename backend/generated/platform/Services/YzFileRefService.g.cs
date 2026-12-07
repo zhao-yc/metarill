@@ -26,6 +26,8 @@ public partial class YzFileRefService
     private static JsonSerializerOptions CreateJsonOptions() { var options = new JsonSerializerOptions(JsonSerializerDefaults.Web); options.Converters.Add(new StringLongJsonConverter()); return options; }
     /// <summary>服务层再次检查身份来源，不能用客户端项目选择代替真实身份。</summary>
     private static void ValidateActor(RuntimeActor actor) { if (actor.AccountId <= 0 || string.IsNullOrWhiteSpace(actor.ProjectId)) throw new UnauthorizedAccessException("登录身份无效。"); }
+    /// <summary>先核验发布身份再获取读快照，不向错误项目打开数据库连接。</summary>
+    private DatabaseSession PublishedReadSession(RuntimeActor actor) { ValidateActor(actor); return session; }
     /// <summary>所有单对象写入共用手写校验和归一化钩子。</summary>
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzFileRef entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>

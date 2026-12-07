@@ -1912,6 +1912,55 @@
     {
       "tableName": "project_payment_record",
       "columns": []
+    },
+    {
+      "tableName": "project_contract",
+      "columns": [
+        {
+          "name": "yz_project_name",
+          "type": "varchar",
+          "length": "100"
+        },
+        {
+          "name": "project_customer_name",
+          "type": "varchar",
+          "length": "100"
+        }
+      ]
+    },
+    {
+      "tableName": "project_payment_plan",
+      "columns": [
+        {
+          "name": "project_contract_name",
+          "type": "varchar",
+          "length": "100"
+        }
+      ]
+    },
+    {
+      "tableName": "project_invoice_record",
+      "columns": [
+        {
+          "name": "project_contract_name",
+          "type": "varchar",
+          "length": "100"
+        }
+      ]
+    },
+    {
+      "tableName": "bank_account",
+      "columns": []
+    },
+    {
+      "tableName": "bank_transaction",
+      "columns": [
+        {
+          "name": "bank_account_name",
+          "type": "varchar",
+          "length": "200"
+        }
+      ]
     }
   ]
 }

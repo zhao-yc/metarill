@@ -285,7 +285,8 @@ public static class GlobalSingleRelationTarget
             if(project is not null&&owner.Id==target.Id)
                 throw new NotSupportedException("带行项目列的全局缓存要求独立目标表。");
             var proof=RequirePublishedTarget(catalog,owner,foreign,target,resolving,allowScopedRowProject:true,cacheControl:true);
-            if(project is not null&&!proof.RequiresScopedCache)GlobalCachedRelationSource.RequireSingle(catalog,owner,foreign);
+            if(project is not null&&!proof.RequiresScopedCache&&!LegacyPlatformCommerce.HasContractProjectReference(owner))
+                GlobalCachedRelationSource.RequireSingle(catalog,owner,foreign);
             return proof;
         }
         else if(owner.IsRongyu!=(cached?1:0)||GlobalCrossTableTarget.Declared(owner)||owner.IsView!=0||owner.IsFunctionTable!=0||owner.YzProjectId!=catalog.YzProjectId||project is null||project.LogicalType is not("int64" or "string")||!GlobalPhysicalRelationValue.IsScalar(storage,owner,project))throw new NotSupportedException("全局单值关系要求明确发布且有真实项目列的普通R0来源或已证明的R1消费者。");

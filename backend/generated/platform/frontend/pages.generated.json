@@ -1,6 +1,59 @@
 {
   "pages": [
     {
+      "path": "pages/yzp/bank_account-list-2096805747772825601",
+      "style": {
+        "navigationBarTitleText": "\u94F6\u884C\u8D26\u6237",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/bank_account-detail-2096805747772825601",
+      "style": {
+        "navigationBarTitleText": "\u94F6\u884C\u8D26\u6237",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-list-2096805771277705217",
+      "style": {
+        "navigationBarTitleText": "\u94F6\u884C\u6D41\u6C34",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-detail-2096805771277705217",
+      "style": {
+        "navigationBarTitleText": "\u94F6\u884C\u6D41\u6C34",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-list-2096806070709260288",
+      "style": {
+        "navigationBarTitleText": "\u8D26\u6237\u6D41\u6C34",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-detail-2096806070709260288",
+      "style": {
+        "navigationBarTitleText": "\u8D26\u6237\u6D41\u6C34",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-list-2097212842947252224",
+      "style": {
+        "navigationBarTitleText": "\u9009\u62E9\u6536\u5165\u6D41\u6C34",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/yzp/config_button-list-1870796062470516738",
       "style": {
         "navigationBarTitleText": "\u6309\u94AE",
@@ -226,6 +279,36 @@
       }
     },
     {
+      "path": "pages/yzp/project_contract-list-2064211306860253185",
+      "style": {
+        "navigationBarTitleText": "\u5408\u540C\u7BA1\u7406",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-detail-2064211306860253185",
+      "style": {
+        "navigationBarTitleText": "\u5408\u540C\u7BA1\u7406",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-list-2071000000000001001",
+      "style": {
+        "navigationBarTitleText": "\u5408\u540C\u7BA1\u7406",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-detail-2071000000000001001",
+      "style": {
+        "navigationBarTitleText": "\u5408\u540C\u7BA1\u7406",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/yzp/project_customer-list-2071000000000001005",
       "style": {
         "navigationBarTitleText": "\u5BA2\u6237\u7BA1\u7406",
@@ -237,6 +320,81 @@
       "path": "pages/yzp/project_customer-detail-2071000000000001005",
       "style": {
         "navigationBarTitleText": "\u5BA2\u6237\u7BA1\u7406",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_invoice_record-list-2071000000000001003",
+      "style": {
+        "navigationBarTitleText": "\u53D1\u7968\u7BA1\u7406",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_invoice_record-detail-2071000000000001003",
+      "style": {
+        "navigationBarTitleText": "\u53D1\u7968\u7BA1\u7406",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_plan-list-2071000000000001002",
+      "style": {
+        "navigationBarTitleText": "\u4ED8\u6B3E\u8BA1\u5212",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_plan-detail-2071000000000001002",
+      "style": {
+        "navigationBarTitleText": "\u4ED8\u6B3E\u8BA1\u5212",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2064229779845943298",
+      "style": {
+        "navigationBarTitleText": "\u56DE\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2064229779845943298",
+      "style": {
+        "navigationBarTitleText": "\u56DE\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2071000000000001004",
+      "style": {
+        "navigationBarTitleText": "\u56DE\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2071000000000001004",
+      "style": {
+        "navigationBarTitleText": "\u56DE\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2097212944302608384",
+      "style": {
+        "navigationBarTitleText": "\u56DE\u6B3E\u8BB0\u5F55",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2097212944302608384",
+      "style": {
+        "navigationBarTitleText": "\u56DE\u6B3E\u8BB0\u5F55",
         "navigationStyle": "custom"
       }
     },

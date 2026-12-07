@@ -71,6 +71,7 @@ public sealed class RelationMaintenanceCatalog
                 var globalSource=GlobalCrossTableTarget.Declared(table);
                 if(table.IsFunctionTable!=0||table.IsView!=0)throw new NotSupportedException("维护回填要求同项目普通实体表。");
                 all.TryGetValue("yz_project_id",out var projectColumn);
+                if(LegacyPlatformCommerce.HasContractProjectReference(table))projectColumn=null;
                 if(globalSource)
                 {
                     GlobalCachedRelationSource.RequireCacheMaintenance(catalog,table);

@@ -2,8 +2,24 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "81ea5dde0615af8e56af119f64c86fec9b279c9f284c782216df2b521a6fbc5d",
+  "metadataSha256": "ec63cf8771805637390d1d18586611f8a018fd2549e4f8ea1a69bf3ce1896b3c",
   "files": [
+    {
+      "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
+      "sha256": "5458ec8930e2987ceab5a92f47a9439f1629f7aca341775e42d95864eec8e00d"
+    },
+    {
+      "path": "Controllers/BankTransactionPage2096805771277705217Controller.g.cs",
+      "sha256": "86ab486fb763c4aab703d81200a3dd0c00fdea006bda3134141f564bd4b2815e"
+    },
+    {
+      "path": "Controllers/BankTransactionPage2096806070709260288Controller.g.cs",
+      "sha256": "39976a179579e9e75930d9a794e4ce2399cf05ecb949aa256830ef1fb0b6562b"
+    },
+    {
+      "path": "Controllers/BankTransactionPage2097212842947252224Controller.g.cs",
+      "sha256": "053a5c044ad7c846c6d3988d5502340e704e18c52948612dae66b07e4c531c25"
+    },
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
       "sha256": "3a74d03548f9143bea05df105b66264b59f1f124c77351a99d9057cae1453abd"
@@ -65,12 +81,40 @@
       "sha256": "e3390948165c3322cb97f33a895d0bcd9d44a7a5712e1be2ad83d1ab485f7557"
     },
     {
+      "path": "Controllers/ProjectContractPage2064211306860253185Controller.g.cs",
+      "sha256": "c26c0a436d60ffcff37b156a702b0054410c56379f66db89d5082338bc991c40"
+    },
+    {
+      "path": "Controllers/ProjectContractPage2071000000000001001Controller.g.cs",
+      "sha256": "1e0b6b117eb9ed722ae9ef5b01b28a0462ed82c1531ee666603fb0a5c2a30615"
+    },
+    {
       "path": "Controllers/ProjectCustomerPage2071000000000001005Controller.g.cs",
       "sha256": "5fcfbb4f995adb78144eb9949fcb91250cb33c50635cc826e001bb1a36d27486"
     },
     {
+      "path": "Controllers/ProjectInvoiceRecordPage2071000000000001003Controller.g.cs",
+      "sha256": "57daf4d7e46d28a967a4ba920dbf8236db70770b57b715b2fdd24192f315ac58"
+    },
+    {
+      "path": "Controllers/ProjectPaymentPlanPage2071000000000001002Controller.g.cs",
+      "sha256": "04a2dc7d90ff0d3de39584bca5bd9f8ac78f4bded1c0573d255e9f676cfc54fb"
+    },
+    {
+      "path": "Controllers/ProjectPaymentRecordPage2064229779845943298Controller.g.cs",
+      "sha256": "fd31eb64be8f09fe9ab62b36e7e9cbef1c7b365f0024d76890a76a4c3f0c9036"
+    },
+    {
+      "path": "Controllers/ProjectPaymentRecordPage2071000000000001004Controller.g.cs",
+      "sha256": "89fc379878f71aec6a3df106f2dff0454be04b6457373a6f9e778743c3264343"
+    },
+    {
+      "path": "Controllers/ProjectPaymentRecordPage2097212944302608384Controller.g.cs",
+      "sha256": "ff4d4b1fd246c43b6dc5165d8c52e336864cfc09631f0060745e34578769638e"
+    },
+    {
       "path": "Controllers/ProjectPaymentRecordPage2116392805189423104Controller.g.cs",
-      "sha256": "7d4759466f19b35063df91a8ee90791023e645e645a15b8dcd7894dbd1e96375"
+      "sha256": "91671c3d82376a1afa2899c93f1c5d15bb6848c63d42560ef48148c90e3a261a"
     },
     {
       "path": "Controllers/YzAdminTypePage1696799309006348290Controller.g.cs",
@@ -95,6 +139,22 @@
     {
       "path": "Controllers/YzRolePage1692532858529329154Controller.g.cs",
       "sha256": "a49bf47ca26d3932486914b6f7a6bcf85db4946138bb45640aebe43b42328e7f"
+    },
+    {
+      "path": "DTOs/BankAccountPage2096805747772825601Requests.g.cs",
+      "sha256": "b01912556533e93bd2079e7ba66c62029cc290f90d0f1f70eeb6374874fa35ae"
+    },
+    {
+      "path": "DTOs/BankTransactionPage2096805771277705217Requests.g.cs",
+      "sha256": "b2b0ef33003d35347324b84b9524160559dcf440ac33ca76ee4ef1f06f3ace60"
+    },
+    {
+      "path": "DTOs/BankTransactionPage2096806070709260288Requests.g.cs",
+      "sha256": "a271cdc27d43874566a121834b15106cf8f7eef344b84fe3a7f26b431ff0d72b"
+    },
+    {
+      "path": "DTOs/BankTransactionPage2097212842947252224Requests.g.cs",
+      "sha256": "3bf9f72aeab9555179d67a5303911b7506623eba6c8b04f5e409d4becf48742a"
     },
     {
       "path": "DTOs/ConfigButtonPage1870796062470516738Requests.g.cs",
@@ -157,8 +217,36 @@
       "sha256": "a2b916c32f625c4f8907b25f7fa72bb16e03ddbd5c7c32b5eb34340e012ca6e4"
     },
     {
+      "path": "DTOs/ProjectContractPage2064211306860253185Requests.g.cs",
+      "sha256": "07238978555b814f7e6883fc1ee0b6ef54ddba9dea1eb81ad04bdb460d7a9fbc"
+    },
+    {
+      "path": "DTOs/ProjectContractPage2071000000000001001Requests.g.cs",
+      "sha256": "2f26f26194115f3eeb6ae5475fd2596eadce1feb2dc5d51d3cd1c8e9c2105061"
+    },
+    {
       "path": "DTOs/ProjectCustomerPage2071000000000001005Requests.g.cs",
       "sha256": "64dfe40e6b0c484998bdaec16418436aa622a4e5b4b67efed4255fc3146b5941"
+    },
+    {
+      "path": "DTOs/ProjectInvoiceRecordPage2071000000000001003Requests.g.cs",
+      "sha256": "702177c638e7abf947888bc44ebb2ba41168583b6375cc977a72e6c49a81b6b7"
+    },
+    {
+      "path": "DTOs/ProjectPaymentPlanPage2071000000000001002Requests.g.cs",
+      "sha256": "508d98384fd706cf749ee6365f6a83a00ec943c87a3742d35df6da4fe237dd26"
+    },
+    {
+      "path": "DTOs/ProjectPaymentRecordPage2064229779845943298Requests.g.cs",
+      "sha256": "fa6cb19befefc2778028edec76cfc93041660d9ad470fe2e84588b5babcb37ce"
+    },
+    {
+      "path": "DTOs/ProjectPaymentRecordPage2071000000000001004Requests.g.cs",
+      "sha256": "267c99a24fd1c3a6be8f9b4eec033c2e391ef63faca8997dd4dea811311236dd"
+    },
+    {
+      "path": "DTOs/ProjectPaymentRecordPage2097212944302608384Requests.g.cs",
+      "sha256": "e44005e76c3971e7cb9ab2c25ddd5dd90f584cb00eb50860015d08e096e83cf1"
     },
     {
       "path": "DTOs/ProjectPaymentRecordPage2116392805189423104Requests.g.cs",
@@ -187,6 +275,14 @@
     {
       "path": "DTOs/YzRolePage1692532858529329154Requests.g.cs",
       "sha256": "dc7c888274b3caee21cd6159a5cf7015c4f5219db9814086bf15a21f5b36a54c"
+    },
+    {
+      "path": "Entities/BankAccount.g.cs",
+      "sha256": "b442ee02b7228a5c89fe589db5c24d9c7b2e86e614964583795f306059da759b"
+    },
+    {
+      "path": "Entities/BankTransaction.g.cs",
+      "sha256": "754c90eb116dd8aa332039f6acde664b21b22523e676fac5cbe2a76839cdb0ae"
     },
     {
       "path": "Entities/ConfigButton.g.cs",
@@ -229,8 +325,20 @@
       "sha256": "8dd26edf35746b11866a5957e41f83a19a746a127edc88e4027fd40287a0b55e"
     },
     {
+      "path": "Entities/ProjectContract.g.cs",
+      "sha256": "376c16ba26ec2eac4aaf30980bf47268a5b8a461f68bcb3ddeb5df714ce89f50"
+    },
+    {
       "path": "Entities/ProjectCustomer.g.cs",
       "sha256": "fe10e4f9a80e1dd9c6eaf71403afcd4fb28e9fe4dd2cc9325ae3c338344edca0"
+    },
+    {
+      "path": "Entities/ProjectInvoiceRecord.g.cs",
+      "sha256": "29ee45c566904ad5983a2c8a5ec62a7ad185cfb5db259a48ae609f7e20085e23"
+    },
+    {
+      "path": "Entities/ProjectPaymentPlan.g.cs",
+      "sha256": "265e00a3cdaa859389c0a06b0e6a33e02f141fe7a3d5dc974289afbf0a3d9095"
     },
     {
       "path": "Entities/ProjectPaymentRecord.g.cs",
@@ -290,11 +398,19 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "65cef54e3d5caba823f667c6c7fefa5a3ec5aaa5d43f4b495352a5992ed22d87"
+      "sha256": "baa137978ce43dc0f6c630523e18ace4c74fb03abdc484923a4c9e52010416bb"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
-      "sha256": "f2526b94c8cbfddc25ba60afae3fe9532f47b6b2339eccd7e52f795ca169a5b9"
+      "sha256": "47865cca38302100dc51a3ee6b5434662a707caccae069ae3681edda8a52ffc1"
+    },
+    {
+      "path": "Mappers/BankAccountMapper.g.cs",
+      "sha256": "6cad2ba90dbad10f7f72ebbffc4a3a73d88743602408789573d77df3a9c5cb66"
+    },
+    {
+      "path": "Mappers/BankTransactionMapper.g.cs",
+      "sha256": "5948e26ac16412e2bd10652e2aadc8a6842cc24356526d0c5370e55494c20b1e"
     },
     {
       "path": "Mappers/ConfigButtonMapper.g.cs",
@@ -337,8 +453,20 @@
       "sha256": "b955fc4231905924e338b8ac6c385ecd3e55308694a40520aaaa3afda59dd803"
     },
     {
+      "path": "Mappers/ProjectContractMapper.g.cs",
+      "sha256": "dd6325621a0bb6ec9a4cccbbf2e4c919e0092a3a90c7c5fbf66196943912e340"
+    },
+    {
       "path": "Mappers/ProjectCustomerMapper.g.cs",
       "sha256": "1bd19fa2a2d68a115cdea3c1a6065058c4390e3392ab2d43ee869efc5cd9de9b"
+    },
+    {
+      "path": "Mappers/ProjectInvoiceRecordMapper.g.cs",
+      "sha256": "3a1ecca1eeb4c0417d6740935f51102f9e8ebd104cd946567560a174c5cee34e"
+    },
+    {
+      "path": "Mappers/ProjectPaymentPlanMapper.g.cs",
+      "sha256": "5e0e701fbb8017290189df8ca829ab6b12a22b2eae0353268c1845bcd166e96b"
     },
     {
       "path": "Mappers/ProjectPaymentRecordMapper.g.cs",
@@ -397,104 +525,140 @@
       "sha256": "14b9503ad81422954eaedc70d2d1ce770baeaf3d6820a468584467d4c51aac63"
     },
     {
+      "path": "Services/BankAccountService.g.cs",
+      "sha256": "8b35c600bbe20d68cd92d6ffbb247877e66fc137d1510aae389fcf993d91d4e0"
+    },
+    {
+      "path": "Services/BankTransactionService.g.cs",
+      "sha256": "15b62745937431f4d46fffd4bd3c53f42835f8a17b2d4ee0ebe888c548a98081"
+    },
+    {
       "path": "Services/ConfigButtonService.g.cs",
-      "sha256": "a9194c3a3be4b998a1cd53b01d4ff8cdfb214e87058d70c53bca5b2c8ebe31a4"
+      "sha256": "f96f05470c5fef53710d383215ef8babd75952ff8ecb7080c31457ab88c2b4c6"
     },
     {
       "path": "Services/ConfigChildService.g.cs",
-      "sha256": "326e5aa718b1e1d080c7767b9816c291a9dfde64c5f2afb64994cbcd44d54b0a"
+      "sha256": "ddd9a311bfdc83eb0ac2c325fcc73da8bd24f0c853fd812939deae8e31e966d0"
     },
     {
       "path": "Services/ConfigColumnService.g.cs",
-      "sha256": "ee27dddeb21426f4c1824207965e82f54878bcbc5b8d37fcf742527b786ee57f"
+      "sha256": "eca2d48ff961bdcad982662481cb7d20bdd63574f657997121f5b7662ac173cc"
     },
     {
       "path": "Services/ConfigCustomPageService.g.cs",
-      "sha256": "0571558fc4e4559c500f820c5c4c972b6689b60b7626f2c77480889cb2ed5f7f"
+      "sha256": "b6b88b3b6986235c4034ee14bb793ecf05957ea15c0e1cea1962b272f02048fb"
     },
     {
       "path": "Services/ConfigIndexColumnService.g.cs",
-      "sha256": "f52b94e6c0d5d6af7eca1a9972a9fd82f80642949277965b03e926ca19126b45"
+      "sha256": "2e6767e382003f79b9d2b15f4862e20b9e83a145693c6c0aaa719ae660a3d90f"
     },
     {
       "path": "Services/ConfigIndexService.g.cs",
-      "sha256": "7162d281ffa5a5afeaea874aec1285b5aa64046af8c2d9147126bbd982e211f6"
+      "sha256": "6fc3390c4a1eb67665f2fcc8a4ce07ccf4cc390409c97ca13a775faa2fa72dd9"
     },
     {
       "path": "Services/ConfigMenuService.g.cs",
-      "sha256": "12a3211ba189a257475e89918bf1b2fa875404855a6b77761b3c4afc1ed38d3a"
+      "sha256": "ffb80542d0e37969178f50d2b90662f49e37ac78a70395efca85559dbb879b2d"
     },
     {
       "path": "Services/ConfigPageColumnService.g.cs",
-      "sha256": "790635480af7bf0deeccefe005cb10c4e9bfd234acd619e5ebe2aad867c79861"
+      "sha256": "d7fb5ee9cf57fb1cffc1ce0313ed18642fb96ac4bb5147d962d0d2907dbdf862"
     },
     {
       "path": "Services/ConfigPageService.g.cs",
-      "sha256": "46f8ad88102ccdd30f3f16c229515d21e7bdf528cbd78a3daa7a77a6253d6349"
+      "sha256": "8a5287fd04b769ed7ed6a2ac82c670606f23edb25be1762f633ee70607dd9441"
     },
     {
       "path": "Services/ConfigTableService.g.cs",
-      "sha256": "7a2764261662064e80bff9f3232a942037e20588dda281f5ef6fe1d5bf060e84"
+      "sha256": "54a41809dcc79ca8d0af4eeffd23ea5e963628e465e338514bce3066dbca2959"
+    },
+    {
+      "path": "Services/ProjectContractService.g.cs",
+      "sha256": "f1e578c0e2b2437af9adad55a8fbb3461ede27d8eb15c2f63dde513052b58e92"
     },
     {
       "path": "Services/ProjectCustomerService.g.cs",
-      "sha256": "54e0bad1675a365c3fe992b595b8876401efc4b6c1ee54f21741f72e51b4b617"
+      "sha256": "91399f27c140c2e303ad3b064cb4b029265586c539b08e1f0ead0c689063e50c"
+    },
+    {
+      "path": "Services/ProjectInvoiceRecordService.g.cs",
+      "sha256": "f69d5bbc26b25488546999c235632d765910b119e17f582887531834ada49917"
+    },
+    {
+      "path": "Services/ProjectPaymentPlanService.g.cs",
+      "sha256": "5c6268a252e1c8d1570edf5fd968f7826acd000e859cca35956020f74e321805"
     },
     {
       "path": "Services/ProjectPaymentRecordService.g.cs",
-      "sha256": "17d7155a45d773e61fdfab4fe639a60d2c529311c2205790b0faf9c0c62993b1"
+      "sha256": "338b713c2647db8844a71a87b93282947f8d31435050bccacca399e24d3fb78e"
     },
     {
       "path": "Services/SysAgentGrantService.g.cs",
-      "sha256": "3b25e9ad64eaa7e7c7374418fdc2998b60d22a1b5569605137cf93a2bd689a0a"
+      "sha256": "69e1f2d351780fd747b1b267abca0ca1a1e9129cdea812a35488104c8365be15"
     },
     {
       "path": "Services/SysAgentTaskService.g.cs",
-      "sha256": "55ee639f397b396239b076b0eb4df56108bc46a741a6779f6b20b440072b4055"
+      "sha256": "18bdb86ca4fa6999f043bfd2f813da1131646710a5693317307b530af10ba119"
     },
     {
       "path": "Services/SysSessionService.g.cs",
-      "sha256": "5501c361f74d0c19ca1840526a2d75654b0896e3f174d068c8b7f7000f291ae4"
+      "sha256": "0fb6e176110a6cfb4a05188b211ad684f5d87e29115c6943c3d1d6b744b40390"
     },
     {
       "path": "Services/YzAdminTypeService.g.cs",
-      "sha256": "2d02b1e247540380ca1c9b7b65d7495efc5f0e48cbf75e27efbbf0c14e66038f"
+      "sha256": "b9d578911ee8d6b00efc844c9a571576cb7c9392ed5dc2e1fc73814b7564cb83"
     },
     {
       "path": "Services/YzFileLibraryFolderService.g.cs",
-      "sha256": "22a7b886c1851614de5ef9ec43eed429cf38f13b4c4ab3a385dc85950cd40e86"
+      "sha256": "4a490cd0c94bdef419bf0bfbb46b317e529bc3041bef51826cebd6617fecdbb1"
     },
     {
       "path": "Services/YzFileLibraryService.g.cs",
-      "sha256": "959e1a9728f0458456d0215502b3085cdee6f3870a989e5930456e7ca32348f2"
+      "sha256": "d02181d64cddc7f17ea10512650a5ff95f1ee5adc35f6f33d62418b91305d14d"
     },
     {
       "path": "Services/YzFileRefService.g.cs",
-      "sha256": "78dc25ad3c0295fb4b7aa08726d6a7b2edf5b451dc0255734a35aecff781bd39"
+      "sha256": "d8248a813679ea1eaf77f1103acd51b9a8203d3953134525cab80187bc9c2016"
     },
     {
       "path": "Services/YzManagerDevicesProjectService.g.cs",
-      "sha256": "69ec45d39e2685b6764f0dfcd56096c037ba5bd13afc3d424580999900549bca"
+      "sha256": "93e9fae9d9ad3205e081b24ccdfbb0290954d5459fb6cb166d397cb2bf8e3600"
     },
     {
       "path": "Services/YzManagerDevicesService.g.cs",
-      "sha256": "f58e8339669692f35c9cac9c0f249d7ba350d4cffff11b9b4cd16c30348bd536"
+      "sha256": "79b12883c56416699a5df0ceb83ad6be89b898472f8e42a4b10d558336d4295e"
     },
     {
       "path": "Services/YzManagerService.g.cs",
-      "sha256": "eb30898c4309f6e4d0784eff0ea48a48a8f6dd308c7e228d0a2b0c2e605488ff"
+      "sha256": "13d74a14c7b489f213cd8cebc70eae1c7e5eac59a8070e3a815651f0a2e8d902"
     },
     {
       "path": "Services/YzProjectService.g.cs",
-      "sha256": "4d0be57ddb3aa0c7e9fcd4f1c18c795d5f08ca66ec129124bb353965d180fad4"
+      "sha256": "604d0c29a6aee56e5fe9c539c654374b9c2a0be9dc798e3c09a74ac2d5be0de8"
     },
     {
       "path": "Services/YzRolePermissionService.g.cs",
-      "sha256": "8fa874fae884152bea2ba90074829f8c4b783a8f1d63b12845bde34258cfe30b"
+      "sha256": "cef38970839a7e589ac565d3bb9d6948f631dc0d9070fa6629fb9a3ab908940d"
     },
     {
       "path": "Services/YzRoleService.g.cs",
-      "sha256": "2ec677222880137b41368e8370f83d2386f8b2b99f04944306b692109deea281"
+      "sha256": "c4f7f50d09e475c05bf33003d6ff954cf400d794d3e3c534d14cabd806af00c5"
+    },
+    {
+      "path": "VOs/BankAccountPage2096805747772825601Vo.g.cs",
+      "sha256": "d42537476633fec137494be33323d1e7c200e28d0412e263a66d093f27d2f0bc"
+    },
+    {
+      "path": "VOs/BankTransactionPage2096805771277705217Vo.g.cs",
+      "sha256": "366570c796e5013c31d268f2e40aa3d4161e3f1c17e0452e0bc98e44708c7358"
+    },
+    {
+      "path": "VOs/BankTransactionPage2096806070709260288Vo.g.cs",
+      "sha256": "d35e3cc4da221cc5511bf24851a3a2c01572d8a692c9ba7915f8b6cf6efed62c"
+    },
+    {
+      "path": "VOs/BankTransactionPage2097212842947252224Vo.g.cs",
+      "sha256": "0562710a9b78e5c94cd6c9e400787e27fe4f5c1c2e3d804b5c9b6af4258f5a49"
     },
     {
       "path": "VOs/ConfigButtonPage1870796062470516738Vo.g.cs",
@@ -561,8 +725,36 @@
       "sha256": "799854d8a2af2e53d82eca1fdeefba0b2b575b09a31ba66bc398d57862915b76"
     },
     {
+      "path": "VOs/ProjectContractPage2064211306860253185Vo.g.cs",
+      "sha256": "510b9f2c75ff9eff576fb4f9430006cac40d7beeee537f1808cd2a96e7c5a7ed"
+    },
+    {
+      "path": "VOs/ProjectContractPage2071000000000001001Vo.g.cs",
+      "sha256": "73d56ea3bfb3777051bcdee4b0fbbde2267dca32cd4c94da74f098bdbd96fd27"
+    },
+    {
       "path": "VOs/ProjectCustomerPage2071000000000001005Vo.g.cs",
       "sha256": "fd4e874005a9d9c36a620aec8cd1338290371cc3ccba2121e62ebe8b46d5507c"
+    },
+    {
+      "path": "VOs/ProjectInvoiceRecordPage2071000000000001003Vo.g.cs",
+      "sha256": "9e94b6e3e09714c61a4be7f5b9b438f701bfb04c6f31cf4d89b8765f6195632d"
+    },
+    {
+      "path": "VOs/ProjectPaymentPlanPage2071000000000001002Vo.g.cs",
+      "sha256": "655bd783910630a29ff04c2525fcefb24903af3eb9fca23e16894a5cbabf2063"
+    },
+    {
+      "path": "VOs/ProjectPaymentRecordPage2064229779845943298Vo.g.cs",
+      "sha256": "f195562cb899c3e1d68923e87ae6c4eaeca3c3b9138546ea727a11693c8893c2"
+    },
+    {
+      "path": "VOs/ProjectPaymentRecordPage2071000000000001004Vo.g.cs",
+      "sha256": "204970cdb2bf94435c67314cd94471e5c42672a24a53dd9c79550641808507ff"
+    },
+    {
+      "path": "VOs/ProjectPaymentRecordPage2097212944302608384Vo.g.cs",
+      "sha256": "3a0e3ebcafd5333828440cc43b82a67ceb5ed7973453cb875283edaad90a0d45"
     },
     {
       "path": "VOs/ProjectPaymentRecordPage2116392805189423104Vo.g.cs",
@@ -594,11 +786,39 @@
     },
     {
       "path": "frontend/common/yzp_runtime/page-write-schema.generated.json",
-      "sha256": "79cb4843cbbcdf553ccc1e43375b7863ab0c2f7898fff8f148fb9525c3c112d6"
+      "sha256": "f8523ce57e6aeeebcdad8e8979e033367794d5b7c49f88c5cd7e75d3d8ec77ff"
     },
     {
       "path": "frontend/pages.generated.json",
-      "sha256": "f3e7bc8ea2d3eb87d49dc7c38280e55855cbf15bf5866738c84f75deb6a447a4"
+      "sha256": "e3d495d3c0e0aafb06866829317f3f2bbf55ddcd98d5efcb46fceea2a034482c"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_account-detail-2096805747772825601.vue",
+      "sha256": "c543aaa5167ce2baaa110cd1a0f3e1a7415f168f9b261b37dcea6fe91c84edfc"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_account-list-2096805747772825601.vue",
+      "sha256": "cb1fd698dfb911e4a81d5bf42a4a5881c758da218f726a82032117f9c7eef423"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_transaction-detail-2096805771277705217.vue",
+      "sha256": "e7ef5dcfad03799a7dbff5fa145fe11e2bdb0c8d158a687f064c7f14a8374216"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_transaction-detail-2096806070709260288.vue",
+      "sha256": "db7b70486ba70d2ce156ce0287282ae02d0db4a594873c1524e891226eb6256e"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_transaction-list-2096805771277705217.vue",
+      "sha256": "fcb64dff285899ab9a2ea989059c5982336f67a15206651dc9f77b3412ab55c8"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_transaction-list-2096806070709260288.vue",
+      "sha256": "3909ef7a2dbfd50b63f46a051484c7a4252d0026a221ec7e28b2f7c6e7766720"
+    },
+    {
+      "path": "frontend/pages/yzp/bank_transaction-list-2097212842947252224.vue",
+      "sha256": "3173e858726efd1afbc81c40bc5330e95209814719c4599e5c534a723a431385"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-1870796062470516738.vue",
@@ -721,6 +941,22 @@
       "sha256": "17c4c18ff968388d25bd41d31d8323eab6adf91afefd921e6496b618a8a5c61c"
     },
     {
+      "path": "frontend/pages/yzp/project_contract-detail-2064211306860253185.vue",
+      "sha256": "2196b538f768381ddc0023276474daf317accc51736eca4cf72ac476220b19f6"
+    },
+    {
+      "path": "frontend/pages/yzp/project_contract-detail-2071000000000001001.vue",
+      "sha256": "edbae2c522108b66f74371b67c304c75c4c3c13ab61ec43da75c78cb4d391f9a"
+    },
+    {
+      "path": "frontend/pages/yzp/project_contract-list-2064211306860253185.vue",
+      "sha256": "f3bf6a26f640c8295f78ca118d1e38b919be2a589681ecfae5255e1ac0f0beba"
+    },
+    {
+      "path": "frontend/pages/yzp/project_contract-list-2071000000000001001.vue",
+      "sha256": "6073f8ef36943ac0f67ddeeb0d47a7d59229344404ce01d60fda63f36b7354f5"
+    },
+    {
       "path": "frontend/pages/yzp/project_customer-detail-2071000000000001005.vue",
       "sha256": "10b0779eeab137f983be59798b1f76934925bb52804247e4a6c4c2b0991f0941"
     },
@@ -729,8 +965,48 @@
       "sha256": "b2a0f1d9268a90d9340d89b5426fdadc5079c6b9999e9a59d8527b5fdd9f6955"
     },
     {
+      "path": "frontend/pages/yzp/project_invoice_record-detail-2071000000000001003.vue",
+      "sha256": "7d9ab96d724e59736699c8eaf9ffa401976aa89f8b67aa0f366d5ed338c16866"
+    },
+    {
+      "path": "frontend/pages/yzp/project_invoice_record-list-2071000000000001003.vue",
+      "sha256": "5cf5534f2db237651d5f6e66f8aee368632817ce3bd6172f05df5e2a4b25277f"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_plan-detail-2071000000000001002.vue",
+      "sha256": "7f21b6c1d6d1222dc3edabb7d0e91a7d03b86dc33c3908e9c87370c9f4cc7308"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_plan-list-2071000000000001002.vue",
+      "sha256": "97ac4c07b0eb3f0aee7fd85581ffbe62109422cad73b78fee9950b159fcb98f9"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_record-detail-2064229779845943298.vue",
+      "sha256": "e50dcad39c7e92bbabf7e04ac1ebece04a09a3da302594514265e67c966e5f77"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_record-detail-2071000000000001004.vue",
+      "sha256": "9bc5954a552af0846b2905e89a1d7707b963cc35a0f2ea789e0d77b3bb68d2fc"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_record-detail-2097212944302608384.vue",
+      "sha256": "df1ab9c15aca896ecdc6f485fb7761c16efd7c3fdfd93e2dd5f7cddad8d9d5c9"
+    },
+    {
       "path": "frontend/pages/yzp/project_payment_record-detail-2116392805189423104.vue",
-      "sha256": "ff7f5c0fffaefe2035e2c59fb994298109274806363943720590e1ffc9ca4a95"
+      "sha256": "fc75e28b7425eec49076f2972368b2d15a2ea0ce0da0904f6d960e9b2fda0360"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_record-list-2064229779845943298.vue",
+      "sha256": "02c062cc06ab4d8f81b1e3544287ebae17118b42cf46a2cac68dae81cb3af24f"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_record-list-2071000000000001004.vue",
+      "sha256": "d4ad2b6c385a667d3be1896a9e502a262659e74d02a355c1634f25091c8517c3"
+    },
+    {
+      "path": "frontend/pages/yzp/project_payment_record-list-2097212944302608384.vue",
+      "sha256": "d4686962110f26de5181aeab3dc675703781e5a80d6394a27115ba97783f4491"
     },
     {
       "path": "frontend/pages/yzp/project_payment_record-list-2116392805189423104.vue",
@@ -770,7 +1046,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_project-detail-6186303424888832.vue",
-      "sha256": "3372c49581d2a9879be9e0f67378f35002a040f043b530e1cc7a56d890dc3b8f"
+      "sha256": "7e1b0e93623814a394747b2846c173b5bc1d49f9901082e6dac9354760e9eed8"
     },
     {
       "path": "frontend/pages/yzp/yz_project-list-6186303424888832.vue",

@@ -505,6 +505,171 @@
         "navigationStyle": "custom",
         "enablePullDownRefresh": true
       }
+    },
+    {
+      "path": "pages/custom/bank_transaction_import",
+      "style": {
+        "navigationBarTitleText": "导入银行流水",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_account-list-2096805747772825601",
+      "style": {
+        "navigationBarTitleText": "银行账户",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/bank_account-detail-2096805747772825601",
+      "style": {
+        "navigationBarTitleText": "银行账户",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-list-2096805771277705217",
+      "style": {
+        "navigationBarTitleText": "银行流水",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-detail-2096805771277705217",
+      "style": {
+        "navigationBarTitleText": "银行流水",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-list-2096806070709260288",
+      "style": {
+        "navigationBarTitleText": "账户流水",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-detail-2096806070709260288",
+      "style": {
+        "navigationBarTitleText": "账户流水",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/bank_transaction-list-2097212842947252224",
+      "style": {
+        "navigationBarTitleText": "选择收入流水",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-list-2064211306860253185",
+      "style": {
+        "navigationBarTitleText": "合同管理",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-detail-2064211306860253185",
+      "style": {
+        "navigationBarTitleText": "合同管理",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-list-2071000000000001001",
+      "style": {
+        "navigationBarTitleText": "合同管理",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_contract-detail-2071000000000001001",
+      "style": {
+        "navigationBarTitleText": "合同管理",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_invoice_record-list-2071000000000001003",
+      "style": {
+        "navigationBarTitleText": "发票管理",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_invoice_record-detail-2071000000000001003",
+      "style": {
+        "navigationBarTitleText": "发票管理",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_plan-list-2071000000000001002",
+      "style": {
+        "navigationBarTitleText": "付款计划",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_plan-detail-2071000000000001002",
+      "style": {
+        "navigationBarTitleText": "付款计划",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2064229779845943298",
+      "style": {
+        "navigationBarTitleText": "回款记录",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2064229779845943298",
+      "style": {
+        "navigationBarTitleText": "回款记录",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2071000000000001004",
+      "style": {
+        "navigationBarTitleText": "回款记录",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2071000000000001004",
+      "style": {
+        "navigationBarTitleText": "回款记录",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-list-2097212944302608384",
+      "style": {
+        "navigationBarTitleText": "回款记录",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_payment_record-detail-2097212944302608384",
+      "style": {
+        "navigationBarTitleText": "回款记录",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "tabBar": {

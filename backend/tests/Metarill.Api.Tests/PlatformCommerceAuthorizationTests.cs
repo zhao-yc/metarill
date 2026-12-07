@@ -14,11 +14,13 @@ public sealed class PlatformCommerceAuthorizationTests
     {
         var registry = Load();
         const string customerId = "2071000000000001005", paymentsId = "2116392805189423104", configId = "6191083005411328";
+        const string contracts = "2064211306860253185", transactions = "2096805771277705217", bankPayments = "2097212944302608384";
         var customer = registry.Platform.ConfigPages.Single(page => page.Id == customerId);
         var account = new RuntimeActor(17, "商务账号", false, customer.YzProjectId, customer.YzAdminTypeId);
         var identity = new AuthenticatedIdentity(account, new HashSet<string>
         {
-            customerId + ":is_query", customerId + ":is_update", paymentsId + ":is_query", configId + ":is_all"
+            customerId + ":is_query", customerId + ":is_update", paymentsId + ":is_query", configId + ":is_all",
+            contracts + ":is_update", transactions + ":is_query", bankPayments + ":is_new"
         }, 1, null) { PrincipalProjectId = account.ProjectId, PrincipalAdminTypeId = account.AdminTypeId };
         var context = new DefaultHttpContext();
         context.Items[typeof(AuthenticatedIdentity)] = identity;
@@ -27,6 +29,10 @@ public sealed class PlatformCommerceAuthorizationTests
         authorization.RequirePagePermission(customerId, "list");
         authorization.RequirePagePermission(customerId, "update");
         authorization.RequirePagePermission(paymentsId, "detail");
+        authorization.RequirePagePermission(contracts, "update");
+        authorization.RequirePagePermission(transactions, "list");
+        authorization.RequirePagePermission(bankPayments, "create");
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(transactions, "create"));
         Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(paymentsId, "update"));
         Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(configId, "list"));
 

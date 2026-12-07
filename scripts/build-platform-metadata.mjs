@@ -45,8 +45,8 @@ const standard = [
 const appearanceThemeId='2119765246326476800';
 const excludedTables = new Set(['config_first_menu','config_second_menu','yz_yzp_version']);
 // 商务页保持原列映射。新增发布的旧表不改变既有基础模块的排序。
-const restoredCustomerTables=new Set(['2071000000000000005','2071000000000000004']);
-const restoredCustomerPages=new Set(['2071000000000001005','2116392805189423104']);
+const restoredCommerceTables=new Set(['2071000000000000001','2071000000000000002','2071000000000000003','2071000000000000004','2071000000000000005','2096805747525554176','2096805771093348352']);
+const restoredCommercePages=new Set(input.configPages.filter(page=>restoredCommerceTables.has(page.configTableId)).map(page=>page.id));
 const copyTableId='1762697476550234114',copyTableMenuPageId='2092484830187962370',copyTableMenuFieldId='1762697713180282881';
 let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(t=>({...t, yzProjectId:projectId, configFirstMenuId:undefined, configFirstMenuName:undefined}));
 const allowedTables=new Set(tables.map(t=>t.id));
@@ -111,7 +111,7 @@ for(const t of tables) {
  if(t.tableName==='yz_manager') {const p=columns.find(c=>c.configTableId===t.id&&c.columnName==='password');p.columnLength='255';}
 }
 function newTable(tableName,name,specs,pageId=null) {
- const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId&&!restoredCustomerTables.has(table.id)).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
+ const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId&&!restoredCommerceTables.has(table.id)).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
  for(const [cn,label,type='string',nullable=true,len='255'] of [...standard,...specs])addColumn(t,cn,label,type,nullable,len);
  if(pageId){pages.push({id:pageId,name,configTableId:t.id,yzAdminTypeId:adminId,yzProjectId:projectId,sortNo:100,isNew:1,isSave:1,isDelete:1,pageSize:20,whereSql:'yz_project_id=@current_yz_project_id'});}
  return t;
@@ -187,7 +187,29 @@ for(const c of columns) {
  if(c.logicalType==='int64'||c.logicalType==='int32')c.columnLength='';
  if(c.columnName==='sort_no'||c.columnName==='page_size')c.logicalType='int32';
  if(c.logicalType==='string'&&!c.columnLength)c.columnLength='255';
+ if(restoredCommerceTables.has(c.configTableId)&&c.logicalType==='decimal') {
+  const size=/^(\d+),(\d+)$/.exec(c.columnLength);
+  if(size){c.precision=Number(size[1]);c.scale=Number(size[2]);}
+ }
  // 虚拟布局字段已经在来源过滤，不进入物理结构。
+}
+// 旧 List 仅指定表名时沿用对应的独立列表，物理名称副本保持其原来的列名及读取目标。
+for(const [owner,foreign,cache,path,page] of [
+ ['project_contract','yz_project_id','yz_project_name','yz_project.name','6186303424888832'],
+ ['project_contract','project_customer_id','project_customer_name','project_customer.name','2071000000000001005'],
+ ['project_payment_plan','project_contract_id','project_contract_name','project_contract.name','2064211306860253185'],
+ ['project_invoice_record','project_contract_id','project_contract_name','project_contract.name','2064211306860253185'],
+ ['project_payment_record','project_contract_id','project_contract_name','project_contract.name','2064211306860253185'],
+ ['project_payment_record','project_customer_id','project_customer_name','project_customer.name','2071000000000001005'],
+ ['project_payment_record','bank_transaction_id','bank_transaction_transaction_no','bank_transaction.transaction_no','2097212842947252224'],
+ ['bank_transaction','bank_account_id','bank_account_name','bank_account.name','2096805747772825601']
+]) {
+ const table=tables.find(item=>item.tableName===owner);
+ const link=columns.find(column=>column.configTableId===table?.id&&column.columnName===foreign);
+ const label=columns.find(column=>column.configTableId===table?.id&&column.columnName===cache);
+ if(!link||!label||!pages.some(item=>item.id===page))throw new Error('旧商务关系缺少声明：'+owner+'.'+foreign);
+ link.linkConfigPageId=page;
+ Object.assign(label,{isJoinColumn:1,columnFullName:path});
 }
 // 固定配置关联ID统一到int64；原整数下拉仍使用int，实际物理方言由逻辑类型映射。
 // 只匹配六个稳定表/字段身份，不按_id后缀改写OAuth client_id或请求UUID等不透明标识。
@@ -222,12 +244,13 @@ for(const p of pages){
  const t=tables.find(t=>t.id===p.configTableId);
  p.yzProjectId=projectId;p.yzAdminTypeId=adminId;p.pageSize=Number(p.pageSize||20);
  p.isSave=Number(p.isEdit??1)===1&&Number(p.isUpdate??p.isSave??1)===1?1:0;
- if(p.whereSql && !/^[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId)(?:\s+and\s+[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId))*$/i.test(p.whereSql))p.whereSql='yz_project_id=@current_yz_project_id';
+ // 商务原页的正数收入及父级条件交由固定条件编译器核验。
+ if(p.whereSql && !restoredCommercePages.has(p.id) && !/^[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId)(?:\s+and\s+[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId))*$/i.test(p.whereSql))p.whereSql='yz_project_id=@current_yz_project_id';
  for(const c of byTable.get(t.id)||[]){
   // 外观由个人设置写入，显式空串由原结构编辑器维护。二者沿用已发布页面范围。
   if(c.id===appearanceThemeId||c.id==='2200000000000000913')continue;
   const old=oldFields.get(p.id+':'+c.id);
-  if((p.id===copyTableMenuPageId||restoredCustomerPages.has(p.id))&&!old)continue;
+  if((p.id===copyTableMenuPageId||restoredCommercePages.has(p.id))&&!old)continue;
   // 仅恢复原账号三凭据控件；后端固定协议只写新口令，绝不回显摘要或允许客户端盐。
   const managerCredential=t.id==='6031906809708544'&&p.id==='6031906822946816'&&['1679698326770069505','1679698328187744257','1679698328317767681'].includes(c.id);
   // 原后台类型密码是初始化配置输入；仅恢复原表/页/列/页字段，不泛化公开其它秘密列。
@@ -381,6 +404,24 @@ index('config_index','ix_index_table',['config_table_id','delete_no']);
 index('config_index','ix_index_project',['yz_project_id','delete_no']);
 index('config_index_column','ix_index_column_parent',['config_index_id','delete_no','sort_no']);
 index('config_index_column','ix_index_column_project',['yz_project_id','delete_no']);
+// 原银行索引连同索引配置ID发布，接管时以原身份及顺序核对。
+for(const source of input.configIndexes??[]) {
+ const table=tables.find(item=>item.id===source.configTableId);
+ if(!table||!['bank_account','bank_transaction'].includes(table.tableName))throw new Error('银行索引目标表不匹配：'+source.indexName);
+ const fields=(input.configIndexColumns??[]).filter(item=>item.configIndexId===source.id).sort((a,b)=>Number(a.sortNo)-Number(b.sortNo));
+ if(!fields.length||fields.some(field=>!columns.some(column=>column.configTableId===table.id&&column.id===field.configColumnId&&column.columnName===field.columnName)))throw new Error('原银行索引列定义不完整：'+source.indexName);
+ const key='index:'+table.tableName+':'+source.indexName;
+ if(identifiers[key]&&identifiers[key]!==source.id)throw new Error('原银行索引标识变化：'+source.indexName);
+ identifiers[key]=source.id;
+ const unique=source.indexType==='UNIQUE';
+ indexes.push({id:source.id,configTableId:table.id,indexName:source.indexName,isUnique:unique?1:0,indexType:unique?'UNIQUE':'INDEX',isEnabled:Number(source.isEnabled),yzProjectId:projectId});
+ for(const field of fields){
+  const fieldKey='indexfield:'+source.id+':'+field.configColumnId;
+  if(identifiers[fieldKey]&&identifiers[fieldKey]!==field.id)throw new Error('原银行索引字段标识变化：'+field.columnName);
+  identifiers[fieldKey]=field.id;
+  indexColumns.push({id:field.id,configIndexId:source.id,configColumnId:field.configColumnId,columnName:field.columnName,sortNo:Number(field.sortNo),sortDirection:field.sortDirection,yzProjectId:projectId});
+ }
+}
 catalog.configIndexes=indexes;catalog.configIndexColumns=indexColumns;
 fs.writeFileSync(path.join(root,'backend/metadata/platform.json'),JSON.stringify(catalog,null,2)+'\n');
 const demoProject='2200000000000100000', demoAdmin='2200000000000100001';

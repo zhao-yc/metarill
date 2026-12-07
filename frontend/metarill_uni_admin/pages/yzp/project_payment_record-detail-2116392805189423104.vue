@@ -84,7 +84,7 @@ export default {
         projectContractId:true,paymentDate:true,paymentAmount:true,paymentMethod:true,projectCustomerId:true,bankTransactionId:true,transactionNo:true,paymentVoucher:true,notes:true,
       },
       entity_rules: {
-        projectContractId:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},paymentDate:{rules:[]},paymentAmount:{rules:[{"format":"number","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6570\u5B57"}]},paymentMethod:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},projectCustomerId:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},bankTransactionId:{rules:[{"maxLength":100,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},transactionNo:{rules:[{"maxLength":100,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},paymentVoucher:{rules:[]},notes:{rules:[]},
+        projectContractId:{rules:[]},paymentDate:{rules:[]},paymentAmount:{rules:[{"format":"number","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6570\u5B57"}]},paymentMethod:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},projectCustomerId:{rules:[]},bankTransactionId:{rules:[{"maxLength":100,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},transactionNo:{rules:[{"maxLength":100,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},paymentVoucher:{rules:[]},notes:{rules:[]},
       }
     }
   },

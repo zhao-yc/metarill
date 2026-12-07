@@ -9,8 +9,13 @@ import { preprocess } from './original-frontend-routes.mjs'
 const platforms = { H5: ['H5','WEB','VUE3'], APP: ['APP','APP-PLUS','APP-VUE','VUE3'], WEIXIN: ['MP','MP-WEIXIN','VUE3'] }
 const recordId = '9007199254740993', parentId = '9007199254740995'
 const copyTableForm = 'pages/yzp/copy_table-detail-1762697476680257537.vue'
+// 使用纯文本数值初值，路由探针只执行生成方法及其校验分支。
+const decimalFormValue = value => String(value ?? '')
 const paymentHistory = 'pages/yzp/project_payment_record-detail-2116392805189423104.vue'
-const commerceDetails = new Set(['pages/yzp/project_customer-detail-2071000000000001005.vue', paymentHistory])
+const commercePageIds = new Set(['2071000000000001005','2116392805189423104','2064211306860253185','2071000000000001001',
+  '2071000000000001002','2071000000000001003','2064229779845943298','2071000000000001004','2097212944302608384',
+  '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224'])
+export function isCommercePage(file) { return commercePageIds.has(/-(\d+)\.vue$/.exec(file)?.[1]) }
 const key = node => node?.type === 'Identifier' ? node.name : node?.type === 'StringLiteral' ? node.value : null
 
 /** 只提取原对象的data和methods，不执行import、生命周期、顶层语句或编造地址。 */
@@ -56,7 +61,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   const requests = [], diagnostics = [], timers = [], dialogs = [], navigations = []
   const context = {
     utils,
-    yzp: { request: options => { requests.push(options); return { abort() {} } }, hasPagePermission: () => true },
+    yzp: { request: options => { requests.push(options); return { abort() {} } }, hasPagePermission: () => true, decimalFormValue },
     originalRecordId: value => typeof value === 'string' && !['null','undefined'].includes(value.trim()) ? value.trim() : '',
     uni: {
       getStorageSync: key => key === 'loginStateId' ? 'offline-detail-token' : {},
@@ -81,7 +86,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   instance.closeDetail = () => closed.push(true)
   instance.refreshSonsData = () => {}
   instance.$nextTick = callback => callback?.()
-  if (commerceDetails.has(file)) {
+  if (isCommercePage(file)) {
     // 还原宿主已完成权限与详情加载后的状态，保留生成代码中的操作开关。
     if (file === paymentHistory) for (const flag of ['page_is_new','page_is_save','page_is_delete','page_is_copy'])
       assert.equal(instance[flag], false, file + ' 只读操作开关异常 ' + flag)
@@ -315,8 +320,8 @@ export async function inventoryDetails(frontend) {
       cases.push({ file, platform, action: 'copy-table', requestCount: requests.length })
       continue
     }
-    const component = definition(script, parser, {}, file)
-    const hasCopy = typeof component.methods.copyEntity === 'function' && (!commerceDetails.has(file) || component.data().page_is_copy)
+    const component = definition(script, parser, { yzp: { decimalFormValue } }, file)
+    const hasCopy = typeof component.methods.copyEntity === 'function' && (!isCommercePage(file) || component.data().page_is_copy)
     const actions = ['detail','add','update','delete', ...(hasCopy ? ['copy'] : [])]
     const actionMethods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
     for (const parent of ['', 'undefined', 'null', parentId]) for (const action of actions) {

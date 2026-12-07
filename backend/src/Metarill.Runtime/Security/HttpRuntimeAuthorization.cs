@@ -83,7 +83,7 @@ public sealed class HttpRuntimeAuthorization : IRuntimeAuthorization, ISecurityI
         var table=registry.Platform.ConfigTables.Concat(registry.Demo.ConfigTables).FirstOrDefault(t=>t.Id==page.ConfigTableId);
         var safety=table is not null&&SecurityRealmMutationGuard.IsStandardSecurityTable(table.Id,table.TableName);
         var platformPage=registry.Platform.ConfigPages.Any(p=>p.Id==pageId);
-        var commerce=platformPage&&table is not null&&IsLegacyCommercePage(page,table);
+        var commerce=platformPage&&table is not null&&LegacyPlatformCommerce.IsPage(table,page);
         if(platformPage&&!safety&&!commerce)throw new UnauthorizedAccessException("平台配置需要平台管理员权限。");
         if(table?.Extra.TryGetValue("scopeKind",out var scope)==true&&scope.GetString()=="global"&&!commerce)throw new UnauthorizedAccessException("全局目录需要管理员权限。");
         if((!safety&&page.YzProjectId!=identity.Actor.ProjectId)||page.YzProjectId!=identity.PrincipalProjectId||page.YzAdminTypeId!=identity.PrincipalAdminTypeId)throw new UnauthorizedAccessException("无此页面访问权限。");
@@ -95,20 +95,6 @@ public sealed class HttpRuntimeAuthorization : IRuntimeAuthorization, ISecurityI
         if(!PagePermissionAction.Has(identity,pageId,action,fileSource))throw new UnauthorizedAccessException("无此操作权限。");
     }
 
-    /// <summary>商务原表共享物理行，访问继续检查固定原页、账号项目、后台及该页动作。</summary>
-    private static bool IsLegacyCommercePage(PageMetadata page, TableMetadata table)
-    {
-        const string project = "1608097412978577409";
-        if (page.YzProjectId != project || table.YzProjectId != project) return false;
-        return (table.Id, table.TableName, page.Id) switch
-        {
-            ("2071000000000000005", "project_customer", "2071000000000001005") => true,
-            ("2071000000000000004", "project_payment_record", "2116392805189423104") => true,
-            ("2096805747525554176", "bank_account", "2096805747772825601") => true,
-            ("2096805771093348352", "bank_transaction", "2096805771277705217") => true,
-            _ => false
-        };
-    }
     public RuntimeActor RequireAdministrator()
     {
         var actor=RequireActor();if(!actor.IsAdministrator)throw new UnauthorizedAccessException("需要平台管理员权限。");return actor;

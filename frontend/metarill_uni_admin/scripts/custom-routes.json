@@ -18,5 +18,12 @@
     "style": {
       "navigationBarTitleText": "数据库结构预览"
     }
+  },
+  {
+    "path": "pages/custom/bank_transaction_import",
+    "style": {
+      "navigationBarTitleText": "导入银行流水",
+      "navigationStyle": "custom"
+    }
   }
 ]

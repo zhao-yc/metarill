@@ -333,6 +333,152 @@
         "yzAdminTypeId"
       ]
     },
+    "2064211306860253185": {
+      "route": "/admin/auto/project_contract/2064211306860253185",
+      "createFields": [
+        "contractAmount",
+        "contractNo",
+        "contractScanFiles",
+        "contractStatus",
+        "maintenanceFeeRatio",
+        "name",
+        "notes",
+        "projectCustomerId",
+        "signDate",
+        "yzProjectId"
+      ],
+      "updateFields": [
+        "contractAmount",
+        "contractNo",
+        "contractScanFiles",
+        "contractStatus",
+        "id",
+        "maintenanceFeeRatio",
+        "name",
+        "notes",
+        "projectCustomerId",
+        "signDate",
+        "yzProjectId"
+      ]
+    },
+    "2064229779845943298": {
+      "route": "/admin/auto/project_payment_record/2064229779845943298",
+      "createFields": [
+        "bankTransactionId",
+        "notes",
+        "paymentAmount",
+        "paymentDate",
+        "paymentMethod",
+        "paymentVoucher",
+        "projectContractId",
+        "projectCustomerId",
+        "transactionNo"
+      ],
+      "updateFields": [
+        "bankTransactionId",
+        "id",
+        "notes",
+        "paymentAmount",
+        "paymentDate",
+        "paymentMethod",
+        "paymentVoucher",
+        "projectContractId",
+        "projectCustomerId",
+        "transactionNo"
+      ]
+    },
+    "2071000000000001001": {
+      "route": "/admin/auto/project_contract/2071000000000001001",
+      "createFields": [
+        "contractAmount",
+        "contractNo",
+        "contractScanFiles",
+        "contractStatus",
+        "maintenanceFeeRatio",
+        "name",
+        "notes",
+        "projectCustomerId",
+        "signDate"
+      ],
+      "updateFields": [
+        "contractAmount",
+        "contractNo",
+        "contractScanFiles",
+        "contractStatus",
+        "id",
+        "maintenanceFeeRatio",
+        "name",
+        "notes",
+        "projectCustomerId",
+        "signDate"
+      ]
+    },
+    "2071000000000001002": {
+      "route": "/admin/auto/project_payment_plan/2071000000000001002",
+      "createFields": [
+        "notes",
+        "planAmount",
+        "planName",
+        "planStatus",
+        "plannedPayDate",
+        "sortNo"
+      ],
+      "updateFields": [
+        "id",
+        "notes",
+        "planAmount",
+        "planName",
+        "planStatus",
+        "plannedPayDate",
+        "sortNo"
+      ]
+    },
+    "2071000000000001003": {
+      "route": "/admin/auto/project_invoice_record/2071000000000001003",
+      "createFields": [
+        "invoiceAmount",
+        "invoiceDate",
+        "invoiceFiles",
+        "invoiceNo",
+        "invoiceStatus",
+        "invoiceType",
+        "notes"
+      ],
+      "updateFields": [
+        "id",
+        "invoiceAmount",
+        "invoiceDate",
+        "invoiceFiles",
+        "invoiceNo",
+        "invoiceStatus",
+        "invoiceType",
+        "notes"
+      ]
+    },
+    "2071000000000001004": {
+      "route": "/admin/auto/project_payment_record/2071000000000001004",
+      "createFields": [
+        "bankTransactionId",
+        "notes",
+        "paymentAmount",
+        "paymentDate",
+        "paymentMethod",
+        "paymentVoucher",
+        "projectCustomerId",
+        "transactionNo"
+      ],
+      "updateFields": [
+        "bankTransactionId",
+        "id",
+        "notes",
+        "paymentAmount",
+        "paymentDate",
+        "paymentMethod",
+        "paymentVoucher",
+        "projectCustomerId",
+        "transactionNo"
+      ]
+    },
     "2071000000000001005": {
       "route": "/admin/auto/project_customer/2071000000000001005",
       "createFields": [
@@ -406,6 +552,121 @@
       "createFields": [],
       "updateFields": [
         "id"
+      ]
+    },
+    "2096805747772825601": {
+      "route": "/admin/auto/bank_account/2096805747772825601",
+      "createFields": [
+        "accountNo",
+        "bankName",
+        "branchName",
+        "currency",
+        "name",
+        "remark"
+      ],
+      "updateFields": [
+        "accountNo",
+        "bankName",
+        "branchName",
+        "currency",
+        "id",
+        "name",
+        "remark"
+      ]
+    },
+    "2096805771277705217": {
+      "route": "/admin/auto/bank_transaction/2096805771277705217",
+      "createFields": [
+        "balance",
+        "bankAccountId",
+        "counterpartyAccount",
+        "counterpartyBank",
+        "counterpartyName",
+        "creditAmount",
+        "debitAmount",
+        "memo",
+        "remark",
+        "transactionNo",
+        "transactionTime",
+        "voucherNo"
+      ],
+      "updateFields": [
+        "balance",
+        "bankAccountId",
+        "counterpartyAccount",
+        "counterpartyBank",
+        "counterpartyName",
+        "creditAmount",
+        "debitAmount",
+        "id",
+        "memo",
+        "remark",
+        "transactionNo",
+        "transactionTime",
+        "voucherNo"
+      ]
+    },
+    "2096806070709260288": {
+      "route": "/admin/auto/bank_transaction/2096806070709260288",
+      "createFields": [
+        "balance",
+        "bankAccountId",
+        "counterpartyAccount",
+        "counterpartyBank",
+        "counterpartyName",
+        "creditAmount",
+        "debitAmount",
+        "memo",
+        "remark",
+        "transactionNo",
+        "transactionTime",
+        "voucherNo"
+      ],
+      "updateFields": [
+        "balance",
+        "bankAccountId",
+        "counterpartyAccount",
+        "counterpartyBank",
+        "counterpartyName",
+        "creditAmount",
+        "debitAmount",
+        "id",
+        "memo",
+        "remark",
+        "transactionNo",
+        "transactionTime",
+        "voucherNo"
+      ]
+    },
+    "2097212842947252224": {
+      "route": "/admin/auto/bank_transaction/2097212842947252224",
+      "createFields": [],
+      "updateFields": [
+        "id"
+      ]
+    },
+    "2097212944302608384": {
+      "route": "/admin/auto/project_payment_record/2097212944302608384",
+      "createFields": [
+        "notes",
+        "paymentAmount",
+        "paymentDate",
+        "paymentMethod",
+        "paymentVoucher",
+        "projectContractId",
+        "projectCustomerId",
+        "transactionNo"
+      ],
+      "updateFields": [
+        "id",
+        "notes",
+        "paymentAmount",
+        "paymentDate",
+        "paymentMethod",
+        "paymentVoucher",
+        "projectContractId",
+        "projectCustomerId",
+        "transactionNo"
       ]
     },
     "2116392805189423104": {

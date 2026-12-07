@@ -20,20 +20,8 @@ public sealed class PlatformCustomerHistoryTests
     [Fact]
     public async Task Published_customer_and_payments_share_the_legacy_routes_and_bound_scope()
     {
+        // 回款现已通过原页面关联客户、合同及银行流水。编译完整目录，保留关系及传播计划。
         var catalog = FixedConfigurationAdminNameTests.Catalog();
-        var names = new[] { "project_customer", "project_payment_record" };
-        catalog.ConfigTables = catalog.ConfigTables.Where(table => names.Contains(table.TableName)).ToList();
-        var tables = catalog.ConfigTables.Select(table => table.Id).ToHashSet();
-        catalog.ConfigColumns = catalog.ConfigColumns.Where(column => tables.Contains(column.ConfigTableId)).ToList();
-        catalog.ConfigPages = catalog.ConfigPages.Where(page => tables.Contains(page.ConfigTableId)).ToList();
-        catalog.ConfigPageColumns = catalog.ConfigPageColumns.Where(field => field.ConfigPageId is Customer or Payments).ToList();
-        catalog.ConfigChildren = catalog.ConfigChildren.Where(child =>
-            child.TryGetProperty("childConfigPageId", out var page) && page.ToString() == Payments).ToList();
-        catalog.ConfigMenus = [];
-        catalog.ConfigButtons = [];
-        catalog.ConfigIndexes = [];
-        catalog.ConfigIndexColumns = [];
-        catalog.ConfigCustomPages = [];
 
         var root = Path.Combine(Path.GetTempPath(), "metarill-platform-customer-history");
         var directory = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N"))).FullName;
@@ -61,7 +49,11 @@ public sealed class PlatformCustomerHistoryTests
             Assert.Contains(customer.GetMethods(), method => Http(method) == "update");
             Assert.Contains(customer.GetMethods(), method => method.Name == "Delete" &&
                 method.CustomAttributes.Any(attribute => attribute.AttributeType.Name == "HttpDeleteAttribute"));
-            Assert.Equal(new[] { "count", "detail/{id}", "page" }, payment.GetMethods().Select(Http).OfType<string>().Order());
+            var paymentActions = payment.GetMethods().Select(Http).OfType<string>().ToArray();
+            Assert.Equal(new[] { "count", "detail/{id}", "page" }, paymentActions
+                .Where(path => !path.StartsWith("findNameId", StringComparison.Ordinal)).Order());
+            Assert.DoesNotContain(payment.GetMethods(), method => method.CustomAttributes.Any(attribute =>
+                attribute.AttributeType.Name is "HttpDeleteAttribute" or "HttpPutAttribute" or "HttpPatchAttribute"));
 
             var serviceType = assembly.GetType(Scope + ".Generated.Services.ProjectPaymentRecordService", true)!;
             var service = provider.GetRequiredService(serviceType);
@@ -79,6 +71,26 @@ public sealed class PlatformCustomerHistoryTests
             var foreignProject = authorization.Actor with { ProjectId = "999" };
             var denied = Assert.Throws<TargetInvocationException>(() => scope.Invoke(service, [foreignProject, id]));
             Assert.IsType<UnauthorizedAccessException>(denied.InnerException);
+
+            // 项目、合同和银行账户的原子页各自验证真实父表及文本外键。
+            foreach (var (name, page, parent, foreign) in new[]
+            {
+                ("ProjectContract", "2071000000000001001", "yz_project", "yz_project_id"),
+                ("ProjectPaymentPlan", "2071000000000001002", "project_contract", "project_contract_id"),
+                ("BankTransaction", "2096806070709260288", "bank_account", "bank_account_id"),
+                ("ProjectPaymentRecord", "2097212944302608384", "bank_transaction", "bank_transaction_id")
+            })
+            {
+                var childType = assembly.GetType($"{Scope}.Generated.Services.{name}Service", true)!;
+                var child = provider.GetRequiredService(childType);
+                var childScope = childType.GetMethod("Scope" + page, BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var childQuery = childScope.Invoke(child, [authorization.Actor, id])!;
+                var childSql = Assert.IsType<string>(childQuery.GetType().GetMethod("ToSql", [typeof(string)])!.Invoke(childQuery, ["*"]));
+                Assert.Contains("EXISTS", childSql, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains($"`{parent}`", childSql);
+                Assert.Contains($"`{foreign}`", childSql);
+                Assert.Contains("`delete_no`", childSql);
+            }
 
             var source = await File.ReadAllTextAsync(Path.Combine(directory, "generated", "Services", "ProjectPaymentRecordService.g.cs"));
             var list = source[source.IndexOf("Page" + Payments + "Async", StringComparison.Ordinal)..

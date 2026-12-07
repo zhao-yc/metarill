@@ -81,6 +81,8 @@
 
     </view>
 
+    <view v-if="originalChildrenReady" class='yzp-child-inline-actions'><ChildList2071000000000040001 :key="id + ':2071000000000040001'" :parent_id='id' :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='1' ref='ChildList2071000000000040001' /></view><view v-else class='section-view'>为避免数据丢失，请先保存当前页面的数据，再维护子表。</view>
+
     <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn, 'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && !page_is_function_table && $yzp.hasPagePermission(page_sn, id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>--><button type='primary' size='mini' v-if="permissionVersion >= 0 && page_is_copy && $yzp.hasPagePermission(page_sn, 'is_all')" @click='copyEntity()'>复制</button>
 <button size='mini' type='default' v-if='customerButtonShow1696360770502291457' @click='customerButtonHandler1696360770502291457'>初始化数据库</button>
 <button size='mini' type='default' v-if='customerButtonShow2069009428958547968' @click='customerButtonHandler2069009428958547968'>同步运行时</button></view></view>
@@ -91,6 +93,7 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import { createOriginalFixedDetailOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
+import ChildList2071000000000040001 from '@/pages/yzp/project_contract-list-2071000000000001001.vue';
 
 export default {
   mixins: [createOriginalFixedDetailOptionsMixin({
@@ -100,6 +103,7 @@ export default {
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
   onUnload() { yzp.resetOriginalDetailRequests(this); },
   components: {
+    ChildList2071000000000040001,
   },
   props: ['is_props', 'props_id', 'props_parent_id', 'props_parent_page_sn', 'parentReadOnlyCondition'],
   data() {
@@ -128,6 +132,8 @@ export default {
 
   },
   computed: {
+    // 子页只绑定当前请求已经读取的项目，换页期间不会沿用上条记录。
+    originalChildrenReady() { return !!this.id && this.loadEntitySuccess && String(this.entity.id ?? '') === String(this.id); },
     readOnlyCondition() {    this.permissionVersion;    if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        if (!yzp.hasPagePermission(this.page_sn, 'is_update')) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    var writePermissionValue = this.id ? 'is_update' : 'is_new';    if (!yzp.hasPagePermission(this.page_sn, writePermissionValue)) {        return true;    }    return false;},nameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.name;},mysqlConnStrReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.mysqlConnStr;},shortNameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.shortName;},dbNameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.dbName;},contextRootReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.contextRoot;},x5AdminNameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.x5AdminName;},eclipseBaseNameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.eclipseBaseName;},yzYzpVersionIdReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.yzYzpVersionId;},dbTypeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.dbType;},isHideReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isHide;},dbUrlReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.dbUrl;},dbUsernameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.dbUsername;},dbPasswordReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.dbPassword;},primaryColorReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.primaryColor;},isSmallReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isSmall;},
     customerButtonShow1696360770502291457() {this.permissionVersion;return yzp.isButtonVisible({buttonId:"1696360770502291457",visibleScheme:"Normal",visibleRuleJson:""}, this.entity, this.readOnlyCondition);},customerButtonShow2069009428958547968() {this.permissionVersion;return yzp.isButtonVisible({buttonId:"2069009428958547968",visibleScheme:"Normal",visibleRuleJson:""}, this.entity, this.readOnlyCondition);},hasVisibleCustomerButtons() {this.permissionVersion;return this.customerButtonShow1696360770502291457 || this.customerButtonShow2069009428958547968;},
   },
@@ -245,7 +251,7 @@ export default {
       this.initOriginalFixedDetailOptions();
     },
     refreshSonsData: function () {
-      // this.getEntity();
+      this.$refs.ChildList2071000000000040001?.refreshData();
     },
     initDynamicLists: function () {
       // 整页只读时不响应联动候选项加载。

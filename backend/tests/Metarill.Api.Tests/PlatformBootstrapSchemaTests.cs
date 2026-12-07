@@ -52,6 +52,20 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
         Assert.Equal(schema.Tables.Count, plan.Count);
         Assert.All(plan, change => Assert.Equal("createTable", change.Kind));
         Assert.DoesNotContain(schema.Tables, table => table.Name == "copy_table");
+        if (platform)
+        {
+            var contract = Assert.Single(schema.Tables, table => table.Name == "project_contract");
+            var ratio = Assert.Single(contract.Columns, column => column.Name == "maintenance_fee_ratio");
+            Assert.Equal("decimal(5,2)", ratio.StoreType);
+            var accounts = Assert.Single(schema.Tables, table => table.Name == "bank_account");
+            var identity = Assert.Single(accounts.Indexes!, index => index.Name == "yzp_uk_bank_account_identity");
+            Assert.True(identity.Unique);
+            Assert.Equal(new[] { "bank_name", "account_no", "currency" }, identity.Columns);
+            var ledger = Assert.Single(schema.Tables, table => table.Name == "bank_transaction");
+            Assert.Contains(ledger.Indexes!, index => index.Name == "yzp_uk_bank_transaction_fingerprint" && index.Unique);
+            var chronological = Assert.Single(ledger.Indexes!, index => index.Name == "yzp_idx_bank_transaction_account_time");
+            Assert.Equal(new[] { "bank_account_id", "transaction_time", "transaction_order" }, chronological.Columns);
+        }
         foreach (var table in schema.Tables)
         {
             var primary = Assert.Single(table.Columns, column => column.PrimaryKey);
@@ -67,6 +81,9 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
                     // 原付款子页直接读取 YZP 旧表，这三个引用保持发布时的物理长度。
                     ("project_payment_record", "project_contract_id" or "project_customer_id") => "varchar(50)",
                     ("project_payment_record", "bank_transaction_id") => "varchar(100)",
+                    ("project_contract", "yz_project_id" or "project_customer_id") or
+                    ("project_payment_plan" or "project_invoice_record", "project_contract_id") or
+                    ("bank_transaction", "bank_account_id") => "varchar(50)",
                     (_, "sort_no") => "int",
                     (_, var name) when name.EndsWith("_id", StringComparison.Ordinal) => "bigint",
                     _ => null

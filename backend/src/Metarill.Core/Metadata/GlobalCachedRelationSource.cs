@@ -107,7 +107,8 @@ public static class GlobalCachedRelationSource
     internal static void RequireCachedSingleSource(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign)
     {
         Require(catalog,source,allowsRowProject:true,allowsExactListParent:true,allowsExactSelfTree:true);
-        if(foreign.ControlKind!="List"&&(foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"))throw Invalid();
+        if(foreign.ControlKind!="List"&&(foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64")&&
+            !LegacyPlatformCommerce.IsBankReceiptSelector(source,foreign))throw Invalid();
         RequirePhysicalForeign(catalog,source,foreign);
     }
 

@@ -38,7 +38,8 @@ internal static class FixedPageConditionCompilation
                 }
                 var source=variable.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase)?"project":variable.Equals("parent_id",StringComparison.OrdinalIgnoreCase)||variable.Equals("parentId",StringComparison.OrdinalIgnoreCase)?"parent":throw Rejected();
                 var column=columns.Single(column=>column.Source.ColumnName==term.Field);
-                if((column.Source.ColumnName=="yz_project_id")!=(source=="project"))throw Rejected();
+                if((column.Source.ColumnName=="yz_project_id")!=(source=="project") &&
+                    !(source=="parent"&&LegacyPlatformCommerce.IsContractProjectParent(table,page,column.Source.ColumnName)))throw Rejected();
                 scopes.Add((column,source));
             }
             if(conditions.Count==0)return(scopes.AsReadOnly(),null);
@@ -64,7 +65,7 @@ internal static class FixedPageConditionCompilation
             {CrossFields=crossFields,SelfTreeFields=selfTreeFields,JoinedFields=joinedFields});
         }
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException)
-        {throw new InvalidOperationException("页面WhereSql缺少已证明的固定标量条件。",error);}
+        {throw new InvalidOperationException($"页面WhereSql缺少已证明的固定标量条件：{table.TableName}/{page?.Id}。{error.Message}",error);}
     }
     /// <summary>归属字段必须为真实业务标量；系统项目列、join缓存及凭据不能承担账号范围。</summary>
     internal static bool IsAccountColumn(ColumnModel column) =>
