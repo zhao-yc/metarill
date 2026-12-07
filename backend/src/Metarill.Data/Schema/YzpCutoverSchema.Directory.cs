@@ -16,8 +16,11 @@ public static partial class YzpCutoverSchema
     internal const string ChildSortNormalization = "normalizeEmptyChildSortOrder";
     internal const string ButtonTypeConversion = "convertButtonType";
     internal const string ButtonTypeNormalization = "normalizeEmptyButtonType";
+    internal const string PlatformReferenceConversion = "convertPlatformReferenceId";
+    internal const string PlatformReferenceNormalization = "normalizeEmptyPlatformReferenceIds";
 
-    internal sealed record LegacyReference(string Table, string Column, string ConversionKind, string NormalizationKind, string TargetType = "bigint")
+    internal sealed record LegacyReference(string Table, string Column, string ConversionKind, string NormalizationKind,
+        string TargetType = "bigint", bool Nullable = true)
     {
         public string Description => Table + "." + Column;
         public bool AcceptsValue(string value) => TargetType == "int"
@@ -40,7 +43,28 @@ public static partial class YzpCutoverSchema
         new("yz_manager_devices_project", "yz_project_id", DeviceReferenceConversion, DeviceReferenceNormalization),
     ]);
 
-    private static IEnumerable<LegacyReference> LegacyNumericColumns => [.. LegacyReferences, ChildSortOrder, ButtonType];
+    internal static IReadOnlyList<LegacyReference> PlatformReferences { get; } = Array.AsReadOnly<LegacyReference>(
+    [
+        PlatformReference("config_page", "config_table_id"),
+        PlatformReference("config_page", "parent_config_table_id"),
+        PlatformReference("config_page", "parent_config_page_id"),
+        PlatformReference("config_page", "yz_project_id"),
+        PlatformReference("config_column", "config_table_id"),
+        PlatformReference("config_column", "yz_project_id"),
+        PlatformReference("config_page_column", "config_column_id"),
+        PlatformReference("config_page_column", "config_page_id"),
+        PlatformReference("config_index", "config_table_id", nullable: false),
+        PlatformReference("config_index", "yz_project_id", nullable: false),
+        PlatformReference("config_index_column", "config_index_id", nullable: false),
+        PlatformReference("config_index_column", "config_column_id"),
+        PlatformReference("config_index_column", "yz_project_id", nullable: false),
+        PlatformReference("yz_admin_type", "yz_project_id"),
+    ]);
+
+    private static LegacyReference PlatformReference(string table, string column, bool nullable = true) =>
+        new(table, column, PlatformReferenceConversion, PlatformReferenceNormalization, Nullable: nullable);
+
+    private static IEnumerable<LegacyReference> LegacyNumericColumns => [.. LegacyReferences, .. PlatformReferences, ChildSortOrder, ButtonType];
 
     private static LegacyReference? FindReference(string table, string column) =>
         LegacyNumericColumns.SingleOrDefault(reference => reference.Table == table && reference.Column == column);
@@ -53,17 +77,18 @@ public static partial class YzpCutoverSchema
         IsNumericConversion(statement.Kind);
 
     private static bool IsNumericConversion(string kind) =>
-        kind is DirectoryConversion or DeviceReferenceConversion or ChildSortConversion or ButtonTypeConversion;
+        kind is DirectoryConversion or DeviceReferenceConversion or ChildSortConversion or ButtonTypeConversion or PlatformReferenceConversion;
 
     internal static bool IsReferenceStep(SchemaChange statement) =>
         IsReferenceConversion(statement) || statement.Kind is DirectoryNormalization or DeviceReferenceNormalization or
-            ChildSortNormalization or ButtonTypeNormalization;
+            ChildSortNormalization or ButtonTypeNormalization or PlatformReferenceNormalization;
 
-    /// <summary>转换明确允许的可空旧文本列，保留原默认值、注释和原索引定义。</summary>
+    /// <summary>转换明确允许的旧文本列，保留原可空性、默认值、注释和原索引定义。</summary>
     private static (ColumnSchema Column, SchemaChange Change) ConvertReferenceColumn(
         DatabaseSchema current, TableSchema table, ColumnSchema old, ColumnSchema target, LegacyReference reference)
     {
-        if (!old.Nullable || old.PrimaryKey || old.Generated || target.StoreType != reference.TargetType || !target.Nullable ||
+        if (old.Nullable != reference.Nullable || target.Nullable != reference.Nullable ||
+            old.PrimaryKey || old.Generated || target.StoreType != reference.TargetType ||
             table.Columns.Count(column => column.PrimaryKey) != 1 ||
             !table.Columns.Any(column => column is { Name: "id", StoreType: "bigint", PrimaryKey: true, Nullable: false }) ||
             table.Indexes?.Any(index => index.HasUnsupportedPhysicalFeatures && index.Columns.Contains(reference.Column, StringComparer.OrdinalIgnoreCase)) == true)
@@ -75,8 +100,10 @@ public static partial class YzpCutoverSchema
 
         var mode = current.NoBackslashEscapes ? "NO_BACKSLASH_ESCAPES" : null;
         var raw = table.SnapshotDefinition is { } ddl ? MySqlTableDefinition.ColumnDefinition(ddl, reference.Column, mode) : null;
+        var nullDeclaration = reference.Nullable ? @"(?:\s+NULL)?" : @"\s+NOT NULL";
         var declaration = Regex.Match(raw ?? "", @"\A" + Regex.Escape(old.StoreType) +
-            @"(?:\s+CHARACTER SET \w+)?(?:\s+COLLATE \w+)?(?:\s+NULL)?(?:\s+DEFAULT (?<constant>NULL|'-?[0-9]*'))?(?:\s+COMMENT (?<comment>'.*'))?\z",
+            @"(?:\s+CHARACTER SET \w+)?(?:\s+COLLATE \w+)?" + nullDeclaration +
+            @"(?:\s+DEFAULT (?<constant>NULL|'-?[0-9]*'))?(?:\s+COMMENT (?<comment>'.*'))?\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
         var comment = declaration.Groups["comment"].Value;
         if (!declaration.Success || comment.Length != 0 && MySqlTableDefinition.EndOfQuotedToken(comment, 0, !current.NoBackslashEscapes) != comment.Length - 1)
@@ -84,14 +111,16 @@ public static partial class YzpCutoverSchema
 
         var originalDefault = declaration.Groups["constant"].Value;
         var oldValue = originalDefault.StartsWith('\'') ? originalDefault[1..^1] : "";
-        if (oldValue.Length != 0 && !reference.AcceptsValue(oldValue))
+        if (oldValue.Length != 0 && !reference.AcceptsValue(oldValue) ||
+            !reference.Nullable && originalDefault.Length != 0 && oldValue.Length == 0)
             throw new InvalidOperationException($"旧列 {reference.Description} 的默认值无法转为{reference.ExpectedValue}。");
         var expected = target with
         {
             DefaultSql = oldValue.Length == 0 ? null : oldValue,
             MySqlAttributes = old.MySqlAttributes?.Comment is { Length: > 0 } text ? new(null, null, text) : null,
         };
-        var sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(reference.Table)} MODIFY COLUMN {MySqlSchemaPlanner.Quote(reference.Column)} {target.StoreType} NULL" +
+        var nullSql = reference.Nullable ? " NULL" : " NOT NULL";
+        var sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(reference.Table)} MODIFY COLUMN {MySqlSchemaPlanner.Quote(reference.Column)} {target.StoreType}{nullSql}" +
             (expected.DefaultSql is null ? "" : $" DEFAULT {expected.DefaultSql}") +
             (comment.Length == 0 ? "" : $" COMMENT {comment}") + ", LOCK=EXCLUSIVE";
         return (expected, new(reference.ConversionKind, reference.Table, reference.Column, sql));

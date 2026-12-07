@@ -10,14 +10,16 @@ public static partial class YzpCutoverSchema
     private static readonly (string Table, string[] Columns)[] CutoverColumns =
     [
         ("config_table", ["yz_admin_type_id", "scope_kind"]),
-        ("config_page", ["yz_admin_type_id"]),
+        ("config_page", ["yz_admin_type_id", "config_table_id", "parent_config_table_id", "parent_config_page_id", "yz_project_id"]),
         ("config_child", ["sort_no"]),
         ("config_button", ["type", "config_custom_page_id"]),
         ("config_custom_page", ["yz_admin_type_id", "is_query", "config_first_menu_id"]),
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
-        ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default"]),
-        ("config_page_column", ["yz_project_id"]),
-        ("config_index", ["is_unique"]),
+        ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default", "config_table_id", "yz_project_id"]),
+        ("config_page_column", ["yz_project_id", "config_column_id", "config_page_id"]),
+        ("config_index", ["is_unique", "config_table_id", "yz_project_id"]),
+        ("config_index_column", ["config_index_id", "config_column_id", "yz_project_id"]),
+        ("yz_admin_type", ["yz_project_id", "insert_user_name", "update_user_name"]),
         ("yz_manager_devices", ["yz_manager_id"]),
         ("yz_manager_devices_project", ["yz_manager_id", "yz_manager_devices_id", "yz_project_id"]),
     ];

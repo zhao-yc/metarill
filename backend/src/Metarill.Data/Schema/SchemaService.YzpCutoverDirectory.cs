@@ -104,6 +104,8 @@ public sealed partial class SchemaService
             var id = reader.GetString(0);
             if (!IsLegacyReferenceId(id)) throw new InvalidOperationException($"原表 {reference.Table} 含无法审查的主键。");
             var value = reader.IsDBNull(1) ? null : reader.GetString(1);
+            if (!reference.Nullable && string.IsNullOrEmpty(value))
+                throw new InvalidOperationException($"旧列 {reference.Description} 的主键 {id} 对应值为空，必填列需先核对。");
             rows++;
             switch (value)
             {

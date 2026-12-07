@@ -126,6 +126,25 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 按只读采集、结构预览与执行、数据预览与执行的顺序接管。原库没有自定义页归属时，结构阶段新增空列仍与原按钮快照一致。旧确认摘要需按当前 CLI 重新预览。2026-12-08 的严格 Release 编译通过，40 项结构执行和 98 项接管元数据专项离线通过。实际库改型及原按钮操作留待接管演练。
 
+#### 平台配置关联 ID
+
+按原 YZP V8 `66ce0752` 建表脚本和 Metarill 发布模型，结构计划纳入六张表的 14 个旧文本关联列。
+
+| 表 | 改为有符号 BIGINT 的关联列 |
+| --- | --- |
+| `config_page` | `config_table_id`、`parent_config_table_id`、`parent_config_page_id`、`yz_project_id` |
+| `config_column` | `config_table_id`、`yz_project_id` |
+| `config_page_column` | `config_column_id`、`config_page_id` |
+| `config_index` | `config_table_id`、`yz_project_id`，均必填 |
+| `config_index_column` | `config_index_id`、`config_column_id`、`yz_project_id`，索引及项目 ID 必填 |
+| `yz_admin_type` | `yz_project_id` |
+
+原快照逐值核对有 1,746 个有效 ID 和 460 个空值。现场以 `platformReferenceIds` 的核验结果为准。可空列仅将精确空串置为 NULL。必填列保留 `NOT NULL`，发现 NULL、空串、非规范整数或越界时停止。已兼容的物理列无需改型。缺少后台类型的 `insert_user_name`、`update_user_name` 时，补为发布模型的可空 `varchar(100)`，历史行留空。
+
+重新采集结构以包含 `config_index_column`、`yz_admin_type`，并按当前 CLI 重新预览确认。数据采集中的项目和父级 ID 按完整十进制字节比较，使文本和数值列混用时保持雪花 ID 精度。结构执行前后，用相同规则投影允许清理的旧空串。旧数据快照应使用当前 CLI 重新采集。 [MySQL 类型比较规则](https://dev.mysql.com/doc/refman/8.4/en/type-conversion.html)
+
+2026-12-08 严格 Release 编译通过，42 项结构执行和 100 项接管元数据专项离线通过。覆盖 14 列调度、必填列拒绝空串、完整长 ID 回读、两列审计补缺和重复预览零变化。实际接管及普通角色操作留待演练。
+
 ## 发布目录离线核对
 
 将原快照、转换计划和准备部署的发布元数据一并交给 CLI。检查会在本机输出三份文件的摘要，以及受菜单或角色引用的后台、菜单、页面和按钮的差异标识。菜单报告包含原父节点及目标 ID，标准页和按钮报告包含原绑定 ID。输出只含标识、摘要和差异原因，原配置和授权正文留在私有文件中。
@@ -276,6 +295,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，旧设备和项目绑定可能使用文本 ID | 四列的无损改型已接入结构计划，保留原哈希和值。实际改型及旧 Token 登录继续跟踪。 |
 | 原 `config_child.sort_no` 为文本，Metarill 发布形状为 `INT` | 已接入结构预览、父页面内顺序检查、无损改型及现有逻辑类型回填。实际库结构和历史值需在演练时核对。 |
 | 原按钮类型为文本，原表可能缺少 `config_custom_page_id` | 只读采集已兼容缺列。结构预览支持无损改型至可空 `INT` 及补齐可空 `BIGINT` 归属列。实际迁移及按钮权限留待演练。 |
+| 原六张配置表的 14 个关联列为文本，后台类型缺少两列审计账号名 | 已接入精确采集、无损结构计划及回读。实库改型与原配置操作留待演练。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
 接管演练先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核。保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。

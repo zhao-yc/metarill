@@ -13,13 +13,17 @@ internal static class YzpCutoverDataCommand
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private const string Audit = "insert_time update_time insert_manager_id update_manager_id insert_manager_real_name update_manager_real_name";
-    private const string Admins = "SELECT id FROM yz_admin_type WHERE delete_no IS NULL AND yz_project_id = @project";
-    private const string Roots = "SELECT id FROM config_first_menu WHERE delete_no IS NULL AND (yz_project_id = @project OR yz_admin_type_id IN (" + Admins + "))";
-    private const string PageScope = "(yz_project_id = @project OR config_first_menu_id IN (" + Roots + "))";
-    private const string Pages = "SELECT id FROM config_page WHERE delete_no IS NULL AND " + PageScope;
-    private const string CustomPages = "SELECT id FROM config_custom_page WHERE delete_no IS NULL AND " + PageScope;
-    private const string Roles = "SELECT id FROM yz_role WHERE delete_no IS NULL AND yz_admin_type_id IN (" + Admins + ")";
-    private const string ButtonScope = "t.yz_project_id = @project OR t.config_page_id IN (" + Pages + ")";
+    // 改型前后的 ID 均比较完整十进制字节，避免 VARCHAR 与 BIGINT 混合时丢掉雪花 ID 低位。
+    private const string ProjectIdMatch = "CAST(yz_project_id AS BINARY) = CAST(@project AS BINARY)";
+    private const string ProjectScope = "CAST(t.yz_project_id AS BINARY) = CAST(@project AS BINARY)";
+    private const string Admins = "SELECT CAST(id AS BINARY) FROM yz_admin_type WHERE delete_no IS NULL AND " + ProjectIdMatch;
+    private const string Roots = "SELECT CAST(id AS BINARY) FROM config_first_menu WHERE delete_no IS NULL AND (" +
+        ProjectIdMatch + " OR CAST(yz_admin_type_id AS BINARY) IN (" + Admins + "))";
+    private const string PageScope = "(" + ProjectIdMatch + " OR CAST(config_first_menu_id AS BINARY) IN (" + Roots + "))";
+    private const string Pages = "SELECT CAST(id AS BINARY) FROM config_page WHERE delete_no IS NULL AND " + PageScope;
+    private const string CustomPages = "SELECT CAST(id AS BINARY) FROM config_custom_page WHERE delete_no IS NULL AND " + PageScope;
+    private const string Roles = "SELECT CAST(id AS BINARY) FROM yz_role WHERE delete_no IS NULL AND CAST(yz_admin_type_id AS BINARY) IN (" + Admins + ")";
+    private const string ButtonScope = ProjectScope + " OR CAST(t.config_page_id AS BINARY) IN (" + Pages + ")";
 
     internal sealed record SourceFlags(
         [property: JsonRequired] bool SupplementalEnabled,
@@ -39,28 +43,28 @@ internal static class YzpCutoverDataCommand
     }
 
     private static readonly Query Buttons = new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id",
-        ButtonScope + " OR t.config_custom_page_id IN (" + CustomPages + ")");
+        ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
     private static readonly Query[] SourceQueries =
     [
-        new("yzAdminTypes", "yz_admin_type", "id yz_project_id", "t.yz_project_id = @project"),
+        new("yzAdminTypes", "yz_admin_type", "id yz_project_id", ProjectScope),
         new("configFirstMenus", "config_first_menu", "id yz_project_id yz_admin_type_id name sort_no icon_name is_hidden " + Audit,
-            "t.yz_project_id = @project OR t.yz_admin_type_id IN (" + Admins + ")"),
+            ProjectScope + " OR CAST(t.yz_admin_type_id AS BINARY) IN (" + Admins + ")"),
         new("configSecondMenus", "config_second_menu",
             "id yz_project_id config_first_menu_id parent_config_second_menu_id name sort_no icon_name config_table_id config_page_id config_custom_page_id navigate_url is_show_count visible_scheme " + Audit,
-            "t.yz_project_id = @project OR t.config_first_menu_id IN (" + Roots + ")"),
-        new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table", "t.yz_project_id = @project"),
+            ProjectScope + " OR CAST(t.config_first_menu_id AS BINARY) IN (" + Roots + ")"),
+        new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table", ProjectScope),
         new("configPages", "config_page", "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method", PageScope),
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         Buttons,
         new("configChildren", "config_child", "id yz_project_id parent_config_page_id child_config_page_id",
-            "t.yz_project_id = @project OR t.parent_config_page_id IN (" + Pages + ")"),
-        new("yzRoles", "yz_role", "id yz_admin_type_id", "t.yz_admin_type_id IN (" + Admins + ")"),
-        new("yzRolePermissions", "yz_role_permission", "id yz_role_id config_second_menu_id permission_values", "t.yz_role_id IN (" + Roles + ")"),
+            ProjectScope + " OR CAST(t.parent_config_page_id AS BINARY) IN (" + Pages + ")"),
+        new("yzRoles", "yz_role", "id yz_admin_type_id", "CAST(t.yz_admin_type_id AS BINARY) IN (" + Admins + ")"),
+        new("yzRolePermissions", "yz_role_permission", "id yz_role_id config_second_menu_id permission_values", "CAST(t.yz_role_id AS BINARY) IN (" + Roles + ")"),
     ];
     private static readonly Query Supplement = new("yzRolePageGrants", "yz_role_page_grant", "yz_role_id permission_values",
-        "t.yz_role_id IN (" + Roles + ")", WithSoftDelete: false);
+        "CAST(t.yz_role_id AS BINARY) IN (" + Roles + ")", WithSoftDelete: false);
 
     internal static IReadOnlyList<Query> Queries(SourceFlags flags) =>
         flags.SupplementalEnabled || flags.ChildPageGrantsEnabled ? [.. SourceQueries, Supplement] : SourceQueries;
@@ -133,7 +137,7 @@ internal static class YzpCutoverDataCommand
         }
 
         var lockClause = lockRows ? " FOR UPDATE" : "";
-        await using (var project = Command("SELECT id FROM yz_project WHERE id = @project AND delete_no IS NULL" + lockClause, connection, transaction, provider, "@project", policy.YzProjectId))
+        await using (var project = Command("SELECT id FROM yz_project WHERE id = CAST(@project AS SIGNED) AND delete_no IS NULL" + lockClause, connection, transaction, provider, "@project", policy.YzProjectId))
         {
             var actual = Convert.ToString(await project.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
             if (actual != policy.YzProjectId) throw new InvalidOperationException("指定的旧项目不存在或已删除。");
@@ -213,6 +217,10 @@ internal static class YzpCutoverDataCommand
             {
                 var field = fields[index];
                 var value = reader.GetValue(index);
+                // 原快照应用与结构改型一致的空值编码，保留其它历史值供接管检查。
+                if (value is "" && (query.Table, field) is
+                    ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id"))
+                    value = DBNull.Value;
                 row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
                     : value is DateTime timestamp ? timestamp : Convert.ToString(value, CultureInfo.InvariantCulture));

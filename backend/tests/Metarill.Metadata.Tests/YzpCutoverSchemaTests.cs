@@ -258,15 +258,48 @@ public sealed class YzpCutoverSchemaTests
         }, review.Changes.Where(change => change.Table == raw.Name));
     }
 
+    /// <summary>按实际发布模型检查旧索引关联的必填改型以及后台审计列补齐。</summary>
+    [Fact]
+    public void Legacy_platform_reference_preview_uses_the_published_column_shape()
+    {
+        var source = Legacy();
+        var tables = source.Schema.Tables.Select(table => table.Name switch
+        {
+            "config_index_column" => table with
+            {
+                Columns = table.Columns.Select(column => column.Name == "config_index_id"
+                    ? column with { StoreType = "varchar(64)" } : column).ToArray(),
+                SnapshotDefinition = """
+                    CREATE TABLE `config_index_column` (`id` bigint NOT NULL,`config_index_id` varchar(64) NOT NULL,
+                    `config_column_id` bigint DEFAULT NULL,`yz_project_id` bigint NOT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                    """,
+            },
+            "yz_admin_type" => table with { Columns = table.Columns.Where(column => !column.Name.EndsWith("_user_name", StringComparison.Ordinal)).ToArray() },
+            _ => table,
+        }).ToArray();
+        var review = YzpCutoverSchemaCommand.Build(Snapshot(tables), PlatformModel());
+        Assert.Contains(new("convertPlatformReferenceId", "config_index_column", "config_index_id", "varchar(64)", "bigint"), review.Changes);
+        Assert.Contains(new("addColumn", "yz_admin_type", "insert_user_name", null, "varchar(100)"), review.Changes);
+        Assert.Contains(new("addColumn", "yz_admin_type", "update_user_name", null, "varchar(100)"), review.Changes);
+    }
+
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
-        RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
+        RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true),
+            new("config_table_id", "bigint", true), new("parent_config_table_id", "bigint", true),
+            new("parent_config_page_id", "bigint", true), new("yz_project_id", "bigint", true)),
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),
             new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true)),
         RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
-        RowTable("config_column"), RowTable("config_page_column"), RowTable("config_index"),
+        RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true)),
+        RowTable("config_page_column", new ColumnSchema("config_column_id", "bigint", true), new("config_page_id", "bigint", true)),
+        RowTable("config_index", new ColumnSchema("config_table_id", "bigint", false), new("yz_project_id", "bigint", false)),
+        RowTable("config_index_column", new ColumnSchema("config_index_id", "bigint", false), new("config_column_id", "bigint", true),
+            new("yz_project_id", "bigint", false)),
+        RowTable("yz_admin_type", new ColumnSchema("yz_project_id", "bigint", true), new("insert_user_name", "varchar(100)", true),
+            new("update_user_name", "varchar(100)", true)),
         RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true)),
         RowTable("yz_manager_devices", new ColumnSchema("yz_manager_id", "bigint", true), new("token", "varchar(500)", true)),
         RowTable("yz_manager_devices_project", new ColumnSchema("yz_manager_id", "bigint", true),

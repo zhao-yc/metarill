@@ -36,10 +36,11 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(query.Sql, current);
         Assert.Contains("NULL AS `config_custom_page_id`", legacy);
         Assert.DoesNotContain("t.config_custom_page_id", legacy);
-        Assert.Contains("OR t.config_custom_page_id IN (SELECT id FROM config_custom_page", current);
+        Assert.Contains("OR CAST(t.config_custom_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_custom_page", current);
         Assert.All(new[] { legacy, current }, sql =>
         {
-            Assert.Contains("FROM `config_button` t WHERE t.delete_no IS NULL AND (t.yz_project_id = @project OR t.config_page_id IN (SELECT id FROM config_page", sql);
+            Assert.Contains("FROM `config_button` t WHERE t.delete_no IS NULL AND (CAST(t.yz_project_id AS BINARY) = CAST(@project AS BINARY)", sql);
+            Assert.Contains("OR CAST(t.config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", sql);
             Assert.EndsWith("ORDER BY t.`id`", sql);
         });
 
@@ -76,10 +77,30 @@ public sealed class YzpCutoverDataTests
         });
         Assert.Contains("config_first_menu WHERE delete_no IS NULL", queries.Single(query => query.Property == "configPages").Sql);
         Assert.Contains("config_first_menu_id", queries.Single(query => query.Property == "configTables").Fields);
-        Assert.Contains("parent_config_page_id IN (SELECT id FROM config_page", queries.Single(query => query.Property == "configChildren").Sql);
-        Assert.Contains("yz_role_id IN (SELECT id FROM yz_role WHERE delete_no IS NULL", queries.Single(query => query.Property == "yzRolePermissions").Sql);
-        Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND yz_project_id = @project", queries.Single(query => query.Property == "yzRolePermissions").Sql);
+        Assert.Contains("CAST(t.parent_config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", queries.Single(query => query.Property == "configChildren").Sql);
+        Assert.Contains("CAST(t.yz_role_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM yz_role WHERE delete_no IS NULL",
+            queries.Single(query => query.Property == "yzRolePermissions").Sql);
+        Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND CAST(yz_project_id AS BINARY) = CAST(@project AS BINARY)",
+            queries.Single(query => query.Property == "yzRolePermissions").Sql);
         Assert.Equal(supplemental || child, queries.Any(query => query.Table == "yz_role_page_grant"));
+    }
+
+    /// <summary>空串改为 NULL 后，原采集与目标复核看到同一快照，普通业务文本不受影响。</summary>
+    [Fact]
+    public async Task Platform_reference_capture_keeps_identical_values_across_conversion()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configPages");
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, "", "9007199254740995", "", 0, 1, 1, 0, "list", 0, "");
+        table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740995L, "", 0, 1, 1, 0, "list", 0, "");
+        await using var reader = table.CreateDataReader();
+        var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
+        Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
+        Assert.Equal("9007199254740995", rows[0]["configTableId"]);
+        Assert.Null(rows[0]["yzProjectId"]);
+        Assert.Equal("", rows[0]["configFirstMenuId"]);
+        Assert.Equal("", rows[0]["importMethod"]);
     }
 
     /// <summary>以驱动可能读出的整数、字符标识、布尔和空值检查与 Node 转换器的 JSON 字段契约。</summary>
