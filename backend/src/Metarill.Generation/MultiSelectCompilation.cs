@@ -156,10 +156,22 @@ internal static class MultiSelectCompilation
             var exactTarget=functionForm?null:ExactDataManageCompilation.Resolve(model,target,targetPage);
             var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
-            var storedDictionaryOverride = storedProjectName && !functionForm && table.Source.IsRongyu == 1 && pageOverride;
-            if (storedDictionaryOverride && (changedName ||
-                !EquivalentStoredDictionary(model, target, targetPage, name, root, effective)))
-                return Gap("已存联接名称的冗余多选要求备用字典发布同一名称及相同范围。");
+            var storedCrossParent = target.Source.IsRongyu == 1 && !table.IsGlobal && !target.IsGlobal && !derived &&
+                (sharedTextParent is not null || storedInt32Parent is not null);
+            var storedDictionaryOverride = !functionForm && table.Source.IsRongyu == 1 && pageOverride &&
+                (storedProjectName || storedCrossParent);
+            if (storedDictionaryOverride)
+            {
+                // 两页即使写了相同父条件，也须分别证明与来源共用同一条业务父路径。
+                var primary = target.Pages.SingleOrDefault(candidate => candidate.Source.Id == fixedPage);
+                if (changedName || primary is null ||
+                    !EquivalentStoredDictionary(model, target, primary, targetPage, name, root, effective) ||
+                    sharedTextParent is not null &&
+                        SharedRedundantParentCompilation.CommonTextParent(model, table, page, target, primary) != sharedTextParent ||
+                    storedInt32Parent is not null &&
+                        !NonRedundantCrossParentCompilation.SharesInt32Parent(model, table, page, target, primary))
+                    return Gap("冗余多选要求备用字典发布同一名称、同一父键及相同范围。");
+            }
             var liveProjectStoredDictionary = table.Source.IsRongyu == 0 && target.Source.IsRongyu == 1 &&
                 !table.IsGlobal && !target.IsGlobal &&
                 NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog, target.Source, targetPage.Source);
@@ -177,8 +189,8 @@ internal static class MultiSelectCompilation
                 return Gap("共用文本父键的多选需要已证明的标量名称和发布页面条件。");
 
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
-            // 非冗余来源的候选、写入与实时投影共用已发布的备用页，父业务键仍由下方路径校验。
-            var unsupportedParentOverride=pageOverride&&!liveProjectStoredDictionary;
+            // 冗余回填沿默认页，实时读取沿实际页。两种模式均须校验实际候选页的业务父键。
+            var unsupportedParentOverride=pageOverride&&!liveProjectStoredDictionary&&!storedDictionaryOverride;
             if(sharedTextParent is not null&&unsupportedParentOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
             if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
@@ -419,14 +431,15 @@ internal static class MultiSelectCompilation
     }
 
     /// <summary>备用弹窗沿实际页面授权，表级名称回填仍用默认页，两边必须发布同列及等价的固定范围。</summary>
-    private static bool EquivalentStoredDictionary(GenerationModel model, TableModel target, PageModel alternate, ColumnModel label,
-        SelectionControlDetail root, SelectionControlDetail effective)
+    private static bool EquivalentStoredDictionary(GenerationModel model, TableModel target, PageModel primary, PageModel alternate,
+        ColumnModel label, SelectionControlDetail root, SelectionControlDetail effective)
     {
-        var primary = target.Pages.SingleOrDefault(page => page.Source.Id == root.PageId);
-        if (primary is null || !SelectionPageRenderer.Enabled(primary) ||
+        if (!SelectionPageRenderer.Enabled(primary) ||
             primary.Source.YzAdminTypeId != alternate.Source.YzAdminTypeId ||
             ExactDataManageCompilation.Declared(primary) || ExactDataManageCompilation.Declared(alternate) ||
-            !ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, primary.Source, label.Source))
+            !primary.Readable.Any(column => column.Source.Id == label.Source.Id) ||
+            GenerationModel.Enabled(label.Source.Extra,"isJoinColumn") &&
+                !ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, primary.Source, label.Source))
             return false;
 
         var types = target.Columns.ToDictionary(column => column.Source.ColumnName, column => column.Source.LogicalType,

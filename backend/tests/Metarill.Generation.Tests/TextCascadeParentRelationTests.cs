@@ -820,30 +820,8 @@ public sealed class TextCascadeParentRelationTests
     [InlineData(true, "OverWriteByFirstColumn", "edit")]
     public async Task Live_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32, string import, string export)
     {
-        var catalog = int32 ? Int32MultipleChoiceCatalog(import, export, targetStorage:1) : Catalog(0, import, export);
-        if(!int32)
-        {
-            ScopeTarget(catalog,"83");
-            ScopeTarget(catalog,"84");
-        }
-        var defaultPage=catalog.ConfigPages.Single(page=>page.Id=="830");
-        var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(defaultPage))!;
-        alternate.Id="831";
-        catalog.ConfigColumns.Add(new(){Id="8319",ConfigTableId="83",YzProjectId=catalog.YzProjectId,
-            ColumnName="option_stage",LogicalType="int32"});
-        defaultPage.WhereSql+=" AND option_stage=1";
-        alternate.WhereSql+=" AND option_stage=2";
-        catalog.ConfigPages.Add(alternate);
-        foreach(var original in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==defaultPage.Id).ToArray())
-        {
-            var field=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(original))!;
-            field.Id="831"+field.ConfigColumnId;
-            field.ConfigPageId=alternate.Id;
-            catalog.ConfigPageColumns.Add(field);
-        }
-        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704");
-        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"831"}""");
-        settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        var catalog=AlternateCrossMultiCatalog(0,int32,import,export);
+        var alternate=catalog.ConfigPages.Single(page=>page.Id=="831");
 
         const string ns="Example.LiveAlternateCrossMulti";
         var model=GenerationModel.Create(catalog,ns);
@@ -894,6 +872,117 @@ public sealed class TextCascadeParentRelationTests
             Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value]));
             return predicate;
         }
+    }
+
+    /// <summary>冗余业务页的同范围备用字典沿实际页面保存，名称回填继续从默认发布页读取。</summary>
+    [Theory]
+    [InlineData(false,false,"OnlyNew","list")]
+    [InlineData(false,true,"OverWriteByFirstColumn","edit")]
+    [InlineData(true,false,"OnlyNew","list")]
+    [InlineData(true,true,"OverWriteByFirstColumn","edit")]
+    public async Task Stored_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32,bool joinedName,string import,string export)
+    {
+        var catalog=AlternateCrossMultiCatalog(1,int32,import,export);
+        var alternate=catalog.ConfigPages.Single(page=>page.Id=="831");
+        if(joinedName)
+        {
+            var label=catalog.ConfigColumns.Single(column=>column.Id=="8302");
+            label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+            label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("label_item.name");
+            catalog.ConfigColumns.Add(new(){Id="8318",ConfigTableId="83",YzProjectId=catalog.YzProjectId,
+                ColumnName="label_item_id",LogicalType="int64",ControlKind="List",LinkConfigTableId="81",
+                ControlDetail="""{"tableId":"81","pageId":"810","nameField":"name"}"""});
+        }
+
+        const string ns="Example.StoredAlternateCrossMulti";
+        var model=GenerationModel.Create(catalog,ns);
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var column=source.Columns.Single(item=>item.Source.Id=="704");
+        var resolved=MultiSelectCompilation.Resolve(model,source,page,column);
+        Assert.True(resolved.Definition is {SameParent:true,LogicalSourceParent:false},resolved.Reason);
+        Assert.Equal(alternate.Id,resolved.Definition.TargetPage.Source.Id);
+        Assert.Equal(int32,resolved.Definition.SharedInt32CrossParent);
+        Assert.Equal(!int32,resolved.Definition.SharedTextParent is not null);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+        var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+        Assert.Contains(derived,binding=>binding.ForeignColumnId==column.Source.Id&&binding.CacheColumnId=="705");
+        var expected=CacheProjection(MixedRelationPropagationCompilation.ForModel(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-cross-alternate-dictionary");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,ns,NonRedundantApplicationFixture.Root());
+            var frozen=await PublishedReadCatalog(directory,maintenanceOnly:true);
+            var published=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                frozen,physical,derived,MixedRelationPropagationCompilation.Excluded(model));
+            Assert.Equal(expected,CacheProjection(published));
+            var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
+            Assert.Contains("textrel_multiitem-list-831.vue",detail);
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("RequirePagePermission(\"831\", \"list\")",service);
+            Assert.Contains("ImportMulti201_704Async",service);
+            Assert.Contains("Export201Async",service);
+            Assert.Contains("entity.MultiitemNames",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        alternate.WhereSql=alternate.WhereSql.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        var changed=GenerationModel.Create(catalog,ns);
+        var changedSource=changed.Tables.Single(table=>table.Source.Id=="2");
+        var mismatched=MultiSelectCompilation.Resolve(changed,changedSource,Assert.Single(changedSource.Pages),
+            changedSource.Columns.Single(item=>item.Source.Id==column.Source.Id));
+        Assert.Null(mismatched.Definition);
+
+        static string CacheProjection(Metarill.Data.Relations.RelationMaintenanceCatalog published)
+        {
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",flags)!.GetValue(published));
+            var plan=plans["2"]!;
+            Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+            var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,["multiitem_names"]));
+            Assert.Contains("multi_value.`country_id`",expression);
+            var stage=System.Text.RegularExpressions.Regex.Match(expression,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+            Assert.True(stage.Success,expression);
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                read.GetType().GetProperty("Constants",flags)!.GetValue(read));
+            Assert.Equal(1,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            return expression;
+        }
+    }
+
+    /// <summary>相同的跨表父路径用于两种来源模式，冗余来源的备用页沿用默认页的缓存范围。</summary>
+    private static MetadataCatalog AlternateCrossMultiCatalog(int storage,bool int32,string import,string export)
+    {
+        var catalog=int32?Int32MultipleChoiceCatalog(import,export,targetStorage:1,sourceStorage:storage):Catalog(storage,import,export);
+        if(!int32)
+        {
+            ScopeTarget(catalog,"83");
+            ScopeTarget(catalog,"84");
+        }
+        var defaultPage=catalog.ConfigPages.Single(page=>page.Id=="830");
+        var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(defaultPage))!;
+        alternate.Id="831";
+        catalog.ConfigColumns.Add(new(){Id="8319",ConfigTableId="83",YzProjectId=catalog.YzProjectId,
+            ColumnName="option_stage",LogicalType="int32"});
+        defaultPage.WhereSql+=" AND option_stage=1";
+        alternate.WhereSql+=storage==0?" AND option_stage=2":" AND option_stage=01";
+        catalog.ConfigPages.Add(alternate);
+        foreach(var original in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==defaultPage.Id).ToArray())
+        {
+            var field=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(original))!;
+            field.Id="831"+field.ConfigColumnId;
+            field.ConfigPageId=alternate.Id;
+            catalog.ConfigPageColumns.Add(field);
+        }
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704");
+        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"831"}""");
+        settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        return catalog;
     }
 
     /// <summary>冗余来源的原多值控件使用同一发布 INT 父键读取字典，名称副本沿实际层位维护。</summary>
