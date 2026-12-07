@@ -263,7 +263,7 @@ public static class CrossTableStorageColumns
         KeepsDefinition(tableDetail, pageDetail, allowPageRoleAliases: false);
 
     /// <summary>实体可单独证明页面角色改名，其他用途仍按表级角色比较。</summary>
-    public static bool KeepsDefinition(string tableDetail, string? pageDetail, bool allowPageRoleAliases)
+    public static bool KeepsDefinition(string tableDetail, string? pageDetail, bool allowPageRoleAliases, bool allowPageNames = false)
     {
         if (string.IsNullOrWhiteSpace(pageDetail))
             return true;
@@ -271,11 +271,11 @@ public static class CrossTableStorageColumns
             JsonNode.Parse(pageDetail) is not JsonObject effective)
             return false;
         return KeepsDefinition(baseline, effective) ||
-            (allowPageRoleAliases && PageRoleStorageKeys(tableDetail, pageDetail) is not null);
+            (allowPageRoleAliases && PageRoleStorageKeys(tableDetail, pageDetail, allowPageNames) is not null);
     }
 
     /// <summary>只有同一物理路径可把页面角色映射到表级角色，节点、父字段与缓存槽都须一致。</summary>
-    public static IReadOnlyDictionary<string, string>? PageRoleStorageKeys(string tableDetail, string pageDetail)
+    public static IReadOnlyDictionary<string, string>? PageRoleStorageKeys(string tableDetail, string pageDetail, bool allowPageNames = false)
     {
         if (JsonNode.Parse(tableDetail) is not JsonObject baseline ||
             JsonNode.Parse(pageDetail) is not JsonObject effective ||
@@ -293,6 +293,14 @@ public static class CrossTableStorageColumns
                 return null;
             stored.Remove("key");
             page.Remove("key");
+            // 非冗余名称是实时投影。调用方开启此选项后仍须用原字典页验证两种名称。
+            if (allowPageNames)
+            {
+                if (page["nameField"] is { } name && name.GetValueKind() != JsonValueKind.String)
+                    return null;
+                stored.Remove("nameField");
+                page.Remove("nameField");
+            }
         }
         return KeepsDefinition(baseline, effective) ? mapping : null;
 

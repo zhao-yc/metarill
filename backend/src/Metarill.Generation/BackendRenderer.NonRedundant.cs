@@ -11,8 +11,9 @@ internal static partial class BackendRenderer
     /// <summary>项目元数据仅嵌入和反序列化一次；各页只持有自己的不可变固定计划。</summary>
     private static string NonRedundantCatalog(GenerationModel model)
     {
-        var candidateLevels=model.Tables.SelectMany(table=>table.Pages.SelectMany(page=>CrossTableWriteCompilation.ForService(model,table,page)))
-            .SelectMany(plan=>plan.Read.Levels).ToArray();
+        var crossPlans=model.Tables.SelectMany(table=>table.Pages.SelectMany(page=>
+            CrossTableWriteCompilation.ForService(model,table,page).Select(plan=>(Page:page, Plan:plan.Read)))).ToArray();
+        var candidateLevels=crossPlans.SelectMany(item=>item.Plan.Levels).ToArray();
         var accountPages=candidateLevels.Where(level=>FixedPageConditionCompilation.HasAccountVariables(level.Page))
             .Select(level=>level.Page.Source.Id).ToHashSet(StringComparer.Ordinal);
         // 保留参与递归范围证明的表及其候选页，避免无关页面条件进入精简运行目录。
@@ -264,6 +265,11 @@ internal static partial class BackendRenderer
                 GlobalPhysicalRelationValue.StoredPageConditionFields(model.Catalog,level.Target.Source,level.Page.Source).Count>0))
             .Select(level=>level.Page.Source.Id));
         cascadeNamePages.UnionWith(RelationPropagationCompilation.PublishedStoredCrossScalarPages(model,0));
+        // 页级实时名称需要在宿主初始化时重证来源页配置及同一字典页的实际可见字段。
+        cascadeNamePages.UnionWith(crossPlans.Where(item=>item.Plan.Levels.Any(level=>level.PageNameField is not null))
+            .Select(item=>item.Page.Source.Id));
+        cascadeNamePages.UnionWith(candidateLevels.Where(level=>level.PageNameField is not null)
+            .Select(level=>level.Page.Source.Id));
         // 精确复选的实际目标可能仅由来源页覆盖声明，宿主重建父计划时须保留该契约。
         var functionCheckboxProofFields=functionCheckboxBindings.Where(binding=>binding.Checkbox.GlobalParentPage is {} targetPage&&
             Metarill.Data.Queries.NonRedundantReads.IsProjectExactCheckboxGlobalParent(

@@ -30,7 +30,8 @@ internal static partial class ConfigurationCascadeRules
                     !string.Equals(node.Parent, baseline.Parent, StringComparison.OrdinalIgnoreCase))
                     throw Error("INT 自树的页面设置必须沿用表级目标、节点键和父字段。");
             }
-            else if (!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail, detail, allowPageRoleAliases: true))
+            else if (!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail, detail, allowPageRoleAliases: true,
+                allowPageNames: owner is { IsRongyu: 0, IsView: 0 }))
                 throw Error("INT 跨表级联的页面设置必须沿用表级层位和节点键。");
         }
         var levels = ValidateDefinition(detail, column.ColumnName, column.LogicalType, allowInt32: true);

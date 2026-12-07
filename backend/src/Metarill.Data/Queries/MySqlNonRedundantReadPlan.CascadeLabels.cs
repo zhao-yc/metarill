@@ -690,9 +690,10 @@ public static partial class MySqlNonRedundantReadCompiler
             var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)
                 ?.Extra.GetValueOrDefault("controlDetail").ToString();
             // 逻辑条件按表字段及稀疏槽编译。同一存储链允许原页面使用独立的层标识。
-            if(!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail,overlay,allowPageRoleAliases:true))
+            if(!CrossTableStorageColumns.KeepsDefinition(column.ControlDetail,overlay,allowPageRoleAliases:true,
+                allowPageNames:table.IsRongyu==0))
                 throw new NotSupportedException("固定页面范围不能忽略级联页覆盖引起的路径变化。");
-            return CascadeLabelScope(catalog,column);
+            return CascadeLabelScope(catalog,column,overlay);
         }).ToArray();
     }
 
@@ -901,19 +902,19 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>复用固定跨表读取资格，保留每级的唯一可读页、物理条件及原项目范围。</summary>
-    private static NonRedundantCrossTableScope CascadeLabelScope(MetadataCatalog catalog,ColumnMetadata source)
+    private static NonRedundantCrossTableScope CascadeLabelScope(MetadataCatalog catalog,ColumnMetadata source,string? overlay=null)
     {
-        var levels=Definition(source).GetProperty("levels").EnumerateArray().ToArray();
+        using var effective = string.IsNullOrWhiteSpace(overlay) ? null : JsonDocument.Parse(overlay);
+        var levels=(effective?.RootElement??Definition(source)).GetProperty("levels").EnumerateArray().ToArray();
         var scopes=new List<NonRedundantCrossTableTargetScope>();
         for(var index=0;index<levels.Length;index++)
         {
             var level=levels[index];
             var target=catalog.ConfigTables.Single(table=>table.TableName==Value(level,"table"));
-            var name=CascadeTreeStorageColumns.NormalizePrimaryField(Value(level,"nameField"));
-            if(name.Length==0)name="name";
+            var name=CrossLevelName(level);
             var parent=index==0?"":Value(level,"parentField");
             var (page,condition)=CascadeLabelPage(catalog,target,name,parent,allowSelfTree:true,implicitPrimaryLabel:true);
-            scopes.Add(new(page.Id,condition));
+            scopes.Add(new(page.Id,condition){NameField=name});
         }
         return new(source.Id,scopes.ToArray());
     }

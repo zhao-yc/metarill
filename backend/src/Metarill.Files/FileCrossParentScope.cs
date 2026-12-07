@@ -77,18 +77,27 @@ internal sealed class FileCrossParentScope
     {
         var overlay = catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigPageId == page.Id && field.ConfigColumnId == source.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
-        if (!CrossTableStorageColumns.KeepsDefinition(source.ControlDetail, overlay, allowPageRoleAliases: true))
+        if (!CrossTableStorageColumns.KeepsDefinition(source.ControlDetail, overlay, allowPageRoleAliases: true,
+            allowPageNames: table.IsRongyu == 0))
             throw new NotSupportedException("文件跨表页覆盖不能改变固定存储链。");
         if(!allowExactSource&&page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&exact.ValueKind!=JsonValueKind.Null&&!string.IsNullOrWhiteSpace(exact.ToString()))throw new NotSupportedException("文件跨表精确权限尚需独立证明。");
-        using var definition=JsonDocument.Parse(source.ControlDetail);var bindings=new List<NonRedundantCrossTableTargetScope>();var targets=new List<Target>();
+        using var definition=JsonDocument.Parse(source.ControlDetail);
+        using var pageDefinition=string.IsNullOrWhiteSpace(overlay)?null:JsonDocument.Parse(overlay);
+        var bindings=new List<NonRedundantCrossTableTargetScope>();var targets=new List<Target>();
         foreach(var level in definition.RootElement.GetProperty("levels").EnumerateArray())
         {
             var target=catalog.ConfigTables.Single(item=>item.TableName==level.GetProperty("table").GetString());var storage=MetadataStoragePolicy.ForTable(catalog,target);var columns=storage.PhysicalColumns;
-            var name=level.TryGetProperty("nameField",out var label)&&!string.IsNullOrWhiteSpace(label.GetString())?label.GetString()!:"name";var parent=targets.Count==0?null:level.GetProperty("parentField").GetString();var display=catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==name);
+            // 附件沿表级物理父键读取。页级名称仍使用实际字典，并由跨表绑定核对位置。
+            var displayedLevel=pageDefinition?.RootElement.GetProperty("levels")[targets.Count]??level;
+            var name=displayedLevel.TryGetProperty("nameField",out var label)&&!string.IsNullOrWhiteSpace(label.GetString())
+                ?CascadeTreeStorageColumns.NormalizePrimaryField(label.GetString()!):"name";
+            var parent=targets.Count==0?null:level.GetProperty("parentField").GetString();
+            var display=catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&
+                column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase));
             // 名称可来自已证明的单值联接，父键仍必须物理；下方完整跨表编译继续证明类型、终点与范围。
             var required=new[]{display.Id}.Concat(parent is null?Array.Empty<string>():new[]{columns.Single(column=>column.ColumnName==parent).Id}).ToArray();
             var pages=catalog.ConfigPages.Where(candidate=>candidate.ConfigTableId==target.Id&&required.All(id=>catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==candidate.Id&&field.ConfigColumnId==id&&Readable(field)))).Select(candidate=>(Page:candidate,Condition:CrossTableParentCondition.CompileNestedCandidate(catalog,target,candidate,storage))).Where(item=>item.Condition.Allowed).ToArray();if(pages.Length!=1)throw new NotSupportedException("文件跨表每层需要唯一固定可读目标页。");
-            var chosen=pages[0];bindings.Add(new(chosen.Page.Id,chosen.Condition.Plan));
+            var chosen=pages[0];bindings.Add(new(chosen.Page.Id,chosen.Condition.Plan){NameField=display.ColumnName});
             var global=GlobalCrossTableTarget.Declared(target);
             if(global)
             {

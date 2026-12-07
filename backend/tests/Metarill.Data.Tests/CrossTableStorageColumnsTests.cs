@@ -133,10 +133,16 @@ public sealed class CrossTableStorageColumnsTests
         Assert.Equal("country", roles["page-country"]);
         Assert.Equal("area", roles["area"]);
         Assert.Equal("place", roles["place"]);
+        page["levels"]![0]!["nameField"] = "display_label";
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(), allowPageRoleAliases: true));
+        Assert.True(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(),
+            allowPageRoleAliases: true, allowPageNames: true));
         page["levels"]![2]!["key"] = "page-country";
-        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(), allowPageRoleAliases: true));
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(),
+            allowPageRoleAliases: true, allowPageNames: true));
         page["levels"]![2]!["key"] = 42;
-        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(), allowPageRoleAliases: true));
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline, page.ToJsonString(),
+            allowPageRoleAliases: true, allowPageNames: true));
     }
 
     /// <summary>存储层只需要来源表及结构定义，目标访问权限留给固定生成计划。</summary>

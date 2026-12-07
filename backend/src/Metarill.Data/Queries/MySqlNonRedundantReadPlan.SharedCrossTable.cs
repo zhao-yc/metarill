@@ -24,7 +24,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var groupKey=joinedLabel?BranchKey(group.Branches[0])+":shared":owner+":shared:"+group.Branches[0].SourceColumnId;
             origin=null;if(!sharedCrossValues.TryGetValue(groupKey,out var merged))
             {
-                var scopes=new Dictionary<string,NonRedundantCrossTableTargetScope>(StringComparer.Ordinal);
+                var scopes=new Dictionary<string,(NonRedundantCrossTableTargetScope Scope, string Name)>(StringComparer.Ordinal);
                 foreach(var branch in group.Branches)
                 {
                     if(!bindings.TryGetValue(branch.SourceColumnId,out var binding)||binding.Levels.Count!=branch.Slots.Count)throw new NotSupportedException("共享逻辑读取要求全部同伴完整固定的目标页范围。");var control=columns[table.Id].Values.Single(c=>c.Id==branch.SourceColumnId);var levels=Definition(control).GetProperty("levels").EnumerateArray().ToArray();
@@ -35,7 +35,11 @@ public static partial class MySqlNonRedundantReadCompiler
                         if(target.Id==table.Id&&index>0&&group.Slots.Any(field=>string.Equals(field.ColumnName,Value(levels[index],"parentField"),StringComparison.OrdinalIgnoreCase)))
                             throw new InvalidOperationException("共享来源角色的父键必须独立于整组稀疏槽位。");
                         // 各分支随后由 CrossValue 核验同一套目标页资格、条件及实际字段。
-                        if(scopes.TryGetValue(slot.ColumnName,out var old)&&(old.PageId!=scope.PageId||!SameSharedCondition(old.Condition,scope.Condition)))throw new InvalidOperationException("共享稀疏同一槽的候选页或固定条件不一致。");scopes[slot.ColumnName]=scope;
+                        var display = CrossLevelName(levels[index], scope.NameField);
+                        if(scopes.TryGetValue(slot.ColumnName,out var old)&&(old.Scope.PageId!=scope.PageId||
+                            !SameSharedCondition(old.Scope.Condition,scope.Condition)||!old.Name.Equals(display,StringComparison.OrdinalIgnoreCase)))
+                            throw new InvalidOperationException("共享稀疏同一槽的候选页、名称或固定条件不一致。");
+                        scopes[slot.ColumnName]=(scope,display);
                     }
                     _=CrossValue(table,owner,control,group.BranchSelection(branch.SourceColumnId),binding,branch.Slots[^1].ColumnName,labelPath,scopeOnly:scopedBindings is not null,cacheOwner:cacheOwner,joinedLabel:joinedLabel);
                 }

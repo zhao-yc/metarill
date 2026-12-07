@@ -8,6 +8,7 @@ internal sealed record CrossTableLevelModel(string Key,string Prefix,TableModel 
 {
     /// <summary>名称传播与维护只引用表级角色，原候选端点和路径响应使用页面角色。</summary>
     internal string StorageRoleKey { get; init; } = Key;
+    internal string? PageNameField { get; init; }
     internal string KeyProperty => AlternateKey?.Property ?? "Id";
     internal string KeyColumn => AlternateKey?.Source.ColumnName ?? "id";
     internal bool TextKey => AlternateKey?.Type=="string?";
@@ -47,7 +48,10 @@ internal static class CrossTableReadCompilation
             if(Extra(root))return Gap("额外范围或目标页映射不能忽略。");
             if(!root.TryGetProperty("levels",out var entries)||entries.ValueKind!=JsonValueKind.Array||entries.GetArrayLength()<2)return Gap("至少需要2个固定层级。");
             var storageRoles = table.Source is { IsRongyu: 0 or 1, IsFunctionTable: 0 } && !string.IsNullOrWhiteSpace(overlay)
-                ? CrossTableStorageColumns.PageRoleStorageKeys(source.Source.ControlDetail, overlay) : null;
+                ? CrossTableStorageColumns.PageRoleStorageKeys(source.Source.ControlDetail, overlay,
+                    allowPageNames: table.Source is { IsRongyu: 0, IsView: 0 }) : null;
+            var storedLevels = storageRoles is not null && table.Source.IsRongyu == 0
+                ? CrossTableStorageColumns.DictionaryLevels(source.Source) : [];
             var result=new List<CrossTableLevelModel>();var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var entry in entries.EnumerateArray())
             {
@@ -105,7 +109,10 @@ internal static class CrossTableReadCompilation
                     : null;
                 result.Add(new(key, prefix, target, pages[0], name, parent, order, derived, nameDependencies, joinedOrder.Length > 0,keyColumn)
                 {
-                    StorageRoleKey = storageRoles?.GetValueOrDefault(key) ?? key
+                    StorageRoleKey = storageRoles?.GetValueOrDefault(key) ?? key,
+                    PageNameField = result.Count < storedLevels.Count &&
+                        !storedLevels[result.Count].NameField.Equals(name.Source.ColumnName, StringComparison.OrdinalIgnoreCase)
+                        ? name.Source.ColumnName : null
                 });
             }
             if(result[^1].Prefix+"_id"!=source.Source.ColumnName)return Gap("末级前缀与来源叶子字段不一致。");

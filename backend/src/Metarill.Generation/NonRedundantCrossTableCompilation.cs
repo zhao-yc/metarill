@@ -26,7 +26,11 @@ internal static class NonRedundantCrossTableCompilation
         Bindings(CrossTableWriteCompilation.ForService(model,table,page));
     /// <summary>精确匹配只冻结实际所属共享组，独立显示关系不参与写前锁定。</summary>
     internal static IReadOnlyList<NonRedundantCrossTableScope> Bindings(IReadOnlyList<CrossTableWriteModel> plans)=>plans
-        .Select(plan=>new NonRedundantCrossTableScope(plan.Read.Source.Source.Id,plan.Levels.Select(level=>new NonRedundantCrossTableTargetScope(level.Read.Page.Source.Id,level.Read.Page.Condition is{} condition?FixedConditionSqlPlan.Compile(condition.Syntax,condition.Types):null)).ToArray())).ToArray();
+        .Select(plan=>new NonRedundantCrossTableScope(plan.Read.Source.Source.Id,plan.Levels.Select(level=>TargetBinding(level.Read)).ToArray())).ToArray();
+    /// <summary>发布读取与生成源码冻结同一实际字典页及可选的页级名称。</summary>
+    internal static NonRedundantCrossTableTargetScope TargetBinding(CrossTableLevelModel level) =>
+        new(level.Page.Source.Id,level.Page.Condition is {} condition?FixedConditionSqlPlan.Compile(condition.Syntax,condition.Types):null)
+        { NameField = level.PageNameField };
     /// <summary>直接内联不可变条件表达式，避免ReadPlan先于目标条件字段初始化而丢失范围。</summary>
     internal static string BindingArgument(GenerationModel model,TableModel table,PageModel page)=>
         BindingArgument(CrossTableWriteCompilation.ForService(model,table,page));
@@ -45,8 +49,12 @@ internal static class NonRedundantCrossTableCompilation
     internal static string BindingArgument(IReadOnlyList<CrossTableWriteModel> plans,string? parameter=null)
     {
         if(plans.Count==0)return "";
-        return ","+(parameter is null?"":parameter+":")+"new Metarill.Data.Queries.NonRedundantCrossTableScope[]{"+string.Join(",",plans.Select(plan=>"new("+Literal(plan.Read.Source.Source.Id)+",new Metarill.Data.Queries.NonRedundantCrossTableTargetScope[]{"+string.Join(",",plan.Levels.Select(level=>"new("+Literal(level.Read.Page.Source.Id)+","+Condition(level.Read.Page)+")"))+"})"))+"}";
+        return ","+(parameter is null?"":parameter+":")+"new Metarill.Data.Queries.NonRedundantCrossTableScope[]{"+string.Join(",",plans.Select(plan=>"new("+Literal(plan.Read.Source.Source.Id)+",new Metarill.Data.Queries.NonRedundantCrossTableTargetScope[]{"+string.Join(",",plan.Levels.Select(level=>TargetBindingLiteral(level.Read)))+"})"))+"}";
     }
+    /// <summary>既有表级名称沿用原绑定字面量，页级名称随页面生成固定字段。</summary>
+    private static string TargetBindingLiteral(CrossTableLevelModel level) =>
+        "new(" + Literal(level.Page.Source.Id) + "," + Condition(level.Page) + ")" +
+        (level.PageNameField is { } name ? "{NameField=" + Literal(name) + "}" : "");
     /// <summary>类型和字段来自已验证的常量计划，所有元数据文本只作为字符串字面量。</summary>
     private static string Condition(PageModel page)=>page.Condition is not{} condition?"null":"Metarill.Data.Queries.FixedConditionSqlPlan.Compile(Metarill.Core.Metadata.FixedConditionPlan.Compile("+Literal(condition.Definition)+",new string[]{"+string.Join(",",condition.Syntax.Fields.Select(Literal))+"}),new Dictionary<string,string>{"+string.Join(",",condition.Types.Select(pair=>"["+Literal(pair.Key)+"]="+Literal(pair.Value)))+"})";
     /// <summary>实时名称来自同一 SQL 行，按原 Java 空白规则拼接，无需逐行查询目标。</summary>

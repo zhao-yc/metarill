@@ -12,6 +12,13 @@ internal sealed record MySqlCrossTableProjection(CrossTableSparseSelection Selec
 
 public static partial class MySqlNonRedundantReadCompiler
 {
+    /// <summary>固定页面提供名称时，表级节点和父键仍从原层位读取。</summary>
+    private static string CrossLevelName(JsonElement entry, string? pageName = null)
+    {
+        var name = pageName ?? Value(entry, "nameField");
+        return CascadeTreeStorageColumns.NormalizePrimaryField(name.Length == 0 ? "name" : name);
+    }
+
     private sealed partial class Builder
     {
         private readonly Dictionary<string,NonRedundantCrossTableScope> crossTables;
@@ -108,11 +115,21 @@ public static partial class MySqlNonRedundantReadCompiler
                     var entry=entries[index];if(HasExtraScope(entry))throw new NotSupportedException("跨表层级额外范围不能忽略。");
                     var target=tables.Values.SingleOrDefault(item=>item.TableName==Value(entry,"table"))??throw new InvalidOperationException("跨表目标不属于当前发布项目。");
                     if(target.IsRongyu is not(0 or 1))throw new NotSupportedException("跨表读取要求普通实体目标。");ValidateTarget(target);
-                    var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==binding.Levels[index].PageId&&item.ConfigTableId==target.Id)??throw new InvalidOperationException("跨表目标页与固定目标表不符。");
+                    var bindingLevel = binding.Levels[index];
+                    var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==bindingLevel.PageId&&item.ConfigTableId==target.Id)??throw new InvalidOperationException("跨表目标页与固定目标表不符。");
                     if(page.YzProjectId.Length>0&&page.YzProjectId!=catalog.YzProjectId||CrossText(page,"exactDataManageMatchField").Length>0)throw new NotSupportedException("跨表目标页的项目／精确权限范围尚未接线。");
                     var alternate=CrossTableStorageColumns.AlternateLevelKey(catalog,target,entry);
                     var global=GlobalCrossTableTarget.Declared(target);if(!global&&(!columns[target.Id].TryGetValue("yz_project_id",out var project)||!storage[target.Id].IsPhysical(project)))throw new InvalidOperationException("跨表目标缺少真实物理项目范围。");
-                    var display=Column(target,CascadeTreeStorageColumns.NormalizePrimaryField(Value(entry,"nameField") is {Length:>0} field?field:"name"));
+                    var baseName = CrossLevelName(entry);
+                    var display=Column(target,CrossLevelName(entry,bindingLevel.NameField));
+                    if (!display.ColumnName.Equals(baseName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parentField = index == 0 ? "" : Value(entry, "parentField");
+                        if (!columns[target.Id].TryGetValue(baseName, out var originalDisplay) ||
+                            CrossTableStorageColumns.DictionaryListPage(catalog, target, originalDisplay, parentField)?.Id != page.Id ||
+                            CrossTableStorageColumns.DictionaryListPage(catalog, target, display, parentField)?.Id != page.Id)
+                            throw new NotSupportedException("跨表页面名称须在原表级使用的同一字典页开放。");
+                    }
                     if((display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))||ExactDataManageValues.IsSensitiveField(display.ColumnName))
                         throw new NotSupportedException("跨表名称须为已证明的非凭据单值。");
                     var selfTreeFields=PublishedSelfTreeConditionFields(catalog,target,page,columns[target.Id].Values.ToArray());
@@ -148,8 +165,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(selection.Slots[index].LogicalType=="int32"&&alternate?.LogicalType!="int32")
                         throw new InvalidOperationException("稀疏 INT 存储位须引用实际 INT 业务节点键。");
                     var label=selection.Slots[index].ColumnName[..^3]+"_name";if(columns[table.Id].TryGetValue(label,out var declared)&&declared.LogicalType.ToLowerInvariant()!="string")throw new InvalidOperationException("跨表来源显示字段类型与逻辑名称不符。");
-                    var logical=RequireCrossCondition(target,page,binding.Levels[index].Condition,selfTreeFields:selfTreeFields,joinedFields:joined);
-                    var level=new CrossLevel(target,display,parent,binding.Levels[index],page,logical,selfTreeFields,alternate,joined)
+                    var logical=RequireCrossCondition(target,page,bindingLevel.Condition,selfTreeFields:selfTreeFields,joinedFields:joined);
+                    var level=new CrossLevel(target,display,parent,bindingLevel,page,logical,selfTreeFields,alternate,joined)
                     {PublishedProjectScope=publishedProject};
                     if(global&&(publishedProject||level.HasNestedScope||scopeOnly&&cacheOwner is not null))scopedGlobalCrossTarget=true;
                     levels.Add(level);

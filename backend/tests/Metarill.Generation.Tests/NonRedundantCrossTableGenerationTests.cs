@@ -49,7 +49,9 @@ public sealed class NonRedundantCrossTableGenerationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task R0_page_role_aliases_keep_sparse_path_and_original_excel(bool shared)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task R0_page_role_aliases_keep_sparse_path_and_original_excel(bool shared, bool displayOverride = false)
     {
         const string app = "Example.R0PageRoles";
         var catalog = shared ? CrossTableExcelSharedGenerationTests.Catalog("shared-r0") :
@@ -71,6 +73,22 @@ public sealed class NonRedundantCrossTableGenerationTests
         var detail = JsonNode.Parse(control.ControlDetail)!.AsObject();
         for (var index = 0; index < roles.Length; index++)
             detail["levels"]![index]!["key"] = roles[index];
+        if (displayOverride)
+        {
+            var leafName = detail["levels"]![2]!["table"]!.GetValue<string>();
+            var leaf = catalog.ConfigTables.Single(table => table.TableName == leafName);
+            var dictionary = catalog.ConfigPages.Single(page => page.ConfigTableId == leaf.Id);
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "690", ConfigTableId = leaf.Id, ColumnName = "page_label", Name = "页面名称",
+                LogicalType = "string", ColumnLength = "64"
+            });
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "691", ConfigPageId = dictionary.Id, ConfigColumnId = "690", IsShow = 1
+            });
+            detail["levels"]![2]!["nameField"] = "page_label";
+        }
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == original.Id).ToArray())
         {
             var clone = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
@@ -90,11 +108,32 @@ public sealed class NonRedundantCrossTableGenerationTests
         Assert.True(definition.Definition is not null, definition.Reason);
         var plan = definition.Definition!;
         Assert.Equal(roles, plan.Read.Levels.Select(level => level.Key));
+        Assert.Equal(displayOverride ? "page_label" : "name", plan.Read.Levels[^1].Name.Source.ColumnName);
         Assert.Equal(new[] { "country_id", "area_id", "place_id" }, plan.Levels.Select(level => level.Id.Source.ColumnName));
         Assert.False(MetadataStoragePolicy.ForTable(catalog, source).IsPhysical(plan.Levels[0].Name.Source));
-        var membership = NonRedundantReads.CompilePageMembership(catalog, source, alternate, ["country_name"],
-            new HashSet<string> { "country_name" }, new HashSet<string>());
+        var scopeField = displayOverride ? "place_name" : "country_name";
+        var membership = NonRedundantReads.CompilePageMembership(catalog, source, alternate, [scopeField],
+            new HashSet<string> { scopeField }, new HashSet<string>());
         Assert.Equal("int64", membership.OutputTypes["id"]);
+        if (displayOverride)
+        {
+            // 同实体的另一张候选页即使公开别名，也不能替换原级联的固定范围。
+            var moved = JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+            var leaf = plan.Read.Levels[^1];
+            var otherPage = new PageMetadata
+            {
+                Id = "693", ConfigTableId = leaf.Target.Source.Id, WhereSql = leaf.Page.Source.WhereSql
+            };
+            moved.ConfigPages.Add(otherPage);
+            moved.ConfigPageColumns.Single(field => field.Id == "691").ConfigPageId = otherPage.Id;
+            moved.ConfigPageColumns.Add(new()
+            { Id = "694", ConfigPageId = otherPage.Id, ConfigColumnId = leaf.Parent!.Source.Id, IsShow = 1 });
+            var movedSource = moved.ConfigTables.Single(table => table.Id == source.Id);
+            var movedPage = moved.ConfigPages.Single(page => page.Id == alternate.Id);
+            var error = Assert.Throws<NotSupportedException>(() => NonRedundantReads.CompilePageMembership(moved, movedSource,
+                movedPage, [scopeField], new HashSet<string> { scopeField }, new HashSet<string>()));
+            Assert.Contains("同一字典页", error.Message);
+        }
         new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-r0-page-roles");
@@ -113,12 +152,13 @@ public sealed class NonRedundantCrossTableGenerationTests
             using var runtime = new SharedExcelReadTransport(assembly, app, table.Name, pageId: "290",
                 actor: actor, authorization: new RoleAuthorization(actor));
             var ids = new[] { 11L, 21L, 31L };
-            var names = new[] { "国甲", "区甲", "城甲" };
+            var names = new[] { "国甲", "区甲", displayOverride ? "旧城别称" : "城甲" };
             for (var index = 0; index < plan.Read.Levels.Count; index++)
             {
                 var level = plan.Read.Levels[index];
-                var values = new Dictionary<string, object?> { ["Id"] = ids[index], ["Name"] = names[index],
+                var values = new Dictionary<string, object?> { ["Id"] = ids[index], ["Name"] = index == 2 ? "城甲" : names[index],
                     ["YzProjectId"] = catalog.YzProjectId, ["Status"] = 1 };
+                if (displayOverride && index == 2) values["PageLabel"] = names[index];
                 if (level.Parent is { } parentColumn) values[parentColumn.Property] = ids[index - 1];
                 runtime.Add(level.Target.Name, values);
             }
@@ -130,16 +170,23 @@ public sealed class NonRedundantCrossTableGenerationTests
             var path = await (Task<CrossTablePath>)runtime.GeneratedService.GetType().GetMethod("CrossPath290_25Async")!
                 .Invoke(runtime.GeneratedService, [request, actor, CancellationToken.None])!;
             Assert.Equal(roles, path.Path.Select(node => node.LevelKey));
+            Assert.Equal(names, path.Path.Select(node => node.Name));
 
             object storedPlace = plan.Levels[^1].Id.Source.LogicalType == "string" ? "31" : 31L;
+            var readNameProjection = false;
             runtime.Transport.QueryRows = (sql, _) =>
             {
                 var projectionEnd = sql.IndexOf($" FROM `{source.TableName}`", StringComparison.Ordinal);
                 if (projectionEnd < 0) return null;
                 var projection = sql[..projectionEnd].Replace("`", "", StringComparison.Ordinal);
+                if (displayOverride && Regex.IsMatch(projection, @"\bAS place_name\b"))
+                {
+                    readNameProjection = true;
+                    Assert.Contains(".`page_label`", sql[..projectionEnd]);
+                }
                 var row = new Dictionary<string, object?> { ["id"] = 51L, ["name"] = "记录",
                     ["country_id"] = 11L, ["country_name"] = "国甲", ["area_id"] = 21L, ["area_name"] = "区甲",
-                    ["place_id"] = 31L, ["place_name"] = "城甲", ["warehouse_id"] = null, ["warehouse_name"] = null };
+                    ["place_id"] = 31L, ["place_name"] = names[2], ["warehouse_id"] = null, ["warehouse_name"] = null };
                 var receipt = new DataTable();
                 var values = new List<object>();
                 foreach (var pair in row.Where(pair => Regex.IsMatch(projection, $@"\bAS {pair.Key}\b")))
@@ -157,9 +204,20 @@ public sealed class NonRedundantCrossTableGenerationTests
                     values.Add(value ?? DBNull.Value);
                 }
             };
+            if (displayOverride)
+            {
+                // 详情直接投影名称。Excel 先读取 ID，再在原快照内按页面名称反查。
+                var detailMethod = runtime.GeneratedService.GetType().GetMethod("Detail290Async")!;
+                var detailTask = (Task)detailMethod.Invoke(runtime.GeneratedService, [51L, null, actor, CancellationToken.None])!;
+                await detailTask;
+                var modelValue = detailTask.GetType().GetProperty("Result")!.GetValue(detailTask);
+                Assert.NotNull(modelValue);
+                Assert.Equal(names[2], modelValue.GetType().GetProperty("PlaceName")!.GetValue(modelValue));
+                Assert.True(readNameProjection);
+            }
             var export = await runtime.Export();
             var row = export.Headers.Zip(Assert.Single(export.Rows)).ToDictionary(pair => pair.First, pair => pair.Second);
-            Assert.Equal("国甲/区甲/城甲", row["主路径"]);
+            Assert.Equal(string.Join("/", names), row["主路径"]);
             var parsed = await runtime.Parse(row);
             Assert.Equal(ids.Select(id => id.ToString()), new[] { "countryId", "areaId", "placeId" }.Select(field => parsed[field].ToString()));
         }

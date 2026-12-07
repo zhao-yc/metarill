@@ -609,7 +609,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             if(index<0)continue;
             var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==control.Id)
                 ?.Extra.GetValueOrDefault("controlDetail").ToString();
-            if(!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,overlay,allowPageRoleAliases:true))
+            if(!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,overlay,allowPageRoleAliases:true,
+                allowPageNames:source.IsRongyu==0))
                 return false;
             using var definition=JsonDocument.Parse(control.ControlDetail);
             var level=definition.RootElement.GetProperty("levels")[index];

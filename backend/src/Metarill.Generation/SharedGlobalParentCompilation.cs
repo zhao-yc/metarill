@@ -115,7 +115,7 @@ internal static class SharedGlobalParentCompilation
                     throw new NotSupportedException("全局共享父范围不能使用变动页覆盖。");
 
             }
-            var scopes=peers.Select(peer=>new NonRedundantCrossTableScope(peer.Source.Source.Id,peer.Levels.Select(level=>new NonRedundantCrossTableTargetScope(level.Page.Source.Id,level.Page.Condition is{} condition?FixedConditionSqlPlan.Compile(condition.Syntax,condition.Types):null)).ToArray())).ToArray();_=NonRedundantReads.CompileWithCrossTables(model.Catalog,table.Source.Id,["id"],scopes,slots.Select(slot=>slot.ColumnName).ToArray());result.AddRange(peers.Select(peer=>(peer,shared)));seen.UnionWith(peers.Select(peer=>peer.Source.Source.Id));
+            var scopes=peers.Select(peer=>new NonRedundantCrossTableScope(peer.Source.Source.Id,peer.Levels.Select(NonRedundantCrossTableCompilation.TargetBinding).ToArray())).ToArray();_=NonRedundantReads.CompileWithCrossTables(model.Catalog,table.Source.Id,["id"],scopes,slots.Select(slot=>slot.ColumnName).ToArray());result.AddRange(peers.Select(peer=>(peer,shared)));seen.UnionWith(peers.Select(peer=>peer.Source.Source.Id));
         }
         return result;
     }

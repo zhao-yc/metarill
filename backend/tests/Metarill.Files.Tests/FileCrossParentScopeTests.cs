@@ -14,7 +14,9 @@ public sealed class FileCrossParentScopeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void File_parent_scope_accepts_page_roles_with_the_same_storage_path(bool shared)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void File_parent_scope_accepts_page_roles_with_the_same_storage_path(bool shared, bool displayOverride = false)
     {
         var catalog = shared ? FileSharedCrossParentScopeTests.Catalog("string", "int64") :
             Catalog("file_role", "string", "int64");
@@ -24,6 +26,17 @@ public sealed class FileCrossParentScopeTests
         var before = Assert.Single(FileReferenceScope.CompilePage(catalog, source, page).Crosses);
         var relation = JsonNode.Parse(control.ControlDetail)!.AsObject();
         relation["levels"]![0]!["key"] = "page-root";
+        if (displayOverride)
+        {
+            var leaf = relation["levels"]!.AsArray()[^1]!;
+            var target = catalog.ConfigTables.Single(table => table.TableName == leaf["table"]!.GetValue<string>());
+            var dictionary = catalog.ConfigPages.Single(item => item.ConfigTableId == target.Id);
+            catalog.ConfigColumns.Add(new()
+            { Id = "991", ConfigTableId = target.Id, ColumnName = "page_label", LogicalType = "string" });
+            catalog.ConfigPageColumns.Add(new()
+            { Id = "992", ConfigPageId = dictionary.Id, ConfigColumnId = "991", IsShow = 1 });
+            leaf["nameField"] = "page_label";
+        }
         var pageColumn = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == page.Id && field.ConfigColumnId == control.Id);
         pageColumn.Extra["controlDetail"] = JsonSerializer.SerializeToElement(relation.ToJsonString());
         var after = Assert.Single(FileReferenceScope.CompilePage(catalog, source, page).Crosses);
