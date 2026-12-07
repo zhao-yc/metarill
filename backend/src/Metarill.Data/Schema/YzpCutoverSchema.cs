@@ -4,7 +4,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Data.Schema;
 
 /// <summary>固定旧 YZP 接管结构。离线预检和现场执行使用同一组表、字段及兼容规则。</summary>
-public static class YzpCutoverSchema
+public static partial class YzpCutoverSchema
 {
     private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
     private static readonly (string Table, string[] Columns)[] CutoverColumns =
@@ -82,11 +82,15 @@ public static class YzpCutoverSchema
                         throw new InvalidOperationException("字段逻辑类型列与发布模型不兼容，需先核对实际列定义。");
                     return stored;
                 }
-                if (table == "config_custom_page" && column == "config_first_menu_id" &&
+                if (table == DirectoryTable && column == DirectoryColumn &&
                     existing.Columns.SingleOrDefault(field => field.Name == column) is { } directory &&
-                    TryVarcharLength(directory.StoreType, out _) && !directory.Generated && !directory.PrimaryKey)
-                    // 已有文本列应先单独核对存量值。此结构阶段保留原定义，数据接管要求可空 BIGINT。
-                    return directory;
+                    TryVarcharLength(directory.StoreType, out _))
+                {
+                    var converted = ConvertDirectoryColumn(current, existing, directory, configured);
+                    statements.Insert(0, converted.Change);
+                    changes.Insert(0, new(DirectoryConversion, table, column, directory.StoreType, converted.Column.StoreType));
+                    return converted.Column;
+                }
                 // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
                 if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)
                     return configured;
@@ -95,7 +99,11 @@ public static class YzpCutoverSchema
                 return query;
             }).ToArray();
             var target = new TableSchema(table, selected);
-            var difference = Compare(target);
+            var difference = Compare(target with
+            {
+                Columns = selected.Where(column => !statements.Any(change => change.Kind == DirectoryConversion &&
+                    change.Table == table && change.Column == column.Name)).ToArray()
+            });
             foreach (var change in difference)
             {
                 if (change.Kind != "addColumn" || change.Column is null)
@@ -156,6 +164,7 @@ public static class YzpCutoverSchema
             var additions = changes.Where(change => change.Table == old.Name && change.Kind == "addColumn")
                 .Select(change => change.Column!).ToHashSet(StringComparer.Ordinal);
             var widen = changes.SingleOrDefault(change => change.Table == old.Name && change.Kind == "widenColumn");
+            var directory = changes.SingleOrDefault(change => change.Table == old.Name && change.Kind == DirectoryConversion);
             var oldDefinition = old.SnapshotDefinition ?? throw new InvalidOperationException("旧表缺少 CREATE 定义。");
             var newDefinition = actual.SnapshotDefinition ?? throw new InvalidOperationException("结构核验缺少 CREATE 定义。");
             var ignoredOld = new HashSet<string>(StringComparer.Ordinal);
@@ -169,6 +178,11 @@ public static class YzpCutoverSchema
                     throw new InvalidOperationException("密码扩宽后的原列物理属性发生变化。");
                 ignoredOld.Add(name);
                 additions.Add(name);
+            }
+            if (directory?.Column is { } converted)
+            {
+                ignoredOld.Add(converted);
+                additions.Add(converted);
             }
             var sameDefinition = additions.Count == 0 ? oldDefinition == newDefinition :
                 MySqlTableDefinition.WithoutColumns(oldDefinition, ignoredOld, before.NoBackslashEscapes) ==

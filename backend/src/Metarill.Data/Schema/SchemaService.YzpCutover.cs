@@ -5,7 +5,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Data.Schema;
 
 public sealed record YzpCutoverSchemaReview(SchemaChangePlan Plan, string ServerIdentity,
-    string PlatformSchemaFingerprint, string Confirmation);
+    string PlatformSchemaFingerprint, string Confirmation, YzpCutoverDirectoryReview? DirectoryIds = null);
 
 public sealed partial class SchemaService
 {
@@ -21,8 +21,12 @@ public sealed partial class SchemaService
         var source = await ReadSchemaAsync(connection, YzpCutoverSchema.TableNames, token, requireExactNames: true);
         var plan = YzpCutoverSchema.Build(source, published);
         RequireIndexDirectionSupport(connection, plan.Desired);
-        var pending = RegisterPlan(source, plan.Desired, plan.Sql, identity, cutoverPlatformFingerprint: plan.PlatformSchemaFingerprint);
-        return new(pending.Plan, identity, plan.PlatformSchemaFingerprint, ConfirmCutover(pending));
+        var directory = plan.Sql.Any(change => change.Kind == YzpCutoverSchema.DirectoryConversion)
+            ? await ReadDirectoryReviewAsync(connection, token) : null;
+        var statements = directory?.Normalization is { } normalization ? [normalization, .. plan.Sql] : plan.Sql;
+        var pending = RegisterPlan(source, plan.Desired, statements, identity, cutoverPlatformFingerprint: plan.PlatformSchemaFingerprint,
+            cutoverDirectory: directory?.Values);
+        return new(pending.Plan, identity, plan.PlatformSchemaFingerprint, ConfirmCutover(pending), directory?.Values);
     }
 
     /// <summary>专用计划只接受同一现场重编译后的审查摘要，执行沿用既有结构锁、漂移检查与回执。</summary>
@@ -48,6 +52,7 @@ public sealed partial class SchemaService
             pending.Plan.DesiredFingerprint,
             pending.CutoverPlatformFingerprint,
             pending.Plan.Changes,
+            pending.CutoverDirectory,
             pending.Before.NoBackslashEscapes,
             pending.Before.NewTableIndexLayout,
             Existing = pending.Before.Tables.Select(table => new

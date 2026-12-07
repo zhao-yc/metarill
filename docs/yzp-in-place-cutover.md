@@ -63,7 +63,7 @@ metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --s
 metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --source-root .
 ```
 
-预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。自定义页表缺少查询开关或一级菜单列时，分别新增 `is_query` 或可空有符号 BIGINT 的 `config_first_menu_id`。已有文本一级菜单列保留原定义，需先核对存量值再改型。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则保留原长度。已有基础表或归属列存在不兼容的结构差异时停止。离线输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。
+预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。自定义页表缺少查询开关或一级菜单列时，分别新增 `is_query` 或可空有符号 BIGINT 的 `config_first_menu_id`。可识别的旧 VARCHAR 一级菜单列列为改型，存量值由目标库预览核验。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则保留原长度。已有基础表或归属列存在不兼容的结构差异时停止。离线输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。
 
 结构计划也补齐下列七个元数据列，已兼容的列保持原有定义。
 
@@ -88,6 +88,12 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 ```
 
 密码列沿用旧的可空性、默认值、字符集、排序规则和注释，扩宽也检查相关索引的键长。执行后回读受影响结构及原表定义。MySQL DDL 分条生效，失败回执的 `appliedStatements` 统计已收到成功结果的语句数。失败或回执不确定时，以现场重新预览为准，审核剩余差异后继续。全部完成后预览应显示零变更。
+
+#### 自定义页面目录 ID 改型
+
+现场预览按主键读取旧 `config_custom_page.config_first_menu_id`，给出总行数、NULL 数、空串数、有效 ID 数和原值及预期值摘要。只在存在精确空字符串时生成清理语句，将这些值置为 NULL。支持原生正整数的完整十进制表示，发现空白文本、前导零、小数、零、负数或越界值时停止。已有目录 ID、普通索引、注释和其它列继续保留。字符串列的字符集和排序规则随数字改型移除。
+
+执行取得结构锁后，再取当前表的写锁并复核结构、值摘要和清理范围。清理空串的账号需要该表的触发器可见权限，存在触发器、生成列副作用或目录外键依赖时需先核对。原自动更新时间列在清理时保持原值。先验证空串清理并提交，再执行改列。MySQL 改列可能释放显式表锁，执行器重新取锁后比对每个主键的目录值摘要。改列失败时，已确认提交的空串清理仍会计入回执，重新预览可继续从剩余改型执行。正式操作仍需停止旧应用写入并提前备份。[MySQL 表锁规则](https://dev.mysql.com/doc/refman/8.4/en/lock-tables.html)
 
 2026-12-08 离线回归。旧库夹具的 18 条结构操作覆盖新元数据列和基础设施。模拟连接验证同结构重新预览、错误确认、实例与结构漂移、扩宽保留原列属性、部分 DDL 执行后重跑及审核范围外的结构变化。实际扩列和存量回填继续跟踪。
 
@@ -132,7 +138,7 @@ metarill cutover publication-check --snapshot .local/yzp-cutover-snapshot.json -
 
 发布报告中的 `customPickerBindingCount` 和 `customPickerSeedCount` 分别为 2。数据预览的 `changes.customPickerRebindings` 和 `changes.customPickerSeeds` 列出实际待写记录。执行与工作台种子、菜单及归属共用同一事务。发布条件改变、原按钮入口改变、存在同名不同 ID 的字段、种子冲突或提交前回读不符时停止。
 
-物理列 `config_custom_page.config_first_menu_id` 与 `yz_admin_type_id` 均须可空且为有符号 BIGINT。当前结构步骤支持补缺。已有文本列的无损改型、原列表「一级菜单」筛选的发布差异和实库接管验证继续跟踪，本次保留旧页面的筛选配置。
+物理列 `config_custom_page.config_first_menu_id` 与 `yz_admin_type_id` 均须可空且为有符号 BIGINT。结构步骤支持补缺，以及经预览确认的旧 `config_first_menu_id` 文本改型。原列表「一级菜单」筛选的发布差异和实库接管验证继续跟踪，继续保留旧页面的筛选配置。
 
 ## 目标库数据预览与写入
 

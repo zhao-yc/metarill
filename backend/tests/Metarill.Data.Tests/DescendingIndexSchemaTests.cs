@@ -500,6 +500,8 @@ public sealed partial class DescendingIndexSchemaTests
         internal string IndexVisibility = "YES";
         internal string SqlMode = "";
         internal Func<string, DbParameterCollection, DbDataReader?>? ReadSchema;
+        internal Func<string, DbParameterCollection, object?>? SchemaScalar;
+        internal Func<string, DbParameterCollection, int?>? SchemaWrite;
         public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}
         public string QuoteIdentifier(string identifier)=>MySqlSchemaPlanner.Quote(identifier);public string ParameterPlaceholder(string name)=>"@"+name;
         public IFreeSql CreateOrm(DatabaseOptions options)=>new MySqlDatabaseProvider().CreateOrm(options);public DbConnection CreateConnection(DatabaseOptions options)=>new Connection(this);
@@ -522,6 +524,7 @@ public sealed partial class DescendingIndexSchemaTests
         private readonly DbCommand parameters=new MySqlConnector.MySqlCommand();[System.Diagnostics.CodeAnalysis.AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}=CommandType.Text;public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;
         public override void Cancel(){}public override void Prepare(){}protected override DbParameter CreateDbParameter()=>parameters.CreateParameter();public override int ExecuteNonQuery()
         {
+            if (provider.SchemaWrite?.Invoke(CommandText, DbParameterCollection) is int written) return written;
             provider.Ddl++;
             var apply = provider.ApplyDdl ?? throw new InvalidOperationException("离线测试不可执行DDL。");
             apply(CommandText);
@@ -529,6 +532,7 @@ public sealed partial class DescendingIndexSchemaTests
         }
         public override object? ExecuteScalar()
         {
+            if (provider.SchemaScalar?.Invoke(CommandText, DbParameterCollection) is { } observed) return observed;
             if(CommandText=="SELECT @@lower_case_table_names")return provider.CaseMode;if(CommandText=="SELECT DATABASE()")return "direction_offline";if(CommandText=="SELECT @@server_uuid")return provider.Uuid;
             if (CommandText == "SELECT @@SESSION.foreign_key_checks") return provider.ForeignKeyChecks;
             if (CommandText == "SELECT @@SESSION.sql_mode") return provider.SqlMode;

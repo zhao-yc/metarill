@@ -103,7 +103,7 @@ public sealed partial class DescendingIndexSchemaTests
     }
 
     /// <summary>模拟只提供 SHOW CREATE、信息模式及 DDL 后状态，实际比较器、结构锁和执行器仍为产品实现。</summary>
-    private sealed class CutoverFixture
+    private sealed partial class CutoverFixture
     {
         private sealed record Column(string Name, string Type, bool Nullable = true, string? Charset = null,
             string? Collation = null, string? Default = null, string Comment = "");
@@ -114,7 +114,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? FailAttempt { get; set; }
         internal int? ChangeOtherTableAt { get; set; }
 
-        internal CutoverFixture()
+        internal CutoverFixture(bool textDirectory = false)
         {
             foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
                 tables.Add(table, [new("id", "bigint", false)]);
@@ -146,6 +146,7 @@ public sealed partial class DescendingIndexSchemaTests
             Field("config_index", "is_unique", "int32");
             Provider.ReadSchema = Read;
             Provider.ApplyDdl = Apply;
+            if (textDirectory) AddLegacyDirectory();
         }
 
         private void Field(string table, string column, string type, bool required = false, string length = "", string defaultValue = "") =>
@@ -170,6 +171,8 @@ public sealed partial class DescendingIndexSchemaTests
             }
             else if (table == "yz_manager" && names[3] == "password")
                 tables[table][1] = tables[table][1] with { Type = "varchar(255)" };
+            else if (table == "config_custom_page" && names[3] == "config_first_menu_id")
+                ApplyDirectory(sql);
             else throw new InvalidOperationException("出现超出接管范围的DDL。");
             if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();
         }
@@ -187,6 +190,7 @@ public sealed partial class DescendingIndexSchemaTests
 
         private DbDataReader? Read(string sql, DbParameterCollection parameters)
         {
+            if (ReadDirectory(sql) is { } directory) return directory;
             if (sql.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))
             {
                 var result = Table("table_type", "engine", "row_format", "maxlen", "page_size");

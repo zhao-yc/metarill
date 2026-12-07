@@ -147,15 +147,20 @@ public sealed class YzpCutoverSchemaTests
     }
 
     [Fact]
-    public void Existing_text_directory_is_preserved_by_the_additive_structure_stage()
+    public void Existing_text_directory_reports_a_conversion_separate_from_column_additions()
     {
         var source = Legacy();
         var before = Snapshot(source.Schema.Tables.Select(table => table.Name == "config_custom_page"
-            ? table with { Columns = [.. table.Columns, new("config_first_menu_id", "varchar(50)", true)] } : table).ToArray());
+            ? table with
+            {
+                Columns = [.. table.Columns, new("config_first_menu_id", "varchar(50)", true)],
+                SnapshotDefinition = "CREATE TABLE `config_custom_page` (`id` bigint NOT NULL,`config_first_menu_id` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB",
+            } : table).ToArray());
 
         var plan = YzpCutoverSchemaCommand.Build(before, PlatformModel());
 
-        Assert.DoesNotContain(plan.Changes, change => change.Table == "config_custom_page" && change.Column == "config_first_menu_id");
+        Assert.Contains(new("convertDirectoryId", "config_custom_page", "config_first_menu_id", "varchar(50)", "bigint"), plan.Changes);
+        Assert.False(plan.ReadyForApply);
     }
 
     [Fact]
