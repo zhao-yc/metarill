@@ -38,5 +38,8 @@ internal sealed partial class YzpCutoverMySqlTarget
             CustomEditorPageId, CustomDirectoryColumnId);
         await RequirePickerFamilyAsync("自定义页面所属后台", field, [Id(CustomAdminFieldId)], true, token,
             CustomEditorPageId, CustomAdminColumnId);
+        foreach (var (id, columnId, _, _) in CustomTextFilters)
+            await RequirePickerFamilyAsync("自定义页面原文本筛选", field, [Id(id)], false, token,
+                CustomEditorPageId, columnId);
     }
 }

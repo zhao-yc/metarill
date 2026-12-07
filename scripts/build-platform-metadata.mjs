@@ -120,7 +120,13 @@ const customPageTable=tables.find(t=>t.tableName==='config_custom_page');
 const customPageAdmin=columns.find(c=>c.configTableId===customPageTable.id&&c.columnName==='yz_admin_type_id');
 customPageAdmin.isAutoPostBack=1;
 const customRootKey='column:config_custom_page:config_first_menu_id',customRootFieldKey='pagefield:'+customPageId+':'+customMenuColumnId;
-for(const [key,value] of [[customRootKey,customMenuColumnId],[customRootFieldKey,customMenuFieldId]]){
+const customTextFilters=new Map([
+ ['2062361842071769088','2062361842159804417'],
+ ['2062361842289872896','2062361842319187970'],
+ ['2062361842394730496','2062361842424045569']
+]);
+for(const [key,value] of [[customRootKey,customMenuColumnId],[customRootFieldKey,customMenuFieldId],
+ ...Array.from(customTextFilters,([column,field])=>['pagefield:'+customPageId+':'+column,field])]){
  if(identifiers[key]!==undefined&&identifiers[key]!==value||Object.entries(identifiers).some(([other,existing])=>other!==key&&existing===value))throw new Error('自定义页面原一级菜单标识不一致。');
  identifiers[key]=value;
 }
@@ -223,8 +229,12 @@ for(const p of pages){
   // 原后台类型密码是初始化配置输入；仅恢复原表/页/列/页字段，不泛化公开其它秘密列。
   const adminPassword=t.id==='1696799308939239425'&&p.id==='1696799309006348290'&&c.id==='1696799603148693506'&&c.columnName==='password';
   if(adminPassword&&(!old||old.id!=='1696799603148693507'||[old.defaultValue,old.initValue].some(value=>value!==undefined&&value!==null&&value!=='')))throw new Error('原初始化密码页面字段缺失、身份或空初值声明不符。');
-  if(c.columnName==='id'||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
+  // 原自定义页面的主键只用于查询；其余主键继续由系统列提供。
+  const customTextField=p.id===customPageId?customTextFilters.get(c.id):undefined;
+  if(customTextField&&old?.id!==customTextField)throw new Error('原自定义页面文本筛选标识不一致。');
+  if(c.columnName==='id'&&!customTextField||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
   const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??1,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:old?.isRequired??old?.isMust??c.isDbNotNull};
+  if(customTextField)field.isInFilter=1;
   if(c.id===copyTableMenuFieldId)delete field.controlDetail;
   if(managerCredential)restoredManagerFields.push(field);else if(adminPassword)restoredAdminFields.push(field);else pageColumns.push(field);
  }

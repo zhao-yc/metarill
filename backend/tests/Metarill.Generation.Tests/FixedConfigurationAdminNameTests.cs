@@ -25,6 +25,16 @@ public sealed partial class FixedConfigurationAdminNameTests
         Assert.Contains("yzAdminTypeName",output["Controllers/"+page.Name+"Controller.g.cs"]);
         if(id==ChildPage)Assert.Contains(page.Scopes,s=>s.Source=="parent"&&s.Column.Source.ColumnName=="config_table_id");
         if(id==TablePage)Assert.Contains("""case "yzAdminTypeName":""",output["Services/"+table.Name+"Service.g.cs"]);
+        if (id == CustomPage)
+        {
+            var service = output["Services/" + table.Name + "Service.g.cs"];
+            Assert.Contains("StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id", service);
+            Assert.Contains("StringNameQuery.ApplyPattern(session,query,entity => entity.Name", service);
+            Assert.Contains("StringNameQuery.ApplyPattern(session,query,entity => entity.PagePath", service);
+            Assert.Contains("entity.ConfigFirstMenuId == value", service);
+            Assert.Equal(new[] { "id", "configFirstMenuId", "name", "pagePath" },
+                CustomPageMenuDisplayRenderer.FilterOrder(table, page).Select(column => column.JsonName));
+        }
         if(id==RootPage)Assert.Contains("""case "yzAdminTypeId":""",output["Services/"+table.Name+"Service.g.cs"]);
         Assert.Equal(before,JsonSerializer.Serialize(catalog));
     }

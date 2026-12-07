@@ -19,6 +19,10 @@ public static class StringNameQuery
     public static ISelect<T> ApplyPattern<T>(DatabaseSession session,ISelect<T> query,Expression<Func<T,string?>> storageColumn,string keyword) where T:class
         => JsonArrayNameQuery.ApplyNameLike(session,query,storageColumn,keyword,false,true);
 
+    /// <summary>仅在原编号文本输入框启用。库内仍保存 BIGINT，按 MySQL 的原 LIKE 规则比较。</summary>
+    public static ISelect<T> ApplyIdPattern<T>(DatabaseSession session, ISelect<T> query, Expression<Func<T, long>> storageColumn, string keyword) where T : class
+        => JsonArrayNameQuery.ApplyNameLike(session, query, storageColumn, keyword, false, preservePattern: true);
+
     /// <summary>固定映射列直接参与LIKE，继承实际列排序规则，关键词与数组名称使用相同参数化转义。</summary>
     public static ISelect<T> ApplyLike<T>(DatabaseSession session, ISelect<T> query, Expression<Func<T, string?>> storageColumn, string keyword) where T : class
         => JsonArrayNameQuery.ApplyNameLike(session, query, storageColumn, keyword, false);

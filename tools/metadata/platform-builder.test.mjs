@@ -160,6 +160,12 @@ test('原自定义页面快捷菜单使用单表根目录和固定按钮标识',
   assert.deepEqual([field.configPageId, field.configColumnId, field.isInEdit, field.isInGrid, field.isInFilter],
     [page.id, source.id, 1, 1, 1]);
   assert.deepEqual(JSON.parse(field.controlDetail), { optionDetailField: 'yz_admin_type_id' });
+  const filters = rebuilt.configPageColumns.filter(item => item.configPageId === page.id && item.isInFilter === 1);
+  assert.deepEqual(new Set(filters.map(item => item.id)), new Set([
+    '2062361842159804417', '2122976772110958593', '2062361842319187970', '2062361842424045569'
+  ]));
+  const id = filters.find(item => item.columnName === 'id');
+  assert.deepEqual([id.isInGrid, id.isInEdit], [0, 0]);
   assert.deepEqual([button.configPageId, button.place, button.saveOption, button.sql],
     [page.id, 'Edit', 'NotSave', '/admin/custom/config_custom_page/create_menu']);
 }));
@@ -220,7 +226,7 @@ test('原账号三凭据按已发布尾部顺序重建，保留完整对象和�
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
   // 下线一个页面免鉴权字段及其三条页面字段后，固定标识数减少四个。
-  assert.equal(Object.keys(beforeIdentifiers).length, 1490);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1491);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);

@@ -123,6 +123,39 @@ public partial class ConfigCustomPageService
         {
             switch (filter.Key)
             {
+                case "id":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind != JsonValueKind.String) throw new ArgumentException("编号筛选须使用文本。");
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id, filter.Value.GetString()!);
+                    break;
+                }
+                case "name":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<string?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.Name));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<string?>(filter.Value.GetRawText(), JsonOptions);
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyPattern(session,query,entity => entity.Name,value!);
+                    break;
+                }
+                case "pagePath":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<string?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.PagePath));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<string?>(filter.Value.GetRawText(), JsonOptions);
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyPattern(session,query,entity => entity.PagePath,value!);
+                    break;
+                }
                 case "configFirstMenuId":
                 {
                     if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;

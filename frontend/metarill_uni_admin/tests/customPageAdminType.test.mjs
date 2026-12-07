@@ -97,6 +97,12 @@ test('PC与移动列表都展示后台名称并复用原一级菜单筛选控件
  assert.match(list,/page_is_filter: true/);assert.doesNotMatch(list,/item.yzAdminTypeId\s*}}/)
  const selectors=[...list.matchAll(/<zxz-uni-data-select[^>]*v-model='filters\.configFirstMenuId'[^>]*>/g)]
  assert.equal(selectors.length,2)
+ for(const field of ['id','name','pagePath']){
+  const inputs=[...list.matchAll(/<uni-easyinput[^>]*>/g)].map(match=>match[0])
+   .filter(input=>input.includes("v-model='filters."+field+"'"))
+  assert.equal(inputs.length,2,field)
+  assert.ok(inputs.every(input=>input.includes("@confirm='filterList'")))
+ }
  for(const [selector] of selectors){
   assert.match(selector,/:localdata='config_first_menu_list' filterable/)
   assert.match(selector,/show-option-detail/)
@@ -126,12 +132,13 @@ test('列表一级菜单远程读取跨后台候选，筛选请求沿用原字�
   f.respond(next,{records:[],pages:'2'})
   for(const request of f.requests.filter(item=>item.options.url===listEndpoint))
    f.respond(request,{records:[],total:'0',pages:'0'})
-  f.state.filters.configFirstMenuId=id
+  Object.assign(f.state.filters,{id:'900719925474099_',configFirstMenuId:id,name:'页面',pagePath:'pages/custom'})
   await f.flush()
   f.state.filterList()
   const query=f.requests.at(-1)
   assert.equal(query.options.url,listEndpoint)
-  assert.equal(query.options.data.filters.configFirstMenuId,id)
+  assert.deepEqual(query.options.data.filters,
+   {id:'900719925474099_',configFirstMenuId:id,name:'页面',pagePath:'pages/custom'})
   f.state.resetFilter()
   assert.deepEqual(f.state.filters,{})
  }finally{f.app.unmount()}

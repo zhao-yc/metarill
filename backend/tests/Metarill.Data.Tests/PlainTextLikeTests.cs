@@ -19,6 +19,20 @@ public sealed class PlainTextLikeTests
         Assert.DoesNotContain("Café",sql);Assert.DoesNotContain("LOCATE",sql,StringComparison.OrdinalIgnoreCase);Assert.DoesNotContain("ESCAPE",sql);
         var literal=StringNameQuery.ApplyLike(session,session.Select<Row>(),row=>row.Name,"x_y").ToSql();Assert.Contains("ESCAPE '!'",literal);
     }
+    /// <summary>编号只转换为比较文本，SQL 仍命中实际长整数列并单独绑定原 LIKE 词元。</summary>
+    [Fact]
+    public void Id_pattern_compiles_parameterized_like_on_actual_bigint()
+    {
+        using var session = Session();
+        var scoped = session.Select<Row>().As("original_page").Where(row => row.ProjectId == 17);
+        var sql = StringNameQuery.ApplyIdPattern(session, scoped, row => row.Id, "900719925474099_%").ToSql();
+        Assert.Contains("original_page.`Id` LIKE @mt_text_pattern_", sql);
+        Assert.Contains("ProjectId", sql);
+        Assert.DoesNotContain("900719925474099", sql);
+        Assert.DoesNotContain("ESCAPE", sql);
+        Assert.Throws<ArgumentException>(() => StringNameQuery.ApplyIdPattern(session, scoped, row => row.Id + 1, "90"));
+    }
+
     /// <summary>同一固定计划区分原模式与字面Contains，绑定结构保持参数化且不丢项目范围。</summary>
     [Theory][InlineData(true)][InlineData(false)]public void Nonredundant_pattern_and_literal_have_distinct_binding(bool pattern)
     {

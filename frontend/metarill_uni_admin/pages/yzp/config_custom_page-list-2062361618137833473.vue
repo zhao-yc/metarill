@@ -6,8 +6,17 @@
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="自定义页面"></uni-nav-bar>
       <view class="list-page-pc-body">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
+            <uni-forms-item label='id'>
+              <uni-easyinput primaryColor="#007aff" v-model='filters.id' confirm-type='search' @confirm='filterList' />
+            </uni-forms-item>
             <uni-forms-item label='一级菜单'>
               <zxz-uni-data-select v-model='filters.configFirstMenuId' :localdata='config_first_menu_list' filterable dataKey='name' dataValue='id' show-option-detail  remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')"/>
+            </uni-forms-item>
+            <uni-forms-item label='页面名称'>
+              <uni-easyinput primaryColor="#007aff" v-model='filters.name' confirm-type='search' @confirm='filterList' />
+            </uni-forms-item>
+            <uni-forms-item label='页面路径'>
+              <uni-easyinput primaryColor="#007aff" v-model='filters.pagePath' confirm-type='search' @confirm='filterList' />
             </uni-forms-item>
             <view class="pc-filters-buttons">
               <button class='cancel-btn' size="mini" @click='resetFilter'>重置</button>
@@ -85,8 +94,17 @@
       <uni-section title='筛选条件' type='line'>
         <view class='section-view'>
           <uni-forms :modelValue='filters'>
+            <uni-forms-item label='id'>
+              <uni-easyinput primaryColor="#007aff" v-model='filters.id' confirm-type='search' @confirm='filterList' />
+            </uni-forms-item>
             <uni-forms-item label='一级菜单'>
               <zxz-uni-data-select v-model='filters.configFirstMenuId' :localdata='config_first_menu_list' filterable dataKey='name' dataValue='id' show-option-detail  remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')"/>
+            </uni-forms-item>
+            <uni-forms-item label='页面名称'>
+              <uni-easyinput primaryColor="#007aff" v-model='filters.name' confirm-type='search' @confirm='filterList' />
+            </uni-forms-item>
+            <uni-forms-item label='页面路径'>
+              <uni-easyinput primaryColor="#007aff" v-model='filters.pagePath' confirm-type='search' @confirm='filterList' />
             </uni-forms-item>
           </uni-forms>
         </view>

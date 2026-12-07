@@ -23,7 +23,7 @@ internal static partial class OriginalUniappListRenderer
         // 原名称输入框与查询使用同一个已编译的键，包括未进入列表投影的自动名称。
         var nameFilters = SelectionNameFilterCompilation.ForPage(model, table, page).Bindings
             .ToDictionary(binding => binding.Source.Source.Id, binding => binding.FilterKey, StringComparer.Ordinal);
-        foreach (var column in page.Searchable)
+        foreach (var column in CustomPageMenuDisplayRenderer.FilterOrder(table, page))
         {
             var field = Field(model, page, column); var key = column.JsonName;
             var kind = SelectionNameFilterCompilation.EffectiveFilterKind(column, field);

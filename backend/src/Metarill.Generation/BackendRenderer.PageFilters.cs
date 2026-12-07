@@ -71,6 +71,9 @@ internal static partial class BackendRenderer
         if (column.Type == "DateTime?" && !ControlRenderer.UsesScalarCheckboxFilter(column))
             return Alternatives(Type("string"), Sequence(Type("string"), min: 2, max: 2), Type("null"));
 
+        if (!fixedRead && CustomPageMenuDisplayRenderer.UsesIdPattern(table, page, column))
+            return Alternatives(Type("string"), Type("null"));
+
         object scalar = column.Type switch
         {
             "long" or "long?" or "int?" when !fixedRead && ManagerCredentialCompilation.IsEnabled(table, page, column)

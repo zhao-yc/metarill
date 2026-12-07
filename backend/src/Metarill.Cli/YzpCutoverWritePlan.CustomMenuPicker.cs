@@ -22,6 +22,14 @@ internal sealed partial class YzpCutoverWritePlan
     private const string CustomDirectoryFieldControl = """{"optionDetailField":"yz_admin_type_id"}""";
     private const string AdminOptionsControl = """{"table":"yz_admin_type","tableId":"1696799308939239425","nameField":"name"}""";
 
+    // 保留 YZP 已有三条页字段的原 ID，只恢复各自的筛选开关。
+    internal static readonly (string Field, string Column, string Name, int Visible)[] CustomTextFilters =
+    [
+        ("2062361842159804417", "2062361842071769088", "id", 0),
+        ("2062361842319187970", "2062361842289872896", "name", 1),
+        ("2062361842424045569", "2062361842394730496", "page_path", 1),
+    ];
+
     internal sealed record CustomPickerPlan(ColumnMetadata AdminColumn, PageColumnMetadata AdminField, PickerBinding[] Bindings);
 
     /// <summary>接管原自定义页详情选择器时，核验已有的按钮入口和同后台目录条件，并补齐 C# 新增的后台字段。</summary>
@@ -70,6 +78,15 @@ internal sealed partial class YzpCutoverWritePlan
             !IsEditorField(adminField, CustomAdminColumnId, "yz_admin_type_id"))
             return null;
 
+        foreach (var (fieldId, columnId, name, visible) in CustomTextFilters)
+        {
+            var field = catalog.ConfigPageColumns.SingleOrDefault(row => row.Id == fieldId);
+            if (field is not { ConfigPageId: CustomEditorPageId, YzProjectId: PlatformProjectId } ||
+                field.ConfigColumnId != columnId || field.ColumnName != name || !field.IsListFilterEnabled() ||
+                field.IsVisibleInEdit() != (visible == 1) || field.IsVisibleInGrid() != (visible == 1))
+                return null;
+        }
+
         return new(admin, adminField!,
         [
             new(new("config_column", Id(directory.Id), new()
@@ -95,6 +112,11 @@ internal sealed partial class YzpCutoverWritePlan
                 ["config_table_id"] = CustomEditorTableId, ["config_page_id"] = CustomEditorPageId, ["yz_project_id"] = PlatformProjectId,
                 ["sql"] = CreateCustomMenuRoute, ["save_option"] = "NotSave", ["place"] = "Edit", ["action_type"] = 1, ["type"] = 0,
             }), new()),
+            .. CustomTextFilters.Select(filter => new PickerBinding(new("config_page_column", Id(filter.Field), new()
+            {
+                ["config_page_id"] = CustomEditorPageId, ["config_column_id"] = filter.Column,
+                ["is_in_filter"] = 1,
+            }), new() { ["is_in_filter"] = 0 }, ["is_in_filter"])),
         ]);
 
         static bool IsEditorField(PageColumnMetadata? field, string columnId, string name) =>

@@ -17,6 +17,23 @@ internal static class CustomPageMenuDisplayRenderer
         && page.Readable.Any(column => column.Source.Id == DirectoryColumnId && column.Property == "ConfigFirstMenuId")
         && page.Readable.Any(column => column.Source.Id == AdminColumnId && column.Property == "YzAdminTypeId");
 
+    /// <summary>原列表主键以文本模糊筛选，只开放平台自定义页的固定主键。</summary>
+    internal static bool UsesIdPattern(TableModel table, PageModel page, ColumnModel column) =>
+        table.Source is { Id: TableId, TableName: "config_custom_page", IsRongyu: 1 }
+        && page.Source.Id == PageId
+        && column is { Source.Id: "2062361842071769088", IsId: true, Type: "long" };
+
+    /// <summary>原列表把一级菜单放在编号和页面名称之间，其他页面保持已有字段顺序。</summary>
+    internal static IEnumerable<ColumnModel> FilterOrder(TableModel table, PageModel page) =>
+        Applies(table, page) ? page.Searchable.OrderBy(column => column.Source.Id switch
+        {
+            "2062361842071769088" => 0,
+            DirectoryColumnId => 1,
+            "2062361842289872896" => 2,
+            "2062361842394730496" => 3,
+            _ => 4
+        }) : page.Searchable;
+
     internal static bool Displays(TableModel table, PageModel page, ColumnModel column) =>
         column.Source.Id == DirectoryColumnId && Applies(table, page);
 

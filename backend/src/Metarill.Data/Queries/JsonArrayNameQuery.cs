@@ -70,6 +70,7 @@ public static class JsonArrayNameQuery
         var storageType = typeof(TValue);
         var integerLike = storageType == typeof(int?) ? nameof(DatabaseFunctions.Integer32Like) :
             storageType == typeof(long?) ? nameof(DatabaseFunctions.Integer64Like) : null;
+        var idPattern = storageType == typeof(long) && preservePattern;
         var typedStorage = labelType switch
         {
             "bool" => typeof(bool?),
@@ -80,7 +81,7 @@ public static class JsonArrayNameQuery
             _ => null
         };
         if (labelType is not null && (typedStorage != storageType || jsonArray || preservePattern) ||
-            labelType is null && storageType != typeof(string) && (integerLike is null || jsonArray || preservePattern))
+            labelType is null && storageType != typeof(string) && !idPattern && (integerLike is null || jsonArray || preservePattern))
             throw new ArgumentException("名称类型须与已映射的标量属性一致。", nameof(storageColumn));
         // 列必须来自实体映射，避免方法或导航借用源表别名。
         if (storageColumn.Body is not MemberExpression { Expression: ParameterExpression parameter, Member: PropertyInfo property } ||
@@ -91,8 +92,9 @@ public static class JsonArrayNameQuery
             throw new ArgumentException("名称存储列没有实体映射。", nameof(storageColumn));
         MetadataValidation.RequireIdentifier(mapped.Attribute.Name);
         var pattern = preservePattern?"%"+keyword+"%":"%" + keyword.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal).Replace("_", "!_", StringComparison.Ordinal) + "%";
-        var function = integerLike ?? (preservePattern ? nameof(DatabaseFunctions.ScalarPatternLike) :
-            jsonArray ? nameof(DatabaseFunctions.AnyLike) : nameof(DatabaseFunctions.ScalarLike));
+        var function = idPattern ? nameof(DatabaseFunctions.IdPatternLike)
+            : integerLike ?? (preservePattern ? nameof(DatabaseFunctions.ScalarPatternLike) :
+                jsonArray ? nameof(DatabaseFunctions.AnyLike) : nameof(DatabaseFunctions.ScalarLike));
         var call = labelType is null
             ? Expression.Call(typeof(DatabaseFunctions).GetMethod(function)!, storageColumn.Body, Expression.Constant(pattern))
             : Expression.Call(typeof(DatabaseFunctions).GetMethod(nameof(DatabaseFunctions.TypedLike))!.MakeGenericMethod(storageType),
@@ -132,11 +134,16 @@ public static class JsonArrayNameQuery
         }
 
         /// <summary>原普通文本使用数据库LIKE默认模式，保留%/_与会话反斜杠规则，不拼接输入文本。</summary>
-        public static bool ScalarPatternLike(string? document,[RawValue] string pattern)
+        public static bool ScalarPatternLike(string? document, [RawValue] string pattern) => ApplyScalarPattern(pattern);
+
+        /// <summary>MySQL 的 BIGINT LIKE 自行以十进制文本比较，参数保持原文本模式。</summary>
+        public static bool IdPatternLike(long document, [RawValue] string pattern) => ApplyScalarPattern(pattern);
+
+        private static bool ApplyScalarPattern(string pattern)
         {
             var call=context.Value??throw new InvalidOperationException("文本模式只能用于数据库表达式。");
             if(call.DataType!=DataType.MySql)throw new NotSupportedException("当前数据库尚未实现原文本模式筛选。");
-            var column=call.ParsedContent[nameof(document)];var name="mt_text_pattern_"+Guid.NewGuid().ToString("N");
+            var column=call.ParsedContent["document"];var name="mt_text_pattern_"+Guid.NewGuid().ToString("N");
             call.UserParameters.Add(new MySqlParameter(name,MySqlDbType.LongText){Value=pattern});
             call.Result=$"({column} LIKE @{name})";return false;
         }

@@ -18,7 +18,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         var compiled = PlanBytes(conversion, snapshot);
         var publication = CheckPublication(snapshot, compiled, Bytes(published));
         Assert.True(publication.PublicationAligned);
-        Assert.Equal(2, publication.CustomPickerBindingCount);
+        Assert.Equal(5, publication.CustomPickerBindingCount);
         Assert.Equal(2, publication.CustomPickerSeedCount);
         var plan = Read(snapshot, compiled, Bytes(published));
         var target = new YzpCutoverWriteTests.MemoryTarget(plan);
@@ -37,6 +37,11 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         var field = Assert.Single(review.Changes.CustomPickerRebindings, row => row.Id == CustomDirectoryFieldId);
         Assert.Equal("""{"optionDetailField":"yz_admin_type_id"}""", field.To["control_detail"]);
         Assert.Equal(1, field.To["is_in_filter"]);
+        foreach (var (id, _, _, _) in CustomTextFilters)
+        {
+            var filter = Assert.Single(review.Changes.CustomPickerRebindings, row => row.Id == id);
+            Assert.Equal(1, Assert.Single(filter.To).Value);
+        }
 
         await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
         Assert.Equal(Root, target.Rows[("config_custom_page", Id(ExampleCustomPage))]["config_first_menu_id"]);

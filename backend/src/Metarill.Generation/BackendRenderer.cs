@@ -582,13 +582,17 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach (var column in RequestFilterColumns(page, names))
         {
             var like=TextPatternColumn(model,page,column);
-            var blankCheck=like&&!column.IsManagedMultiNames&&!column.IsJsonArray?"Metarill.Data.Queries.StringNameQuery.IsPatternBlank":"string.IsNullOrWhiteSpace";
+            var idPattern = CustomPageMenuDisplayRenderer.UsesIdPattern(table, page, column);
+            var blankCheck=idPattern||like&&!column.IsManagedMultiNames&&!column.IsJsonArray?"Metarill.Data.Queries.StringNameQuery.IsPatternBlank":"string.IsNullOrWhiteSpace";
             result.AppendLine($"                case {Literal(column.JsonName)}:").AppendLine("                {")
                 .AppendLine($"                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && {blankCheck}(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;");
             var checkbox=DatabaseCheckboxCompilation.Generic(table,column)?DatabaseCheckboxCompilation.Resolve(model,table,page,column).Definition:null;
             var multiIdCheckbox=ControlRenderer.UsesMultiIdCheckboxFilter(column);
             // 已发布的原列表复选按精确数组成员查询，使用和候选加载相同的能力判断。
-            if(multiIdCheckbox&&(checkbox?.SupportsRedundantArrayFilter==true||
+            if (idPattern)
+                result.AppendLine("                    if (filter.Value.ValueKind != JsonValueKind.String) throw new ArgumentException(\"编号筛选须使用文本。\");")
+                    .AppendLine("                    query = Metarill.Data.Queries.StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id, filter.Value.GetString()!);");
+            else if(multiIdCheckbox&&(checkbox?.SupportsRedundantArrayFilter==true||
                 MultiSelectCompilation.CheckboxFilterOptions(model,table,page,column) is not null))
                 result.AppendLine("                    var selectedIds=DatabaseCheckboxValue.ReadSelected(filter.Value);")
                     .AppendLine($"                    if(selectedIds.Length>0)query=Metarill.Data.Queries.JsonArrayNameQuery.ApplyJsonArrayHasAnyId(session,query,entity=>entity.{column.Property},selectedIds);");
