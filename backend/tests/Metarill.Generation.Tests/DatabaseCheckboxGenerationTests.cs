@@ -1748,12 +1748,23 @@ public sealed class DatabaseCheckboxGenerationTests
     }
 
     /// <summary>使用包内基础源码构建正式宿主，重复更新只替换归属产物，原复选组件与手写代码保持。</summary>
-    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)]
-    public async Task Full_checkbox_package_builds_and_updates_original_frontend_without_replacing_handwritten_code(bool nonRedundant,bool automatic)
+    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)][InlineData(true,false,true)]
+    public async Task Full_checkbox_package_builds_and_updates_original_frontend_without_replacing_handwritten_code(bool nonRedundant,bool automatic,bool globalDictionary=false)
     {
         var catalog=Published(Catalog(nonRedundant,automatic));var boundary=Path.Combine(Path.GetTempPath(),"metarill-checkbox-package");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"application");
         try
         {
+            if(globalDictionary)
+            {
+                var target=catalog.ConfigTables.Single(table=>table.Id=="3");
+                target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+                var source=catalog.ConfigTables.Single(table=>table.Id=="2");
+                var field=catalog.ConfigColumns.Single(column=>column.Id=="25");
+                var proof=GlobalMultipleRelationTarget.Require(catalog,source,field,target);
+                Assert.Equal("301",proof.Page.Id);
+                Assert.True(proof.UsesPhysicalParentPage);
+                Assert.Equal("yz_project_id=@current_yz_project_id AND parent_id=@parentId",proof.Page.WhereSql);
+            }
             var model=GenerationModel.Create(catalog,"Example.CheckboxApplication");Assert.Empty(GenerationCapabilityAudit.Collect(model));var package=new ApplicationPackager().Create(catalog,output,model.Namespace,NonRedundantApplicationFixture.Root());Assert.True(package.FrontendIncluded);
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
             const string component="uni_modules/uni-data-checkbox/components/uni-data-checkbox/uni-data-checkbox.vue";Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(NonRedundantApplicationFixture.Root(),"frontend/metarill_uni_admin",component)),await File.ReadAllBytesAsync(Path.Combine(output,"frontend",component)));
@@ -1763,11 +1774,15 @@ public sealed class DatabaseCheckboxGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>未证明目标、隐藏坏条件及跨项目发布不能借原UI外壳通过Full门禁。</summary>
-    [Theory][InlineData("global")][InlineData("derivedName")][InlineData("targetRealm")][InlineData("hiddenInvalid")][InlineData("provider")][InlineData("kindOverlay")]
+    [Theory][InlineData("unpublishedGlobalPage")][InlineData("derivedName")][InlineData("targetRealm")][InlineData("hiddenInvalid")][InlineData("provider")][InlineData("kindOverlay")]
     public async Task Full_checkbox_rejects_unproven_or_unpublished_declarations_before_output(string kind)
     {
         var catalog=Published(Catalog());var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
-        if(kind=="global")catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(kind=="unpublishedGlobalPage")
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            source.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("9999");
+        }
         if(kind=="derivedName")catalog.ConfigColumns.Single(column=>column.Id=="32").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
         if(kind=="targetRealm")catalog.ConfigTables.Single(table=>table.Id=="3").YzProjectId="";
         if(kind=="hiddenInvalid"){source.ControlDetail="头;头;password=@actor;id desc";catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="25");}

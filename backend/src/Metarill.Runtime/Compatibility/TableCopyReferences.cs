@@ -40,11 +40,23 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
         row[tableNameKey] = resolvedTable.Name;
     }
 
-    /// <summary>只重写原控件明确定义的标识属性，字符串常量、字段名、搜索条件及数组顺序保持原值。</summary>
-    internal string RebindControl(string detail)
+    /// <summary>按当前控件及启用模式重绑实际引用，级联标题、未启用草稿和扩展值沿用原配置。</summary>
+    internal string RebindControl(string detail, string control)
     {
         var root = JsonNode.Parse(detail) as JsonObject ?? throw new InvalidOperationException("复制的控件配置必须为 JSON 对象。");
-        return Visit(root) ? root.ToJsonString() : detail;
+        var changed = RebindBindings(root);
+        if (control == "CascadeTree")
+        {
+            IEnumerable<JsonObject> activeLevels = CascadeSourceMode.Read(root) switch
+            {
+                "selfTree" when root["selfTree"] is JsonObject tree => [tree],
+                "crossTable" when root["levels"] is JsonArray levels => levels.OfType<JsonObject>(),
+                _ => []
+            };
+            foreach (var level in activeLevels)
+                changed |= RebindBindings(level);
+        }
+        return changed ? root.ToJsonString() : detail;
     }
 
     /// <summary>兼容旧关系只写物理表名的配置，同名表仍必须已在目标项目登记。</summary>
@@ -63,38 +75,26 @@ internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalo
             RequireTableName(name);
     }
 
-    private bool Visit(JsonNode node)
+    /// <summary>只识别当前绑定对象上的标量标识，防止标题键和附加配置被误作数据库引用。</summary>
+    private bool RebindBindings(JsonObject binding)
     {
         var changed = false;
-        if (node is JsonArray array)
+        foreach (var item in binding.ToArray())
         {
-            foreach (var child in array)
-                if (child is not null) changed |= Visit(child);
-        }
-        else if (node is JsonObject obj)
-        {
-            foreach (var item in obj.ToArray())
+            if (item.Value is not JsonValue value) continue;
+            if (item.Key.Equals("table", StringComparison.OrdinalIgnoreCase)
+                || item.Key.Equals("tableName", StringComparison.OrdinalIgnoreCase))
             {
-                if (item.Value is null) continue;
-                if (item.Value is JsonObject or JsonArray)
-                {
-                    changed |= Visit(item.Value);
-                    continue;
-                }
-                if (item.Key.Equals("table", StringComparison.OrdinalIgnoreCase)
-                    || item.Key.Equals("tableName", StringComparison.OrdinalIgnoreCase))
-                {
-                    RequireTableName(item.Value.ToString());
-                    continue;
-                }
-                if (!TableKeys.Contains(item.Key) && !PageKeys.Contains(item.Key) && !ColumnKeys.Contains(item.Key)) continue;
-                var id = item.Value.ToString();
-                if (id is "" or "0") continue;
-                var found = TableKeys.Contains(item.Key) ? Table(id).Id : PageKeys.Contains(item.Key) ? Page(id).Id : Column(id);
-                if (found == id) continue;
-                obj[item.Key] = found;
-                changed = true;
+                RequireTableName(value.ToString());
+                continue;
             }
+            if (!TableKeys.Contains(item.Key) && !PageKeys.Contains(item.Key) && !ColumnKeys.Contains(item.Key)) continue;
+            var id = value.ToString();
+            if (id is "" or "0") continue;
+            var found = TableKeys.Contains(item.Key) ? Table(id).Id : PageKeys.Contains(item.Key) ? Page(id).Id : Column(id);
+            if (found == id) continue;
+            binding[item.Key] = found;
+            changed = true;
         }
         return changed;
     }

@@ -72,7 +72,7 @@ public sealed partial class ConfigurationActionsBusiness
                     else
                         references.RequireTableName(SqlRowStore.Text(field, "join_table"));
                     if (detail.TrimStart().StartsWith('{'))
-                        field["control_detail"] = references.RebindControl(detail);
+                        field["control_detail"] = references.RebindControl(detail, control);
                 }
                 fields.Add(field);
             }

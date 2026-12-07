@@ -20,7 +20,7 @@ public sealed class TableCopyReferencesTests
         Assert.Equal("目标字典", row["table_name"]);
         Assert.Equal("选择字典", row["page_name"]);
         using var detail = JsonDocument.Parse(remap.RebindControl(
-            """{"tableId":"90","levels":[{"tableId":"20","pageId":"21","columnId":"91","whereSql":"code='21'","nameField":"label"}]}"""));
+            """{"tableId":"90","levels":[{"tableId":"20","pageId":"21","columnId":"91","whereSql":"code='21'","nameField":"label"}]}""", "CascadeTree"));
         var root = detail.RootElement;
         Assert.Equal("9007199254740993", root.GetProperty("tableId").GetString());
         var level = Assert.Single(root.GetProperty("levels").EnumerateArray());
@@ -37,10 +37,10 @@ public sealed class TableCopyReferencesTests
         var source = Source();
         var target = Target();
         var remap = new TableCopyReferences(source, target, 90, 9007199254740993, new Dictionary<long, long>());
-        Assert.Throws<InvalidOperationException>(() => remap.RebindControl("""{"tableId":"40"}"""));
-        Assert.Throws<InvalidOperationException>(() => remap.RebindControl("""{"table":"unknown_dictionary"}"""));
+        Assert.Throws<InvalidOperationException>(() => remap.RebindControl("""{"tableId":"40"}""", "List"));
+        Assert.Throws<InvalidOperationException>(() => remap.RebindControl("""{"table":"unknown_dictionary"}""", "List"));
         target.ConfigPages.Add(new() { Id = "42", ConfigTableId = "40", Name = "选择字典" });
-        Assert.Throws<InvalidOperationException>(() => remap.RebindControl("""{"pageId":"21"}"""));
+        Assert.Throws<InvalidOperationException>(() => remap.RebindControl("""{"pageId":"21"}""", "SelectPage"));
         var inconsistent = new Dictionary<string, object?> { ["link_table"] = 90, ["link_page"] = 21 };
         Assert.Throws<InvalidOperationException>(() => remap.Rebind(inconsistent, "link_table", "table_name", "link_page", "page_name"));
     }

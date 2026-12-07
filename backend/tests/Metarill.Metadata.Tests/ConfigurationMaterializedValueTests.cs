@@ -7730,6 +7730,62 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(detail, f.Get("config_column", 20)["control_detail"]);
     }
 
+    /// <summary>原复制表只校验当前启用的字典引用，级联标题、旧模式草稿和下拉附加配置原样复制。</summary>
+    [Theory]
+    [InlineData("crossTable")]
+    [InlineData("selfTree")]
+    [InlineData("List")]
+    public async Task Copy_table_only_rebinds_active_control_references(string mode)
+    {
+        using var f = new Fixture();
+        f.Add("yz_project", Row(("id", 2L), ("name", "目标项目")));
+        f.Add("yz_admin_type", Row(("id", 92L), ("yz_project_id", 2L), ("name", "目标后台")));
+        f.Add("config_menu", Row(("id", 101L), ("yz_project_id", 2L), ("kind", "DIRECTORY"),
+            ("name", "目标目录"), ("yz_admin_type_id", 92L)));
+        AddDictionary(11, 1, "copy_root");
+        AddDictionary(12, 1, "copy_dictionary");
+        AddDictionary(211, 2, "copy_root");
+
+        var detail = mode switch
+        {
+            "crossTable" => """
+                {"sourceMode":"crossTable","levels":[{"table":"copy_root","key":"table","columnPrefix":"root"},
+                {"table":"copy_dictionary","key":"pageId","columnPrefix":"dictionary","parentField":"parent_id"}],
+                "labels":{"table":"地区","pageId":"门店"},"selfTree":{"table":"old_dictionary"}}
+                """,
+            "selfTree" => """
+                {"sourceMode":"selfTree","levels":[{"table":"old_dictionary"}],"labels":{"table":"历史标题"},
+                "selfTree":{"table":"copy_dictionary","parentField":"parent_id","label":"所属门店"}}
+                """,
+            _ => """
+                {"table":"copy_dictionary","nameField":"name","futureOption":{"table":"说明文字","pageId":"123"}}
+                """
+        };
+        var original = f.Get("config_column", 20);
+        original["column_name"] = "dictionary_id";
+        original["logical_type"] = "int64";
+        original["column_type"] = "bigint";
+        original["control_kind"] = mode == "List" ? "List" : "CascadeTree";
+        original["control_detail"] = detail;
+        var form = new ConfigurationCopyTableRequest("1", "10", "2", "101");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions(f).CopyTableAsync(form));
+        Assert.Contains("关联表 copy_dictionary", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        AddDictionary(212, 2, "copy_dictionary");
+        await Actions(f).CopyTableAsync(form);
+        var table = Assert.Single(f.Provider.Rows["config_table"], row =>
+            SqlRowStore.Id(row, "yz_project_id") == 2 && SqlRowStore.Text(row, "table_name") == "actual_table");
+        var copied = Assert.Single(f.Provider.Rows["config_column"], row =>
+            SqlRowStore.Id(row, "config_table_id") == SqlRowStore.Id(table));
+        Assert.Equal(detail, SqlRowStore.Text(copied, "control_detail"));
+        Assert.Equal(detail, f.Get("config_column", 20)["control_detail"]);
+
+        void AddDictionary(long id, long project, string name) => f.Add("config_table", Row(("id", id),
+            ("yz_project_id", project), ("table_name", name), ("name", name)));
+    }
+
     /// <summary>引用列表定位稳定归属字段，跟随表级控件而不匹配其他表的同名列。</summary>
     [Fact]
     public async Task Fixed_list_parent_owner_appears_in_the_original_field_reference_view()
