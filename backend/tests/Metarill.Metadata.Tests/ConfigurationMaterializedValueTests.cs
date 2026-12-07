@@ -8393,23 +8393,37 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Contains(dictionaryJoin?"source_country."+countryField:countryProjection,mcpRejected.Message);
         Assert.Equal(beforeTypeChange,f.Snapshot());
 
-        var webRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => f.Session.InTransactionAsync(async () =>
+        var webRejected = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            UpdateDictionaryField(Row(("logical_type","int64"),("column_type","bigint"))));
+        Assert.Contains(scalarIdType == "int32" ? depotField : depotProjection, webRejected.Message);
+        Assert.Equal(beforeTypeChange,f.Snapshot());
+
+        if (!dictionaryJoin && !legacyLayerCase && !int32Leaf && scalarIdType is null)
+        {
+            // 只切换标志也会改变字典字段的读取方式，保护正常可生成的现有联接。
+            var webFlagRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => UpdateDictionaryField(Row(("is_join_column", 1))));
+            Assert.Contains(depotProjection, webFlagRejected.Message);
+            Assert.Equal(beforeTypeChange, f.Snapshot());
+            var mcpFlagRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(depotTargetId,
+                JsonSerializer.SerializeToElement(new { isJoinColumn = 1 }), null, default));
+            Assert.Contains(depotProjection, mcpFlagRejected.Message);
+            Assert.Equal(beforeTypeChange, f.Snapshot());
+        }
+
+        Task<bool> UpdateDictionaryField(Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
         {
             var actor = f.Authorization.RequireAdministrator();
             var configTable = f.Registry.Platform.ConfigTables.Single(table=>table.TableName=="config_column");
             var page = f.Registry.Platform.ConfigPages.First(item=>item.ConfigTableId==configTable.Id);
             await guard.BeforeMutationAsync(new(page.Id,"config_column",RecordMutationOperation.Update,actor,f.Session.CurrentTransaction!));
             var original = (await f.Store.ReadForUpdateAsync("config_column",Row(("id",depotFieldId)))).Single();
-            var patch = Row(("logical_type","int64"),("column_type","bigint"));
             var changed = new Dictionary<string,object?>(original);
             foreach (var (key,value) in patch) changed[key] = value;
             await guard.BeforeWriteAsync(new(page.Id,"config_column",RecordMutationOperation.Update,depotFieldId,actor,
                 original,changed,patch.Keys.ToHashSet(StringComparer.Ordinal),f.Session.CurrentTransaction!));
             Assert.Equal(1,await f.Store.UpdateAsync("config_column",depotFieldId,patch));
             return true;
-        }));
-        Assert.Contains(scalarIdType == "int32" ? depotField : depotProjection, webRejected.Message);
-        Assert.Equal(beforeTypeChange,f.Snapshot());
+        });
 
         var pages = new McpPageConfigurationBusiness(f.Store,f.Authorization,f.Ids,[guard],[f.Observer]);
         await pages.UpdateAsync("31",JsonSerializer.SerializeToElement(new {whereSql="rank_no >= 0"}),default);

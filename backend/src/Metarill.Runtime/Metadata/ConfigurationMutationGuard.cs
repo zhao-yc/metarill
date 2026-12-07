@@ -10,9 +10,10 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>平台配置聚合统一先锁真实项目，避免生成 CRUD 先锁对象再等待工作台项目锁。</summary>
 public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegistry registry, HttpRuntimeAuthorization authorization, SecurityRealmMutationGuard security) : IRecordMutationGuard
 {
+    // 联接标志本身会改变字段的读取路径，单独切换时也要复核实际消费者。
     private static readonly string[] JoinPlanFields =
         ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id",
-            "column_type", "logical_type"];
+            "column_type", "logical_type", "is_join_column"];
 
     // 开放写入会把原只读页加入名称副本的来源范围，须和父级及字典条件一并校验。
     private static readonly string[] JoinPageFields =
@@ -69,7 +70,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "is_join_column" or "precision" or "scale" or "column_length" or "is_db_not_null") ||
+                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "precision" or "scale" or "column_length" or "is_db_not_null") ||
                     JoinPlanFields.Any(validation.SubmittedFields.Contains))) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
