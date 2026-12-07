@@ -14,7 +14,10 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     Func<CancellationToken, Task<DatabaseTargetIdentity>>? protectedDropTableTarget = null)
 {
     private sealed record PendingPlan(SchemaChangePlan Plan, DatabaseSchema Desired, string Identity, string Signature,
-        DateTimeOffset ExpiresAt, SchemaOperationScope? Operation, DatabaseSchema Before);
+        DateTimeOffset ExpiresAt, SchemaOperationScope? Operation, DatabaseSchema Before, string? CutoverPlatformFingerprint = null)
+    {
+        public bool LegacyCutover => CutoverPlatformFingerprint is not null;
+    }
     private readonly ConcurrentDictionary<string, PendingPlan> _pending = new();
     private readonly ConcurrentQueue<SchemaApplyResult> _history = new();
     public IReadOnlyList<SchemaApplyResult> History => _history.ToArray();
@@ -34,7 +37,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
 
     /// <summary>全库预览和定向预览共用不可变计划存储及过期策略。</summary>
     private PendingPlan RegisterPlan(DatabaseSchema current, DatabaseSchema desired, IReadOnlyList<SchemaChange> changes,
-        string identity, SchemaOperationScope? operation = null)
+        string identity, SchemaOperationScope? operation = null, string? cutoverPlatformFingerprint = null)
     {
         var plan = new SchemaChangePlan(Guid.NewGuid().ToString("N"), "mysql", desired.Database,
             MySqlSchemaPlanner.Fingerprint(current), MySqlSchemaPlanner.Fingerprint(desired), changes);
@@ -42,7 +45,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         var copy = JsonSerializer.Deserialize<SchemaChangePlan>(JsonSerializer.Serialize(plan))!;
         foreach (var expired in _pending.Where(x => x.Value.ExpiresAt <= DateTimeOffset.UtcNow).Select(x => x.Key)) _pending.TryRemove(expired, out _);
         if (_pending.Count >= 1000) throw new InvalidOperationException("未执行计划过多，请稍后重新预览。");
-        var pending = new PendingPlan(copy, desired, identity, Sign(copy), DateTimeOffset.UtcNow.AddMinutes(30), operation, current);
+        var pending = new PendingPlan(copy, desired, identity, Sign(copy), DateTimeOffset.UtcNow.AddMinutes(30), operation, current, cutoverPlatformFingerprint);
         _pending[plan.Id] = pending;
         // 返回单独副本，已注册计划的SQL不会因调用者持有的集合而变化。
         return pending with { Plan = plan };
@@ -53,7 +56,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     {
         ArgumentNullException.ThrowIfNull(plan);
         EnsureMySql();
-        if (!_pending.TryGetValue(plan.Id, out var pending) || pending.Operation is not null)
+        if (!_pending.TryGetValue(plan.Id, out var pending) || pending.Operation is not null || pending.LegacyCutover)
             throw new InvalidOperationException("计划不存在、已使用或属于独立操作，请通过原入口重新预览。");
         return await ApplyPendingAsync(pending, cancellationToken, Sign(plan));
     }
@@ -80,8 +83,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             locked = Convert.ToInt32(await ScalarAsync(connection, "SELECT GET_LOCK(@name, 10)", cancellationToken,
                 ("@name", LockName())), CultureInfo.InvariantCulture) == 1;
             if (!locked) throw new InvalidOperationException("其他结构任务正在执行，未取得数据库结构锁。");
-            var names = pending.Desired.Tables.Select(t => t.Name).ToArray();
-            var snapshot = await ReadSchemaAsync(connection, names, cancellationToken);
+            var names = pending.LegacyCutover ? YzpCutoverSchema.TableNames : pending.Desired.Tables.Select(t => t.Name).ToArray();
+            var snapshot = await ReadSchemaAsync(connection, names, cancellationToken, requireExactNames: pending.LegacyCutover);
             if (MySqlSchemaPlanner.Fingerprint(snapshot) != pending.Plan.BeforeFingerprint) throw new InvalidOperationException("结构在预览后发生变化，必须重新预览。");
             var isDrop = pending.Operation is { Kind: SchemaOperationKind.DropTable or SchemaOperationKind.DropColumn };
             // 索引布局用于 DDL 预检，公开快照格式保持兼容。执行前另行核对该证据。
@@ -107,12 +110,13 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 await command.ExecuteNonQueryAsync(cancellationToken);
                 applied++;
             }
-            var actual = await ReadSchemaAsync(connection, names, cancellationToken);
+            var actual = await ReadSchemaAsync(connection, names, cancellationToken, requireExactNames: pending.LegacyCutover);
             if (isDrop)
                 VerifyDrop(pending, actual);
             else if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
                 throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
             if (plan.Changes.Count > 0 && !isDrop) VerifyRetainedColumnAttributes(pending.Before, actual);
+            if (pending.LegacyCutover) YzpCutoverSchema.VerifyExistingTables(pending.Before, actual, plan.Changes);
             if (pending.Operation is { Kind: SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn })
                 VerifyOutsideColumns(pending.Before, actual, pending.Desired.Tables.Single().Columns.Select(column => column.Name));
             var result = new SchemaApplyResult(plan.Id, plan.Database, started, DateTimeOffset.UtcNow, true, applied, null);
@@ -201,7 +205,9 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     private async Task<DatabaseSchema> ReadSchemaAsync(DbConnection connection, IReadOnlyList<string> managedTables, CancellationToken token, DbTransaction? transaction = null, bool requireExactNames = false)
     {
         var tables = new List<TableSchema>();
-        string? sqlMode = null;
+        string? sqlMode = requireExactNames
+            ? Convert.ToString(await ScalarInTransactionAsync(connection, transaction, "SELECT @@SESSION.sql_mode", token), CultureInfo.InvariantCulture)
+            : null;
         foreach (var name in managedTables.OrderBy(n => n, StringComparer.Ordinal))
         {
             MetadataValidation.RequireIdentifier(name);

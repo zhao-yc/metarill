@@ -75,6 +75,46 @@ internal static class MySqlTableDefinition
         return null;
     }
 
+    /// <summary>从用于核验的 CREATE 定义中移除指定列，保留引号内正文和其它一级定义。</summary>
+    internal static string WithoutColumns(string ddl, IReadOnlySet<string> columns, bool noBackslashEscapes)
+    {
+        var remaining = new HashSet<string>(columns.Select(column => "`" + column.Replace("`", "``", StringComparison.Ordinal) + "`"),
+            StringComparer.Ordinal);
+        var entries = new List<string>();
+        var depth = 0;
+        var body = -1;
+        var start = -1;
+        for (var index = 0; index < ddl.Length; index++)
+        {
+            var character = ddl[index];
+            if (character is '\'' or '"' or '`')
+            {
+                index = EndOfQuotedToken(ddl, index, !noBackslashEscapes && character != '`');
+                continue;
+            }
+            if (depth == 1 && character is ',' or ')')
+            {
+                var definition = ddl[start..index].Trim();
+                var nameEnd = definition.StartsWith('`') ? EndOfQuotedToken(definition, 0, false) : -1;
+                if (nameEnd < 0 || nameEnd >= definition.Length || !remaining.Remove(definition[..(nameEnd + 1)]))
+                    entries.Add(definition);
+                if (character == ')')
+                {
+                    if (remaining.Count != 0) break;
+                    return ddl[..(body + 1)] + string.Join(",\n", entries) + ddl[index..];
+                }
+                start = index + 1;
+            }
+            else if (character == '(')
+            {
+                if (depth == 0) { body = index; start = index + 1; }
+                depth++;
+            }
+            else if (character == ')') depth--;
+        }
+        throw new InvalidOperationException("无法从原表定义中核验指定变更列。");
+    }
+
     /// <summary>字面量可含闭括号和伪表选项。双写定界符及会话允许的反斜杠转义都属于正文。</summary>
     internal static int EndOfQuotedToken(string ddl, int start, bool backslashEscapes)
     {

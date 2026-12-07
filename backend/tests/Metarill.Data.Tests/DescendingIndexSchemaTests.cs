@@ -498,6 +498,8 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? PrefixLength;
         internal string IndexType = "BTREE";
         internal string IndexVisibility = "YES";
+        internal string SqlMode = "";
+        internal Func<string, DbParameterCollection, DbDataReader?>? ReadSchema;
         public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}
         public string QuoteIdentifier(string identifier)=>MySqlSchemaPlanner.Quote(identifier);public string ParameterPlaceholder(string name)=>"@"+name;
         public IFreeSql CreateOrm(DatabaseOptions options)=>new MySqlDatabaseProvider().CreateOrm(options);public DbConnection CreateConnection(DatabaseOptions options)=>new Connection(this);
@@ -529,6 +531,7 @@ public sealed partial class DescendingIndexSchemaTests
         {
             if(CommandText=="SELECT @@lower_case_table_names")return provider.CaseMode;if(CommandText=="SELECT DATABASE()")return "direction_offline";if(CommandText=="SELECT @@server_uuid")return provider.Uuid;
             if (CommandText == "SELECT @@SESSION.foreign_key_checks") return provider.ForeignKeyChecks;
+            if (CommandText == "SELECT @@SESSION.sql_mode") return provider.SqlMode;
             if (CommandText.Contains("information_schema.KEY_COLUMN_USAGE", StringComparison.Ordinal))
             {
                 Assert.Equal(provider.PhysicalName, DbParameterCollection["@table"].Value);
@@ -552,6 +555,7 @@ public sealed partial class DescendingIndexSchemaTests
         }
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
         {
+            if (provider.ReadSchema?.Invoke(CommandText, DbParameterCollection) is { } supplied) return supplied;
             var table=new DataTable();void Columns(params string[] names){foreach(var name in names)table.Columns.Add(name,typeof(object));}
             if(CommandText.StartsWith("SELECT 1 FROM ",StringComparison.Ordinal))
             {

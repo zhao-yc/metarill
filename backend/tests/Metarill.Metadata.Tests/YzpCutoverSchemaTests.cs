@@ -112,10 +112,35 @@ public sealed class YzpCutoverSchemaTests
         finally { File.Delete(file); }
     }
 
+    /// <summary>旧库缺少自定义页查询开关时补齐，否则保留旧字段属性。</summary>
+    [Fact]
+    public void Legacy_custom_query_column_is_added_only_when_missing()
+    {
+        var source = Legacy();
+        var withoutQuery = Snapshot(source.Schema.Tables.Select(table => table.Name == "config_custom_page"
+            ? table with { Columns = table.Columns.Where(column => column.Name != "is_query").ToArray() } : table).ToArray());
+        var model = PlatformModel();
+        Assert.Contains(new("addColumn", "config_custom_page", "is_query", null, "int"),
+            YzpCutoverSchemaCommand.Build(withoutQuery, model).Changes);
+        Assert.DoesNotContain(YzpCutoverSchemaCommand.Build(source, model).Changes, change => change.Column == "is_query");
+    }
+
+    [Fact]
+    public async Task Cutover_structure_apply_rejects_an_absent_or_invalid_confirmation_before_connecting()
+    {
+        using var output = new StringWriter();
+        string[] args = ["cutover", "schema-apply", "--settings", "unused-settings", "--server-uuid",
+            "11111111-1111-1111-1111-111111111111", "--source-root", "unused-published"];
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync(args, output));
+        await Assert.ThrowsAsync<ArgumentException>(() => YzpCutoverSchemaCommand.RunAsync([.. args, "--confirm-sha", "bad"], output));
+        Assert.Empty(output.ToString());
+    }
+
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
-        RowTable("config_custom_page"), RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
+        RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
+        RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
         RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true)),
     ]);
 

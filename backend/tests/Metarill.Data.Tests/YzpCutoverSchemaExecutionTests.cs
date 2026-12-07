@@ -1,0 +1,200 @@
+using System.Data;
+using System.Data.Common;
+using Metarill.Core.Metadata;
+using Metarill.Data.Schema;
+using Xunit;
+
+namespace Metarill.Data.Tests;
+
+public sealed partial class DescendingIndexSchemaTests
+{
+    /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
+    [Fact]
+    public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
+    {
+        var fixture = new CutoverFixture();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var again = await new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid).PreviewYzpCutoverAsync(fixture.Published);
+        Assert.NotEqual(review.Plan.Id, again.Plan.Id);
+        Assert.Equal(review.Confirmation, again.Confirmation);
+        Assert.Equal(11, review.Plan.Changes.Count);
+        Assert.DoesNotContain(review.Plan.Changes, edit => edit.Table is "config_first_menu" or "config_second_menu");
+        var password = Assert.Single(review.Plan.Changes, edit => edit.Column == "password");
+        Assert.Contains("varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'old' COMMENT '旧列'", password.Sql);
+        Assert.EndsWith("COLUMN_FORMAT DEFAULT", password.Sql);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(review.Plan));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyYzpCutoverAsync(review.Plan, new string('0', 64)));
+        Assert.Equal(0, fixture.Provider.Ddl);
+
+        var applied = await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
+        Assert.True(applied.Succeeded);
+        Assert.Equal(11, applied.AppliedStatements);
+        Assert.Equal(1, fixture.Provider.Locks);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+        Assert.Contains("legacy retained", fixture.Definition("yz_manager"));
+    }
+
+    /// <summary>DDL 的已完成数量来自实际回执。中途失败后只执行重新预览确认的剩余差异。</summary>
+    [Fact]
+    public async Task Yzp_cutover_partial_ddl_requires_a_fresh_review_and_resumes_missing_changes()
+    {
+        var fixture = new CutoverFixture { FailAttempt = 3 };
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var failure = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation));
+        Assert.Equal(2, failure.Result.AppliedStatements);
+        Assert.False(failure.Result.Succeeded);
+
+        fixture.FailAttempt = null;
+        var fresh = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.Equal(9, fresh.Plan.Changes.Count);
+        Assert.NotEqual(review.Confirmation, fresh.Confirmation);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyYzpCutoverAsync(fresh.Plan, review.Confirmation));
+        Assert.Equal(3, fixture.Provider.Ddl);
+        Assert.Equal(9, (await service.ApplyYzpCutoverAsync(fresh.Plan, fresh.Confirmation)).AppliedStatements);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Yzp_cutover_checks_unmanaged_schema_before_and_after_ddl(bool after)
+    {
+        var fixture = new CutoverFixture();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        if (after) fixture.ChangeOtherTableAt = 11;
+        else fixture.AddUnexpectedColumn();
+        var error = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation));
+        Assert.Equal(after ? 11 : 0, error.Result.AppliedStatements);
+        Assert.Contains(after ? "审核范围外" : "预览后发生变化", error.InnerException!.Message);
+    }
+
+    [Fact]
+    public async Task Yzp_cutover_rejects_missing_or_foreign_binding_and_binds_index_layout()
+    {
+        var fixture = new CutoverFixture();
+        using var session = Session(fixture.Provider);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SchemaService(session).PreviewYzpCutoverAsync(fixture.Published));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SchemaService(session, expectedServerUuid: "foreign").PreviewYzpCutoverAsync(fixture.Published));
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var original = await service.PreviewYzpCutoverAsync(fixture.Published);
+        fixture.Provider.DefaultRowFormat = "COMPRESSED";
+        var newLayout = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.Equal(original.Plan.BeforeFingerprint, newLayout.Plan.BeforeFingerprint);
+        Assert.NotEqual(original.Confirmation, newLayout.Confirmation);
+        Assert.Equal(0, fixture.Provider.Ddl);
+    }
+
+    /// <summary>模拟只提供 SHOW CREATE、信息模式及 DDL 后状态，实际比较器、结构锁和执行器仍为产品实现。</summary>
+    private sealed class CutoverFixture
+    {
+        private sealed record Column(string Name, string Type, bool Nullable = true, string? Charset = null,
+            string? Collation = null, string? Default = null, string Comment = "");
+        private static readonly string[] Foundations = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
+        private readonly Dictionary<string, List<Column>> tables = new(StringComparer.Ordinal);
+        internal RecordingProvider Provider { get; } = new();
+        internal MetadataCatalog Published { get; } = new() { YzProjectId = "998" };
+        internal int? FailAttempt { get; set; }
+        internal int? ChangeOtherTableAt { get; set; }
+
+        internal CutoverFixture()
+        {
+            foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
+                tables.Add(table, [new("id", "bigint", false)]);
+            tables["config_second_menu"].Add(new("config_first_menu_id", "varchar(50)"));
+            tables["config_page"].Add(new("config_first_menu_id", "varchar(50)"));
+            tables["yz_role_permission"].Add(new("config_second_menu_id", "varchar(50)"));
+            tables["config_custom_page"].Add(new("is_query", "int", false, Default: "0"));
+            tables["yz_manager"].Add(new("password", "varchar(50)", false, "utf8mb4", "utf8mb4_bin", "old", "旧列"));
+            tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
+
+            foreach (var table in Foundations.Concat(["config_page", "config_table", "config_custom_page", "yz_role_permission", "yz_manager"]))
+            {
+                Published.ConfigTables.Add(new() { Id = table, TableName = table });
+                Field(table, "id", "int64", required: true);
+            }
+            foreach (var table in new[] { "config_page", "config_table", "config_custom_page" }) Field(table, "yz_admin_type_id", "int64");
+            Field("config_custom_page", "is_query", "int32");
+            foreach (var column in new[] { "config_menu_id", "config_page_id", "config_button_id" })
+                Field("yz_role_permission", column, "int64");
+            Field("yz_manager", "password", "string", length: "255");
+            Provider.ReadSchema = Read;
+            Provider.ApplyDdl = Apply;
+        }
+
+        private void Field(string table, string column, string type, bool required = false, string length = "") =>
+            Published.ConfigColumns.Add(new() { Id = table + "_" + column, ConfigTableId = table, ColumnName = column,
+                LogicalType = type, IsDbNotNull = required ? 1 : 0, ColumnLength = length });
+
+        internal void AddUnexpectedColumn() => tables["config_first_menu"].Add(new("legacy_change", "int"));
+
+        private void Apply(string sql)
+        {
+            if (Provider.Ddl == FailAttempt) throw new InvalidOperationException("合成DDL中途失败。");
+            var names = sql.Split('`');
+            var table = names[1];
+            if (sql.StartsWith("CREATE TABLE ", StringComparison.Ordinal)) tables.Add(table, [new("id", "bigint", false)]);
+            else if (sql.Contains(" ADD COLUMN ", StringComparison.Ordinal)) tables[table].Add(new(names[3], "bigint"));
+            else if (table == "yz_manager" && names[3] == "password")
+                tables[table][1] = tables[table][1] with { Type = "varchar(255)" };
+            else throw new InvalidOperationException("出现超出接管范围的DDL。");
+            if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();
+        }
+
+        internal string Definition(string name)
+        {
+            var columns = tables[name].Select(column =>
+                $"`{column.Name}` {column.Type}" + (column.Charset is { } charset ? $" CHARACTER SET {charset} COLLATE {column.Collation}" : "") +
+                (column.Nullable ? "" : " NOT NULL") + (column.Default is { } value ? $" DEFAULT '{value}'" : "") +
+                (column.Comment.Length == 0 ? "" : $" COMMENT '{column.Comment}'") +
+                (name == "yz_manager" && column.Name == "password" ? " COLUMN_FORMAT DEFAULT" : ""));
+            return $"CREATE TABLE `{name}` (\n  " + string.Join(",\n  ", columns.Append("PRIMARY KEY (`id`)")) +
+                "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+        }
+
+        private DbDataReader? Read(string sql, DbParameterCollection parameters)
+        {
+            if (sql.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))
+            {
+                var result = Table("table_type", "engine", "row_format", "maxlen", "page_size");
+                if (tables.ContainsKey((string)parameters["@table"].Value!)) result.Rows.Add("BASE TABLE", "InnoDB", "Dynamic", 4, 16384);
+                return result.CreateDataReader();
+            }
+            if (sql.StartsWith("SELECT COLUMN_NAME,COLUMN_TYPE", StringComparison.Ordinal))
+            {
+                var result = Table("name", "type", "nullable", "key", "default", "extra", "logical", "charset", "collation", "comment", "maxlen");
+                foreach (var column in tables[(string)parameters["@table"].Value!])
+                    result.Rows.Add(column.Name, column.Type, column.Nullable ? "YES" : "NO", column.Name == "id" ? "PRI" : "",
+                        (object?)column.Default ?? DBNull.Value, "", column.Type.Split('(')[0], (object?)column.Charset ?? DBNull.Value,
+                        (object?)column.Collation ?? DBNull.Value, column.Comment, column.Charset is null ? DBNull.Value : 4);
+                return result.CreateDataReader();
+            }
+            if (sql.StartsWith("SHOW CREATE TABLE ", StringComparison.Ordinal))
+            {
+                var name = sql.Split('`')[1];
+                var result = Table("name", "ddl");
+                result.Rows.Add(name, Definition(name));
+                return result.CreateDataReader();
+            }
+            if (sql.StartsWith("SHOW INDEX FROM ", StringComparison.Ordinal))
+            {
+                var result = Table("Key_name", "Non_unique", "Seq_in_index", "Column_name", "Collation", "Sub_part", "Index_type", "Visible");
+                result.Rows.Add("PRIMARY", 0, 1, "id", "A", DBNull.Value, "BTREE", "YES");
+                return result.CreateDataReader();
+            }
+            return null;
+        }
+
+        private static DataTable Table(params string[] fields)
+        {
+            var table = new DataTable();
+            foreach (var field in fields) table.Columns.Add(field, typeof(object));
+            return table;
+        }
+    }
+}

@@ -1,0 +1,171 @@
+using System.Globalization;
+using Metarill.Core.Metadata;
+
+namespace Metarill.Data.Schema;
+
+/// <summary>固定旧 YZP 接管结构。离线预检和现场执行使用同一组表、字段及兼容规则。</summary>
+public static class YzpCutoverSchema
+{
+    private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
+    private static readonly (string Table, string[] Columns)[] CutoverColumns =
+    [
+        ("config_table", ["yz_admin_type_id"]),
+        ("config_page", ["yz_admin_type_id"]),
+        ("config_custom_page", ["yz_admin_type_id", "is_query"]),
+        ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
+    ];
+
+    public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(
+        ["config_first_menu", "config_second_menu", "yz_manager", .. CutoverColumns.Select(item => item.Table), .. FoundationTables]);
+
+    public sealed record Change(string Kind, string Table, string? Column, string? From, string? To);
+    public sealed record Inspection(string Database, string SnapshotFingerprint, string PlatformSchemaFingerprint, IReadOnlyList<Change> Changes);
+    internal sealed record Plan(DatabaseSchema Desired, string PlatformSchemaFingerprint, IReadOnlyList<SchemaChange> Sql, IReadOnlyList<Change> Changes);
+
+    /// <summary>离线快照仅提供差异对象清单，现有物理列的可执行 SQL 在目标连接上生成。</summary>
+    public static Inspection Inspect(SchemaInspectionSnapshot snapshot, MetadataCatalog published)
+    {
+        if (snapshot.Provider != "mysql" || snapshot.Schema is null || snapshot.Schema.Tables is null ||
+            snapshot.Fingerprint != MySqlSchemaPlanner.Fingerprint(snapshot.Schema))
+            throw new InvalidOperationException("需要带有效摘要的 MySQL 物理快照。");
+        var plan = Build(snapshot.Schema, published);
+        return new(snapshot.Schema.Database, snapshot.Fingerprint, plan.PlatformSchemaFingerprint, plan.Changes);
+    }
+
+    /// <summary>已存在的基础表只能核验。旧表只新增固定字段，密码扩宽沿用原物理列声明。</summary>
+    internal static Plan Build(DatabaseSchema current, MetadataCatalog published)
+    {
+        var platform = MySqlSchemaPlanner.Compile(published, current.Database);
+        var actualTables = current.Tables.ToDictionary(table => table.Name, StringComparer.OrdinalIgnoreCase);
+        var models = platform.Tables.ToDictionary(table => table.Name, StringComparer.Ordinal);
+        TableSchema Required(string table) => actualTables.TryGetValue(table, out var actual) && actual.Name == table
+            ? actual : throw new InvalidOperationException($"物理快照缺少精确的旧库表 {table}。");
+
+        _ = Required("config_first_menu");
+        _ = RequiredColumn(Required("config_second_menu"), "config_first_menu_id");
+        _ = RequiredColumn(Required("config_page"), "config_first_menu_id");
+        _ = RequiredColumn(Required("yz_role_permission"), "config_second_menu_id");
+
+        var desired = new List<TableSchema>();
+        var statements = new List<SchemaChange>();
+        var changes = new List<Change>();
+        foreach (var table in FoundationTables)
+        {
+            var expected = models[table];
+            if (actualTables.TryGetValue(table, out var actual) && actual.Name != table)
+                throw new InvalidOperationException($"物理表 {actual.Name} 与目标表 {table} 存在大小写冲突。");
+            if (actual?.Columns.Any(column => !column.Nullable && !column.Generated && column.DefaultSql is null &&
+                !expected.Columns.Any(known => known.Name.Equals(column.Name, StringComparison.OrdinalIgnoreCase))) == true)
+                throw new InvalidOperationException($"已有基础表 {table} 含发布模型之外的必填列，需先核对该表的结构。");
+            var difference = Compare(expected);
+            if (difference.Count != 0 && (actual is not null || difference.Count != 1 || difference[0].Kind != "createTable"))
+                throw new InvalidOperationException($"已有基础表 {table} 与发布模型有差异，需先核对该表的结构。");
+            if (difference.Count != 0) changes.Add(new("createTable", table, null, null, null));
+            desired.Add(expected);
+            statements.AddRange(difference);
+        }
+        foreach (var (table, columns) in CutoverColumns)
+        {
+            var existing = Required(table);
+            var selected = columns.Select(column =>
+            {
+                var configured = RequiredColumn(models[table], column);
+                // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
+                if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)
+                    return configured;
+                if (query.StoreType != configured.StoreType || query.Generated || query.PrimaryKey)
+                    throw new InvalidOperationException("旧自定义页查询开关需要先核对实际列定义。");
+                return query;
+            }).ToArray();
+            var target = new TableSchema(table, selected);
+            var difference = Compare(target);
+            foreach (var change in difference)
+            {
+                if (change.Kind != "addColumn" || change.Column is null)
+                    throw new InvalidOperationException($"现有字段 {table}.{change.Column} 与发布模型有差异，需单独核对。");
+                changes.Add(new("addColumn", table, change.Column, null, selected.Single(column => column.Name == change.Column).StoreType));
+            }
+            desired.Add(target);
+            statements.AddRange(difference);
+        }
+
+        var manager = Required("yz_manager");
+        var password = RequiredColumn(manager, "password");
+        var targetPassword = RequiredColumn(models[manager.Name], password.Name);
+        if (password.Generated || password.PrimaryKey || !TryVarcharLength(password.StoreType, out var currentLength) ||
+            !TryVarcharLength(targetPassword.StoreType, out var targetLength))
+            throw new InvalidOperationException("旧账号密码列不是可安全扩宽的 VARCHAR。");
+        var desiredPassword = currentLength < targetLength ? password with { StoreType = targetPassword.StoreType } : password;
+        var passwords = new TableSchema(manager.Name, [desiredPassword]);
+        if (currentLength < targetLength)
+        {
+            var change = Compare(passwords).Single();
+            if (change.Kind != "widenColumn") throw new InvalidOperationException("密码列未生成受管的安全扩宽计划。");
+            // 比较器先核对扩宽和索引。在现场 SQL 中只替换 SHOW CREATE 的类型，保留服务器返回的全部列选项。
+            if (manager.SnapshotDefinition is { } definition)
+            {
+                var suffix = PasswordSuffix(definition, password.Name, password.StoreType, current.NoBackslashEscapes);
+                change = change with { Sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(manager.Name)} MODIFY COLUMN " +
+                    $"{MySqlSchemaPlanner.Quote(password.Name)} {desiredPassword.StoreType}{suffix}" };
+            }
+            statements.Add(change);
+            changes.Add(new("widenColumn", manager.Name, password.Name, password.StoreType, targetPassword.StoreType));
+        }
+        desired.Add(passwords);
+        return new(new(current.Database, desired.ToArray()), MySqlSchemaPlanner.Fingerprint(platform), statements.ToArray(), changes.ToArray());
+
+        IReadOnlyList<SchemaChange> Compare(TableSchema expected) =>
+            MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));
+    }
+
+    private static ColumnSchema RequiredColumn(TableSchema table, string column) =>
+        table.Columns.SingleOrDefault(candidate => candidate.Name == column)
+        ?? throw new InvalidOperationException($"结构快照缺少字段 {table.Name}.{column}。");
+
+    private static bool TryVarcharLength(string value, out int length)
+    {
+        length = 0;
+        return value.StartsWith("varchar(", StringComparison.Ordinal) && value.EndsWith(')') &&
+            int.TryParse(value.AsSpan(8, value.Length - 9), NumberStyles.None, CultureInfo.InvariantCulture, out length) && length > 0;
+    }
+
+    /// <summary>对照 SHOW CREATE 核验原表。仅忽略已确认的新增列与密码长度，保留索引、约束及表选项。</summary>
+    internal static void VerifyExistingTables(DatabaseSchema before, DatabaseSchema after, IReadOnlyList<SchemaChange> changes)
+    {
+        foreach (var old in before.Tables)
+        {
+            var actual = after.Tables.SingleOrDefault(table => table.Name == old.Name)
+                ?? throw new InvalidOperationException($"结构核验缺少原表 {old.Name}。");
+            var additions = changes.Where(change => change.Table == old.Name && change.Kind == "addColumn")
+                .Select(change => change.Column!).ToHashSet(StringComparer.Ordinal);
+            var widen = changes.SingleOrDefault(change => change.Table == old.Name && change.Kind == "widenColumn");
+            var oldDefinition = old.SnapshotDefinition ?? throw new InvalidOperationException("旧表缺少 CREATE 定义。");
+            var newDefinition = actual.SnapshotDefinition ?? throw new InvalidOperationException("结构核验缺少 CREATE 定义。");
+            var ignoredOld = new HashSet<string>(StringComparer.Ordinal);
+            if (widen?.Column is { } name)
+            {
+                var originalColumn = RequiredColumn(old, name);
+                var newColumn = RequiredColumn(actual, name);
+                var oldSuffix = PasswordSuffix(oldDefinition, name, originalColumn.StoreType, before.NoBackslashEscapes);
+                var newSuffix = PasswordSuffix(newDefinition, name, newColumn.StoreType, after.NoBackslashEscapes);
+                if (oldSuffix != newSuffix)
+                    throw new InvalidOperationException("密码扩宽后的原列物理属性发生变化。");
+                ignoredOld.Add(name);
+                additions.Add(name);
+            }
+            var sameDefinition = additions.Count == 0 ? oldDefinition == newDefinition :
+                MySqlTableDefinition.WithoutColumns(oldDefinition, ignoredOld, before.NoBackslashEscapes) ==
+                MySqlTableDefinition.WithoutColumns(newDefinition, additions, after.NoBackslashEscapes);
+            if (!sameDefinition)
+                throw new InvalidOperationException($"核验发现 {old.Name} 在审核范围外的结构变化。");
+        }
+    }
+
+    private static string PasswordSuffix(string definition, string column, string type, bool noBackslashEscapes)
+    {
+        var raw = MySqlTableDefinition.ColumnDefinition(definition, column, noBackslashEscapes ? "NO_BACKSLASH_ESCAPES" : null);
+        if (raw is null || !raw.StartsWith(type, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("无法核验密码列在 CREATE 定义中的长度。");
+        return raw[type.Length..];
+    }
+}

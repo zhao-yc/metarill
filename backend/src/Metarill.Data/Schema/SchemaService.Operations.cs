@@ -34,7 +34,7 @@ public sealed partial class SchemaService
         string confirmation, CancellationToken token = default)
     {
         EnsureMySql();
-        if (!_pending.TryGetValue(planId, out var pending) || pending.Operation != scope)
+        if (!_pending.TryGetValue(planId, out var pending) || pending.LegacyCutover || pending.Operation != scope)
             throw new SchemaOperationRejectedException("操作计划不属于当前会话或指定配置，请重新预览。");
         if (!string.Equals(confirmation, pending.Signature, StringComparison.Ordinal))
             throw new SchemaOperationRejectedException("确认摘要与原结构计划不符。");

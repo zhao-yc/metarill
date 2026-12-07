@@ -63,7 +63,22 @@ metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --s
 metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --source-root .
 ```
 
-预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则跳过。已有基础表或归属列存在不兼容的结构差异时停止。输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。结构核验先于实际 DDL，正式扩宽仍需重新核对物理属性和索引。
+预检用元数据编译当前发布结构，输出待建的 `config_menu`、`sys_session`、`sys_agent_grant`、`sys_agent_task`，以及缺失的六个后台和授权引用列。如果旧自定义页表缺少查询开关，也列出 `config_custom_page.is_query`。旧 `yz_manager.password` 短于 255 字符时清单列出扩宽，已达标或更宽则保留原长度。已有基础表或归属列存在不兼容的结构差异时停止。离线输出包含旧物理快照及发布模型的摘要，`readyForApply` 为 `false`。
+
+### 目标库结构计划与执行
+
+`schema-prepare` 在已核验的目标库生成实际 DDL 和 `confirmation`。确认摘要绑定服务器、库名、当前结构、发布模型、DDL 及相关物理布局。完成备份并停止旧应用写入后，`schema-apply` 重新编译现场计划，取得结构锁并再次核对后执行。
+
+```powershell
+$schema = @('--settings', '.local/yzp-target.settings.json', '--server-uuid', $yzpServerUuid, '--source-root', '.')
+metarill cutover schema-prepare @schema > .local/yzp-schema-review.json
+$review = Get-Content .local/yzp-schema-review.json -Raw | ConvertFrom-Json
+metarill cutover schema-apply @schema --confirm-sha $review.confirmation
+```
+
+密码列沿用旧的可空性、默认值、字符集、排序规则和注释，扩宽也检查相关索引的键长。执行后回读受影响结构及原表定义。MySQL DDL 分条生效，失败回执的 `appliedStatements` 统计已收到成功结果的语句数。失败或回执不确定时，以现场重新预览为准，审核剩余差异后继续。全部完成后预览应显示零变更。
+
+2026-12-08 离线回归。模拟连接覆盖同结构重新预览、错误确认、实例与结构漂移、扩宽保留原列属性、部分 DDL 执行后重跑和审核范围外的结构变化。实库演练继续跟踪。
 
 ## 目标库数据预览与写入
 
@@ -98,4 +113,4 @@ metarill cutover data-apply @cutover --confirm-sha $reviewSha256
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
-继续实现显式、可重跑的结构升级。先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核；保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。
+接管演练先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核。保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。
