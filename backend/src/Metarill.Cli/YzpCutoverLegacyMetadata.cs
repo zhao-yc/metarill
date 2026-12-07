@@ -10,10 +10,12 @@ internal static class YzpCutoverLegacyMetadata
 {
     internal sealed record PhysicalColumn(string StoreType, string Declaration);
     internal sealed record Column(long Id, long Table, string Name, string? Physical, string? Length,
-        string? Logical, int? Precision, int? Scale, PhysicalColumn? Observed = null);
+        string? Logical, int? Precision, int? Scale, PhysicalColumn? Observed = null, string? Project = null);
     internal sealed record PageField(long Id, long Page, string? Project);
-    internal sealed record IndexDefinition(long Id, long Table, string? Type, int? Unique);
-    internal sealed record Snapshot(IReadOnlyList<Column> Columns, IReadOnlyList<PageField> PageFields, IReadOnlyList<IndexDefinition> Indexes);
+    internal sealed record IndexDefinition(long Id, long Table, string? Type, int? Unique, string? Project = null);
+    internal sealed record IndexField(long Id, long Index, long Table, long Column, string? Project);
+    internal sealed record Snapshot(IReadOnlyList<Column> Columns, IReadOnlyList<PageField> PageFields, IReadOnlyList<IndexDefinition> Indexes,
+        IReadOnlyList<IndexField>? IndexFields = null);
     internal sealed record Backfill(string Table, string Id, Dictionary<string, object?> From, Dictionary<string, object?> To, object Evidence);
 
     /// <summary>只采信发布文件明确声明的逻辑类型，避免 DTO 自动生成的 string 默认值成为回填依据。</summary>
@@ -48,6 +50,7 @@ internal static class YzpCutoverLegacyMetadata
         {
             var from = new Dictionary<string, object?>();
             var to = new Dictionary<string, object?>();
+            BindProject(project, "config_column", column.Id, column.Project, from, to);
             var logical = column.Logical;
             if (string.IsNullOrWhiteSpace(logical))
             {
@@ -76,28 +79,69 @@ internal static class YzpCutoverLegacyMetadata
                 }
             }
             if (to.Count > 0)
+            {
+                from.Add("config_table_id", Text(column.Table));
                 changes.Add(new("config_column", Text(column.Id), from, to,
                     new { configTableId = Text(column.Table), column.Name, column.Physical, column.Length,
                         column.Logical, column.Precision, column.Scale, column.Observed }));
+            }
         }
         foreach (var field in source.PageFields.OrderBy(row => row.Id))
         {
             if (field.Project == project) continue;
             if (field.Project is not null)
                 throw Unresolved("config_page_column", field.Id, "页面字段项目与父页冲突");
-            changes.Add(new("config_page_column", Text(field.Id), new() { ["yz_project_id"] = null },
+            changes.Add(new("config_page_column", Text(field.Id), new() { ["yz_project_id"] = null, ["config_page_id"] = Text(field.Page) },
                 new() { ["yz_project_id"] = project }, new { configPageId = Text(field.Page) }));
         }
         foreach (var index in source.Indexes.OrderBy(row => row.Id))
         {
-            if (index.Unique is 0 or 1) continue;
-            var original = index.Type?.Trim().ToUpperInvariant();
-            if (index.Unique is not null || original is not ("NORMAL" or "UNIQUE"))
-                throw Unresolved("config_index", index.Id, "索引唯一性标记无效或旧类型无法判定");
-            changes.Add(new("config_index", Text(index.Id), new() { ["is_unique"] = null },
-                new() { ["is_unique"] = original == "UNIQUE" ? 1 : 0 }, new { configTableId = Text(index.Table), index.Type }));
+            var from = new Dictionary<string, object?>();
+            var to = new Dictionary<string, object?>();
+            BindProject(project, "config_index", index.Id, index.Project, from, to);
+            if (index.Unique is not (0 or 1))
+            {
+                var original = index.Type?.Trim().ToUpperInvariant();
+                if (index.Unique is not null || original is not ("NORMAL" or "UNIQUE"))
+                    throw Unresolved("config_index", index.Id, "索引唯一性标记无效或旧类型无法判定");
+                from.Add("is_unique", null);
+                to.Add("is_unique", original == "UNIQUE" ? 1 : 0);
+            }
+            if (to.Count > 0)
+            {
+                from.Add("config_table_id", Text(index.Table));
+                changes.Add(new("config_index", Text(index.Id), from, to, new { configTableId = Text(index.Table), index.Type }));
+            }
+        }
+        if (source.IndexFields is { Count: > 0 } indexFields)
+        {
+            var indexes = source.Indexes.ToDictionary(row => row.Id);
+            var columns = source.Columns.ToDictionary(row => row.Id);
+            foreach (var field in indexFields.OrderBy(row => row.Id))
+            {
+                if (!indexes.TryGetValue(field.Index, out var index) || index.Table != field.Table ||
+                    !columns.TryGetValue(field.Column, out var column) || column.Table != field.Table)
+                    throw Unresolved("config_index_column", field.Id, "索引和配置字段必须来自同一活动表");
+                var from = new Dictionary<string, object?>();
+                var to = new Dictionary<string, object?>();
+                BindProject(project, "config_index_column", field.Id, field.Project, from, to);
+                if (to.Count == 0) continue;
+                from.Add("config_index_id", Text(field.Index));
+                from.Add("config_column_id", Text(field.Column));
+                changes.Add(new("config_index_column", Text(field.Id), from, to, new { configTableId = Text(field.Table) }));
+            }
         }
         return changes;
+    }
+
+    /// <summary>只有缺失的项目列能按当前活动父级补齐，历史冲突值继续保留供核对。</summary>
+    private static void BindProject(string project, string table, long id, string? existing,
+        Dictionary<string, object?> from, Dictionary<string, object?> to)
+    {
+        if (existing == project) return;
+        if (existing is not null) throw Unresolved(table, id, "项目归属与活动父记录冲突");
+        from.Add("yz_project_id", null);
+        to.Add("yz_project_id", project);
     }
 
     /// <summary>逐列核对写后的目标值，防止其它同样合法的类型或唯一性值被误判为已写入。</summary>
@@ -109,19 +153,24 @@ internal static class YzpCutoverLegacyMetadata
         var columns = current.Columns.ToDictionary(row => Text(row.Id));
         var pageFields = current.PageFields.ToDictionary(row => Text(row.Id));
         var indexes = current.Indexes.ToDictionary(row => Text(row.Id));
+        var indexFields = (current.IndexFields ?? []).ToDictionary(row => Text(row.Id));
         foreach (var change in changes)
         {
             IReadOnlyDictionary<string, object?>? actual = change.Table switch
             {
                 "config_column" when columns.TryGetValue(change.Id, out var column) => new Dictionary<string, object?>
-                { ["logical_type"] = column.Logical, ["precision"] = column.Precision, ["scale"] = column.Scale },
+                { ["logical_type"] = column.Logical, ["precision"] = column.Precision, ["scale"] = column.Scale,
+                    ["yz_project_id"] = column.Project, ["config_table_id"] = Text(column.Table) },
                 "config_page_column" when pageFields.TryGetValue(change.Id, out var pageField) => new Dictionary<string, object?>
-                { ["yz_project_id"] = pageField.Project },
+                { ["yz_project_id"] = pageField.Project, ["config_page_id"] = Text(pageField.Page) },
                 "config_index" when indexes.TryGetValue(change.Id, out var index) => new Dictionary<string, object?>
-                { ["is_unique"] = index.Unique },
+                { ["is_unique"] = index.Unique, ["yz_project_id"] = index.Project, ["config_table_id"] = Text(index.Table) },
+                "config_index_column" when indexFields.TryGetValue(change.Id, out var field) => new Dictionary<string, object?>
+                { ["yz_project_id"] = field.Project, ["config_index_id"] = Text(field.Index), ["config_column_id"] = Text(field.Column) },
                 _ => null,
             };
-            if (actual is null || change.To.Any(field => !Equals(actual[field.Key], field.Value)))
+            if (actual is null || change.To.Any(field => !Equals(actual[field.Key], field.Value)) ||
+                change.From.Any(field => !change.To.ContainsKey(field.Key) && !Equals(actual[field.Key], field.Value)))
                 throw Unresolved(change.Table, YzpCutoverWritePlan.Id(change.Id), "提交前回读与审核回填值不一致");
         }
     }

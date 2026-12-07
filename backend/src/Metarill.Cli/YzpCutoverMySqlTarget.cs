@@ -15,13 +15,16 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     DbTransaction transaction, MySqlDatabaseProvider provider, bool lockRows) : ITargetTransaction
 {
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
-    private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index"];
+    private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
     [
         ("config_column.logical_type",
             "SELECT c.id " + ColumnJoin + ColumnScope +
             "AND (c.`logical_type` IS NULL OR TRIM(c.`logical_type`) = '') LIMIT 1"),
+        ("config_column.yz_project_id",
+            "SELECT c.id " + ColumnJoin + ColumnScope +
+            "AND (c.yz_project_id IS NULL OR CAST(c.yz_project_id AS BINARY) <> CAST(@p0 AS BINARY)) LIMIT 1"),
         ("config_column.precision/scale",
             "SELECT c.id " + ColumnJoin + ColumnScope +
             "AND c.`logical_type` = 'decimal' AND (c.`precision` IS NULL OR c.`scale` IS NULL) LIMIT 1"),
@@ -31,6 +34,14 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         ("config_index.is_unique",
             "SELECT i.id " + IndexScope +
             "AND (i.`is_unique` IS NULL OR i.`is_unique` NOT IN (0, 1)) LIMIT 1"),
+        ("config_index.yz_project_id",
+            "SELECT i.id " + IndexScope +
+            "AND (i.yz_project_id IS NULL OR CAST(i.yz_project_id AS BINARY) <> CAST(@p0 AS BINARY)) LIMIT 1"),
+        ("config_index_column.yz_project_id",
+            "SELECT f.id " + IndexFieldScope +
+            "AND (f.yz_project_id IS NULL OR CAST(f.yz_project_id AS BINARY) <> CAST(@p0 AS BINARY) " +
+            "OR NOT EXISTS(SELECT 1 FROM config_column c WHERE CAST(c.id AS BINARY) = CAST(f.config_column_id AS BINARY) " +
+            "AND CAST(c.config_table_id AS BINARY) = CAST(t.id AS BINARY) AND c.delete_no IS NULL)) LIMIT 1"),
     ]);
     private readonly SnowflakeIdGenerator ids = new();
     private bool verifiedTables;
@@ -280,7 +291,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             await InsertAsync("yz_role_permission", ids.NextId(), row, token);
         }
         foreach (var backfill in changes.MetadataBackfills)
-            await WriteBackfillAsync(backfill, token);
+            await WriteBackfillAsync(backfill, token, preserveUpdateTime: true);
         foreach (var backfill in changes.FileRelationBackfills)
             await WriteBackfillAsync(backfill, token, preserveUpdateTime: true);
         foreach (var backfill in changes.RealmProjectBackfills)

@@ -19,7 +19,7 @@ public sealed partial class YzpCutoverWriteTests
     public void Template_activation_checks_the_current_projects_pending_metadata()
     {
         var checks = YzpCutoverMySqlTarget.LegacyMetadataChecks.ToDictionary(check => check.Field, check => check.Sql);
-        Assert.Equal(4, checks.Count);
+        Assert.Equal(7, checks.Count);
         Assert.Contains("`logical_type` IS NULL", checks["config_column.logical_type"]);
         Assert.Contains("`precision` IS NULL OR c.`scale` IS NULL", checks["config_column.precision/scale"]);
         Assert.Contains("CAST(f.yz_project_id AS BINARY) <> CAST(@p0 AS BINARY)", checks["config_page_column.yz_project_id"]);
@@ -27,6 +27,10 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Contains("CAST(c.config_table_id AS BINARY)", checks["config_column.logical_type"]);
         Assert.Contains("CAST(f.config_page_id AS BINARY)", checks["config_page_column.yz_project_id"]);
         Assert.Contains("CAST(i.config_table_id AS BINARY)", checks["config_index.is_unique"]);
+        Assert.Contains("c.yz_project_id IS NULL", checks["config_column.yz_project_id"]);
+        Assert.Contains("i.yz_project_id IS NULL", checks["config_index.yz_project_id"]);
+        Assert.Contains("CAST(i.id AS BINARY) = CAST(f.config_index_id AS BINARY)", checks["config_index_column.yz_project_id"]);
+        Assert.Contains("CAST(c.config_table_id AS BINARY) = CAST(t.id AS BINARY)", checks["config_index_column.yz_project_id"]);
         Assert.All(checks.Values, sql =>
         {
             Assert.StartsWith("SELECT ", sql);
@@ -468,11 +472,17 @@ public sealed partial class YzpCutoverWriteTests
                         Logical = (string?)backfill.To.GetValueOrDefault("logical_type", row.Logical),
                         Precision = (int?)backfill.To.GetValueOrDefault("precision", row.Precision),
                         Scale = (int?)backfill.To.GetValueOrDefault("scale", row.Scale),
+                        Project = (string?)backfill.To.GetValueOrDefault("yz_project_id", row.Project),
                     }).ToArray() },
                     "config_page_column" => snapshot with { PageFields = snapshot.PageFields.Select(row => row.Id != id ? row :
                         row with { Project = (string)backfill.To["yz_project_id"]! }).ToArray() },
-                    "config_index" => snapshot with { Indexes = snapshot.Indexes.Select(row => row.Id != id ? row :
-                        row with { Unique = ChangeIndexReadback ? 1 - (int)backfill.To["is_unique"]! : (int)backfill.To["is_unique"]! }).ToArray() },
+                    "config_index" => snapshot with { Indexes = snapshot.Indexes.Select(row => row.Id != id ? row : row with
+                    {
+                        Unique = ChangeIndexReadback ? 1 - (int)backfill.To["is_unique"]! : (int?)backfill.To.GetValueOrDefault("is_unique", row.Unique),
+                        Project = (string?)backfill.To.GetValueOrDefault("yz_project_id", row.Project),
+                    }).ToArray() },
+                    "config_index_column" => snapshot with { IndexFields = snapshot.IndexFields!.Select(row => row.Id != id ? row :
+                        row with { Project = (string)backfill.To["yz_project_id"]! }).ToArray() },
                     _ => throw new InvalidOperationException("测试回填表不在范围内。"),
                 };
             }

@@ -94,7 +94,7 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => YzpCutoverLegacyMetadata.Compare("101", types, new([field], [], [])));
         var proven = field with { Observed = new("bigint", "bigint") };
         Assert.Equal("int64", Assert.Single(YzpCutoverLegacyMetadata.Compare("101", types, new([proven], [], []))).To["logical_type"]);
-        var decimalField = new Column(ExactId, 103, "amount", "decimal", "", null, null, null, new("decimal", "decimal(22,7)"));
+        var decimalField = new Column(ExactId, 103, "amount", "decimal", "", null, null, null, new("decimal", "decimal(22,7)"), Project: "101");
         var amount = Assert.Single(YzpCutoverLegacyMetadata.Compare("101", types, new([decimalField], [], [])));
         Assert.Equal(22, amount.To["precision"]);
         Assert.Equal(7, amount.To["scale"]);
@@ -107,7 +107,7 @@ public sealed partial class YzpCutoverWriteTests
         const long table = 1679390851269271554;
         const long id = 1679391146179174402;
         var types = new Dictionary<(long, long, string), string> { [(table, id, "sort_no")] = "int32" };
-        var field = new Column(id, table, "sort_no", "nvarchar", "50", null, null, null, new("varchar", "varchar(50)"));
+        var field = new Column(id, table, "sort_no", "nvarchar", "50", null, null, null, new("varchar", "varchar(50)"), Project: "101");
         Assert.Throws<InvalidOperationException>(() => Compare("101", types, new([field], [], [])));
 
         var afterDdl = field with { Observed = new("int", "int") };
@@ -145,11 +145,64 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Equal(0, target.Writes);
     }
 
+    /// <summary>旧字段在逻辑类型透传或已回填的情况下仍补项目，索引字段与其父索引使用同一父表。</summary>
+    [Fact]
+    public async Task Parent_projects_are_preserved_across_field_and_index_reads()
+    {
+        var plan = Create(switchTemplateVersion: true, backfillLegacyMetadata: true);
+        var snapshot = LegacyOwnership();
+        var target = new MemoryTarget(plan) { Template = new(OldV8Version, "v8"), LegacyMetadata = snapshot };
+        var review = await PreviewAsync(plan, Database, target, default);
+        var updates = review.Changes.MetadataBackfills;
+        Assert.Equal(["config_column", "config_index", "config_index_column"], updates.Select(update => update.Table).ToArray());
+        Assert.All(updates, row => Assert.Equal("101", Assert.Single(row.To).Value));
+        Assert.Equal("103", updates[0].From["config_table_id"]);
+        Assert.Equal("9007199254740993", updates[2].From["config_column_id"]);
+        await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
+        Assert.Equal(1, target.Commits);
+        Assert.Equal("101", target.LegacyMetadata!.Columns[0].Project);
+        Assert.Equal("101", target.LegacyMetadata.Indexes[0].Project);
+        Assert.Equal("101", target.LegacyMetadata.IndexFields![0].Project);
+        Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
+    }
+
+    /// <summary>跨项目值与另一表的索引字段不得被重新归属。审核后父级变化停止执行。</summary>
+    [Theory]
+    [InlineData("column-project")]
+    [InlineData("index-project")]
+    [InlineData("index-field-project")]
+    [InlineData("index-field-table")]
+    [InlineData("parent-drift")]
+    public async Task Parent_project_backfill_stops_when_legacy_relationships_conflict(string scenario)
+    {
+        var plan = Create(backfillLegacyMetadata: true);
+        var snapshot = LegacyOwnership();
+        var target = new MemoryTarget(plan) { LegacyMetadata = snapshot };
+        var review = await PreviewAsync(plan, Database, target, default);
+        target.LegacyMetadata = scenario switch
+        {
+            "column-project" => snapshot with { Columns = [snapshot.Columns[0] with { Project = "202" }] },
+            "index-project" => snapshot with { Indexes = [snapshot.Indexes[0] with { Project = "202" }] },
+            "index-field-project" => snapshot with { IndexFields = [snapshot.IndexFields![0] with { Project = "202" }] },
+            "index-field-table" => snapshot with { IndexFields = [snapshot.IndexFields![0] with { Table = 203 }] },
+            _ => snapshot with { Columns = [snapshot.Columns[0] with { Table = 203 }],
+                Indexes = [snapshot.Indexes[0] with { Table = 203 }], IndexFields = [snapshot.IndexFields![0] with { Table = 203 }] },
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, target, ReviewDigest(review), default));
+        Assert.Equal(0, target.Writes);
+        Assert.Equal(0, target.Commits);
+    }
+
+    private static Snapshot LegacyOwnership() => new(
+        [new(ExactId, 103, "code_id", "nvarchar", "24", "string", null, null)], [],
+        [new(ExactId + 1, 103, "NORMAL", 0)],
+        [new(ExactId + 2, ExactId + 1, 103, ExactId, null)]);
+
     private static Snapshot LegacyFixture() => new(
-        [new(ExactId, 103, "code_id", "nvarchar", "24", null, null, null),
-         new(ExactId + 1, 103, "tag_id", "int", "", " ", null, null),
-         new(ExactId + 2, 103, "amount", "decimal", "14,4", null, 14, null),
-         new(ExactId + 3, 103, "rate", "double", "", "double", null, null)],
+        [new(ExactId, 103, "code_id", "nvarchar", "24", null, null, null, Project: "101"),
+         new(ExactId + 1, 103, "tag_id", "int", "", " ", null, null, Project: "101"),
+         new(ExactId + 2, 103, "amount", "decimal", "14,4", null, 14, null, Project: "101"),
+         new(ExactId + 3, 103, "rate", "double", "", "double", null, null, Project: "101")],
         [new(ExactId, 104, null), new(ExactId + 1, 105, "101")],
-        [new(ExactId, 103, "NORMAL", null), new(ExactId + 1, 103, " UNIQUE ", null), new(ExactId + 2, 103, "NORMAL", 0)]);
+        [new(ExactId, 103, "NORMAL", null, "101"), new(ExactId + 1, 103, " UNIQUE ", null, "101"), new(ExactId + 2, 103, "NORMAL", 0, "101")]);
 }

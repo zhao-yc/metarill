@@ -14,6 +14,10 @@ internal sealed partial class YzpCutoverMySqlTarget
         "WHERE CAST(p.yz_project_id AS BINARY) = CAST(@p0 AS BINARY) AND p.delete_no IS NULL AND f.delete_no IS NULL ";
     private const string IndexScope = "FROM config_index i JOIN config_table t ON CAST(t.id AS BINARY) = CAST(i.config_table_id AS BINARY) " +
         "WHERE CAST(t.yz_project_id AS BINARY) = CAST(@p0 AS BINARY) AND t.delete_no IS NULL AND i.delete_no IS NULL ";
+    private const string IndexFieldScope = "FROM config_index_column f JOIN config_index i " +
+        "ON CAST(i.id AS BINARY) = CAST(f.config_index_id AS BINARY) " +
+        "JOIN config_table t ON CAST(t.id AS BINARY) = CAST(i.config_table_id AS BINARY) " +
+        "WHERE CAST(t.yz_project_id AS BINARY) = CAST(@p0 AS BINARY) AND t.delete_no IS NULL AND i.delete_no IS NULL AND f.delete_no IS NULL ";
 
     /// <summary>沿活动的表或父页限定项目，执行前及提交前在同一事务锁定复读。</summary>
     private async Task<Snapshot> ReadLegacyMetadataAsync(CancellationToken token)
@@ -22,14 +26,15 @@ internal sealed partial class YzpCutoverMySqlTarget
         var observed = plan.Project == PlatformProjectId ? await ReadLocalPlatformTypesAsync(project, token) : [];
         var columns = new List<Column>();
         await using (var command = Command(
-            "SELECT c.id,c.config_table_id,c.column_name,c.column_type,c.column_length,c.logical_type,c.precision,c.scale " +
+            "SELECT c.id,c.config_table_id,c.column_name,c.column_type,c.column_length,c.logical_type,c.precision,c.scale,c.yz_project_id " +
             ColumnJoin + ColumnScope + LockClause, project))
         await using (var reader = await command.ExecuteReaderAsync(token))
             while (await reader.ReadAsync(token))
             {
                 var id = ReadId(reader, 0);
                 columns.Add(new(id, ReadId(reader, 1), ReadText(reader, 2) ?? "", ReadText(reader, 3),
-                    ReadText(reader, 4), ReadText(reader, 5), ReadNumber(reader, 6), ReadNumber(reader, 7), observed.GetValueOrDefault(id)));
+                    ReadText(reader, 4), ReadText(reader, 5), ReadNumber(reader, 6), ReadNumber(reader, 7), observed.GetValueOrDefault(id),
+                    ReadText(reader, 8)));
             }
 
         var pageFields = new List<PageField>();
@@ -42,13 +47,20 @@ internal sealed partial class YzpCutoverMySqlTarget
 
         var indexes = new List<IndexDefinition>();
         await using (var command = Command(
-            "SELECT i.id,i.config_table_id,i.index_type,CAST(i.is_unique AS SIGNED) " +
+            "SELECT i.id,i.config_table_id,i.index_type,CAST(i.is_unique AS SIGNED),i.yz_project_id " +
             IndexScope + LockClause, project))
         await using (var reader = await command.ExecuteReaderAsync(token))
             while (await reader.ReadAsync(token))
-                indexes.Add(new(ReadId(reader, 0), ReadId(reader, 1), ReadText(reader, 2), ReadNumber(reader, 3)));
+                indexes.Add(new(ReadId(reader, 0), ReadId(reader, 1), ReadText(reader, 2), ReadNumber(reader, 3), ReadText(reader, 4)));
 
-        return new(columns, pageFields, indexes);
+        var indexFields = new List<IndexField>();
+        await using (var command = Command(
+            "SELECT f.id,f.config_index_id,i.config_table_id,f.config_column_id,f.yz_project_id " + IndexFieldScope + LockClause, project))
+        await using (var reader = await command.ExecuteReaderAsync(token))
+            while (await reader.ReadAsync(token))
+                indexFields.Add(new(ReadId(reader, 0), ReadId(reader, 1), ReadId(reader, 2), ReadId(reader, 3), ReadText(reader, 4)));
+
+        return new(columns, pageFields, indexes, indexFields);
     }
 
     /// <summary>自举项目的业务表在当前目标库。按实际表列核对旧控件声明与真实类型之间的差异。</summary>
