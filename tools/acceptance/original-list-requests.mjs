@@ -12,6 +12,9 @@ const parentId='9007199254740995',oldId='9007199254740993',newId='90071992547409
 const copyTablePicker='pages/yzp/config_menu-list-2092484830187962370.vue'
 const copyTableMenuRoute='/admin/custom/copy_table/menu_options'
 const columnList='pages/yzp/config_column-list-6217715532627968.vue'
+const customPageList='pages/yzp/config_custom_page-list-2062361618137833473.vue'
+const paymentHistory='pages/yzp/project_payment_record-list-2116392805189423104.vue'
+const commerceLists=new Set(['pages/yzp/project_customer-list-2071000000000001005.vue',paymentHistory])
 const clone=value=>JSON.parse(JSON.stringify(value))
 const key=node=>node?.type==='Identifier'?node.name:node?.type==='StringLiteral'?node.value:null
 
@@ -32,8 +35,9 @@ export function mixinOptions(script,parser,file) {
   const imports=ast.program.body.filter(item=>item.type==='ImportDeclaration').flatMap(item=>item.specifiers.map(specifier=>({item,specifier}))).filter(value=>value.specifier.local.name==='createListPageMixin')
   assert.equal(imports.length,1,'列表工厂必须来自原精确运行时模块');assert.equal(imports[0].item.source.value,'@/common/yzp_runtime/listPageRuntime');assert.equal(imports[0].specifier.type,'ImportSpecifier');assert.equal(imports[0].specifier.imported.name,'createListPageMixin')
   assert.equal(fields.length,1);const field=fields[0];assert.equal(field.value?.type,'ArrayExpression')
-  const hasCandidates=file===copyTablePicker||file===columnList
-  assert.equal(field.value.elements.length,hasCandidates?2:1)
+  const commerce=commerceLists.has(file),hasCandidates=file===copyTablePicker||file===columnList||commerce
+  const remoteOptions=file===customPageList
+  assert.equal(field.value.elements.length,hasCandidates||remoteOptions?2:1,'列表混入数量变化：'+file)
   if (hasCandidates) {
     // 候选由独立运行时加载，分页捕获只执行下面审查过的列表工厂。
     const candidate=field.value.elements[0]
@@ -41,10 +45,15 @@ export function mixinOptions(script,parser,file) {
     assert.equal(candidate.callee.type,'Identifier')
     assert.equal(candidate.callee.name,'createOriginalListOptionsMixin')
   }
-  const call=field.value.elements.at(-1);assert.equal(call?.type,'CallExpression');assert.equal(call.callee.type,'Identifier');assert.equal(call.callee.name,'createListPageMixin');assert.equal(call.arguments.length,1)
+  if(remoteOptions){
+    const candidate=field.value.elements[1]
+    assert.equal(candidate?.type,'CallExpression');assert.equal(candidate.callee.type,'Identifier');assert.equal(candidate.callee.name,'createOriginalRemoteOptionsMixin')
+  }
+  const call=field.value.elements[hasCandidates?1:0];assert.equal(call?.type,'CallExpression');assert.equal(call.callee.type,'Identifier');assert.equal(call.callee.name,'createListPageMixin');assert.equal(call.arguments.length,1)
   const options=call.arguments[0];assert.equal(options.type,'ObjectExpression')
   const names=new Set()
   const literalOptions=new Map([['url','StringLiteral'],['pageSize','NumericLiteral'],['showNetworkError','BooleanLiteral']])
+  if(commerce)literalOptions.set('skeleton','BooleanLiteral')
   const allowed=[...literalOptions.keys(),'request','onLoaded','onParentChanged',...(hasCandidates?['canLoad']:[])]
   let routeExpression
   for(const member of options.properties){
@@ -95,6 +104,7 @@ function execute(script,parser,utils,runtime,file,{pc,parent,action,child=false,
   assert.equal(page.page_sn,/list-([0-9]+)\.vue$/.exec(file)[1])
   const method={page:'getList',pagination:'paginationChange',refresh:'refreshData',filter:'filterList',append:'loadNextPage',reset:'resetFilter',update:'handleDetailChange','save-in-flight':'handleDetailChange'}[action];assert.equal(typeof page[method],'function',file+'原方法缺失：'+method)
   if(action==='reset'){page.filters={original:'清空前'};page.resetFilter();assert.deepEqual(clone(page.filters),{});assert.equal(requests.length,0);return {requests,mixin:!!mixin,line:component.methodLines[method]||options?.line}}
+  if(file===paymentHistory){assert.equal(page.page_is_new,false);assert.equal(page.page_is_update,false)}
   if(action==='update'){
     // 原页通过 yzp 接入共享函数。载入真实源码，避免用测试替身掩盖字段串入列表。
     context.yzp.mergeListRowAfterSave=runtimeFactory(runtime,parser,context,'mergeListRowAfterSave')
@@ -169,13 +179,16 @@ export function inventoryLists(frontend) {
         continue
       }
       for(const pc of [true,false])for(const parent of [undefined,'',parentId])for(const action of ['page','pagination','refresh','filter','reset','update',...(!pc?['append']:[])]){
+        if(file===paymentHistory&&action==='update')continue
         const value=execute(script,parser,utils,runtime,file,{pc,parent,action});types.set(file,value.mixin?'mixin':'legacy')
         for(const request of value.requests)fixed.push({file,platform,line:parsed.descriptor.script.loc.start.line-1+value.line,method:request.method,route:request.url,action:'page',payload:request.data})
         cases.push({file,platform,pc,parent:parent??null,action,requestCount:value.requests.length})
       }
       for(const pc of [true,false]){
-        const saved=execute(script,parser,utils,runtime,file,{pc,parent:parentId,action:'save-in-flight',child:true})
-        cases.push({file,platform,pc,action:'save-in-flight',requestCount:saved.requests.length})
+        if(file!==paymentHistory){
+          const saved=execute(script,parser,utils,runtime,file,{pc,parent:parentId,action:'save-in-flight',child:true})
+          cases.push({file,platform,pc,action:'save-in-flight',requestCount:saved.requests.length})
+        }
         for(const parent of [undefined,null,'']){const value=execute(script,parser,utils,runtime,file,{pc,parent,action:'page',child:true});assert.equal(value.requests.length,0);cases.push({file,platform,pc,action:'child-empty',requestCount:0})}
         const value=execute(script,parser,utils,runtime,file,{pc,parent:parentId,action:'page',error:true});for(const request of value.requests)fixed.push({file,platform,line:parsed.descriptor.script.loc.start.line-1+value.line,method:request.method,route:request.url,action:'page',payload:request.data});cases.push({file,platform,pc,action:'error-response',requestCount:value.requests.length})
       }

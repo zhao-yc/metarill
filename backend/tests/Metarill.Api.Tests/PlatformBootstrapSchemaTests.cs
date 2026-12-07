@@ -64,6 +64,9 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
                 {
                     // OAuth 客户端与幂等请求标识属于字符串协议，即使名称以 _id 结尾。
                     ("sys_agent_grant", "client_id") or ("sys_agent_task", "request_id") => "varchar",
+                    // 原付款子页直接读取 YZP 旧表，这三个引用保持发布时的物理长度。
+                    ("project_payment_record", "project_contract_id" or "project_customer_id") => "varchar(50)",
+                    ("project_payment_record", "bank_transaction_id") => "varchar(100)",
                     (_, "sort_no") => "int",
                     (_, var name) when name.EndsWith("_id", StringComparison.Ordinal) => "bigint",
                     _ => null

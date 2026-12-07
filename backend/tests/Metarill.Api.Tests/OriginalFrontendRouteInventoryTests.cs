@@ -39,6 +39,10 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
         Assert.Contains(details.Fixed,item=>item.Method=="POST"&&item.Route.EndsWith("/add",StringComparison.Ordinal));
         Assert.Contains(details.Fixed,item=>item.Method=="POST"&&item.Route.EndsWith("/update",StringComparison.Ordinal));
         Assert.Contains(details.Fixed,item=>item.Method=="GET"&&item.Route.EndsWith("/detail/9007199254740993",StringComparison.Ordinal));
+        var customer=details.Fixed.Where(item=>item.Route.StartsWith("/admin/auto/project_customer/2071000000000001005",StringComparison.Ordinal));
+        Assert.Equal(new[]{"add","delete","detail","update"},customer.Select(item=>item.Action).Distinct().Order());
+        var payments=details.Fixed.Where(item=>item.Route.StartsWith("/admin/auto/project_payment_record/2116392805189423104",StringComparison.Ordinal));
+        Assert.NotEmpty(payments);Assert.All(payments,item=>Assert.Equal("detail",item.Action));
         var routes=inventory.Fixed.Concat(details.Fixed).GroupBy(item=>(item.Method,item.Route)).ToArray();Assert.True(routes.Length>=50);
         Assert.Contains(routes,group=>group.Key==("GET","/admin/custom/index/config_columns"));
         Assert.Contains(routes,group=>group.Key==("POST","/admin/custom/index/sync_runtime_all_projects"));
@@ -163,9 +167,9 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
     [Fact]
     public async Task Original_list_payloads_match_actual_page_request_contract_and_program_routes()
     {
-        // 旧角色权限明细已移除，扫描继续覆盖其余原列表及菜单工作台包装。
-        var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(21,inventory.ScannedFiles);
-        Assert.Equal(19,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(19,inventory.MixinFiles);
+        // 原客户列表和付款只读子页使用同一列表运行时并进入实际请求扫描。
+        var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(23,inventory.ScannedFiles);
+        Assert.Equal(21,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(21,inventory.MixinFiles);
         Assert.Equal(3,inventory.Unresolved.Length);Assert.All(inventory.Unresolved,item=>{Assert.EndsWith("config_menu-list-2200000000000099000.vue",item.File);Assert.Contains("菜单工作台",item.Reason);});
         var directory=Path.Combine(Path.GetTempPath(),"metarill-original-list-body-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var settings=Path.Combine(directory,"settings.json");var previous=Environment.GetEnvironmentVariable("METARILL_SETTINGS");
         var database=new{ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;Connection Timeout=1"};
@@ -191,7 +195,9 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.NotNull(parsed.OrderBy);Assert.Null(parsed.OrderBy.Column);Assert.Null(parsed.OrderBy.Field);Assert.Null(parsed.OrderBy.Order);
                 Assert.Equal(body.TryGetProperty("parentId",out var parent)&&parent.ValueKind!=JsonValueKind.Null?parent.GetString():null,parsed.ParentId);decoded++;
             }
-            Assert.Equal(20,routes.Count);Assert.Contains("/admin/custom/copy_table/menu_options",routes);
+            Assert.Equal(22,routes.Count);Assert.Contains("/admin/custom/copy_table/menu_options",routes);
+            Assert.Contains("/admin/auto/project_customer/2071000000000001005/page",routes);
+            Assert.Contains("/admin/auto/project_payment_record/2116392805189423104/page",routes);
             Assert.DoesNotContain("/admin/auto/yz_role_permission/2063264600601714690/page",routes);
             Assert.Contains("/admin/auto/config_button/2123324900609867777/page",routes);
             Assert.Equal(inventory.Fixed.Length,decoded);Assert.True(decoded>1500);
@@ -199,7 +205,7 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
             // PageRequest既有兼容合同忽略未映射字段；额外身份提示不能成为DTO状态，本探针不声明真实授权通过。
             var hinted=JsonSerializer.Deserialize<PageRequest>("{\"projectId\":\"9007199254740995\",\"adminTypeId\":\"7\",\"isSuper\":true}",options)!;
             Assert.Equal(JsonSerializer.Serialize(new PageRequest(),options),JsonSerializer.Serialize(hinted,options));
-            output.WriteLine($"原21列表中19标准页、1复制表菜单选择、1菜单工作台；{decoded}实际正文由Program JSON配置解码，20真实动作声明PageRequest。菜单包装3条未覆盖保持；无动作、权限、SQL或浏览器执行。");
+            output.WriteLine($"原23列表中21标准页、1复制表菜单选择、1菜单工作台。{decoded}实际正文由Program JSON配置解码，22真实动作声明PageRequest。菜单包装3条仍待覆盖。探针仅检查路由与正文。");
         }
         finally{Environment.SetEnvironmentVariable("METARILL_SETTINGS",previous);File.Delete(settings);Directory.Delete(directory);}
     }
@@ -247,7 +253,8 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
         try{await process.WaitForExitAsync(timeout.Token);}
         catch{if(!process.HasExited){process.Kill(true);await process.WaitForExitAsync();}throw;}
-        Assert.Equal(0,process.ExitCode);Assert.Equal("",await errors);
+        var stderr=await errors;
+        Assert.True(process.ExitCode==0,stderr);Assert.Equal("",stderr);
         return JsonSerializer.Deserialize<RouteInventory>(await output,new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 

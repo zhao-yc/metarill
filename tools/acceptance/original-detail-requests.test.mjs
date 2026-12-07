@@ -112,6 +112,9 @@ test('全部原详情页三端动态请求保持方法、长ID、父范围与零
   assert.ok(result.cases.some(x => x.blocked && x.action === 'delete'))
   assert.ok(result.cases.some(x => x.blocked && x.action === 'copy'))
   assert.ok(result.cases.filter(x => x.blocked).every(x => x.requestCount === 0))
+  const history = result.fixed.filter(item => item.file.endsWith('project_payment_record-detail-2116392805189423104.vue'))
+  assert.equal(history.length, 12)
+  assert.ok(history.every(item => item.action === 'detail' && item.method === 'GET'))
   const disabledDeletes = result.cases.filter(item => item.deletionDisabled)
   assert.deepEqual([...new Set(disabledDeletes.map(item => item.file))].sort(), [
     'pages/yzp/config_index-detail-2076977531071803393.vue',
@@ -125,7 +128,7 @@ test('全部原详情页三端动态请求保持方法、长ID、父范围与零
   assert.equal(result.cases.filter(x => x.action === 'update-draft' && x.requestCount === 1).length, 3)
   assert.equal(result.cases.filter(x => x.action === 'read-order' && x.requestCount === 4).length, 3)
   assert.equal(result.cases.filter(x => x.action === 'validation-order' && x.requestCount === 0).length, 3)
-  assert.equal(result.cases.filter(x => x.action === 'delete-stale-confirm' && x.requestCount === 0).length, 54)
+  assert.equal(result.cases.filter(x => x.action === 'delete-stale-confirm' && x.requestCount === 0).length, 57)
   assert.equal(result.cases.filter(x => x.action === 'copy-stale-confirm' && x.requestCount === 0).length, 12)
   assert.equal(result.cases.filter(x => x.action === 'copy-readonly' && x.requestCount === 1).length, 9)
   assert.equal(result.fixed.filter(x => x.route === '/admin/sys/config_button/execute').length, 3)

@@ -147,6 +147,9 @@ builder.Services.AddSingleton<ExcelPageExportService>();
 builder.Services.AddSingleton<IPageExportService>(sp=>sp.GetRequiredService<ExcelPageExportService>());
 builder.Services.AddHostedService<ExportCleanupWorker>();
 builder.Services.AddScoped<IRecordMutationObserver,ProjectFileReferenceMutationObserver>();
+builder.Services.AddScoped<Metarill.Runtime.Finance.PlatformContractSettlement>();
+builder.Services.AddScoped<IRecordMutationGuard>(sp=>sp.GetRequiredService<Metarill.Runtime.Finance.PlatformContractSettlement>());
+builder.Services.AddScoped<IRecordMutationObserver>(sp=>sp.GetRequiredService<Metarill.Runtime.Finance.PlatformContractSettlement>());
 Metarill.Platform.Generated.GeneratedRegistration.AddGeneratedServices(builder.Services);
 Metarill.Demo.Generated.GeneratedRegistration.AddGeneratedServices(builder.Services,sp=>sp.GetRequiredService<TargetDatabaseSessions>().Business);
 builder.Services.AddControllers().AddApplicationPart(typeof(Metarill.Api.Controllers.FileLibraryController).Assembly)

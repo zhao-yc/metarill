@@ -9,6 +9,8 @@ import { preprocess } from './original-frontend-routes.mjs'
 const platforms = { H5: ['H5','WEB','VUE3'], APP: ['APP','APP-PLUS','APP-VUE','VUE3'], WEIXIN: ['MP','MP-WEIXIN','VUE3'] }
 const recordId = '9007199254740993', parentId = '9007199254740995'
 const copyTableForm = 'pages/yzp/copy_table-detail-1762697476680257537.vue'
+const paymentHistory = 'pages/yzp/project_payment_record-detail-2116392805189423104.vue'
+const commerceDetails = new Set(['pages/yzp/project_customer-detail-2071000000000001005.vue', paymentHistory])
 const key = node => node?.type === 'Identifier' ? node.name : node?.type === 'StringLiteral' ? node.value : null
 
 /** 只提取原对象的data和methods，不执行import、生命周期、顶层语句或编造地址。 */
@@ -54,8 +56,10 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   const requests = [], diagnostics = [], timers = [], dialogs = [], navigations = []
   const context = {
     utils,
-    yzp: { request: options => requests.push(options) },
+    yzp: { request: options => { requests.push(options); return { abort() {} } }, hasPagePermission: () => true },
+    originalRecordId: value => typeof value === 'string' && !['null','undefined'].includes(value.trim()) ? value.trim() : '',
     uni: {
+      getStorageSync: key => key === 'loginStateId' ? 'offline-detail-token' : {},
       showModal: options => ['read-order', 'mutation-confirm'].includes(scenario) ? dialogs.push(options) : options.success?.({ confirm: !blocked, cancel: blocked }),
       navigateBack: () => navigations.push('back'), $emit() {}
     },
@@ -64,10 +68,11 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   }
   const component = definition(script, parser, context, file)
   const saved = [], closed = []
-  let finishValidation
+  let finishValidation, validationCalls = 0
   const validate = scenario === 'validation-order' ? () => new Promise(resolve => { finishValidation = resolve }) :
     () => blocked ? Promise.reject(new Error('本轮校验失败')) : Promise.resolve({})
-  const instance = { ...component.data(), ...component.methods, $deviceInfo: { is_pc: true }, $refs: { entityForm: { validate } } }
+  const instance = { ...component.data(), ...component.methods, $deviceInfo: { is_pc: true },
+    $refs: { entityForm: { validate: (...args) => { validationCalls++; return validate(...args) } } } }
   assert.equal(instance.page_is_function_table, false, '功能表不能冒充普通CRUD：' + file)
   instance.parent_id = parent
   instance.id = action === 'add' ? '' : recordId
@@ -76,6 +81,13 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   instance.closeDetail = () => closed.push(true)
   instance.refreshSonsData = () => {}
   instance.$nextTick = callback => callback?.()
+  if (commerceDetails.has(file)) {
+    // 还原宿主已完成权限与详情加载后的状态，保留生成代码中的操作开关。
+    if (file === paymentHistory) for (const flag of ['page_is_new','page_is_save','page_is_delete','page_is_copy'])
+      assert.equal(instance[flag], false, file + ' 只读操作开关异常 ' + flag)
+    Object.assign(instance, { _alive: true, _detailTasks: [], _detailEpoch: 0, _detailRead: 0,
+      permissionsReady: true, recordReady: !!instance.id, readOnlyCondition: file === paymentHistory })
+  }
   if (scenario === 'save-draft') {
     instance.is_props = true
     instance.entity.name = '提交值'
@@ -101,6 +113,12 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   const methods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
   assert.equal(typeof instance[methods[action]], 'function', '原方法缺失：' + file + ' ' + action)
   instance[methods[action]]()
+  if (file === paymentHistory && action !== 'detail') {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(requests.length, 0, '原付款只读子页不能发送写请求')
+    assert.equal(dialogs.length, 0)
+    return { requests }
+  }
   // 保留实际页面开关。关闭的删除动作不弹确认，也不应生成供路由清单匹配的请求。
   if (action === 'delete' && instance.page_is_delete === false) {
     await new Promise(resolve => setImmediate(resolve))
@@ -135,7 +153,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   assert.equal(instance.entity.id, instance.id, '捕获过程不能改变主键')
   if (blocked) {
     assert.equal(requests.length, 0, '取消/校验失败不得发送请求：' + file + ' ' + action)
-    if (action === 'add') assert.ok(diagnostics.length > 0, '必须实际进入原校验失败分支')
+    if (action === 'add') assert.ok(validationCalls > 0, '必须实际进入原校验失败分支')
   } else {
     assert.equal(diagnostics.length, 0, '原方法执行异常：' + diagnostics.join(';'))
     assert.equal(requests.length, 1, '原动作必须捕获且仅捕获一笔请求：' + file + ' ' + action)
@@ -298,7 +316,7 @@ export async function inventoryDetails(frontend) {
       continue
     }
     const component = definition(script, parser, {}, file)
-    const hasCopy = typeof component.methods.copyEntity === 'function'
+    const hasCopy = typeof component.methods.copyEntity === 'function' && (!commerceDetails.has(file) || component.data().page_is_copy)
     const actions = ['detail','add','update','delete', ...(hasCopy ? ['copy'] : [])]
     const actionMethods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
     for (const parent of ['', 'undefined', 'null', parentId]) for (const action of actions) {
@@ -310,7 +328,7 @@ export async function inventoryDetails(frontend) {
       await execute(script, parser, utils, file, action, parentId, true, runtime)
       cases.push({ file, platform, action, blocked: true, requestCount: 0 })
     }
-    for (const action of ['delete', ...(hasCopy ? ['copy'] : [])]) {
+    for (const action of file === paymentHistory ? [] : ['delete', ...(hasCopy ? ['copy'] : [])]) {
       const result = await execute(script, parser, utils, file, action, parentId, false, runtime, 'mutation-confirm')
       cases.push({ file, platform, action: action + '-stale-confirm', requestCount: result.requests.length })
     }
