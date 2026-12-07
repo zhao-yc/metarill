@@ -3916,6 +3916,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData(1, "convention", false)]
     [InlineData(1, "convention", true)]
+    [InlineData(0, "convention", false)]
+    [InlineData(0, "convention", true)]
     [InlineData(1, "named", true)]
     [InlineData(0, "page", false)]
     public async Task Dictionary_rename_preserves_published_ordinary_join(int storage, string binding, bool throughBridge)
@@ -8132,14 +8134,19 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Join_workbench_uses_the_persisted_business_targets_through_two_levels(bool redundant)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Join_workbench_uses_the_persisted_business_targets_through_two_levels(bool redundant, bool legacyForeign = false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = redundant ? 1 : 0;
+        f.Get("config_page", 30)["is_export"] = 1;
         AddColumn(21, 10, "id", "int64", required: true);
         AddColumn(22, 10, "yz_project_id", "int64");
-        AddColumn(23, 10, "buyer_id", "int64")["link_config_table_id"] = 11L;
-        AddDictionary(11, 31, "client_records", redundant: false);
+        var foreign = AddColumn(23, 10, "buyer_id", "int64");
+        if (!legacyForeign) foreign["link_config_table_id"] = 11L;
+        var buyerTable = legacyForeign ? "buyer" : "client_records";
+        AddDictionary(11, 31, buyerTable, redundant: false);
         AddDictionary(12, 32, "regional_dictionary", redundant: true);
         AddColumn(26, 11, "region_id", "int64")["link_config_page_id"] = 32L;
         var name = AddColumn(27, 11, "region_name", "string");
@@ -8177,11 +8184,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             var maintenance = RelationMaintenanceCatalog.Compile(catalog);
             Assert.Contains("buyer_region_name", maintenance.MixedSourceColumns["actual_table"]);
-            Assert.Contains("client_records", maintenance.MixedTargets);
+            Assert.Contains(buyerTable, maintenance.MixedTargets);
             Assert.Contains("regional_dictionary", maintenance.MixedTargets);
         }
         else
         {
+            if (legacyForeign)
+                Assert.Equal(0L, SqlRowStore.Id(f.Get("config_column", 23), "link_config_table_id"));
             var query = NonRedundantReads.Compile(catalog, "10", ["buyer_region_id", "buyer_region_name"]);
             Assert.Equal("int64", query.OutputTypes["buyer_region_id"]);
             Assert.Equal("string", query.OutputTypes["buyer_region_name"]);
@@ -8220,6 +8229,13 @@ public sealed partial class ConfigurationMaterializedValueTests
             Assert.DoesNotContain(generated.Warnings, warning => warning.Contains("buyer_region_", StringComparison.Ordinal));
             var service = File.ReadAllText(Path.Combine(output.FullName, "Services", "ActualTableService.g.cs"));
             Assert.Contains("BuyerRegionName", service);
+            if (!redundant)
+            {
+                Assert.Contains("ReadPlan30", service);
+                Assert.Contains("Detail30Async", service);
+                Assert.Contains("ExportReadPlan30", service);
+                Assert.Matches("ExportReadPlan30[^;]+buyer_region_name", service);
+            }
         }
         finally
         {

@@ -1078,7 +1078,8 @@ public static partial class MySqlNonRedundantReadCompiler
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias,
-                                crossProjection:declaredRootPath&&path.Length==2?(column,path[1]):null);
+                                crossProjection:declaredRootPath&&path.Length==2?(column,path[1]):null,
+                                declaredJoin:true);
                             projectTreeDisplay=globalTreeJoin&&path.Length==2&&
                                 IsProjectTreeIntermediateDisplay(catalog,current,relation,target,path[^1],column);
                             var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
@@ -1305,14 +1306,12 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>按原优先级解析明确单值关系，所有目标必须在同项目内。</summary>
         private TableMetadata Target(ColumnMetadata relation,string? ownerAlias=null,
-            (ColumnMetadata Output,string Member)? crossProjection=null)
+            (ColumnMetadata Output,string Member)? crossProjection=null,bool declaredJoin=false)
         {
             if(ownerAlias is not null&&!matching&&IsSelfTreeControl(relation))
                 return SelfTreeLabel(catalog,relation).Target;
             var publishedCross=PublishedRootCrossTarget(relation,ownerAlias);
-            var legacyStored=refreshFields is not null&&!GlobalCrossTableTarget.Declared(root)&&
-                !MetadataStoragePolicy.IsRelationColumn(relation)
-                ?RelationStorageColumns.LegacyStoredJoinTarget(tables.Values,catalog.YzProjectId,tables[relation.ConfigTableId],relation):null;
+            var legacyStored=LegacyJoinTarget(relation,declaredJoin);
             if(publishedCross is null&&legacyStored is null&&!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
                 relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&publishedCross is null)
                 throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的级联层位。");
@@ -1339,6 +1338,25 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new NotSupportedException("直接级联联接要求实际字典页已证明的同类型单值字段。");
             return target;
         }
+
+        /// <summary>显式联接的普通业务读取允许旧外键约定，要求参与表有可执行的物理项目范围。</summary>
+        private TableMetadata? LegacyJoinTarget(ColumnMetadata relation, bool declaredJoin)
+        {
+            if (GlobalCrossTableTarget.Declared(root) || MetadataStoragePolicy.IsRelationColumn(relation) ||
+                refreshFields is null && (!declaredJoin || matching || multiLabel || candidatePage is not null || root.IsRongyu != 0))
+                return null;
+
+            var owner = tables[relation.ConfigTableId];
+            var target = RelationStorageColumns.LegacyStoredJoinTarget(tables.Values, catalog.YzProjectId, owner, relation);
+            if (target is null || !storage[owner.Id].IsPhysical(relation)) return null;
+            if (refreshFields is null && (!HasProjectScope(root) || !HasProjectScope(owner) || !HasProjectScope(target)))
+                return null;
+            return target;
+
+            bool HasProjectScope(TableMetadata table) => columns[table.Id].TryGetValue("yz_project_id", out var scope) &&
+                storage[table.Id].IsPhysical(scope);
+        }
+
         /// <summary>固定审计目标与业务关系使用相同实体主键约束，不能因固定表名绕过唯一性前提。</summary>
         private void ValidateTarget(TableMetadata target)
         {

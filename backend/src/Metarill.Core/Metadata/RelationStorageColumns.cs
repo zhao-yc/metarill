@@ -22,11 +22,11 @@ public static class RelationStorageColumns
             path.Equals(foreign + "." + member, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>旧冗余字段的显式联接可沿同名物理 BIGINT 键找到项目内实体。仅供联接路径和回填使用。</summary>
+    /// <summary>旧字段的显式联接可沿同名物理 BIGINT 键找到项目内实体。仅供联接路径和回填使用。</summary>
     public static TableMetadata? LegacyStoredJoinTarget(IEnumerable<TableMetadata> tables, string projectId,
         TableMetadata owner, ColumnMetadata key)
     {
-        if (owner is not { IsRongyu: 1, IsView: 0, IsFunctionTable: 0 } || !InProject(owner) ||
+        if (owner is not { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } || !InProject(owner) ||
             GlobalCrossTableTarget.Declared(owner) || key.ConfigTableId != owner.Id || key.IsVirtualColumn != 0 ||
             IsJoin(key) || MetadataStoragePolicy.IsRelationColumn(key) || key.LogicalType != "int64" ||
             key.ControlKind is not ("" or "Text") || !string.IsNullOrWhiteSpace(key.ControlDetail) ||

@@ -9,24 +9,42 @@ namespace Metarill.Data.Tests;
 
 public sealed partial class MaintenanceReadProjectionTests
 {
-    /// <summary>旧冗余联接使用真实 BIGINT 键，查询和改名反查都沿同一项目及软删范围。</summary>
-    [Fact]
-    public void Legacy_stored_join_keeps_project_and_active_row_scope()
+    /// <summary>原字段名前缀联接使用真实 BIGINT 键，查询与名称回填都沿同一项目及软删范围。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Legacy_stored_join_keeps_project_and_active_row_scope(int storage)
     {
         var metadata = RelationMaintenanceCatalogTests.Catalog();
+        metadata.ConfigTables.Single(table => table.Id == "source").IsRongyu = storage;
         var key = metadata.ConfigColumns.Single(column => column.Id == "foreign");
         key.ColumnName = "maintenance_target_id";
         key.LinkConfigTableId = "";
         var label = metadata.ConfigColumns.Single(column => column.Id == "cache");
         label.Extra["columnFullName"] = JsonSerializer.SerializeToElement(" \t MAINTENANCE_TARGET_ID.NAME \r\n");
 
-        var maintenance = RelationMaintenanceCatalog.Compile(metadata);
-        var entry = maintenance.Plans["source"];
-        Assert.Null(entry.Error);
-        var plan = Assert.IsType<MySqlNonRedundantReadPlan>(entry.Read);
+        var plan = storage == 0
+            ? MySqlNonRedundantReadCompiler.Compile(metadata, "source", ["target_name"])
+            : MySqlNonRedundantReadCompiler.CompileJoinRefresh(metadata, "source", "target_name");
         Assert.Contains("b.`maintenance_target_id`", plan.From);
         Assert.Contains("r0.`yz_project_id`=@project_scope_number", plan.From);
         Assert.Contains("r0.`delete_no` IS NULL", plan.From);
+        if (storage == 0)
+        {
+            Assert.Equal("string", plan.Types["target_name"]);
+            plan.RequireScalarLabelOrigin("target_name");
+            // 不把旧命名推断用于缺少项目范围的普通实体或精确数据范围。
+            Assert.Throws<NotSupportedException>(() =>
+                MySqlNonRedundantReadCompiler.CompileMatch(metadata, "source", "target_name"));
+            metadata.ConfigColumns.RemoveAll(column => column.Id == "target_project");
+            Assert.Throws<NotSupportedException>(() => MySqlNonRedundantReadCompiler.Compile(metadata, "source", ["target_name"]));
+            return;
+        }
+
+        var maintenance = RelationMaintenanceCatalog.Compile(metadata);
+        var entry = maintenance.Plans["source"];
+        Assert.Null(entry.Error);
+        Assert.IsType<MySqlNonRedundantReadPlan>(entry.Read);
         Assert.Contains(plan.Reverse, reverse => reverse.TargetTable == "maintenance_target" &&
             reverse.Outputs.TryGetValue("target_name", out var fields) && fields.Contains("name"));
         Assert.Contains("maintenance_target", maintenance.MixedTargets);
