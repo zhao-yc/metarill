@@ -1084,24 +1084,29 @@ public static partial class MySqlNonRedundantReadCompiler
                 cascadeLabelOutputs.Add(output);
                 return(leaf,"string");
             }
+            // 多值读取已绑定实际字典页，级联名称也须从该页还原。当前读和来源行缓存复用此投影。
+            var publishedPage=multiLabel&&table.Id==root.Id&&owner==rootAlias&&
+                (SelectedMultiPage??MultiNamePathPage) is {} dictionary&&
+                CrossTableStorageColumns.PublishesPageField(catalog,table,dictionary,field)
+                ?dictionary:publishedGlobalPage;
             var group=SharedCrossGroup(table,control.Id);
             var cacheOwner=joined?(singleCacheOwner??(refreshFields is null?null:new CascadeCacheOwner(root,rootAlias))):null;
             if(!joined||!trackReverse)
-                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedGlobalPage);
+                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedPage);
 
             // 同一路径可以供应多个名称副本。复用联接时为当前副本补齐整条路径的反查字段。
             var key=CrossValueKey(owner,group?.Branches[0].SourceColumnId??control.Id,joined,cacheOwner);
             if(joinedCascadeDependencies.TryGetValue(key,out var existing))
             {
                 foreach(var dependency in existing)Touch(dependency.Alias,dependency.Field);
-                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedGlobalPage);
+                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedPage);
             }
             var parent=activeJoinedCascadeDependencies;
             var captured=new HashSet<(string Alias,string Field)>();
             activeJoinedCascadeDependencies=captured;
             try
             {
-                var expression=CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedGlobalPage);
+                var expression=CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedPage);
                 joinedCascadeDependencies.Add(key,captured);
                 parent?.UnionWith(captured);
                 return expression;

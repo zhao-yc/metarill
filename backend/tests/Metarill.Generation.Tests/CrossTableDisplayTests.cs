@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Xunit;
 namespace Metarill.Generation.Tests;
@@ -411,6 +412,15 @@ public sealed class CrossTableDisplayTests
         bool dictionaryProject = true, bool overrideName = false) =>
         CheckOriginalSelection(kind, sourceStorage, 0, overrideName, globalDictionary: true, dictionaryProject);
 
+    /// <summary>原多选与复选使用实际字典页上级联层的页面名称，保存副本按同一发布页计算。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage", 0)]
+    [InlineData("MultiSelectPage", 1)]
+    [InlineData("MultiCheckBoxDatabase", 0)]
+    [InlineData("MultiCheckBoxDatabase", 1)]
+    public Task Global_multivalue_names_use_dictionary_cascade_display(string kind, int sourceStorage) =>
+        CheckOriginalSelection(kind, sourceStorage, 0, overrideName: true, globalDictionary: true, nestedPageName: true);
+
     /// <summary>原多值控件的级联名称和精确数据范围均来自实际发布页。</summary>
     [Theory]
     [InlineData("MultiSelectPage", 0, true, false)]
@@ -482,7 +492,8 @@ public sealed class CrossTableDisplayTests
 
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
         bool globalDictionary = false, bool dictionaryProject = true, string? exactMatch = null,
-        bool checkboxSelectionPage = false, bool exactBusiness = false, bool displayOnly = false, bool filterOnly = false)
+        bool checkboxSelectionPage = false, bool exactBusiness = false, bool displayOnly = false, bool filterOnly = false,
+        bool nestedPageName = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
@@ -539,6 +550,17 @@ public sealed class CrossTableDisplayTests
                      .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
             entry.YzProjectId = catalog.YzProjectId;
         if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
+        if (nestedPageName)
+        {
+            catalog.ConfigColumns.Add(new() { Id = "39", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                ColumnName = "page_label", LogicalType = "string", ColumnLength = "64" });
+            catalog.ConfigPageColumns.Add(new() { Id = "30139", ConfigPageId = "301", ConfigColumnId = "39",
+                YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
+            var definition = JsonNode.Parse(catalog.ConfigColumns.Single(item => item.Id == "25").ControlDetail)!;
+            definition["levels"]![0]!["nameField"] = "page_label";
+            catalog.ConfigPageColumns.Single(item => item.Id == "20125").Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement(definition.ToJsonString());
+        }
         if (exactBusiness)
         {
             catalog.ConfigTables.Single(item => item.Id == "9").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
@@ -734,8 +756,47 @@ public sealed class CrossTableDisplayTests
             }
             var maintenance = assembly.GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(maintenance.TypeHandle);
+            if (nestedPageName)
+            {
+                var field = checkbox ? "DerivedCheckboxPlan901_93" : "MultiDerivedPlan901_93";
+                var nameCache = checkbox ? DatabaseCheckboxCompilation.Resolve(model, owner, page, source).Definition!.Names :
+                    MultiSelectCompilation.Resolve(model, owner, page, source).Definition!.Names;
+                Assert.NotNull(nameCache);
+                var cache = nameCache.Source.ColumnName;
+                var candidate = service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                Assert.Contains(".`page_label`", Expressions(Property(candidate, "MySql"))["country_name"]);
+                if (sourceStorage == 0)
+                {
+                    var read = service.GetField("ReadPlan901", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                    var plan = Property(read, "MySql");
+                    Assert.Contains(".`page_label`", Expressions(plan)[cache]);
+                    var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(Property(plan, "ArrayNamePredicates"));
+                    Assert.Contains(".`page_label`", predicates[cache]);
+                }
+                else
+                {
+                    var generatedCatalog = maintenance.GetProperty("Catalog")!.GetValue(null)!;
+                    var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(Property(generatedCatalog, "Plans"));
+                    Assert.Contains(".`page_label`", Expressions(Property(plans["9"]!, "Read"))[cache]);
+                    var consumers = Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        Property(Property(generatedCatalog, "Mixed"), "Consumers")).Cast<object>();
+                    var consumer = Assert.Single(consumers, item =>
+                        (string)Property(Property(Property(item, "Table"), "Option"), "TableName") == owner.Source.TableName);
+                    var reverse = Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        Property(Property(consumer, "Read"), "Reverse")).Cast<object>();
+                    Assert.Contains(reverse, entry => (string)Property(entry, "TargetTable") == "cross_pick_country" &&
+                        Property(entry, "Outputs") is IReadOnlyDictionary<string, IReadOnlySet<string>> outputs &&
+                        outputs.TryGetValue(cache, out var fields) && fields.Contains("page_label"));
+                }
+            }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+
+        static object Property(object item, string key) =>
+            item.GetType().GetProperty(key, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(item)!;
+
+        static IReadOnlyDictionary<string, string> Expressions(object read) =>
+            Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(Property(read, "Expressions"));
     }
 
     /// <summary>实际生成的列表、详情和导出计划共享来源行范围，并沿本页发布的字典读取名称。</summary>
