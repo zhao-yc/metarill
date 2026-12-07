@@ -2,6 +2,7 @@ using Metarill.Core.Contracts;
 using System.Globalization;
 using System.Security.Cryptography;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
 
@@ -46,7 +47,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         var now = BusinessCalendar.Now;
         var expires = FileUploadLifetime.NewDeadline(DateTimeOffset.UtcNow);
         var directPlan = await Storage.TryPlanDirectAsync(key, contentType, request.SizeBytes, new DateTimeOffset(expires));
-        await store.InsertAsync(Files, new Dictionary<string, object?>
+        await InsertFileLibraryRowAsync(store, Files, new Dictionary<string, object?>
         {
             ["id"] = id, ["name"] = originalName, ["content_type"] = contentType,
             ["size"] = request.SizeBytes, ["storage_key"] = key, ["access_mode"] = policy.AccessMode,
@@ -211,6 +212,20 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         throw new InvalidOperationException($"文件或目录变更预期写入一行，实际影响 {affected} 行。");
     }
 
+    /// <summary>文件库新增被明确拒绝时沿用原重试提示。异常继续退出事务，让业务记录和引用一并回滚。</summary>
+    internal static async Task InsertFileLibraryRowAsync(SqlRowStore store, string table,
+        IReadOnlyDictionary<string, object?> values, CancellationToken token)
+    {
+        try
+        {
+            await store.InsertAsync(table, values, token);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Create)
+        {
+            throw new BusinessRuleException(OperationFailureMessage);
+        }
+    }
+
     /// <summary>Service兼容入口也按真实读取过滤；原HTTP入口另复核控件访问级别。</summary>
     public Task<IReadOnlyList<FileDescriptor>> ListAsync(long? folderId = null, CancellationToken cancellationToken = default)
         => ListVisibleCoreAsync(null,null,folderId,false,cancellationToken);
@@ -223,7 +238,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
         if (parentId is { } parent) RequireProject(await RequiredAsync(Folders, parent, true, cancellationToken), actor);
         await RequireSiblingNameAsync(actor,parentId,name,null,cancellationToken);
         var id = ids.NextId();
-        await store.InsertAsync(Folders, new Dictionary<string, object?> { ["id"] = id, ["name"] = name, ["parent_folder_id"] = parentId, ["owner_id"] = actor.AccountId, ["yz_project_id"] = Project(actor), ["insert_time"] = BusinessCalendar.Now }, cancellationToken);
+        await InsertFileLibraryRowAsync(store, Folders, new Dictionary<string, object?> { ["id"] = id, ["name"] = name, ["parent_folder_id"] = parentId, ["owner_id"] = actor.AccountId, ["yz_project_id"] = Project(actor), ["insert_time"] = BusinessCalendar.Now }, cancellationToken);
         return new FileFolder(id, name, parentId);
     }, cancellationToken);
 

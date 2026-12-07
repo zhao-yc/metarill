@@ -258,6 +258,57 @@ public sealed class FileCommandFactoryTests
         }
     }
 
+    /// <summary>上传计划和新建目录使用原 Web 动作，只在草稿或目录真正保存后返回成功。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Original_library_create_returns_file_failure_when_insert_is_rejected(bool uploadPlan)
+    {
+        var catalog = new MetadataCatalog { YzProjectId = "1" };
+        var infrastructurePath = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(infrastructurePath), JsonDefaults.Options)!;
+        var provider = new Provider { Read = _ => new DataTable().CreateDataReader() };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" }, null, provider);
+        var registry = new FileMetadataContext([catalog]);
+        var auth = new Authorization();
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
+            registry, new SnowflakeIdGenerator(29), auth, new FileLibraryOptions());
+        var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, registry, auth));
+        var affected = 0;
+        var inserts = 0;
+        var writesTable = uploadPlan ? "yz_file_library" : "yz_file_library_folder";
+        provider.Write = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            Assert.StartsWith($"INSERT INTO `{writesTable}`", command.CommandText);
+            inserts++;
+            return affected;
+        };
+
+        var rejected = await Assert.ThrowsAsync<BusinessRuleException>(ApplyAsync);
+        Assert.Equal("文件操作失败，请稍后重试", rejected.Message);
+        Assert.Equal(1, provider.Last!.Rollbacks);
+        Assert.Equal(0, provider.Last.Commits);
+
+        affected = 2;
+        await Assert.ThrowsAsync<InvalidOperationException>(ApplyAsync);
+        Assert.Equal(1, provider.Last!.Rollbacks);
+        Assert.Equal(0, provider.Last.Commits);
+
+        affected = 1;
+        await ApplyAsync();
+        Assert.Equal(3, inserts);
+        Assert.Equal(0, provider.Last!.Rollbacks);
+        Assert.Equal(1, provider.Last.Commits);
+
+        async Task ApplyAsync()
+        {
+            if (uploadPlan) Assert.Equal(200, (await controller.Plan(new("合同.txt", null, 15), default)).Code);
+            else Assert.Equal(200, (await controller.CreateFolder(new("合同文件"), default)).Code);
+        }
+    }
+
     /// <summary>原文件库的关键词拆分决定跨目录查询，真实 SQL 继续使用各片段的参数。</summary>
     [Theory]
     [InlineData(null, new string[] { })]
@@ -1034,6 +1085,8 @@ public sealed class FileCommandFactoryTests
     [InlineData("unlink-replace")]
     [InlineData("unlink-clear")]
     [InlineData("unlink-delete")]
+    [InlineData("insert-sync")]
+    [InlineData("insert-replace")]
     public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(
         string mode, string displayName = "document.txt", string contentType = "", string? allowedExtension = null)
     {
@@ -1045,8 +1098,10 @@ public sealed class FileCommandFactoryTests
         var account = mode.StartsWith("account-", StringComparison.Ordinal);
         var bulk = mode.StartsWith("bulk-", StringComparison.Ordinal);
         var unlink = mode.StartsWith("unlink-", StringComparison.Ordinal);
+        var rejectInsertInitially = mode.StartsWith("insert-", StringComparison.Ordinal);
         var deleting = mode == "unlink-delete";
         long[] selected = bulk ? Enumerable.Range(0, 125).Reverse().Select(offset => fileId + offset).ToArray()
+            : rejectInsertInitially ? [fileId, fileId + 1]
             : mode is "unlink-clear" or "unlink-delete" ? [] : [fileId];
         var stringIds = selected.Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray();
         var stored = JsonSerializer.Serialize(stringIds);
@@ -1131,6 +1186,7 @@ public sealed class FileCommandFactoryTests
         var inserted = new List<long>();
         var removedReferences = new List<long>();
         var rejectUnlink = unlink;
+        var rejectInsert = rejectInsertInitially;
         var deletedAt = BusinessCalendar.Now;
         var requests = new FileReferenceSyncRequest("20", "10", "14", "sync_record", recordId.ToString(), null,
             mode == "wrong-field" ? "other_field" : "attachments", mode == "wrong-values" ? ["1"] : stringIds);
@@ -1182,7 +1238,7 @@ public sealed class FileCommandFactoryTests
             }
             Assert.Contains("FROM `yz_file_ref`", sql);
             var references = new DataTable();
-            if (unlink)
+            if (unlink || rejectInsertInitially)
             {
                 references.Columns.Add("id", typeof(long));
                 references.Columns.Add("page_id", typeof(long));
@@ -1203,25 +1259,29 @@ public sealed class FileCommandFactoryTests
                 return rejectUnlink && id == secondReference ? 0 : 1;
             }
             if (command.CommandText.StartsWith("UPDATE `sync_record`", StringComparison.Ordinal)) return 1;
-            inserted.Add(Convert.ToInt64(command.Parameters["p1"].Value));
+            var insertedId = Convert.ToInt64(command.Parameters["p1"].Value);
+            inserted.Add(insertedId);
             Assert.Contains(command.Parameters.Cast<DbParameter>(), parameter => Equals(parameter.Value, recordId));
-            return 1;
+            return rejectInsert && insertedId == selected[^1] ? 0 : 1;
         };
 
-        if (unlink)
+        if (unlink || rejectInsertInitially)
         {
             var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, registry, authorization));
+            var originalSync = mode.EndsWith("-sync", StringComparison.Ordinal);
             var failure = await Assert.ThrowsAsync<BusinessRuleException>(ApplyAsync);
             Assert.Equal("文件操作失败，请稍后重试", failure.Message);
             Assert.Equal(new[] { firstReference, secondReference }, removedReferences);
-            Assert.Empty(inserted);
-            Assert.Equal(mode == "unlink-sync" ? 2 : 3, mutations.Count);
-            if (mode != "unlink-sync") Assert.StartsWith("UPDATE `sync_record`", mutations[0]);
+            Assert.Equal(rejectInsertInitially ? selected : [], inserted);
+            Assert.Equal(2 + (originalSync ? 0 : 1) + (rejectInsertInitially ? selected.Length : 0), mutations.Count);
+            if (!originalSync) Assert.StartsWith("UPDATE `sync_record`", mutations[0]);
             Assert.Equal(1, provider.Last!.Rollbacks);
             Assert.Equal(0, provider.Last.Commits);
 
             rejectUnlink = false;
+            rejectInsert = false;
             removedReferences.Clear();
+            inserted.Clear();
             await ApplyAsync();
             Assert.Equal(new[] { firstReference, secondReference }, removedReferences);
             Assert.Equal(selected, inserted);
@@ -1231,7 +1291,7 @@ public sealed class FileCommandFactoryTests
 
             async Task ApplyAsync()
             {
-                if (mode == "unlink-sync") Assert.Equal(200, (await controller.SyncReferences(requests, default)).Code);
+                if (originalSync) Assert.Equal(200, (await controller.SyncReferences(requests, default)).Code);
                 else await ObserveStandardAsync();
             }
         }
@@ -1330,9 +1390,9 @@ public sealed class FileCommandFactoryTests
             var observer = new FileReferenceMutationObserver(store, registry, authorization, ids);
             var values = deleting ? new Dictionary<string, object?> { ["delete_no"] = deletedAt }
                 : new Dictionary<string, object?> { ["attachments"] = selected };
-            if (unlink)
+            if (unlink || rejectInsertInitially)
             {
-                // 模拟已执行的生成实体更新，要求后续解绑失败使同一个事务回滚。
+                // 模拟已执行的生成实体更新，要求后续引用写入失败使同一个事务回滚。
                 var persisted = deleting ? values : new Dictionary<string, object?> { ["attachments"] = stored };
                 Assert.Equal(1, await store.UpdateAsync("sync_record", recordId, persisted));
             }

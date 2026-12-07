@@ -179,7 +179,7 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
         }
         foreach (var (field, fileIds) in requested)
             foreach (var fileId in fileIds)
-                await store.InsertAsync("yz_file_ref", new Dictionary<string, object?>
+                await FileLibraryService.InsertFileLibraryRowAsync(store, "yz_file_ref", new Dictionary<string, object?>
                 {
                     ["id"] = ids.NextId(), ["file_id"] = fileId, ["page_id"] = long.Parse(page.Id, CultureInfo.InvariantCulture),
                     ["record_id"] = context.RecordId, ["field_name"] = field, ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
