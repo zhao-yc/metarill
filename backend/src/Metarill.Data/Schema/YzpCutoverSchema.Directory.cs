@@ -14,6 +14,8 @@ public static partial class YzpCutoverSchema
     internal const string DeviceReferenceNormalization = "normalizeEmptyDeviceReferenceIds";
     internal const string ChildSortConversion = "convertChildSortOrder";
     internal const string ChildSortNormalization = "normalizeEmptyChildSortOrder";
+    internal const string ButtonTypeConversion = "convertButtonType";
+    internal const string ButtonTypeNormalization = "normalizeEmptyButtonType";
 
     internal sealed record LegacyReference(string Table, string Column, string ConversionKind, string NormalizationKind, string TargetType = "bigint")
     {
@@ -28,6 +30,7 @@ public static partial class YzpCutoverSchema
     // 仅改明确列出的旧文本列。原认证 Token、主键和路径不在范围内。
     internal static readonly LegacyReference DirectoryReference = new(DirectoryTable, DirectoryColumn, DirectoryConversion, DirectoryNormalization);
     internal static readonly LegacyReference ChildSortOrder = new("config_child", "sort_no", ChildSortConversion, ChildSortNormalization, "int");
+    internal static readonly LegacyReference ButtonType = new("config_button", "type", ButtonTypeConversion, ButtonTypeNormalization, "int");
     internal static IReadOnlyList<LegacyReference> LegacyReferences { get; } = Array.AsReadOnly<LegacyReference>(
     [
         DirectoryReference,
@@ -37,7 +40,7 @@ public static partial class YzpCutoverSchema
         new("yz_manager_devices_project", "yz_project_id", DeviceReferenceConversion, DeviceReferenceNormalization),
     ]);
 
-    private static IEnumerable<LegacyReference> LegacyNumericColumns => LegacyReferences.Append(ChildSortOrder);
+    private static IEnumerable<LegacyReference> LegacyNumericColumns => [.. LegacyReferences, ChildSortOrder, ButtonType];
 
     private static LegacyReference? FindReference(string table, string column) =>
         LegacyNumericColumns.SingleOrDefault(reference => reference.Table == table && reference.Column == column);
@@ -50,10 +53,11 @@ public static partial class YzpCutoverSchema
         IsNumericConversion(statement.Kind);
 
     private static bool IsNumericConversion(string kind) =>
-        kind is DirectoryConversion or DeviceReferenceConversion or ChildSortConversion;
+        kind is DirectoryConversion or DeviceReferenceConversion or ChildSortConversion or ButtonTypeConversion;
 
     internal static bool IsReferenceStep(SchemaChange statement) =>
-        IsReferenceConversion(statement) || statement.Kind is DirectoryNormalization or DeviceReferenceNormalization or ChildSortNormalization;
+        IsReferenceConversion(statement) || statement.Kind is DirectoryNormalization or DeviceReferenceNormalization or
+            ChildSortNormalization or ButtonTypeNormalization;
 
     /// <summary>转换明确允许的可空旧文本列，保留原默认值、注释和原索引定义。</summary>
     private static (ColumnSchema Column, SchemaChange Change) ConvertReferenceColumn(

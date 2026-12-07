@@ -114,7 +114,8 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? FailAttempt { get; set; }
         internal int? ChangeOtherTableAt { get; set; }
 
-        internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false)
+        internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
+            bool textButtonType = false)
         {
             foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
                 tables.Add(table, [new("id", "bigint", false)]);
@@ -125,7 +126,7 @@ public sealed partial class DescendingIndexSchemaTests
             tables["yz_manager"].Add(new("password", "varchar(50)", false, "utf8mb4", "utf8mb4_bin", "old", "旧列"));
             tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
 
-            foreach (var table in Foundations.Concat(["config_page", "config_child", "config_table", "config_custom_page", "yz_role_permission", "yz_manager",
+            foreach (var table in Foundations.Concat(["config_page", "config_child", "config_button", "config_table", "config_custom_page", "yz_role_permission", "yz_manager",
                 "config_column", "config_page_column", "config_index", "yz_manager_devices", "yz_manager_devices_project"]))
             {
                 Published.ConfigTables.Add(new() { Id = table, TableName = table });
@@ -150,6 +151,7 @@ public sealed partial class DescendingIndexSchemaTests
             if (textDirectory) AddLegacyDirectory();
             if (textDevices) ConfigureDeviceReferences();
             AddChildSort(textChildSort);
+            AddButtonType(textButtonType);
         }
 
         private void Field(string table, string column, string type, bool required = false, string length = "", string defaultValue = "") =>
@@ -180,6 +182,8 @@ public sealed partial class DescendingIndexSchemaTests
                 ApplyDeviceReference(sql, table, names[3]);
             else if (table == "config_child" && names[3] == "sort_no")
                 ApplyChildSort(sql);
+            else if (table == "config_button" && names[3] == "type")
+                ApplyButtonType(sql);
             else throw new InvalidOperationException("出现超出接管范围的DDL。");
             if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();
         }
@@ -198,6 +202,7 @@ public sealed partial class DescendingIndexSchemaTests
         private DbDataReader? Read(string sql, DbParameterCollection parameters)
         {
             if (ReadChildSort(sql, parameters) is { } child) return child;
+            if (ReadButtonType(sql, parameters) is { } button) return button;
             if (ReadDeviceReference(sql, parameters) is { } device) return device;
             if (ReadDirectory(sql) is { } directory) return directory;
             if (sql.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))

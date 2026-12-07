@@ -12,6 +12,7 @@ public static partial class YzpCutoverSchema
         ("config_table", ["yz_admin_type_id", "scope_kind"]),
         ("config_page", ["yz_admin_type_id"]),
         ("config_child", ["sort_no"]),
+        ("config_button", ["type", "config_custom_page_id"]),
         ("config_custom_page", ["yz_admin_type_id", "is_query", "config_first_menu_id"]),
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
         ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default"]),
@@ -38,7 +39,7 @@ public static partial class YzpCutoverSchema
         return new(snapshot.Schema.Database, snapshot.Fingerprint, plan.PlatformSchemaFingerprint, plan.Changes);
     }
 
-    /// <summary>已存在的基础表只能核验。旧表只新增固定字段，密码扩宽沿用原物理列声明。</summary>
+    /// <summary>已存在的基础表只能核验。旧表仅新增或改型已明确列出的字段。</summary>
     internal static Plan Build(DatabaseSchema current, MetadataCatalog published)
     {
         var platform = MySqlSchemaPlanner.Compile(published, current.Database);
@@ -102,8 +103,8 @@ public static partial class YzpCutoverSchema
                         stored.StoreType == reference.TargetType && configured.StoreType == reference.TargetType &&
                         stored.Nullable == configured.Nullable && (stored.DefaultSql is null || reference.AcceptsValue(stored.DefaultSql)))
                         return stored;
-                    if (reference == ChildSortOrder)
-                        throw new InvalidOperationException("子页排序号既不是可接管的旧文本列，也不是发布模型的可空有符号 INT。");
+                    if (reference.TargetType == "int")
+                        throw new InvalidOperationException($"旧列 {reference.Description} 既不是可接管的文本列，也不是发布模型的可空有符号 INT。");
                 }
                 // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
                 if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)

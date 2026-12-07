@@ -19,6 +19,7 @@ internal static class YzpCutoverDataCommand
     private const string Pages = "SELECT id FROM config_page WHERE delete_no IS NULL AND " + PageScope;
     private const string CustomPages = "SELECT id FROM config_custom_page WHERE delete_no IS NULL AND " + PageScope;
     private const string Roles = "SELECT id FROM yz_role WHERE delete_no IS NULL AND yz_admin_type_id IN (" + Admins + ")";
+    private const string ButtonScope = "t.yz_project_id = @project OR t.config_page_id IN (" + Pages + ")";
 
     internal sealed record SourceFlags(
         [property: JsonRequired] bool SupplementalEnabled,
@@ -37,6 +38,9 @@ internal static class YzpCutoverDataCommand
             (WithSoftDelete ? "t.delete_no IS NULL AND " : "") + $"({Where}) ORDER BY t.`{Fields[0]}`";
     }
 
+    private static readonly Query Buttons = new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id",
+        ButtonScope + " OR t.config_custom_page_id IN (" + CustomPages + ")");
+
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
     private static readonly Query[] SourceQueries =
     [
@@ -49,8 +53,7 @@ internal static class YzpCutoverDataCommand
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table", "t.yz_project_id = @project"),
         new("configPages", "config_page", "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method", PageScope),
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
-        new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id",
-            "t.yz_project_id = @project OR t.config_page_id IN (" + Pages + ") OR t.config_custom_page_id IN (" + CustomPages + ")"),
+        Buttons,
         new("configChildren", "config_child", "id yz_project_id parent_config_page_id child_config_page_id",
             "t.yz_project_id = @project OR t.parent_config_page_id IN (" + Pages + ")"),
         new("yzRoles", "yz_role", "id yz_admin_type_id", "t.yz_admin_type_id IN (" + Admins + ")"),
@@ -61,6 +64,11 @@ internal static class YzpCutoverDataCommand
 
     internal static IReadOnlyList<Query> Queries(SourceFlags flags) =>
         flags.SupplementalEnabled || flags.ChildPageGrantsEnabled ? [.. SourceQueries, Supplement] : SourceQueries;
+
+    /// <summary>旧表没有自定义页面归属时保留原按钮范围和四列快照形状。</summary>
+    internal static string ButtonCaptureSql(bool hasCustomPageId) => hasCustomPageId ? Buttons.Sql :
+        "SELECT t.`id`, t.`yz_project_id`, t.`config_page_id`, NULL AS `config_custom_page_id` " +
+        "FROM `config_button` t WHERE t.delete_no IS NULL AND (" + ButtonScope + ") ORDER BY t.`id`";
 
     internal static async Task<int> RunAsync(string[] args, TextWriter output)
     {
@@ -111,6 +119,9 @@ internal static class YzpCutoverDataCommand
         var queries = Queries(policy.PermissionFlags);
         foreach (var table in queries.Select(query => query.Table).Prepend("yz_project").Order(StringComparer.Ordinal))
             await RequireSnapshotTableAsync(table, connection, transaction, provider, token);
+        var hasCustomPageId = await HasButtonCustomPageIdAsync(connection, transaction, provider, token);
+        if (!hasCustomPageId && upgraded == true)
+            throw new InvalidOperationException("目标库缺少按钮自定义页面归属列，请先完成接管结构计划。");
         if (upgraded is null)
         {
             await using var shape = Command("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() " +
@@ -139,11 +150,28 @@ internal static class YzpCutoverDataCommand
             var actual = upgraded == true && query.Table == "yz_role_permission"
                 ? query with { Where = "(" + query.Where + ") AND t.config_menu_id IS NULL AND t.config_page_id IS NULL AND t.config_button_id IS NULL" }
                 : query;
-            await using var command = Command(actual.Sql + lockClause, connection, transaction, provider, "@project", policy.YzProjectId);
+            var sql = query == Buttons ? ButtonCaptureSql(hasCustomPageId) : actual.Sql;
+            await using var command = Command(sql + lockClause, connection, transaction, provider, "@project", policy.YzProjectId);
             await using var reader = await command.ExecuteReaderAsync(token);
             snapshot[query.Property] = await ReadRowsAsync(query, reader, token);
         }
         return snapshot;
+    }
+
+    /// <summary>直接解析列引用。只有明确缺列才按旧结构读取，权限或连接错误继续上报。</summary>
+    private static async Task<bool> HasButtonCustomPageIdAsync(DbConnection connection, DbTransaction transaction,
+        MySqlDatabaseProvider provider, CancellationToken token)
+    {
+        await using var probe = Command("SELECT t.`config_custom_page_id` FROM `config_button` t LIMIT 0", connection, transaction, provider);
+        try
+        {
+            _ = await probe.ExecuteScalarAsync(token);
+            return true;
+        }
+        catch (MySqlException error) when (error.ErrorCode == MySqlErrorCode.BadFieldError)
+        {
+            return false;
+        }
     }
 
     /// <summary>先取得各表的读元数据锁，再检查实体类型。读取期间的结构变化不能混入快照。</summary>

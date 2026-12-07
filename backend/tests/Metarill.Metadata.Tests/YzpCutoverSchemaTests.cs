@@ -238,11 +238,32 @@ public sealed class YzpCutoverSchemaTests
         Assert.Empty(output.ToString());
     }
 
+    /// <summary>原按钮表从实际发布形状核对两项补齐；已存在的自定义页归属保持原样。</summary>
+    [Fact]
+    public void Legacy_buttons_report_the_type_conversion_and_missing_custom_page_owner()
+    {
+        var source = Legacy();
+        var raw = RowTable("config_button", new ColumnSchema("type", "varchar(50)", true)) with
+        {
+            SnapshotDefinition = """
+                CREATE TABLE `config_button` (`id` bigint NOT NULL,`type` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                """,
+        };
+        var review = YzpCutoverSchemaCommand.Build(
+            Snapshot(source.Schema.Tables.Select(table => table.Name == raw.Name ? raw : table).ToArray()), PlatformModel());
+        Assert.Equal(new YzpCutoverSchemaCommand.Change[]
+        {
+            new("convertButtonType", "config_button", "type", "varchar(50)", "int"),
+            new("addColumn", "config_button", "config_custom_page_id", null, "bigint"),
+        }, review.Changes.Where(change => change.Table == raw.Name));
+    }
+
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),
             new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true)),
+        RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
         RowTable("config_column"), RowTable("config_page_column"), RowTable("config_index"),

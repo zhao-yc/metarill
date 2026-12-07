@@ -39,6 +39,8 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 采集核对 MySQL 实例和库名，在同一只读可重复读事务中读取固定 InnoDB 表的有效行。菜单、页面和按钮按项目及父级找回旧版缺少项目 ID 的记录，角色授权按所属后台和有效角色筛选。输入仅包含转换所需的字段。标识以字符串保留 BIGINT 精度，菜单及页面沿用 YZP 的 camelCase 字段，`permissionValues` 保留库中原 JSON 字符串。请将导出物保留在本机私有目录。自行提供的快照也可使用；其中 `deleteNo` 非空的行不参加转换。
 
+原按钮表缺少 `config_custom_page_id` 时，采集按原项目和标准页归属读取，快照中的 `configCustomPageId` 为 NULL。已有该列时照常读取实际值，并按自定义页补齐按钮。只有明确缺列才启用兼容读取，权限及连接错误仍使采集停止。目标数据预览与写入要求结构计划已补齐该列。
+
 | 快照字段 | 来源与约束 |
 | --- | --- |
 | `schemaVersion`、`yzProjectId`、`permissionMode` | 版本 `1`、唯一项目 ID、原宿主已启用的 `RESOURCE` 模式。 |
@@ -56,7 +58,7 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 ## 旧库结构预检
 
-使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、子页排序号、账号密码列、两张设备绑定表和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
+使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、子页排序号、按钮类型及归属、账号密码列、两张设备绑定表和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
 
 ```powershell
 metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid $yzpServerUuid > .local/yzp-cutover-schema.json
@@ -115,6 +117,14 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 现场预览在 `childSortOrder` 中汇总原值、预期值以及各父页面活动子页的顺序摘要。仅接受规范的有符号 INT 文本、NULL 和精确空串。精确空串可转为 NULL，前提是每个父页面下的可见顺序保持一致。比如同一父页中旧文本 `10` 排在 `2` 前面，整数改型会反转两项，预览因此停止。任何越界、非整数、非规范文本或无法保留的默认值也停止。YZP V8 `66ce0752` 配置快照的 24 条排序号均为规范整数，17 个父页面分别对照两种顺序一致。
 
 执行在原表写锁内重新核对摘要和清理条件，沿用空串清理及严格改型步骤，保留原注释、可保留的整数默认值和原索引。改列后重新取锁并核对值及活动父级顺序。旧列原有索引或其它约束无法保持时先核对结构。结构升级完成后再执行旧元数据回填，由实际 INT 读值证明发布逻辑类型 `int32`。2026-12-08 在 Release 严格编译下，36 项结构执行和 96 项接管元数据测试全部通过。目标实库接管留待演练。
+
+#### 按钮类型与自定义页归属
+
+原 YZP V8 的 `config_button.type` 是可空 `varchar(50)`，Metarill 发布模型使用可空有符号 `INT`。旧结构快照缺少 `config_button` 时，使用当前 CLI 重新采集。旧表缺少 `config_custom_page_id` 时新增可空有符号 `BIGINT`。已存在的兼容归属列及其值保持原样。
+
+现场预览在 `buttonType` 中汇总行数、空值、空串、整数及按主键核对的原值与预期值摘要。只将精确空串转为 NULL，保留规范整数、原注释、兼容的默认值及普通索引。无法无损转换的文本、超出 INT 范围的值或预览后发生的原值漂移会阻止执行。改型过程在严格会话下执行并回读核对。按钮动作及存量页面引用沿用原记录。
+
+按只读采集、结构预览与执行、数据预览与执行的顺序接管。原库没有自定义页归属时，结构阶段新增空列仍与原按钮快照一致。旧确认摘要需按当前 CLI 重新预览。2026-12-08 的严格 Release 编译通过，40 项结构执行和 98 项接管元数据专项离线通过。实际库改型及原按钮操作留待接管演练。
 
 ## 发布目录离线核对
 
@@ -265,6 +275,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 已纳入结构预检。实际升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
 | `yz_manager_devices.token` 两边均为可空 `varchar(500)`，旧设备和项目绑定可能使用文本 ID | 四列的无损改型已接入结构计划，保留原哈希和值。实际改型及旧 Token 登录继续跟踪。 |
 | 原 `config_child.sort_no` 为文本，Metarill 发布形状为 `INT` | 已接入结构预览、父页面内顺序检查、无损改型及现有逻辑类型回填。实际库结构和历史值需在演练时核对。 |
+| 原按钮类型为文本，原表可能缺少 `config_custom_page_id` | 只读采集已兼容缺列。结构预览支持无损改型至可空 `INT` 及补齐可空 `BIGINT` 归属列。实际迁移及按钮权限留待演练。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
 接管演练先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核。保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。

@@ -113,18 +113,7 @@ public sealed partial class DescendingIndexSchemaTests
                 : new("sort_no", "int"));
             if (!legacy) return;
 
-            var priorScalar = Provider.SchemaScalar;
-            var priorWrite = Provider.SchemaWrite;
-            Provider.SchemaScalar = (sql, parameters) => priorScalar?.Invoke(sql, parameters) ?? (sql switch
-            {
-                "SELECT CURRENT_USER()" => "migration@localhost",
-                "SELECT @@SESSION.autocommit" => 1,
-                _ when sql.Contains("information_schema.KEY_COLUMN_USAGE", StringComparison.Ordinal) => 0,
-                _ when sql.Contains("information_schema.USER_PRIVILEGES", StringComparison.Ordinal) => 1,
-                _ when sql.Contains("information_schema.TRIGGERS", StringComparison.Ordinal) => 0,
-                _ => null,
-            });
-            Provider.SchemaWrite = (sql, parameters) =>
+            ConfigureNumericConversion(sql =>
             {
                 switch (sql)
                 {
@@ -137,15 +126,10 @@ public sealed partial class DescendingIndexSchemaTests
                         foreach (var id in blanks) ChildSortRows[id] = (ChildSortRows[id].Parent, null);
                         ChildSortCleanups++;
                         return blanks.Length;
-                    case "SET SESSION sql_mode=@mode":
-                        Provider.SqlMode = (string)parameters["@mode"].Value!;
-                        return 0;
                     default:
-                        return priorWrite?.Invoke(sql, parameters) ??
-                            (sql is "COMMIT" or "ROLLBACK" or "UNLOCK TABLES" or
-                                "SET SESSION autocommit=0" or "SET SESSION autocommit=@value" ? 0 : null);
+                        return null;
                 }
-            };
+            });
         }
 
         private DbDataReader? ReadChildSort(string sql, DbParameterCollection parameters)

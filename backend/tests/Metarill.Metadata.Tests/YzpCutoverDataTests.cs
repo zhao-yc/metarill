@@ -26,6 +26,36 @@ public sealed class YzpCutoverDataTests
         static void Parse(string value) => YzpCutoverDataCommand.ReadSourcePolicy(System.Text.Encoding.UTF8.GetBytes(value));
     }
 
+    /// <summary>缺列旧表和新增空列后的表生成相同快照，有值的自定义页按钮保留原归属。</summary>
+    [Fact]
+    public async Task Legacy_button_capture_preserves_project_scope_and_snapshot_shape()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configButtons");
+        var legacy = YzpCutoverDataCommand.ButtonCaptureSql(hasCustomPageId: false);
+        var current = YzpCutoverDataCommand.ButtonCaptureSql(hasCustomPageId: true);
+        Assert.Equal(query.Sql, current);
+        Assert.Contains("NULL AS `config_custom_page_id`", legacy);
+        Assert.DoesNotContain("t.config_custom_page_id", legacy);
+        Assert.Contains("OR t.config_custom_page_id IN (SELECT id FROM config_custom_page", current);
+        Assert.All(new[] { legacy, current }, sql =>
+        {
+            Assert.Contains("FROM `config_button` t WHERE t.delete_no IS NULL AND (t.yz_project_id = @project OR t.config_page_id IN (SELECT id FROM config_page", sql);
+            Assert.EndsWith("ORDER BY t.`id`", sql);
+        });
+
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740994L, DBNull.Value);
+        table.Rows.Add(9007199254740995L, 9007199254740996L, DBNull.Value, 9007199254740997L);
+        await using var reader = table.CreateDataReader();
+        var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
+        Assert.Equal("9007199254740993", rows[0]["id"]);
+        Assert.Equal("9007199254740994", rows[0]["configPageId"]);
+        Assert.True(rows[0].ContainsKey("configCustomPageId"));
+        Assert.Null(rows[0]["configCustomPageId"]);
+        Assert.Equal("9007199254740997", rows[1]["configCustomPageId"]);
+    }
+
     /// <summary>导出固定项目字段与原权限制品，补充授权表仅在原宿主实际启用时读取。</summary>
     [Theory]
     [InlineData(false, false, 10)]
