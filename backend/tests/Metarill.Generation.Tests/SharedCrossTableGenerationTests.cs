@@ -21,14 +21,36 @@ public sealed class SharedCrossTableGenerationTests
         var c=Catalog("shared_cross","string","int64",shorter,derived);var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-cross-full");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try{new ApplicationPackager().Create(c,directory,"Example.SharedCrossFull",root);foreach(var action in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,action);Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/yzp-cascade-tree/yzp-cascade-tree.vue")),File.ReadAllBytes(Path.Combine(directory,"frontend/components/yzp-cascade-tree/yzp-cascade-tree.vue")));var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/shared_cross_source-detail-201.vue"));Assert.Contains("hasOwnProperty.call(incoming",detail);Assert.Contains("warehouseId",detail);Assert.Contains("receiveCascadeTree25",detail);Assert.Contains("receiveCascadeTree80",detail);var probe=NonRedundantApplicationFixture.Start("node",directory);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"SharedCrossTableVueProbe.mjs"));probe.ArgumentList.Add(Path.Combine(directory,"frontend"));probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);}finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>共享全局根使用发布页的项目范围，两条分支仍共用原祖先。</summary>
+    [Fact]
+    public void Shared_global_root_keeps_the_same_project_page_for_each_branch()
+    {
+        var catalog=Catalog("shared_cross","string","int64");
+        catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql="yz_project_id=@current_yz_project_id AND status=1";
+        var model=GenerationModel.Create(catalog,"Example.SharedGlobalProject");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var paths=CrossTableWriteCompilation.ForService(model,source,page);
+        Assert.Equal(2,paths.Count);
+        Assert.All(paths,path=>
+        {
+            var root=path.Read.Levels[0];
+            Assert.True(root.Target.IsGlobal);
+            Assert.Equal("301",root.Page.Source.Id);
+            Assert.Contains(root.Page.Scopes,scope=>scope.Source=="project");
+        });
+        Assert.Single(SharedCrossTableCompilation.ForPage(model,source,page).Groups);
+    }
+
     /// <summary>不同范围、坏同伴及来源候选依赖受管槽位时拒绝发布。</summary>
-    [Theory][InlineData("differentName")][InlineData("ancestor")][InlineData("badPeer")][InlineData("sourceR0Default")][InlineData("globalVariable")][InlineData("self")]
+    [Theory][InlineData("differentName")][InlineData("ancestor")][InlineData("badPeer")][InlineData("sourceR0Default")][InlineData("self")]
     public void Invalid_shared_group_rejects_all_members_before_full_stage(string kind)
     {
         var c=Catalog("shared_cross","string","int64",false);var second=c.ConfigColumns.Single(x=>x.Id=="80");var json=JsonNode.Parse(second.ControlDetail)!;
         if(kind=="differentName"){c.ConfigColumns.Add(new(){Id="39",YzProjectId=c.YzProjectId,ConfigTableId="3",ColumnName="caption",LogicalType="string"});c.ConfigPageColumns.Add(new(){Id="30139",ConfigPageId="301",ConfigColumnId="39"});json["levels"]![0]!["nameField"]="caption";}
         if(kind=="ancestor")json["levels"]![0]!["columnPrefix"]="other_country";if(kind=="badPeer")json["levels"]![2]!["nameField"]="missing";if(kind=="sourceR0Default"){c.ConfigTables.Single(x=>x.Id=="2").IsRongyu=0;second.DefaultValue="1";}
-        if(kind=="globalVariable"){c.ConfigTables.Single(x=>x.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");c.ConfigPages.Single(x=>x.Id=="301").WhereSql="yz_project_id=@current_yz_project_id AND status=1";}
         if(kind=="self"){foreach(var control in c.ConfigColumns.Where(x=>x.Id is "25" or "80")){var definition=JsonNode.Parse(control.ControlDetail)!;definition["levels"]![0]!["table"]="shared_cross_source";control.ControlDetail=definition.ToJsonString();}json["levels"]![0]!["table"]="shared_cross_source";c.ConfigColumns.Single(x=>x.Id=="45").LinkConfigTableId="2";c.ConfigPages.Single(x=>x.Id=="201").WhereSql+=" AND country_id='11'";}
         second.ControlDetail=json.ToJsonString();var m=GenerationModel.Create(c,"Example.BadSharedCross");var t=m.Tables.Single(t=>t.Source.Id=="2");var page=Assert.Single(t.Pages);Assert.Empty(CrossTableWriteCompilation.ForService(m,t,page));var boundary=Path.Combine(Path.GetTempPath(),"metarill-bad-shared-cross");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,m.Namespace,NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }

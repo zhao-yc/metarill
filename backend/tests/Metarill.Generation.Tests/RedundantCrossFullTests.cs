@@ -153,26 +153,71 @@ public sealed class RedundantCrossFullTests
         }
     }
 
+    /// <summary>已发布的全局层、原默认前缀和显式辅助列应进入完整包及实际生成服务。</summary>
+    [Theory]
+    [InlineData("global")]
+    [InlineData("emptyPrefix")]
+    [InlineData("auxiliaryExport")]
+    public async Task Full_publishes_confirmed_legacy_cross_table_configurations(string kind)
+    {
+        var catalog=Catalog("independent",false);
+        var field=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        if(kind=="global")
+            catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(kind=="emptyPrefix")
+        {
+            var detail=JsonNode.Parse(field.ControlDetail)!;
+            detail["levels"]![1]!["columnPrefix"]="";
+            field.ControlDetail=detail.ToJsonString();
+        }
+        if(kind=="auxiliaryExport")
+        {
+            catalog.ConfigPages.Single(page=>page.Id=="201").IsExport=1;
+            catalog.ConfigColumns.Add(new(){Id="990001",ConfigTableId="2",ColumnName="country_id",Name="原始国家ID",
+                LogicalType="string",ColumnLength="100",LinkConfigTableId="3",YzProjectId=catalog.YzProjectId});
+            catalog.ConfigPageColumns.Add(new(){Id="990002",ConfigPageId="201",ConfigColumnId="990001",IsShow=1,
+                YzProjectId=catalog.YzProjectId});
+        }
+
+        var model=GenerationModel.Create(catalog,"Example.ConfirmedLegacyCross");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=source.Pages.Single(item=>item.Source.Id=="201");
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var path=Assert.Single(CrossTableWriteCompilation.ForService(model,source,page)).Read;
+        if(kind=="global")
+        {
+            Assert.True(path.Levels[0].Target.IsGlobal);
+            Assert.Equal("301",path.Levels[0].Page.Source.Id);
+            Assert.Contains(path.Levels[0].Page.Scopes,scope=>scope.Source=="project");
+        }
+        if(kind=="emptyPrefix")
+            Assert.Equal(path.Levels[1].Target.Source.TableName,path.Levels[1].Prefix);
+        if(kind=="auxiliaryExport")
+            Assert.Contains(ExportRenderer.Columns(page),column=>column.Source.Id=="990001");
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-confirmed-legacy-cross");
+        var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package=new ApplicationPackager().Create(catalog,output,model.Namespace,NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+    }
+
     /// <summary>坏定义与未证明用途在任何stage创建前整体拒绝，隐藏字段也不能绕过。</summary>
-    [Theory][InlineData("unpublished")][InlineData("foreignRealm")][InlineData("global")][InlineData("invalidR0")][InlineData("badParent")][InlineData("pageOverride")][InlineData("idAlias")][InlineData("nameAlias")][InlineData("emptyPrefix")][InlineData("legacyImport")][InlineData("auxiliaryExport")][InlineData("legacyExport")][InlineData("hiddenBad")][InlineData("virtual")][InlineData("hiddenVirtual")][InlineData("hiddenVirtualR0")][InlineData("badCompanion")][InlineData("sourceParent")]
+    [Theory][InlineData("unpublished")][InlineData("foreignRealm")][InlineData("invalidR0")][InlineData("badParent")][InlineData("pageOverride")][InlineData("idAlias")][InlineData("nameAlias")][InlineData("legacyImport")][InlineData("legacyExport")][InlineData("hiddenBad")][InlineData("virtual")][InlineData("hiddenVirtual")][InlineData("hiddenVirtualR0")][InlineData("badCompanion")][InlineData("sourceParent")]
     public async Task Unproven_use_rejects_full_atomically(string kind)
     {
         var c=Catalog(kind=="badCompanion"?"double":"independent",false);var control=c.ConfigColumns.Single(x=>x.Id=="25");var json=JsonNode.Parse(control.ControlDetail)!;
         if(kind=="unpublished")foreach(var page in c.ConfigPages)page.YzAdminTypeId="";
         if(kind=="foreignRealm")c.ConfigPages.Single(x=>x.Id=="301").YzProjectId="other";
-        if(kind=="global")c.ConfigTables.Single(x=>x.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(kind=="invalidR0"){c.ConfigTables.Single(x=>x.Id=="3").IsRongyu=0;c.ConfigColumns.Single(x=>x.ConfigTableId=="3"&&x.ColumnName=="name").IsVirtualColumn=1;}
         if(kind=="badParent")json["levels"]![1]!["parentField"]="id";
         if(kind=="idAlias")json["levels"]![0]!["idPropertyName"]="differentId";
         if(kind=="nameAlias")json["levels"]![0]!["namePropertyName"]="differentName";
-        if(kind=="emptyPrefix")json["levels"]![1]!["columnPrefix"]="";
         if(kind=="legacyImport")c.ConfigPages.Single(x=>x.Id=="201").Extra["importMethod"]=JsonSerializer.SerializeToElement("unknown");
-        if(kind=="auxiliaryExport")
-        {
-            c.ConfigPages.Single(x=>x.Id=="201").IsExport=1;
-            c.ConfigColumns.Add(new(){Id="990001",ConfigTableId="2",ColumnName="country_id",Name="原始国家ID",LogicalType="string",ColumnLength="100",LinkConfigTableId="3",YzProjectId=c.YzProjectId});
-            c.ConfigPageColumns.Add(new(){Id="990002",ConfigPageId="201",ConfigColumnId="990001",IsShow=1,YzProjectId=c.YzProjectId});
-        }
         if(kind=="legacyExport"){var page=c.ConfigPages.Single(x=>x.Id=="201");page.IsExport=1;page.Extra["exportMethod"]=JsonSerializer.SerializeToElement("unknown");c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="25").IsShow=1;}
         if(kind=="hiddenBad"){c.ConfigPageColumns.RemoveAll(x=>x.ConfigColumnId=="25");json["levels"]![1]!["whereSql"]="status=1";}
         if(kind is "virtual" or "hiddenVirtual" or "hiddenVirtualR0")control.IsVirtualColumn=1;if(kind is "hiddenVirtual" or "hiddenVirtualR0")c.ConfigPageColumns.RemoveAll(x=>x.ConfigColumnId=="25");if(kind=="hiddenVirtualR0")c.ConfigTables.Single(x=>x.Id=="2").IsRongyu=0;
