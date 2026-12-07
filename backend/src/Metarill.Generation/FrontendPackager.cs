@@ -29,7 +29,13 @@ public sealed partial class FrontendPackager
         "common/yzp_runtime/appearanceDefault.mjs", "common/yzp_runtime/appearanceRuntime.js",
         "common/yzp_runtime/appearance.scss", "common/yzp_runtime/appearanceTheme.mjs"
     ];
-    private static readonly string[] RuntimeModules = ["accountMenuActions", "buttonVisibleRule", "detailLayoutRuntime", "exportDownload", "fileLibraryFolderTree", "fileLibraryThumbnailPan", "generationDownload", "h5DocumentTitleSync", "imageUploadCropper", "listPageRuntime", "menuRuntime", "menuRuntimeBridge", "multiSelectFieldMixin", "originalListOptionsMixin", "originalRemoteOptionsMixin", "originalSelectionPageMixin", "pageWritePayload", "relationOptionsMixin", "relationReadValues", "remoteRelationOptions", "runtimeConfig", "selectionPageMixin", "spreadsheetDecimalImport", "systemMaintenance", "tinyCloudEditor", "yzp-runtime"];
+    // 独立 GPL 编辑器保留源码、许可及安装入口，更新器沿用同一清单。
+    internal static IReadOnlyList<string> RichTextRuntimeAssets { get; } =
+    [
+        "static/rich-text/editor.html", "static/rich-text/editor.mjs", "static/rich-text/zh-CN.js",
+        "static/rich-text/COPYING", "static/rich-text/NOTICE.md", "scripts/prepare-rich-text-assets.mjs"
+    ];
+    private static readonly string[] RuntimeModules = ["accountMenuActions", "buttonVisibleRule", "detailLayoutRuntime", "exportDownload", "fileLibraryFolderTree", "fileLibraryThumbnailPan", "generationDownload", "h5DocumentTitleSync", "imageUploadCropper", "listPageRuntime", "menuRuntime", "menuRuntimeBridge", "multiSelectFieldMixin", "originalListOptionsMixin", "originalRemoteOptionsMixin", "originalSelectionPageMixin", "pageWritePayload", "relationOptionsMixin", "relationReadValues", "remoteRelationOptions", "runtimeConfig", "selectionPageMixin", "spreadsheetDecimalImport", "systemMaintenance", "richTextEditor", "yzp-runtime"];
     // 生成包和定向同步共用明确的模块清单。
     internal static IEnumerable<string> RuntimeModulePaths => RuntimeModules.Select(module => "common/yzp_runtime/" + module + ".js");
     // 仅原工程明确核对的logo/六张tab素材与用户授权新生成的默认头像；来源不等于额外商标或第三方分发授权。
@@ -165,8 +171,9 @@ public sealed partial class FrontendPackager
             }
             Text(relative, content);
         }
-        foreach (var path in new[] { "main.js", "uni.scss", "common/utils.js", "common/yzp.scss", "pages/main/rtf/rtf.vue", "THIRD-PARTY-NOTICES.md", "uni_modules/LICENSE.uni-ui", "licenses/sheetjs.LICENSE", "licenses/sheetjs-dist.LICENSE", "licenses/tinymce-vue.LICENSE.txt", "licenses/dompurify.LICENSE", "vendor/xlsx-0.20.3.tgz", "vendor/sheetjs-source.json", "common/yzp_runtime/vendor/cropperjs/cropper.esm.js", "common/yzp_runtime/vendor/cropperjs/cropper.css", "common/yzp_runtime/vendor/cropperjs/LICENSE" }) Copy(path);
+        foreach (var path in new[] { "main.js", "uni.scss", "common/utils.js", "common/yzp.scss", "pages/main/rtf/rtf.vue", "THIRD-PARTY-NOTICES.md", "uni_modules/LICENSE.uni-ui", "licenses/sheetjs.LICENSE", "licenses/sheetjs-dist.LICENSE", "licenses/dompurify.LICENSE", "vendor/xlsx-0.20.3.tgz", "vendor/sheetjs-source.json", "common/yzp_runtime/vendor/cropperjs/cropper.esm.js", "common/yzp_runtime/vendor/cropperjs/cropper.css", "common/yzp_runtime/vendor/cropperjs/LICENSE" }) Copy(path);
         foreach (var path in RuntimeModulePaths) Copy(path);
+        foreach (var path in RichTextRuntimeAssets) Copy(path);
         foreach (var path in DropdownRuntimeAssets) Copy(path);
         foreach (var path in AppearanceRuntimeAssets)
         {
@@ -231,7 +238,7 @@ public sealed partial class FrontendPackager
         foreach (var (template, destination) in new[] { ("frontend-App.vue.tpl", "App.vue"), ("frontend-environment.js.tpl", "common/environment.js"), ("frontend-config.js.tpl", "common/application.config.js"), ("frontend-yzp.js.tpl", "common/yzp.js"), ("frontend-project.js.tpl", "common/project.js"), ("frontend-login.vue.tpl", "pages/login.vue"), ("frontend-index.vue.tpl", "pages/main/index.vue"), ("frontend-main.vue.tpl", "pages/main/main.vue"), ("frontend-change_password.vue.tpl", "pages/main/change_password.vue"), ("frontend-menu.vue.tpl", "pages/main/menu.vue"), ("frontend-left.vue.tpl", "pages/main/left.vue"), ("frontend-top.vue.tpl", "pages/main/top.vue"), ("frontend-my.vue.tpl", "pages/main/my.vue"), ("frontend-manifest.json.tpl", "manifest.json"), ("frontend-index.html.tpl", "index.html"), ("frontend-verify.mjs.tpl", "scripts/verify-frontend.mjs"), ("frontend-README.md.tpl", "README.md") }) Text(destination, Template(template));
         var package = JsonNode.Parse(File.ReadAllText(CSharpGenerator.SafePath(source, "package.json")))!;
         var dependencies = package["dependencies"]!.DeepClone();
-        var required = new Dictionary<string, string> { ["@tinymce/tinymce-vue"] = "6.3.0", ["cap-widget"] = "0.1.50", ["crypto-js"] = "4.2.0", ["dompurify"] = "3.4.17", ["xlsx"] = "file:vendor/xlsx-0.20.3.tgz" };
+        var required = new Dictionary<string, string> { ["tinymce"] = "8.10.2", ["cap-widget"] = "0.1.50", ["crypto-js"] = "4.2.0", ["dompurify"] = "3.4.17", ["xlsx"] = "file:vendor/xlsx-0.20.3.tgz" };
         if (dependencies.AsObject().Count != required.Count || required.Any(item => dependencies[item.Key]?.GetValue<string>() != item.Value)) throw new InvalidOperationException("独立前端依赖与已核对许可版本不一致，请先更新受控清单。");
         const string packageName = "metarill-generated-application";
         var lockfile = JsonNode.Parse(File.ReadAllText(CSharpGenerator.SafePath(source, "package-lock.json")))!;
@@ -246,8 +253,8 @@ public sealed partial class FrontendPackager
         if (integrity != "sha512-" + Convert.ToBase64String(SHA512.HashData(files["vendor/xlsx-0.20.3.tgz"]))) throw new InvalidOperationException("离线SheetJS归档与锁文件完整性不一致。");
         lockfile["name"] = packageName; lockfile["packages"]![""]!["name"] = packageName;
         Text("package-lock.json", lockfile.ToJsonString(JsonOptions) + "\n");
-        Text("package.json", JsonSerializer.Serialize(new { name = packageName, version = "0.1.0", @private = true, type = "module", license = "Apache-2.0", scripts = new Dictionary<string, string> { ["test"] = "node --experimental-vm-modules scripts/verify-frontend.mjs" }, dependencies }, JsonOptions) + "\n");
-        Text(".gitignore", "node_modules/\nunpackage/\n.hbuilderx/\n*.local.*\n");
+        Text("package.json", JsonSerializer.Serialize(new { name = packageName, version = "0.1.0", @private = true, type = "module", license = "Apache-2.0", scripts = new Dictionary<string, string> { ["test"] = "node --experimental-vm-modules scripts/verify-frontend.mjs", ["postinstall"] = "node scripts/prepare-rich-text-assets.mjs", ["prepare:rich-text"] = "node scripts/prepare-rich-text-assets.mjs" }, dependencies, devDependencies = package["devDependencies"]!.DeepClone() }, JsonOptions) + "\n");
+        Text(".gitignore", "node_modules/\nunpackage/\n.hbuilderx/\n*.local.*\nstatic/rich-text/tinymce/\n");
         var controls = catalog.ConfigColumns.Any(column => column.ControlKind == "CustomControl")
             ? ConfiguredCustomControls(trustedModel ?? GenerationModel.Create(catalog, "Metarill.Frontend")) : [];
         var customFiles = AddCustomFrontend(catalog, files, pages["pages"]!.AsArray(), customSources, trustedModel is not null, required.Keys, controls);

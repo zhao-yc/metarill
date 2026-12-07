@@ -26,3 +26,6 @@
 
 # Java采集宿主测试只提交源码，不提交Maven产物。
 **/target/
+
+# 自托管 TinyMCE 由 npm 从固定依赖复制。
+frontend/metarill_uni_admin/static/rich-text/tinymce/

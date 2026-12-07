@@ -10,14 +10,19 @@
     "sync:original-list-options": "node scripts/sync-original-list-options.mjs",
     "sync:original-index-details": "node scripts/sync-original-index-detail-capabilities.mjs",
     "sync:custom-routes": "node scripts/merge-custom-routes.mjs",
-    "sync:platform-shell": "node scripts/merge-custom-routes.mjs"
+    "sync:platform-shell": "node scripts/merge-custom-routes.mjs",
+    "postinstall": "node scripts/prepare-rich-text-assets.mjs",
+    "prepare:rich-text": "node scripts/prepare-rich-text-assets.mjs"
   },
   "license": "Apache-2.0",
   "dependencies": {
-    "@tinymce/tinymce-vue": "6.3.0",
     "cap-widget": "0.1.50",
     "crypto-js": "4.2.0",
     "dompurify": "3.4.17",
-    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz",
+    "tinymce": "8.10.2"
+  },
+  "devDependencies": {
+    "vue": "3.5.44"
   }
 }

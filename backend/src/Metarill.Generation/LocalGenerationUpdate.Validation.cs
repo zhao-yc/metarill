@@ -63,7 +63,7 @@ public sealed partial class LocalGenerationUpdater
     {
         var assembly = typeof(CSharpGenerator).Assembly; var resource = assembly.GetManifestResourceNames().Single(name => name.EndsWith(".frontend-assets.allowlist.json.tpl", StringComparison.Ordinal));
         using var reader = new StreamReader(assembly.GetManifestResourceStream(resource)!);
-        return JsonSerializer.Deserialize<string[]>(reader.ReadToEnd())!.Concat(FrontendPackager.DropdownRuntimeAssets).Concat(FrontendPackager.AppearanceRuntimeAssets)
+        return JsonSerializer.Deserialize<string[]>(reader.ReadToEnd())!.Concat(FrontendPackager.DropdownRuntimeAssets).Concat(FrontendPackager.AppearanceRuntimeAssets).Concat(FrontendPackager.RichTextRuntimeAssets)
             .Select(path => "frontend/" + path).ToHashSet(StringComparer.Ordinal);
     });
 

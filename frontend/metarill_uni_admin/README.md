@@ -12,7 +12,7 @@
 
 ## 接入边界
 
-原搜索/多选选择器已确认 MIT 许可并按原组件接回。富文本按用户选择使用自有 Tiny Cloud，保留原编辑/预览和 sendRtf/onReceiveRtf 协议；key 暂留空时显示待配置且不加载远端脚本。配置见 docs/tiny-cloud.md，许可见 THIRD-PARTY-NOTICES.md。实际 Cloud 与多端验收仍待执行。
+原搜索/多选选择器已确认 MIT 许可并按原组件接回。富文本参照 YZP V8，采用自托管的 TinyMCE Community 8.10.2，沿用原编辑、预览、HTML 回传和图片上传。运行 `npm ci` 会准备本地静态资源；如跳过安装脚本，请再运行 `npm run prepare:rich-text`。详见 [许可与源码](static/rich-text/NOTICE.md)。
 
 生成页面由平台元数据和生成器维护；此批导入是旧页面ID、API外观和通用组件的脱敏基线，后续更新必须回到元数据/模板来源。
 

@@ -69,6 +69,8 @@ switch($Action){
 'frontend'{
  $cli='D:/HBuilderX/cli.exe'
  if(-not(Test-Path $cli)){throw '未找到HBuilderX CLI。'}
+ & node (Join-Path $metarillRoot 'frontend/metarill_uni_admin/scripts/prepare-rich-text-assets.mjs')
+ if($LASTEXITCODE -ne 0){throw '本地富文本编辑器资源准备失败。'}
  & $cli launch web --project (Join-Path $metarillRoot 'frontend/metarill_uni_admin') --ui true
  if($LASTEXITCODE -ne 0){throw 'HBuilderX启动失败，请核对AppID与许可依赖。'};break
 }
