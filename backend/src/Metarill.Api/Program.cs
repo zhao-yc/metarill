@@ -5,6 +5,7 @@ using System.Text.Json;
 using ModelContextProtocol.AspNetCore;
 using Metarill.Api.Mcp;
 using Metarill.Api.GenerationAssistant;
+using Metarill.Api.Monitoring;
 using Metarill.Core.Contracts;
 using Metarill.Core.Exports;
 using Metarill.Runtime.Exports;
@@ -18,6 +19,7 @@ using Metarill.Runtime.Agent;
 using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Menus;
+using Metarill.Runtime.Monitoring;
 using Metarill.Runtime.Files;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
@@ -83,6 +85,13 @@ builder.Services.AddSingleton<AgentPublicRateLimiter>();
 builder.Services.AddSingleton<GeneratedCapabilityIndex>();
 builder.Services.AddScoped<AgentCapabilityCatalog>();
 builder.Services.AddScoped<OriginalBusinessButtonExecutor>();
+builder.Services.AddSingleton(_ => new ProjectMonitorProbe(
+    builder.Configuration.GetSection("Metarill:ProjectMonitoring:AllowedInternalOrigins").Get<string[]>() ?? []));
+builder.Services.AddSingleton<ProjectMonitorChecks>();
+builder.Services.AddScoped<IOriginalBusinessButtonHandler, ProjectMonitorButton>();
+// 接管旧库时由运行配置开启定时探测，开发启动仍可单独验证原立即检测入口。
+if (builder.Configuration.GetValue<bool>("Metarill:ProjectMonitoring:SchedulerEnabled"))
+    builder.Services.AddHostedService<ProjectMonitorScheduler>();
 // 发布来源项目决定协调库，不使用客户端工作区或记录ID划分同一个按钮锁。
 builder.Services.AddScoped<PlatformBusinessButtonExecutionGuard>(provider=>new(
     provider.GetRequiredService<SqlRowStore>(),provider.GetRequiredService<ISecurityResourceRegistry>(),

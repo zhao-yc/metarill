@@ -100,8 +100,8 @@ test('平台路由同步保留复制表及选菜单弹层源码，缺少页面�
   const generated='backend/generated/platform/frontend/'
   const metadata=await read('../../'+generated+'pages.generated.json')
   const restoredPages=JSON.parse(metadata).pages.filter(route=>
-   /^pages\/yzp\/(project_(?:customer|contract|payment_plan|payment_record|invoice_record)|bank_(?:account|transaction)|yz_yzp_version)-/.test(route.path))
-  assert.equal(restoredPages.length,27)
+   /^pages\/yzp\/(project_(?:customer|contract|payment_plan|payment_record|invoice_record|monitor_target|monitor_record)|bank_(?:account|transaction)|yz_yzp_version)-/.test(route.path))
+  assert.equal(restoredPages.length,33)
   const restoredSources=await Promise.all(restoredPages.map(async route=>[
    generated+route.path+'.vue',await read('../../'+generated+route.path+'.vue')]))
   input.pages=input.pages.filter(route=>!restoredPages.some(page=>page.path===route.path))

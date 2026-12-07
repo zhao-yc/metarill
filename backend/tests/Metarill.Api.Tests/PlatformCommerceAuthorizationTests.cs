@@ -68,6 +68,30 @@ public sealed class PlatformCommerceAuthorizationTests
         Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(pageId, "list"));
     }
 
+    [Fact]
+    public void Monitor_check_and_readonly_history_use_original_published_grants()
+    {
+        var registry = Load();
+        var target = registry.Platform.ConfigPages.Single(page => page.Id == LegacyProjectMonitoring.TargetPageId);
+        var button = registry.AgentCatalog.FindButton(LegacyProjectMonitoring.CheckButtonId);
+        Assert.NotNull(button);
+        Assert.Equal(target.Id, button.Page.Id);
+        Assert.Equal(LegacyProjectMonitoring.CheckPath, button.Path);
+        var actor = new RuntimeActor(19, "监控操作员", false, target.YzProjectId, target.YzAdminTypeId);
+        var identity = new AuthenticatedIdentity(actor, new HashSet<string> { LegacyProjectMonitoring.ChildPageId + ":is_query" }, 1, null)
+        { PrincipalProjectId = actor.ProjectId, PrincipalAdminTypeId = actor.AdminTypeId, ButtonIds = new HashSet<string> { button.Id } };
+        var context = new DefaultHttpContext();
+        context.Items[typeof(AuthenticatedIdentity)] = identity;
+        var authorization = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, registry);
+
+        authorization.RequireButtonPermission(target.Id, button.Id);
+        authorization.RequirePagePermission(LegacyProjectMonitoring.ChildPageId, "list");
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(target.Id, "detail"));
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(LegacyProjectMonitoring.ChildPageId, "update"));
+        context.Items[typeof(AuthenticatedIdentity)] = identity with { PrincipalAdminTypeId = "42" };
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequireButtonPermission(target.Id, button.Id));
+    }
+
     /// <summary>直接使用当前发布目录，避免测试夹具放宽表或后台的归属。</summary>
     private static MetadataRegistry Load([CallerFilePath] string testSource = "")
     {

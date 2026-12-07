@@ -11,10 +11,12 @@ const recordId = '9007199254740993', parentId = '9007199254740995'
 const copyTableForm = 'pages/yzp/copy_table-detail-1762697476680257537.vue'
 // 使用纯文本数值初值，路由探针只执行生成方法及其校验分支。
 const decimalFormValue = value => String(value ?? '')
-const paymentHistory = 'pages/yzp/project_payment_record-detail-2116392805189423104.vue'
+const readOnlyHistory = new Set(['pages/yzp/project_payment_record-detail-2116392805189423104.vue',
+  'pages/yzp/project_monitor_record-detail-2060627352286773250.vue','pages/yzp/project_monitor_record-detail-2060723920222425088.vue'])
 const generatedPlatformPageIds = new Set(['2071000000000001005','2116392805189423104','2064211306860253185','2071000000000001001',
   '2071000000000001002','2071000000000001003','2064229779845943298','2071000000000001004','2097212944302608384',
-  '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224','6186339797041152'])
+  '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224','6186339797041152',
+  '2060627326382751746','2060627352286773250','2060723920222425088'])
 export function usesGeneratedPlatformRuntime(file) { return generatedPlatformPageIds.has(/-(\d+)\.vue$/.exec(file)?.[1]) }
 const key = node => node?.type === 'Identifier' ? node.name : node?.type === 'StringLiteral' ? node.value : null
 
@@ -37,6 +39,14 @@ export function definition(script, parser, context, filename) {
     return script.slice(field.start, field.end)
   })
   const component = vm.runInNewContext('({' + selected.join(',') + '})', context, { filename, timeout: 1000 })
+  // 生成页复制依赖实际计算属性；只装载这一个无初始化表达式的方法。
+  const computed = object.properties.find(node => !node.computed && key(node.key) === 'computed')?.value
+  const copy = computed?.type === 'ObjectExpression' && computed.properties.find(node => !node.computed && key(node.key) === 'canCopyOriginalRecord')
+  if (copy) {
+    assert.equal(copy.type, 'ObjectMethod'); assert.equal(copy.kind,'method')
+    component.canCopyOriginalRecord = vm.runInNewContext('({' + script.slice(copy.start,copy.end) + '}).canCopyOriginalRecord', context,
+      { filename, timeout: 1000 })
+  }
   const methods = object.properties.find(node => key(node.key) === 'methods').value
   assert.equal(methods?.type, 'ObjectExpression', '不能猜测动态methods对象')
   component.methodLines = Object.fromEntries(methods.properties.map(node => [key(node.key), node.loc.start.line]))
@@ -88,11 +98,13 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   instance.$nextTick = callback => callback?.()
   if (usesGeneratedPlatformRuntime(file)) {
     // 还原宿主已完成权限与详情加载后的状态，保留生成代码中的操作开关。
-    if (file === paymentHistory) for (const flag of ['page_is_new','page_is_save','page_is_delete','page_is_copy'])
+    if (readOnlyHistory.has(file)) for (const flag of ['page_is_new','page_is_save','page_is_delete','page_is_copy'])
       assert.equal(instance[flag], false, file + ' 只读操作开关异常 ' + flag)
     Object.assign(instance, { _alive: true, _detailTasks: [], _detailEpoch: 0, _detailRead: 0,
-      permissionsReady: true, recordReady: !!instance.id, readOnlyCondition: file === paymentHistory })
+      permissionsReady: true, recordReady: !!instance.id, readOnlyCondition: readOnlyHistory.has(file) })
   }
+  if (component.canCopyOriginalRecord)
+    Object.defineProperty(instance, 'canCopyOriginalRecord', { get: () => component.canCopyOriginalRecord.call(instance) })
   if (scenario === 'save-draft') {
     instance.is_props = true
     instance.entity.name = '提交值'
@@ -118,9 +130,9 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   const methods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
   assert.equal(typeof instance[methods[action]], 'function', '原方法缺失：' + file + ' ' + action)
   instance[methods[action]]()
-  if (file === paymentHistory && action !== 'detail') {
+  if (readOnlyHistory.has(file) && action !== 'detail') {
     await new Promise(resolve => setImmediate(resolve))
-    assert.equal(requests.length, 0, '原付款只读子页不能发送写请求')
+    assert.equal(requests.length, 0, '原只读历史页不能发送写请求')
     assert.equal(dialogs.length, 0)
     return { requests }
   }
@@ -333,7 +345,7 @@ export async function inventoryDetails(frontend) {
       await execute(script, parser, utils, file, action, parentId, true, runtime)
       cases.push({ file, platform, action, blocked: true, requestCount: 0 })
     }
-    for (const action of file === paymentHistory ? [] : ['delete', ...(hasCopy ? ['copy'] : [])]) {
+    for (const action of readOnlyHistory.has(file) ? [] : ['delete', ...(hasCopy ? ['copy'] : [])]) {
       const result = await execute(script, parser, utils, file, action, parentId, false, runtime, 'mutation-confirm')
       cases.push({ file, platform, action: action + '-stale-confirm', requestCount: result.requests.length })
     }

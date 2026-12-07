@@ -87,7 +87,8 @@ public sealed class PlatformBootstrapSchemaTests(ITestOutputHelper output)
                     ("project_payment_record", "bank_transaction_id") => "varchar(100)",
                     ("project_contract", "yz_project_id" or "project_customer_id") or
                     ("project_payment_plan" or "project_invoice_record", "project_contract_id") or
-                    ("bank_transaction", "bank_account_id") => "varchar(50)",
+                    ("bank_transaction", "bank_account_id") or ("project_monitor_target", "target_yz_project_id") or
+                    ("project_monitor_record", "project_monitor_target_id") => "varchar(50)",
                     (_, "sort_no") => "int",
                     (_, var name) when name.EndsWith("_id", StringComparison.Ordinal) => "bigint",
                     _ => null

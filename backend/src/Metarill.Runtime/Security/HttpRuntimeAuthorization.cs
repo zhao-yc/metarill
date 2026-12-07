@@ -84,7 +84,8 @@ public sealed class HttpRuntimeAuthorization : IRuntimeAuthorization, ISecurityI
         var safety=table is not null&&SecurityRealmMutationGuard.IsStandardSecurityTable(table.Id,table.TableName);
         var platformPage=registry.Platform.ConfigPages.Any(p=>p.Id==pageId);
         var legacyPage=platformPage&&table is not null&&
-            (LegacyPlatformCommerce.IsPage(table,page)||TemplateVersionCatalog.IsLegacyHistoryPage(table,page));
+            (LegacyPlatformCommerce.IsPage(table,page)||TemplateVersionCatalog.IsLegacyHistoryPage(table,page)||
+             LegacyProjectMonitoring.IsPage(table,page));
         if(platformPage&&!safety&&!legacyPage)throw new UnauthorizedAccessException("平台配置需要平台管理员权限。");
         if(table?.Extra.TryGetValue("scopeKind",out var scope)==true&&scope.GetString()=="global"&&!legacyPage)throw new UnauthorizedAccessException("全局目录需要管理员权限。");
         if((!safety&&page.YzProjectId!=identity.Actor.ProjectId)||page.YzProjectId!=identity.PrincipalProjectId||page.YzAdminTypeId!=identity.PrincipalAdminTypeId)throw new UnauthorizedAccessException("无此页面访问权限。");

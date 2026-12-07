@@ -1965,6 +1965,26 @@
     {
       "tableName": "yz_yzp_version",
       "columns": []
+    },
+    {
+      "tableName": "project_monitor_target",
+      "columns": [
+        {
+          "name": "target_yz_project_name",
+          "type": "varchar",
+          "length": "100"
+        }
+      ]
+    },
+    {
+      "tableName": "project_monitor_record",
+      "columns": [
+        {
+          "name": "project_monitor_target_name",
+          "type": "varchar",
+          "length": "100"
+        }
+      ]
     }
   ]
 }

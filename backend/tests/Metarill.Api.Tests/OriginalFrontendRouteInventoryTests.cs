@@ -45,6 +45,9 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
         Assert.NotEmpty(payments);Assert.All(payments,item=>Assert.Equal("detail",item.Action));
         var versions=details.Fixed.Where(item=>item.Route.StartsWith("/admin/auto/yz_yzp_version/6186339797041152",StringComparison.Ordinal));
         Assert.Equal(new[]{"add","delete","detail","update"},versions.Select(item=>item.Action).Distinct().Order());
+        var monitoring=details.Fixed.Where(item=>item.Route.StartsWith("/admin/auto/project_monitor_record/",StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2,monitoring.Select(item=>item.Route.Split('/')[4]).Distinct().Count());
+        Assert.All(monitoring,item=>Assert.Equal("detail",item.Action));
         var routes=inventory.Fixed.Concat(details.Fixed).GroupBy(item=>(item.Method,item.Route)).ToArray();Assert.True(routes.Length>=50);
         Assert.Contains(routes,group=>group.Key==("GET","/admin/custom/index/config_columns"));
         Assert.Contains(routes,group=>group.Key==("POST","/admin/custom/index/sync_runtime_all_projects"));
@@ -94,6 +97,11 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 }
             }
             Assert.True(disabled>0,"必须实际检查当前聚合表禁用的普通CRUD，不能静默遗漏。");
+            using(var monitor=await client.PostAsync("/api/admin/custom/project_monitor/check?id=9007199254740993",null))
+            {
+                Assert.Equal(HttpStatusCode.NoContent,monitor.StatusCode);
+                Assert.Equal("supported",Assert.Single(monitor.Headers.GetValues("X-Original-Route-Probe")));
+            }
             // 两张只读索引详情现在不会生成删除请求，仍单独验证普通删除没有注册。
             foreach(var route in new[]{"/admin/auto/config_index/2076977531071803393",
                 "/admin/auto/config_index_column/2076977554350190593"})
@@ -170,8 +178,8 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
     public async Task Original_list_payloads_match_actual_page_request_contract_and_program_routes()
     {
         // 原商务列表和收入选择页都使用同一列表运行时并进入实际请求扫描。
-        var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(35,inventory.ScannedFiles);
-        Assert.Equal(33,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(33,inventory.MixinFiles);
+        var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(38,inventory.ScannedFiles);
+        Assert.Equal(36,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(36,inventory.MixinFiles);
         Assert.Equal(3,inventory.Unresolved.Length);Assert.All(inventory.Unresolved,item=>{Assert.EndsWith("config_menu-list-2200000000000099000.vue",item.File);Assert.Contains("菜单工作台",item.Reason);});
         var directory=Path.Combine(Path.GetTempPath(),"metarill-original-list-body-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var settings=Path.Combine(directory,"settings.json");var previous=Environment.GetEnvironmentVariable("METARILL_SETTINGS");
         var database=new{ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;Connection Timeout=1"};
@@ -197,8 +205,9 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.NotNull(parsed.OrderBy);Assert.Null(parsed.OrderBy.Column);Assert.Null(parsed.OrderBy.Field);Assert.Null(parsed.OrderBy.Order);
                 Assert.Equal(body.TryGetProperty("parentId",out var parent)&&parent.ValueKind!=JsonValueKind.Null?parent.GetString():null,parsed.ParentId);decoded++;
             }
-            Assert.Equal(34,routes.Count);Assert.Contains("/admin/custom/copy_table/menu_options",routes);
+            Assert.Equal(37,routes.Count);Assert.Contains("/admin/custom/copy_table/menu_options",routes);
             Assert.Contains("/admin/auto/yz_yzp_version/6186339797041152/page",routes);
+            Assert.Contains("/admin/auto/project_monitor_record/2060723920222425088/page",routes);
             Assert.Contains("/admin/auto/project_customer/2071000000000001005/page",routes);
             Assert.Contains("/admin/auto/project_payment_record/2116392805189423104/page",routes);
             Assert.Contains("/admin/auto/project_contract/2064211306860253185/page",routes);
@@ -210,7 +219,7 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
             // PageRequest既有兼容合同忽略未映射字段；额外身份提示不能成为DTO状态，本探针不声明真实授权通过。
             var hinted=JsonSerializer.Deserialize<PageRequest>("{\"projectId\":\"9007199254740995\",\"adminTypeId\":\"7\",\"isSuper\":true}",options)!;
             Assert.Equal(JsonSerializer.Serialize(new PageRequest(),options),JsonSerializer.Serialize(hinted,options));
-            output.WriteLine($"原35列表中33标准页、1复制表菜单选择、1菜单工作台。{decoded}实际正文由Program JSON配置解码，34真实动作声明PageRequest。菜单包装3条仍待覆盖。探针仅检查路由与正文。");
+            output.WriteLine($"原38列表中36标准页、1复制表菜单选择、1菜单工作台。{decoded}实际正文由Program JSON配置解码，37真实动作声明PageRequest。菜单包装3条仍待覆盖。探针仅检查路由与正文。");
         }
         finally{Environment.SetEnvironmentVariable("METARILL_SETTINGS",previous);File.Delete(settings);Directory.Delete(directory);}
     }

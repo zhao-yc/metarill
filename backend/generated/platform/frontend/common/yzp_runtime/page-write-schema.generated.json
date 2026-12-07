@@ -297,6 +297,69 @@
         "isAutoCloseAfterAction"
       ]
     },
+    "2060627326382751746": {
+      "route": "/admin/auto/project_monitor_target/2060627326382751746",
+      "createFields": [
+        "name",
+        "projectType",
+        "targetYzProjectId",
+        "baseUrl",
+        "healthPath",
+        "monitorToken",
+        "intervalMinutes",
+        "timeoutMillis",
+        "isEnabled"
+      ],
+      "updateFields": [
+        "id",
+        "name",
+        "projectType",
+        "targetYzProjectId",
+        "baseUrl",
+        "healthPath",
+        "monitorToken",
+        "intervalMinutes",
+        "timeoutMillis",
+        "isEnabled"
+      ]
+    },
+    "2060627352286773250": {
+      "route": "/admin/auto/project_monitor_record/2060627352286773250",
+      "createFields": [
+        "projectMonitorTargetId",
+        "projectType",
+        "overallStatus",
+        "httpStatus",
+        "databaseStatus",
+        "redisStatus",
+        "httpStatusCode",
+        "responseTimeMillis",
+        "checkTime",
+        "errorMessage",
+        "rawResultSummary"
+      ],
+      "updateFields": [
+        "id",
+        "projectMonitorTargetId",
+        "projectType",
+        "overallStatus",
+        "httpStatus",
+        "databaseStatus",
+        "redisStatus",
+        "httpStatusCode",
+        "responseTimeMillis",
+        "checkTime",
+        "errorMessage",
+        "rawResultSummary"
+      ]
+    },
+    "2060723920222425088": {
+      "route": "/admin/auto/project_monitor_record/2060723920222425088",
+      "createFields": [],
+      "updateFields": [
+        "id"
+      ]
+    },
     "2062361618137833473": {
       "route": "/admin/auto/config_custom_page/2062361618137833473",
       "createFields": [

@@ -14,7 +14,8 @@ const copyTableMenuRoute='/admin/custom/copy_table/menu_options'
 const columnList='pages/yzp/config_column-list-6217715532627968.vue'
 const customPageList='pages/yzp/config_custom_page-list-2062361618137833473.vue'
 const paymentHistory='pages/yzp/project_payment_record-list-2116392805189423104.vue'
-const readOnlyLists=new Set([paymentHistory,'pages/yzp/bank_transaction-list-2097212842947252224.vue'])
+const readOnlyLists=new Set([paymentHistory,'pages/yzp/bank_transaction-list-2097212842947252224.vue',
+  'pages/yzp/project_monitor_record-list-2060627352286773250.vue','pages/yzp/project_monitor_record-list-2060723920222425088.vue'])
 const clone=value=>JSON.parse(JSON.stringify(value))
 const key=node=>node?.type==='Identifier'?node.name:node?.type==='StringLiteral'?node.value:null
 

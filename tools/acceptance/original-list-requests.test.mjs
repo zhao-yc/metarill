@@ -17,16 +17,16 @@ test('共享列表只装载函数声明，工厂配置不执行初始化表达�
  assert.equal(factory(),3)
 })
 /** 实际原页与原共享状态机覆盖三端/两视口，工作台包装明确保留未覆盖。 */
-test('三十三个原标准列表执行真实分页、回调、空父及保存刷新方法',()=>{
- const v=inventoryLists(front);assert.equal(v.scannedFiles,35);assert.equal(v.standardFiles,33);assert.equal(v.legacyFiles,0);assert.equal(v.mixinFiles,33);assert.deepEqual(v.errors,[])
- assert.equal(new Set(v.fixed.map(x=>x.route)).size,34);assert.deepEqual([...new Set(v.fixed.map(x=>x.platform))].sort(),['APP','H5','WEIXIN'])
+test('三十六个原标准列表执行真实分页、回调、空父及保存刷新方法',()=>{
+ const v=inventoryLists(front);assert.equal(v.scannedFiles,38);assert.equal(v.standardFiles,36);assert.equal(v.legacyFiles,0);assert.equal(v.mixinFiles,36);assert.deepEqual(v.errors,[])
+ assert.equal(new Set(v.fixed.map(x=>x.route)).size,37);assert.deepEqual([...new Set(v.fixed.map(x=>x.platform))].sort(),['APP','H5','WEIXIN'])
  const customButtons=v.fixed.filter(x=>x.route==='/admin/auto/config_button/2123324900609867777/page')
  assert.ok(customButtons.some(x=>x.payload.parentId==='9007199254740995' && x.payload.pageSize===15))
  const picker=v.fixed.filter(x=>x.route==='/admin/custom/copy_table/menu_options')
  assert.equal(picker.length,21);assert.ok(picker.every(x=>x.payload.parentId==='9007199254740995'))
  for(const action of ['page','pagination','refresh','filter','reset','update','append','child-empty','error-response'])assert.ok(v.cases.some(x=>x.action===action),action)
  const inFlight=v.cases.filter(x=>x.action==='save-in-flight')
- assert.equal(inFlight.length,186);assert.ok(inFlight.every(x=>x.requestCount===3))
+ assert.equal(inFlight.length,192);assert.ok(inFlight.every(x=>x.requestCount===3))
  assert.ok(v.cases.filter(x=>['reset','update','child-empty'].includes(x.action)).every(x=>x.requestCount===0))
  assert.equal(v.unresolved.length,3);assert.ok(v.unresolved.every(x=>x.file.endsWith('config_menu-list-2200000000000099000.vue')))
  assert.ok(v.fixed.every(x=>x.line>1&&x.method==='POST'&&x.payload.pageSize>0));assert.ok(v.fixed.some(x=>x.payload.parentId==='9007199254740995'))

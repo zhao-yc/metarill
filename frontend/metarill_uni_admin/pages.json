@@ -685,6 +685,51 @@
         "navigationBarTitleText": "YZP版本",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-list-2060627352286773250",
+      "style": {
+        "navigationBarTitleText": "项目监控记录",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-detail-2060627352286773250",
+      "style": {
+        "navigationBarTitleText": "项目监控记录",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-list-2060723920222425088",
+      "style": {
+        "navigationBarTitleText": "项目监控记录子表",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-detail-2060723920222425088",
+      "style": {
+        "navigationBarTitleText": "项目监控记录子表",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_target-list-2060627326382751746",
+      "style": {
+        "navigationBarTitleText": "项目监控目标",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_target-detail-2060627326382751746",
+      "style": {
+        "navigationBarTitleText": "项目监控目标",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "tabBar": {

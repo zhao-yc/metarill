@@ -65,11 +65,12 @@ async function syncCopyTablePages(document) {
   }
 }
 
-/** 按同一版生成清单恢复原商务和版本页，保留原选择页路由。 */
+/** 按同一版生成清单恢复原商务、版本和监控页，保留原选择页路由。 */
 async function syncPlatformGeneratedPages(document) {
   const pageIds=new Set(['2071000000000001005','2116392805189423104','2064211306860253185','2071000000000001001',
     '2071000000000001002','2071000000000001003','2064229779845943298','2071000000000001004','2097212944302608384',
-    '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224','6186339797041152'])
+    '2096805747772825601','2096805771277705217','2096806070709260288','2097212842947252224','6186339797041152',
+    '2060627326382751746','2060627352286773250','2060723920222425088'])
   const generated=new URL('../../../backend/generated/platform/frontend/',import.meta.url)
   const published=JSON.parse(await readFile(new URL('pages.generated.json',generated),'utf8'))
   const managed=new URL('../',import.meta.url)

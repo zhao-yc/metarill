@@ -78,7 +78,8 @@ public sealed class PlatformCustomerHistoryTests
                 ("ProjectContract", "2071000000000001001", "yz_project", "yz_project_id"),
                 ("ProjectPaymentPlan", "2071000000000001002", "project_contract", "project_contract_id"),
                 ("BankTransaction", "2096806070709260288", "bank_account", "bank_account_id"),
-                ("ProjectPaymentRecord", "2097212944302608384", "bank_transaction", "bank_transaction_id")
+                ("ProjectPaymentRecord", "2097212944302608384", "bank_transaction", "bank_transaction_id"),
+                ("ProjectMonitorRecord", "2060723920222425088", "project_monitor_target", "project_monitor_target_id")
             })
             {
                 var childType = assembly.GetType($"{Scope}.Generated.Services.{name}Service", true)!;

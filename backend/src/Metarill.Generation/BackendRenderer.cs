@@ -440,9 +440,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 result.Append(PlatformCustomerHistory.ParentCheck(parent));
                 continue;
             }
-            if (PlatformCommerceParent.Allows(model, table, page, column, parent))
+            if (LegacyPlatformParent.Allows(model, table, page, column, parent))
             {
-                result.Append(PlatformCommerceParent.WriteCheck(parent,locking));
+                result.Append(LegacyPlatformParent.WriteCheck(parent,locking));
                 continue;
             }
             var project = parent.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == "yz_project_id");
@@ -539,8 +539,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
             if(source=="project")result.AppendLine($"        {(selectionRows?"if (!candidateRows) ":"")}query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "actor.ProjectId")});");
-            else if(RelationCompilation.PhysicalParent(model,column) is { } commerceParent && PlatformCommerceParent.Allows(model,table,page,column,commerceParent))
-                result.Append(PlatformCommerceParent.ReadScope(commerceParent))
+            else if(RelationCompilation.PhysicalParent(model,column) is { } legacyParent && LegacyPlatformParent.Allows(model,table,page,column,legacyParent))
+                result.Append(LegacyPlatformParent.ReadScope(legacyParent))
                     .AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
             else if(SharedRedundantParentCompilation.IsText(model,table,page,column)||
                 CascadeTreeReadCompilation.IsTextSourceParent(model,table,page,column))

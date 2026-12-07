@@ -339,6 +339,51 @@
       }
     },
     {
+      "path": "pages/yzp/project_monitor_record-list-2060627352286773250",
+      "style": {
+        "navigationBarTitleText": "\u9879\u76EE\u76D1\u63A7\u8BB0\u5F55",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-detail-2060627352286773250",
+      "style": {
+        "navigationBarTitleText": "\u9879\u76EE\u76D1\u63A7\u8BB0\u5F55",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-list-2060723920222425088",
+      "style": {
+        "navigationBarTitleText": "\u9879\u76EE\u76D1\u63A7\u8BB0\u5F55\u5B50\u8868",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_record-detail-2060723920222425088",
+      "style": {
+        "navigationBarTitleText": "\u9879\u76EE\u76D1\u63A7\u8BB0\u5F55\u5B50\u8868",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_target-list-2060627326382751746",
+      "style": {
+        "navigationBarTitleText": "\u9879\u76EE\u76D1\u63A7\u76EE\u6807",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/project_monitor_target-detail-2060627326382751746",
+      "style": {
+        "navigationBarTitleText": "\u9879\u76EE\u76D1\u63A7\u76EE\u6807",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/yzp/project_payment_plan-list-2071000000000001002",
       "style": {
         "navigationBarTitleText": "\u4ED8\u6B3E\u8BA1\u5212",

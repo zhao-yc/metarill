@@ -44,8 +44,11 @@ internal static class GlobalCachedSourceCompilation
     /// <summary>旧商务及版本物理表只绑定自己的服务。配置工具仍按实际选中的业务项目写入元数据。</summary>
     internal static bool BindsActor(GenerationModel model,TableModel table)=>LegacyPlatformCommerce.IsTable(table.Source)||
         TemplateVersionCatalog.IsLegacyHistoryTable(table.Source)||
-        ForModel(model).Any(binding=>!LegacyPlatformCommerce.IsTable(binding.Source.Source))||
-        model.Tables.Any(candidate=>!LegacyPlatformCommerce.IsTable(candidate.Source)&&HasProjectBoundReads(candidate));
+        LegacyProjectMonitoring.IsTable(table.Source)||
+        ForModel(model).Any(binding=>!IsLegacyPlatformTable(binding.Source.Source))||
+        model.Tables.Any(candidate=>!IsLegacyPlatformTable(candidate.Source)&&HasProjectBoundReads(candidate));
+
+    private static bool IsLegacyPlatformTable(TableMetadata table)=>LegacyPlatformCommerce.IsTable(table)||LegacyProjectMonitoring.IsTable(table);
 
     private static bool HasProjectBoundReads(TableModel table)=>table.IsGlobal&&(table.Source.IsRongyu==0||table.HasScopedGlobalCache||
         table.Columns.Any(column=>column.Source.ControlKind=="CascadeTree"&&!NonRedundantCrossTableSubset.Declared(column)));
