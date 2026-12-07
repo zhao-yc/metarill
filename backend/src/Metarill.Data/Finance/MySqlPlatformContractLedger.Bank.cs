@@ -69,12 +69,12 @@ public static partial class MySqlPlatformContractLedger
     }
 
     /// <summary>锁定账户下的活动流水，用于校验是否允许删除账户及按原规则重排。</summary>
-    public static async Task<List<BankLedgerEntry>> ReadBankEntriesAsync(DbTransaction transaction, string accountId, CancellationToken token)
+    public static async Task<List<BankLedgerEntry>> ReadBankEntriesAsync(DbTransaction transaction, string accountId, CancellationToken token, bool lockRows = true)
     {
         using var command = Command(transaction, """
             SELECT id, transaction_time, balance, debit_amount, credit_amount, transaction_order, source_file, source_row
-            FROM bank_transaction WHERE bank_account_id = @account AND delete_no IS NULL FOR UPDATE
-            """);
+            FROM bank_transaction WHERE bank_account_id = @account AND delete_no IS NULL
+            """ + (lockRows ? " FOR UPDATE" : ""));
         Bind(command, "@account", DbType.String, accountId);
         using var reader = await command.ExecuteReaderAsync(token);
         var entries = new List<BankLedgerEntry>();

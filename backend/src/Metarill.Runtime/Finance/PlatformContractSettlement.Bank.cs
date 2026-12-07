@@ -108,33 +108,45 @@ public sealed partial class PlatformContractSettlement
     }
 
     /// <summary>按实际交易时间及同秒余额链重排，末笔用原始余额，不补写断点。</summary>
-    private static async Task RecalculateBankAsync(DbTransaction transaction, long accountId, CancellationToken token)
+    internal static async Task RecalculateBankAsync(DbTransaction transaction, long accountId, CancellationToken token)
     {
         var entries = await MySqlPlatformContractLedger.ReadBankEntriesAsync(transaction, Reference(accountId), token);
+        BankLedgerEntry? last = null;
+        var order = 0;
+        foreach (var entry in Chronological(entries))
+        {
+            if (last?.Time != entry.Time) order = 0;
+            if (entry.Order != order) await MySqlPlatformContractLedger.UpdateBankOrderAsync(transaction, entry.Id, order, token);
+            order++;
+            last = entry;
+        }
+        await MySqlPlatformContractLedger.WriteLatestBankBalanceAsync(transaction, accountId, last, token);
+    }
+
+    /// <summary>预览历史连续性和提交后重算共用原时间与同秒余额链排序。</summary>
+    internal static IEnumerable<BankLedgerEntry> Chronological(IEnumerable<BankLedgerEntry> entries)
+    {
         BankLedgerEntry? last = null;
         foreach (var group in entries.OrderBy(entry => entry.Time)
             .ThenBy(entry => entry.Order is null).ThenBy(entry => entry.Order)
             .ThenBy(entry => entry.File is null).ThenBy(entry => entry.File, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Row is null).ThenBy(entry => entry.Row).ThenBy(entry => Reference(entry.Id), StringComparer.Ordinal)
+            .ThenBy(entry => entry.Row is null).ThenBy(entry => entry.Row).ThenBy(entry => entry.Id == 0).ThenBy(entry => Reference(entry.Id), StringComparer.Ordinal)
             .GroupBy(entry => entry.Time))
         {
             var pending = group.ToList();
-            var order = 0;
             while (pending.Count > 0)
             {
                 var expected = last?.Balance;
                 var next = expected is null ? null : pending.Find(entry => Opening(entry) == expected);
                 next ??= pending.Find(entry => pending.All(other => ReferenceEquals(other, entry) || other.Balance != Opening(entry))) ?? pending[0];
-                if (next.Order != order) await MySqlPlatformContractLedger.UpdateBankOrderAsync(transaction, next.Id, order, token);
-                order++;
                 last = next;
                 pending.Remove(next);
+                yield return next;
             }
         }
-        await MySqlPlatformContractLedger.WriteLatestBankBalanceAsync(transaction, accountId, last, token);
     }
 
-    private static decimal Opening(BankLedgerEntry entry) => entry.Balance + entry.Debit - entry.Credit;
+    internal static decimal Opening(BankLedgerEntry entry) => entry.Balance + entry.Debit - entry.Credit;
 
     private static decimal RequireIncome(int? direction, decimal? credit) => direction == 1 && credit is > 0
         ? credit.Value : throw new BusinessRuleException("回款只能关联收入流水，请先调整或解除关联");

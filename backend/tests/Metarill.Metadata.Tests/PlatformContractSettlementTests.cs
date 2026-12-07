@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Metarill.Metadata.Tests;
 
-public sealed class PlatformContractSettlementTests
+public sealed partial class PlatformContractSettlementTests
 {
     private const string Receipt = "project_payment_record";
     private const string Plan = "project_payment_plan";
@@ -234,7 +234,7 @@ public sealed class PlatformContractSettlementTests
     };
 
     /// <summary>脚本化数据库验证 SQL、完整 ID、锁定读、写入顺序和事务归属，不连接实库。</summary>
-    private sealed class Fixture : IDatabaseProvider, IRuntimeAuthorization, IDisposable
+    private sealed partial class Fixture : IDatabaseProvider, IRuntimeAuthorization, IDisposable
     {
         private readonly Queue<Func<DbCommand, object>> steps = new();
         private readonly Metarill.Runtime.Finance.PlatformContractSettlement business;
@@ -243,6 +243,7 @@ public sealed class PlatformContractSettlementTests
         public bool DenyBankQuery { get; init; }
         public List<(string Page, string Operation)> PagePermissions { get; } = [];
         public Dictionary<string, object?> Derived { get; } = new();
+        public Func<string, bool>? DeniesPage { get; init; }
 
         public Fixture()
         {
@@ -254,7 +255,7 @@ public sealed class PlatformContractSettlementTests
         public void RequirePagePermission(string pageId, string operation)
         {
             PagePermissions.Add((pageId, operation));
-            if (DenyBankQuery) throw new UnauthorizedAccessException("无银行流水查询权限");
+            if (DenyBankQuery || DeniesPage?.Invoke(pageId) == true) throw new UnauthorizedAccessException("无银行页面权限");
         }
 
         public Task PrepareAsync(string table, RecordMutationOperation operation, RuntimeActor? actor = null) =>
@@ -348,6 +349,8 @@ public sealed class PlatformContractSettlementTests
         public string ParameterPlaceholder(string name) => throw new NotSupportedException();
         public IFreeSql CreateOrm(DatabaseOptions options) => throw new NotSupportedException();
         public DbConnection CreateConnection(DatabaseOptions options) => new Connection(this);
+        public ValueTask<DbTransaction> BeginReadSnapshotAsync(DbConnection connection, CancellationToken token = default) =>
+            connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         public void Dispose() => Session.Dispose();
 
         private sealed class Connection(Fixture fixture) : DbConnection
