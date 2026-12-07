@@ -35,6 +35,9 @@ public sealed class CascadeMultiLabelOwnerBatchTests
     public async Task Checkbox_form_scope_binds_persisted_bigint_values_without_text_coercion()
     {
         var catalog=CascadeMultiLabelReadTests.CrossCatalog("MultiCheckBoxDatabase");
+        // 目标页通过原跨表控件发布各级名称，测试才能进入来源整数筛选及参数绑定。
+        var cascade = catalog.ConfigColumns.Single(column => column.ConfigTableId == "1" && column.ControlKind == "CascadeTree");
+        catalog.ConfigPageColumns.Add(new() { Id = "1115", ConfigPageId = "11", ConfigColumnId = cascade.Id, IsShow = 1 });
         var relation=catalog.ConfigColumns.Single(column=>column.Id=="93");
         relation.ControlDetail="""
             {"tableId":"1","pageId":"11","nameField":"country_name","whereSql":"record_owner_id=@formParameters.b185Consumer.recordOwnerId"}

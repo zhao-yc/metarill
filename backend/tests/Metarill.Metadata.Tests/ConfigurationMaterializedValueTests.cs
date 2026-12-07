@@ -9200,9 +9200,10 @@ public sealed partial class ConfigurationMaterializedValueTests
             Assert.Contains("client", plan.MixedTargets);
             Assert.Contains("client_region_id", plan.MixedSourceColumns[owner.TableName]);
 
-            // 同名外键仅供旧冗余联接回填，实时读取和显式全局字典仍须有自己的关联证明。
+            // 本项目实时查询也可使用真实同名外键，显式全局字典仍须有自己的关联证明。
             owner.IsRongyu = 0;
-            Assert.Throws<NotSupportedException>(() => NonRedundantReads.RequireJoinProjection(catalog, owner, projection));
+            var livePlan = NonRedundantReads.Compile(catalog, owner.Id, [projection.ColumnName]);
+            Assert.Equal("int64", livePlan.OutputTypes[projection.ColumnName]);
             owner.IsRongyu = 1;
             var targetTable = catalog.ConfigTables.Single(table => table.Id == "11");
             targetTable.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
