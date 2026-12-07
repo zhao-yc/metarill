@@ -61,7 +61,7 @@ export default {
       parent_page_sn: '',
       formParametersName: 'formParameters2076977554350190593',
       loadEntitySuccess: false,
-      page_is_update:  false ,page_is_delete:  true ,page_is_new:  false ,page_is_copy:  false ,page_is_function_table:  false ,detailGridColumns: 2,permissionVersion: 0,
+      page_is_update:  false ,page_is_delete:  false ,page_is_new:  false ,page_is_copy:  false ,page_is_function_table:  false ,detailGridColumns: 2,permissionVersion: 0,
       config_index_list:[],config_column_list:[],
       sortDirectionRange:[{"value":"ASC","text":"升序"},{"value":"DESC","text":"降序"}],
       entity: {

@@ -55,7 +55,7 @@ export default {
       parent_page_sn: '',
       formParametersName: 'formParameters2076977531071803393',
       loadEntitySuccess: false,
-      page_is_update:  false ,page_is_delete:  true ,page_is_new:  false ,page_is_copy:  false ,page_is_function_table:  false ,detailGridColumns: 2,permissionVersion: 0,
+      page_is_update:  false ,page_is_delete:  false ,page_is_new:  false ,page_is_copy:  false ,page_is_function_table:  false ,detailGridColumns: 2,permissionVersion: 0,
       config_table_list:[],
       indexTypeRange:[{"value":"NORMAL","text":"普通索引"},{"value":"UNIQUE","text":"唯一索引"}],
       entity: {

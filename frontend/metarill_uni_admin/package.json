@@ -8,6 +8,7 @@
     "sync:template-version": "node scripts/sync-template-version.mjs",
     "sync:write-schema": "node scripts/merge-page-write-schemas.mjs",
     "sync:original-list-options": "node scripts/sync-original-list-options.mjs",
+    "sync:original-index-details": "node scripts/sync-original-index-detail-capabilities.mjs",
     "sync:custom-routes": "node scripts/merge-custom-routes.mjs",
     "sync:platform-shell": "node scripts/merge-custom-routes.mjs"
   },

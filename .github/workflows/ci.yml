@@ -79,6 +79,7 @@ jobs:
           npm run sync:custom-routes --prefix frontend/metarill_uni_admin
           npm run sync:original-list-options --prefix frontend/metarill_uni_admin
           if ($LASTEXITCODE -ne 0) { throw '原平台List同步失败' }
+          npm run sync:original-index-details --prefix frontend/metarill_uni_admin -- --check
           git diff --exit-code HEAD -- backend/generated frontend/metarill_uni_admin
           if ($LASTEXITCODE -ne 0) { throw '生成产物与已提交内容不一致' }
           # git diff 不包含新生成的未跟踪文件，单独核对，继续忽略依赖缓存。

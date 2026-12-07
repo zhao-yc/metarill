@@ -101,6 +101,13 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   const methods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
   assert.equal(typeof instance[methods[action]], 'function', '原方法缺失：' + file + ' ' + action)
   instance[methods[action]]()
+  // 保留实际页面开关。关闭的删除动作不弹确认，也不应生成供路由清单匹配的请求。
+  if (action === 'delete' && instance.page_is_delete === false) {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(dialogs.length, 0, file + '禁用删除不得显示确认')
+    assert.equal(requests.length, 0, file + '禁用删除不得发出请求')
+    return { requests, deletionDisabled: true }
+  }
   if (scenario === 'mutation-confirm') {
     assert.equal(requests.length, 0)
     assert.equal(dialogs.length, 1)
@@ -297,7 +304,7 @@ export async function inventoryDetails(frontend) {
     for (const parent of ['', 'undefined', 'null', parentId]) for (const action of actions) {
       const result = await execute(script, parser, utils, file, action, parent, false, runtime)
       for (const request of result.requests) fixed.push({ file, line: parsed.descriptor.script.loc.start.line - 1 + component.methodLines[actionMethods[action]], method: (request.method || 'GET').toUpperCase(), route: request.url.split(/[?#]/)[0], platform, action, url: request.url })
-      cases.push({ file, platform, action, parent, requestCount: result.requests.length })
+      cases.push({ file, platform, action, parent, requestCount: result.requests.length, ...(result.deletionDisabled ? { deletionDisabled: true } : {}) })
     }
     for (const action of ['add', 'delete', ...(hasCopy ? ['copy'] : [])]) {
       await execute(script, parser, utils, file, action, parentId, true, runtime)

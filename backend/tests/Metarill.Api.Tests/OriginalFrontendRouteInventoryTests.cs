@@ -88,6 +88,15 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 }
             }
             Assert.True(disabled>0,"必须实际检查当前聚合表禁用的普通CRUD，不能静默遗漏。");
+            // 两张只读索引详情现在不会生成删除请求，仍单独验证普通删除没有注册。
+            foreach(var route in new[]{"/admin/auto/config_index/2076977531071803393",
+                "/admin/auto/config_index_column/2076977554350190593"})
+            {
+                Assert.DoesNotContain(details.Fixed,item=>item.Method=="DELETE"&&item.Route==route);
+                using var rejected=await client.DeleteAsync("/api"+route);
+                Assert.Equal(HttpStatusCode.NotFound,rejected.StatusCode);
+                Assert.False(rejected.Headers.Contains("X-Original-Route-Probe"));
+            }
             output.WriteLine($"当前生产元数据禁用普通路由{disabled}组均保持404，其余{routes.Length-disabled}组匹配实际动作；前端按钮开关一致性另验。");
             // 阴性对照必须失败：未知地址、错误方法和未登记的Legacy动作不能被路由探针误判通过。
             using(var absent=await client.GetAsync("/api/admin/__original_route_probe_missing__"))

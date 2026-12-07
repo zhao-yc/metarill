@@ -112,6 +112,14 @@ test('全部原详情页三端动态请求保持方法、长ID、父范围与零
   assert.ok(result.cases.some(x => x.blocked && x.action === 'delete'))
   assert.ok(result.cases.some(x => x.blocked && x.action === 'copy'))
   assert.ok(result.cases.filter(x => x.blocked).every(x => x.requestCount === 0))
+  const disabledDeletes = result.cases.filter(item => item.deletionDisabled)
+  assert.deepEqual([...new Set(disabledDeletes.map(item => item.file))].sort(), [
+    'pages/yzp/config_index-detail-2076977531071803393.vue',
+    'pages/yzp/config_index_column-detail-2076977554350190593.vue'
+  ])
+  assert.equal(disabledDeletes.length, 24)
+  assert.ok(disabledDeletes.every(item => item.action === 'delete' && item.requestCount === 0))
+  assert.ok(result.fixed.every(item => item.action !== 'delete' || !disabledDeletes.some(disabled => disabled.file === item.file)))
   assert.ok(result.fixed.every(x => x.line > 1 && !x.route.includes('?') && !x.route.includes('undefined')))
   assert.equal(result.cases.filter(x => x.action === 'copy-table' && x.requestCount === 4).length, 3)
   assert.equal(result.cases.filter(x => x.action === 'update-draft' && x.requestCount === 1).length, 3)
