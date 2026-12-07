@@ -22,27 +22,19 @@ internal static class YzpCutoverSchemaCommand
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
     ];
 
-    internal static Task<int> RunAsync(string[] args, TextWriter output) =>
-        args.Length > 1 && args[1] == "schema-capture" ? CaptureAsync(args, output) : Task.FromResult(Run(args, output));
+    internal static Task<int> RunAsync(string[] args, TextWriter output) => args.ElementAtOrDefault(1) switch
+    {
+        "schema-capture" => CaptureAsync(args, output),
+        "data-capture" => YzpCutoverDataCommand.RunAsync(args, output),
+        _ => Task.FromResult(Run(args, output)),
+    };
 
     /// <summary>不用启动 Metarill 宿主。用已固定库名和服务器 UUID 的只读连接采集旧表及待升级表。</summary>
     private static async Task<int> CaptureAsync(string[] args, TextWriter output)
     {
         if (args.Length != 6 || args[2] != "--settings" || args[4] != "--server-uuid" || !Guid.TryParseExact(args[5], "D", out var uuid))
             throw new ArgumentException("用法：metarill cutover schema-capture --settings 私有数据库配置.json --server-uuid MySQL服务器UUID");
-        DatabaseOptions options;
-        try
-        {
-            using var settings = JsonDocument.Parse(File.ReadAllBytes(args[3]));
-            if (!settings.RootElement.TryGetProperty("Metarill", out var metarill) ||
-                !metarill.TryGetProperty("Database", out var database)) throw new JsonException();
-            options = database.Deserialize<DatabaseOptions>(Json) ?? throw new JsonException();
-            new MySqlDatabaseProvider().Validate(options);
-        }
-        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException)
-        {
-            throw new InvalidOperationException("私有配置应提供有效的 Metarill.Database，并明确绑定非系统 MySQL 库名。");
-        }
+        var options = ReadDatabaseSettings(args[3]);
         using var session = new DatabaseSession(options);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var service = new SchemaService(session, expectedServerUuid: uuid.ToString("D"));
@@ -53,6 +45,24 @@ internal static class YzpCutoverSchemaCommand
         { throw new InvalidOperationException("旧库结构读取失败，请核对 MySQL 连接和只读权限。"); }
         output.WriteLine(JsonSerializer.Serialize(snapshot, Json));
         return 0;
+    }
+
+    /// <summary>两个只读采集入口使用同一私有连接配置及库名约束。</summary>
+    internal static DatabaseOptions ReadDatabaseSettings(string path)
+    {
+        try
+        {
+            using var settings = JsonDocument.Parse(File.ReadAllBytes(path));
+            if (!settings.RootElement.TryGetProperty("Metarill", out var metarill) ||
+                !metarill.TryGetProperty("Database", out var database)) throw new JsonException();
+            var options = database.Deserialize<DatabaseOptions>(Json) ?? throw new JsonException();
+            new MySqlDatabaseProvider().Validate(options);
+            return options;
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidOperationException("私有配置应提供有效的 Metarill.Database，并明确绑定非系统 MySQL 库名。");
+        }
     }
 
     /// <summary>只读快照和当前发布模型，输出待审核的结构对象及摘要。</summary>

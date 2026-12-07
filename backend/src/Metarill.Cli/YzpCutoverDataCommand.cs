@@ -1,0 +1,181 @@
+using System.Data;
+using System.Data.Common;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Metarill.Data;
+using MySqlConnector;
+
+namespace Metarill.Cli;
+
+/// <summary>在一个只读事务中采集单项目的旧菜单及授权材料，供离线转换。</summary>
+internal static class YzpCutoverDataCommand
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private const string Audit = "insert_time update_time insert_manager_id update_manager_id insert_manager_real_name update_manager_real_name";
+    private const string Admins = "SELECT id FROM yz_admin_type WHERE delete_no IS NULL AND yz_project_id = @project";
+    private const string Roots = "SELECT id FROM config_first_menu WHERE delete_no IS NULL AND (yz_project_id = @project OR yz_admin_type_id IN (" + Admins + "))";
+    private const string PageScope = "(yz_project_id = @project OR config_first_menu_id IN (" + Roots + "))";
+    private const string Pages = "SELECT id FROM config_page WHERE delete_no IS NULL AND " + PageScope;
+    private const string CustomPages = "SELECT id FROM config_custom_page WHERE delete_no IS NULL AND " + PageScope;
+    private const string Roles = "SELECT id FROM yz_role WHERE delete_no IS NULL AND yz_admin_type_id IN (" + Admins + ")";
+
+    internal sealed record SourceFlags(
+        [property: JsonRequired] bool SupplementalEnabled,
+        [property: JsonRequired] bool ChildPageGrantsEnabled,
+        [property: JsonRequired] bool RegisteredMenuUsesPagePermission);
+
+    internal sealed record SourcePolicy(
+        [property: JsonRequired] string YzProjectId,
+        [property: JsonRequired] string PermissionMode,
+        [property: JsonRequired] SourceFlags PermissionFlags);
+
+    internal sealed record Query(string Property, string Table, string Columns, string Where, bool WithSoftDelete = true)
+    {
+        internal string[] Fields { get; } = Columns.Split(' ');
+        internal string Sql => $"SELECT {string.Join(", ", Fields.Select(name => "t.`" + name + "`"))} FROM `{Table}` t WHERE " +
+            (WithSoftDelete ? "t.delete_no IS NULL AND " : "") + $"({Where}) ORDER BY t.`{Fields[0]}`";
+    }
+
+    // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
+    private static readonly Query[] SourceQueries =
+    [
+        new("yzAdminTypes", "yz_admin_type", "id yz_project_id", "t.yz_project_id = @project"),
+        new("configFirstMenus", "config_first_menu", "id yz_project_id yz_admin_type_id name sort_no icon_name is_hidden " + Audit,
+            "t.yz_project_id = @project OR t.yz_admin_type_id IN (" + Admins + ")"),
+        new("configSecondMenus", "config_second_menu",
+            "id yz_project_id config_first_menu_id parent_config_second_menu_id name sort_no icon_name config_table_id config_page_id config_custom_page_id navigate_url is_show_count visible_scheme " + Audit,
+            "t.yz_project_id = @project OR t.config_first_menu_id IN (" + Roots + ")"),
+        new("configTables", "config_table", "id yz_project_id table_name is_function_table", "t.yz_project_id = @project"),
+        new("configPages", "config_page", "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method", PageScope),
+        new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
+        new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id",
+            "t.yz_project_id = @project OR t.config_page_id IN (" + Pages + ") OR t.config_custom_page_id IN (" + CustomPages + ")"),
+        new("configChildren", "config_child", "id yz_project_id parent_config_page_id child_config_page_id",
+            "t.yz_project_id = @project OR t.parent_config_page_id IN (" + Pages + ")"),
+        new("yzRoles", "yz_role", "id yz_admin_type_id", "t.yz_admin_type_id IN (" + Admins + ")"),
+        new("yzRolePermissions", "yz_role_permission", "id yz_role_id config_second_menu_id permission_values", "t.yz_role_id IN (" + Roles + ")"),
+    ];
+    private static readonly Query Supplement = new("yzRolePageGrants", "yz_role_page_grant", "yz_role_id permission_values",
+        "t.yz_role_id IN (" + Roles + ")", WithSoftDelete: false);
+
+    internal static IReadOnlyList<Query> Queries(SourceFlags flags) =>
+        flags.SupplementalEnabled || flags.ChildPageGrantsEnabled ? [.. SourceQueries, Supplement] : SourceQueries;
+
+    internal static async Task<int> RunAsync(string[] args, TextWriter output)
+    {
+        if (args.Length != 8 || args[2] != "--settings" || args[4] != "--server-uuid" || args[6] != "--source-policy" ||
+            !Guid.TryParseExact(args[5], "D", out var uuid))
+            throw new ArgumentException("用法：metarill cutover data-capture --settings 私有数据库配置.json --server-uuid MySQL服务器UUID --source-policy 原授权规则.json");
+
+        var policy = ReadSourcePolicy(File.ReadAllBytes(args[7]));
+        var options = YzpCutoverSchemaCommand.ReadDatabaseSettings(args[3]);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Dictionary<string, object> snapshot;
+        try { snapshot = await CaptureAsync(options, uuid, policy, deadline.Token); }
+        catch (Exception error) when (error is DbException or OperationCanceledException)
+        { throw new InvalidOperationException("旧菜单或角色授权读取失败，请核对旧表结构、MySQL 连接和只读权限。"); }
+        output.WriteLine(JsonSerializer.Serialize(snapshot, Json));
+        return 0;
+    }
+
+    internal static SourcePolicy ReadSourcePolicy(ReadOnlySpan<byte> json)
+    {
+        SourcePolicy? policy;
+        try { policy = JsonSerializer.Deserialize<SourcePolicy>(json, Json); }
+        catch (JsonException) { throw new InvalidOperationException("必须明确填写旧宿主的授权模式和三项授权规则。"); }
+        if (policy?.PermissionMode != "RESOURCE" || policy.PermissionFlags is null ||
+            !long.TryParse(policy.YzProjectId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0 ||
+            policy.YzProjectId != id.ToString(CultureInfo.InvariantCulture))
+            throw new InvalidOperationException("快照只采集明确启用 RESOURCE 的旧 YZP V8 项目，项目 ID 须为 BIGINT 字符串。");
+        return policy;
+    }
+
+    private static async Task<Dictionary<string, object>> CaptureAsync(DatabaseOptions options, Guid uuid, SourcePolicy policy, CancellationToken token)
+    {
+        var provider = new MySqlDatabaseProvider();
+        await using var connection = (MySqlConnection)provider.CreateConnection(options);
+        await connection.OpenAsync(token);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, isReadOnly: true, cancellationToken: token);
+        var identity = await provider.ReadPhysicalDatabaseIdentityAsync(options, transaction, token);
+        if (identity.ServerId != uuid.ToString("D")) throw new InvalidOperationException("MySQL服务器身份与调用方审查范围不符。");
+        var queries = Queries(policy.PermissionFlags);
+        foreach (var table in queries.Select(query => query.Table).Prepend("yz_project").Order(StringComparer.Ordinal))
+            await RequireSnapshotTableAsync(table, connection, transaction, provider, token);
+
+        await using (var project = Command("SELECT id FROM yz_project WHERE id = @project AND delete_no IS NULL", connection, transaction, provider, "@project", policy.YzProjectId))
+        {
+            var actual = Convert.ToString(await project.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
+            if (actual != policy.YzProjectId) throw new InvalidOperationException("指定的旧项目不存在或已删除。");
+        }
+
+        var snapshot = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["schemaVersion"] = 1, ["yzProjectId"] = policy.YzProjectId,
+            ["permissionMode"] = policy.PermissionMode, ["permissionFlags"] = policy.PermissionFlags,
+            ["yzRolePageGrants"] = Array.Empty<object>(),
+        };
+        foreach (var query in queries)
+        {
+            await using var command = Command(query.Sql, connection, transaction, provider, "@project", policy.YzProjectId);
+            await using var reader = await command.ExecuteReaderAsync(token);
+            snapshot[query.Property] = await ReadRowsAsync(query, reader, token);
+        }
+        await transaction.CommitAsync(token);
+        return snapshot;
+    }
+
+    /// <summary>先取得各表的读元数据锁，再检查实体类型。读取期间的结构变化不能混入快照。</summary>
+    private static async Task RequireSnapshotTableAsync(string table, DbConnection connection, DbTransaction transaction,
+        MySqlDatabaseProvider provider, CancellationToken token)
+    {
+        await using var probe = Command("SELECT 1 FROM " + provider.QuoteIdentifier(table) + " LIMIT 0", connection, transaction, provider);
+        _ = await probe.ExecuteScalarAsync(token);
+        await using var type = Command("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = @table AND TABLE_TYPE = 'BASE TABLE'",
+            connection, transaction, provider, "@table", table);
+        if (!string.Equals(Convert.ToString(await type.ExecuteScalarAsync(token), CultureInfo.InvariantCulture), "InnoDB", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"旧快照要求使用准确的 InnoDB 实体表 {table}。");
+    }
+
+    private static DbCommand Command(string sql, DbConnection connection, DbTransaction transaction, MySqlDatabaseProvider provider,
+        string? parameter = null, string? value = null)
+    {
+        var command = provider.CreateCommand(connection);
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        if (parameter is null) return command;
+        var field = command.CreateParameter();
+        field.ParameterName = parameter;
+        field.Value = value;
+        command.Parameters.Add(field);
+        return command;
+    }
+
+    /// <summary>字段按固定投影写入，BIGINT 标识在 JSON 中保留为字符串。</summary>
+    internal static async Task<List<Dictionary<string, object?>>> ReadRowsAsync(Query query, DbDataReader reader, CancellationToken token)
+    {
+        var fields = query.Fields;
+        var names = fields.Select(CamelCase).ToArray();
+        var results = new List<Dictionary<string, object?>>();
+        while (await reader.ReadAsync(token))
+        {
+            var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+            for (var index = 0; index < fields.Length; index++)
+            {
+                var field = fields[index];
+                var value = reader.GetValue(index);
+                row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)
+                    ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
+                    : value is DateTime timestamp ? timestamp : Convert.ToString(value, CultureInfo.InvariantCulture));
+            }
+            results.Add(row);
+        }
+        return results;
+    }
+
+    private static string CamelCase(string name)
+    {
+        var parts = name.Split('_');
+        return parts[0] + string.Concat(parts.Skip(1).Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
+    }
+}

@@ -19,10 +19,25 @@
 使用 [接管预检工具](../tools/metadata/plan-yzp-cutover.mjs)读取一份 YZP V8 单项目 JSON 快照，输出菜单树、页面后台归属和按角色合并的菜单／页面／按钮授权。旧菜单标识、三级父链、排序、图标和绑定页面的原路由参数保留。未分配目录的自定义页面单列标识，供核对归属。
 
 ```powershell
+metarill cutover data-capture --settings .local/yzp-readonly.settings.json --server-uuid $yzpServerUuid --source-policy .local/yzp-source-policy.json > .local/yzp-cutover-snapshot.json
 node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 ```
 
-输入只包含转换所需的数据。标识统一为规范的 BIGINT 字符串，菜单及页面沿用 YZP 的 camelCase 字段，权限行的 `permissionValues` 使用库中原 JSON 字符串。导出时使用同一读取快照；`deleteNo` 非空的行保留在源数据但不参加转换。
+连接配置与[结构预检](#旧库结构预检)共用。设置 `$yzpServerUuid` 为已核验的旧库实例 UUID，另在私有的 `yzp-source-policy.json` 中写明实际项目 ID、授权模式及三项显式布尔值。下面的数值和开关仅为文件格式示例。
+
+```json
+{
+  "yzProjectId": "9007199254740993",
+  "permissionMode": "RESOURCE",
+  "permissionFlags": {
+    "supplementalEnabled": true,
+    "childPageGrantsEnabled": false,
+    "registeredMenuUsesPagePermission": false
+  }
+}
+```
+
+采集核对 MySQL 实例和库名，在同一只读可重复读事务中读取固定 InnoDB 表的有效行。菜单、页面和按钮按项目及父级找回旧版缺少项目 ID 的记录，角色授权按所属后台和有效角色筛选。输入仅包含转换所需的字段。标识以字符串保留 BIGINT 精度，菜单及页面沿用 YZP 的 camelCase 字段，`permissionValues` 保留库中原 JSON 字符串。请将导出物保留在本机私有目录。自行提供的快照也可使用；其中 `deleteNo` 非空的行不参加转换。
 
 | 快照字段 | 来源与约束 |
 | --- | --- |
@@ -42,7 +57,7 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、账号密码列和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
 
 ```powershell
-metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid <MySQL服务器UUID> > .local/yzp-cutover-schema.json
+metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid $yzpServerUuid > .local/yzp-cutover-schema.json
 metarill cutover schema-preview --snapshot .local/yzp-cutover-schema.json --source-root .
 ```
 

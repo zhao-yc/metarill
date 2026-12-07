@@ -1,0 +1,75 @@
+using System.Data;
+using System.Text.Json;
+using Metarill.Cli;
+using Xunit;
+
+namespace Metarill.Metadata.Tests;
+
+public sealed class YzpCutoverDataTests
+{
+    /// <summary>授权解释规则没有可隐式推断的开关，项目 ID 必须精确字符串化。</summary>
+    [Fact]
+    public void Source_policy_requires_the_original_authorization_flags()
+    {
+        const string json = """
+            {"yzProjectId":"9007199254740993","permissionMode":"RESOURCE","permissionFlags":{
+              "supplementalEnabled":false,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true}}
+            """;
+        var result = YzpCutoverDataCommand.ReadSourcePolicy(System.Text.Encoding.UTF8.GetBytes(json));
+        Assert.Equal("9007199254740993", result.YzProjectId);
+        Assert.True(result.PermissionFlags.ChildPageGrantsEnabled);
+        Assert.False(result.PermissionFlags.SupplementalEnabled);
+        Assert.Throws<InvalidOperationException>(() => Parse(json.Replace(",\"registeredMenuUsesPagePermission\":true", "", StringComparison.Ordinal)));
+        Assert.Throws<InvalidOperationException>(() => Parse(json.Replace("\"9007199254740993\"", "9007199254740993", StringComparison.Ordinal)));
+        Assert.Throws<InvalidOperationException>(() => Parse(json.Replace("RESOURCE", "LEGACY", StringComparison.Ordinal)));
+        Assert.Throws<InvalidOperationException>(() => Parse(json.Replace("9007199254740993", "09223372036854775807", StringComparison.Ordinal)));
+        static void Parse(string value) => YzpCutoverDataCommand.ReadSourcePolicy(System.Text.Encoding.UTF8.GetBytes(value));
+    }
+
+    /// <summary>导出固定项目字段与原权限制品，补充授权表仅在原宿主实际启用时读取。</summary>
+    [Theory]
+    [InlineData(false, false, 10)]
+    [InlineData(false, true, 11)]
+    [InlineData(true, false, 11)]
+    public void Projects_and_roles_are_bound_without_selecting_account_data(bool supplemental, bool child, int count)
+    {
+        var queries = YzpCutoverDataCommand.Queries(new(supplemental, child, true));
+        Assert.Equal(count, queries.Count);
+        Assert.All(queries, query =>
+        {
+            Assert.StartsWith("SELECT ", query.Sql);
+            Assert.Contains("@project", query.Sql);
+            Assert.DoesNotContain("SELECT *", query.Sql);
+            Assert.DoesNotContain("password", query.Sql);
+            Assert.DoesNotContain("token", query.Sql);
+            Assert.DoesNotContain("yz_manager", query.Sql);
+        });
+        Assert.Contains("config_first_menu WHERE delete_no IS NULL", queries.Single(query => query.Property == "configPages").Sql);
+        Assert.Contains("parent_config_page_id IN (SELECT id FROM config_page", queries.Single(query => query.Property == "configChildren").Sql);
+        Assert.Contains("yz_role_id IN (SELECT id FROM yz_role WHERE delete_no IS NULL", queries.Single(query => query.Property == "yzRolePermissions").Sql);
+        Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND yz_project_id = @project", queries.Single(query => query.Property == "yzRolePermissions").Sql);
+        Assert.Equal(supplemental || child, queries.Any(query => query.Table == "yz_role_page_grant"));
+    }
+
+    /// <summary>以驱动可能读出的整数、字符标识、布尔和空值检查与 Node 转换器的 JSON 字段契约。</summary>
+    [Fact]
+    public async Task Projected_row_preserves_large_ids_nullable_legacy_keys_and_switch_types()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configPages");
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, "9007199254740994", 9007199254740995L,
+            DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite");
+        await using var reader = table.CreateDataReader();
+        using var result = JsonDocument.Parse(JsonSerializer.Serialize(await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default)));
+        var row = Assert.Single(result.RootElement.EnumerateArray());
+        Assert.Equal("9007199254740993", row.GetProperty("id").GetString());
+        Assert.Equal("9007199254740994", row.GetProperty("yzProjectId").GetString());
+        Assert.Equal("9007199254740995", row.GetProperty("configTableId").GetString());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("configFirstMenuId").ValueKind);
+        Assert.Equal(1, row.GetProperty("isNew").GetInt32());
+        Assert.Equal(0, row.GetProperty("isCopy").GetInt32());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("isDelete").ValueKind);
+        Assert.Equal("overwrite", row.GetProperty("importMethod").GetString());
+    }
+}
