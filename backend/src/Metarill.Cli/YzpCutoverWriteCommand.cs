@@ -28,6 +28,16 @@ internal static class YzpCutoverWriteCommand
         Task CommitAsync(CancellationToken token);
     }
 
+    /// <summary>离线核对同一组接管材料，目录存在未对齐项目时输出明细及非零退出码。</summary>
+    internal static int CheckPublication(string[] args, TextWriter output)
+    {
+        if (args is not [_, _, "--snapshot", var source, "--plan", var conversion, "--published", var published])
+            throw new ArgumentException("用法：metarill cutover publication-check --snapshot 原快照.json --plan 转换计划.json --published 发布元数据.json");
+        var review = YzpCutoverWritePlan.CheckPublication(File.ReadAllBytes(source), File.ReadAllBytes(conversion), File.ReadAllBytes(published));
+        output.WriteLine(JsonSerializer.Serialize(review, YzpCutoverDataCommand.Json));
+        return review.PublicationAligned ? 0 : 3;
+    }
+
     internal static async Task<int> RunAsync(string[] args, TextWriter output)
     {
         var apply = args.ElementAtOrDefault(1) == "data-apply";

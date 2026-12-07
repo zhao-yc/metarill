@@ -1,0 +1,126 @@
+using System.Text.Json;
+using Metarill.Core.Metadata;
+
+namespace Metarill.Cli;
+
+internal sealed partial class YzpCutoverWritePlan
+{
+    internal sealed record PublicationIssue(string Resource, string Id, string Reason,
+        string? OriginalParentId = null, string? OriginalTargetId = null);
+
+    internal sealed record PublicationReview(string Project, string SourceSha256, string PlanSha256, string PublishedSha256,
+        int MenuCount, PublicationIssue[] Issues)
+    {
+        public bool PublicationAligned => Issues.Length == 0;
+    }
+
+    /// <summary>只报告受菜单或权限引用的发布差异。预检和正式写入共用同一套绑定校验。</summary>
+    private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
+        IReadOnlyDictionary<string, Owner> owners, string planSha256, string publishedSha256)
+    {
+        var issues = new List<PublicationIssue>();
+        var referencedPages = new HashSet<string>(StringComparer.Ordinal);
+        var releasedAdmins = catalog.YzAdminTypes.ToDictionary(admin => admin.Id, StringComparer.Ordinal);
+        var activeAdmins = plan.ConfigMenus.Select(menu => menu.YzAdminTypeId)
+            .Concat(plan.RoleGrants.Select(role => role.YzAdminTypeId))
+            .Concat(plan.TableOwners.Concat(plan.PageOwners).Select(owner => owner.YzAdminTypeId).OfType<string>());
+        foreach (var admin in activeAdmins.Distinct(StringComparer.Ordinal))
+        {
+            if (!releasedAdmins.TryGetValue(admin, out var released))
+                issues.Add(new("admin-type", admin, "not-published"));
+            else if (released.YzProjectId != plan.YzProjectId)
+                issues.Add(new("admin-type", admin, "binding-changed"));
+        }
+        var releasedMenus = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
+        foreach (var menu in plan.ConfigMenus)
+        {
+            var target = Empty(menu.ConfigPageId) ?? Empty(menu.ConfigCustomPageId);
+            if (target is not null)
+                RequirePage(target, menu.YzAdminTypeId, Empty(menu.ConfigCustomPageId) is not null ? "CUSTOM_PAGE" : "GENERATED_PAGE");
+            var reason = !releasedMenus.TryGetValue(menu.Id, out var released) ? "not-published" :
+                menu.YzProjectId != plan.YzProjectId || released.YzProjectId != menu.YzProjectId ||
+                released.YzAdminTypeId != menu.YzAdminTypeId || released.Kind != menu.Kind ||
+                Empty(released.ParentMenuId) != Empty(menu.ParentMenuId) ||
+                Empty(released.ConfigPageId) != Empty(menu.ConfigPageId) ||
+                Empty(released.ConfigCustomPageId) != Empty(menu.ConfigCustomPageId) ? "binding-changed" : null;
+            if (reason is not null)
+                issues.Add(new("menu", menu.Id, reason, Empty(menu.ParentMenuId), target));
+        }
+
+        var sourceButtons = Index(source, "configButtons");
+        var releasedButtons = catalog.ConfigButtons.ToDictionary(button => Text(button, "id") ?? "", StringComparer.Ordinal);
+        var checkedButtons = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var role in plan.RoleGrants)
+        {
+            foreach (var id in role.PagePermissions.Keys) RequirePage(id, role.YzAdminTypeId);
+            foreach (var id in role.ButtonIds)
+            {
+                if (!sourceButtons.TryGetValue(id, out var old))
+                    throw new InvalidOperationException($"按钮 {id} 缺少有效的原配置。");
+                var page = Text(old, "configPageId");
+                var custom = Text(old, "configCustomPageId");
+                if ((page is null) == (custom is null))
+                    throw new InvalidOperationException($"按钮 {id} 的原页面绑定不唯一。");
+                var target = (page ?? custom)!;
+                RequirePage(target, role.YzAdminTypeId, custom is not null ? "CUSTOM_PAGE" : "GENERATED_PAGE");
+                if (!checkedButtons.Add(id)) continue;
+                if (!releasedButtons.TryGetValue(id, out var published))
+                    issues.Add(new("button", id, "not-published", OriginalTargetId: target));
+                else if (Text(published, "configPageId") != page || Text(published, "configCustomPageId") != custom ||
+                         Text(published, "yzProjectId") != plan.YzProjectId)
+                    issues.Add(new("button", id, "binding-changed", OriginalTargetId: target));
+            }
+        }
+
+        var oldTables = Index(source, "configTables");
+        var oldPages = Index(source, "configPages");
+        var oldCustom = Index(source, "configCustomPages");
+        var releasedTables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var releasedPages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        var releasedCustom = catalog.ConfigCustomPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        foreach (var id in referencedPages)
+        {
+            var owner = owners[id];
+            if (owner.Kind == "CUSTOM_PAGE")
+            {
+                var path = Text(oldCustom[id], "pagePath");
+                var reason = !releasedCustom.TryGetValue(id, out var page) ? "not-published" :
+                    page.YzProjectId != plan.YzProjectId || page.YzAdminTypeId != owner.YzAdminTypeId ||
+                    page.IsQuery != owner.IsQuery ? "binding-changed" :
+                    path is null || path.TrimStart('/') != page.PagePath?.TrimStart('/') ? "path-changed" : null;
+                if (reason is not null) issues.Add(new("custom-page", id, reason));
+                continue;
+            }
+
+            var tableId = Text(oldPages[id], "configTableId");
+            if (tableId is null || !oldTables.TryGetValue(tableId, out var oldTable))
+                throw new InvalidOperationException($"页面 {id} 缺少有效的原表绑定。");
+            if (!releasedPages.TryGetValue(id, out var standard))
+                issues.Add(new("page", id, "not-published", OriginalTargetId: tableId));
+            else if (standard.YzProjectId != plan.YzProjectId || standard.YzAdminTypeId != owner.YzAdminTypeId ||
+                     standard.ConfigTableId != tableId)
+                issues.Add(new("page", id, "binding-changed", OriginalTargetId: tableId));
+            else if (!releasedTables.TryGetValue(tableId, out var table) || table.YzProjectId != plan.YzProjectId ||
+                     table.TableName != Text(oldTable, "tableName") ||
+                     (table.IsFunctionTable == 1) != (oldTable.TryGetProperty("isFunctionTable", out var function) && function.ToString() == "1"))
+                issues.Add(new("page", id, "table-changed", OriginalTargetId: tableId));
+        }
+
+        return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
+            issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray());
+
+        void RequirePage(string id, string admin, string? kind = null)
+        {
+            if (!owners.TryGetValue(id, out var owner) || owner.YzAdminTypeId != admin ||
+                kind is not null && owner.Kind != kind)
+                throw new InvalidOperationException($"页面 {id} 的原类型或后台归属与引用不一致。");
+            referencedPages.Add(id);
+        }
+    }
+
+    private static Dictionary<string, JsonElement> Index(JsonElement root, string field) =>
+        root.GetProperty(field).EnumerateArray().Where(Active).ToDictionary(row => Text(row, "id") ?? "", StringComparer.Ordinal);
+
+    private static string? Text(JsonElement row, string field) =>
+        row.TryGetProperty(field, out var value) ? Empty(value.GetString()) : null;
+}

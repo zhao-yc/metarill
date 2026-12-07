@@ -15,19 +15,20 @@ public sealed class YzpCutoverWriteTests
         {"schemaVersion":1,"yzProjectId":"101","permissionMode":"RESOURCE",
          "permissionFlags":{"supplementalEnabled":true,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true},
          "yzAdminTypes":[{"id":"102"}],"configFirstMenus":[{"id":"109","yzAdminTypeId":"102"}],"configSecondMenus":[{"id":"110"}],
-         "configTables":[{"id":"103","configFirstMenuId":"109"}],
-         "configPages":[{"id":"104","configFirstMenuId":"109"},{"id":"105","configFirstMenuId":"109"}],
-         "configCustomPages":[{"id":"106","configFirstMenuId":"109"}],"yzRoles":[{"id":"107","yzAdminTypeId":"102"}]}
+         "configTables":[{"id":"103","configFirstMenuId":"109","tableName":"record"}],
+         "configPages":[{"id":"104","configFirstMenuId":"109","configTableId":"103"},{"id":"105","configFirstMenuId":"109","configTableId":"103"}],
+         "configCustomPages":[{"id":"106","configFirstMenuId":"109","pagePath":"pages/custom/editor"}],
+         "configButtons":[{"id":"112","configPageId":"104","yzProjectId":"101"}],"yzRoles":[{"id":"107","yzAdminTypeId":"102"}]}
         """);
     private static readonly byte[] Published = Bytes("""
         {"yzProjectId":"101","databaseProvider":"mysql","yzAdminTypes":[{"id":"102","yzProjectId":"101"}],
          "configTables":[{"id":"103","tableName":"record","yzProjectId":"101"}],
          "configPages":[{"id":"104","configTableId":"103","yzProjectId":"101","yzAdminTypeId":"102"},
                         {"id":"105","configTableId":"103","yzProjectId":"101","yzAdminTypeId":"102"}],
-         "configCustomPages":[{"id":"106","yzProjectId":"101","yzAdminTypeId":"102","isQuery":1}],
+         "configCustomPages":[{"id":"106","yzProjectId":"101","yzAdminTypeId":"102","isQuery":1,"pagePath":"/pages/custom/editor"}],
          "configMenus":[{"id":"109","yzProjectId":"101","yzAdminTypeId":"102","kind":"DIRECTORY"},
                         {"id":"110","parentMenuId":"109","yzProjectId":"101","yzAdminTypeId":"102","kind":"GENERATED_PAGE","configPageId":"105"}],
-         "configButtons":[{"id":"112","configPageId":"104"}],
+         "configButtons":[{"id":"112","configPageId":"104","yzProjectId":"101"}],
          "configChildren":[{"id":"111","parentConfigPageId":"104","childConfigPageId":"105"}]}
         """);
 
@@ -48,6 +49,46 @@ public sealed class YzpCutoverWriteTests
             Bytes(Encoding.UTF8.GetString(Published).Replace("\"configPageId\":\"105\"", "\"configPageId\":\"104\"", StringComparison.Ordinal))));
         Assert.Throws<InvalidOperationException>(() => Read(Source,
             Bytes(Encoding.UTF8.GetString(Conversion()).Replace("\"buttonIds\":[\"112\"]", "\"buttonIds\":[\"500\"]", StringComparison.Ordinal)), Published));
+    }
+
+    [Fact]
+    public void Publication_lists_all_missing_menu_ids_without_exposing_names_and_blocks_write()
+    {
+        var changed = Encoding.UTF8.GetString(Published)
+            .Replace("\"id\":\"109\"", "\"id\":\"209\"", StringComparison.Ordinal)
+            .Replace("\"id\":\"110\"", "\"id\":\"210\"", StringComparison.Ordinal);
+        var previous = CheckPublication(Source, Conversion(), Published);
+        var review = CheckPublication(Source, Conversion(), Bytes(changed));
+        Assert.True(previous.PublicationAligned);
+        Assert.False(review.PublicationAligned);
+        Assert.Equal(2, review.MenuCount);
+        Assert.Equal(Digest(Bytes(changed)), review.PublishedSha256);
+        Assert.Collection(review.Issues,
+            issue => Assert.Equal(new PublicationIssue("menu", "109", "not-published"), issue),
+            issue => Assert.Equal(new PublicationIssue("menu", "110", "not-published", "109", "105"), issue));
+        Assert.Throws<InvalidOperationException>(() => Read(Source, Conversion(), Bytes(changed)));
+    }
+
+    [Theory]
+    [InlineData("\"id\":\"102\"", "\"id\":\"202\"", "admin-type", "102", "not-published", null)]
+    [InlineData("\"configPageId\":\"104\"", "\"configPageId\":\"105\"", "button", "112", "binding-changed", "104")]
+    [InlineData("\"configPageId\":\"104\"", "\"configPageId\":\"104\",\"configCustomPageId\":\"106\"", "button", "112", "binding-changed", "104")]
+    [InlineData("\"id\":\"112\",\"configPageId\":\"104\",\"yzProjectId\":\"101\"", "\"id\":\"112\",\"configPageId\":\"104\",\"yzProjectId\":\"201\"", "button", "112", "binding-changed", "104")]
+    [InlineData("\"id\":\"112\"", "\"id\":\"212\"", "button", "112", "not-published", "104")]
+    [InlineData("\"id\":\"104\",\"configTableId\":\"103\"", "\"id\":\"104\",\"configTableId\":\"203\"", "page", "104", "binding-changed", "103")]
+    [InlineData("\"id\":\"105\"", "\"id\":\"205\"", "page", "105", "not-published", "103")]
+    [InlineData("\"tableName\":\"record\"", "\"tableName\":\"other_record\"", "page", "104", "table-changed", "103")]
+    [InlineData("\"tableName\":\"record\"", "\"tableName\":\"record\",\"isFunctionTable\":1", "page", "104", "table-changed", "103")]
+    [InlineData("/pages/custom/editor", "/pages/custom/other", "custom-page", "106", "path-changed", null)]
+    [InlineData("\"isQuery\":1", "\"isQuery\":0", "custom-page", "106", "binding-changed", null)]
+    public void Publication_rejects_rebound_permission_resources(string original, string replacement,
+        string resource, string id, string reason, string? target)
+    {
+        var changed = Bytes(Encoding.UTF8.GetString(Published).Replace(original, replacement, StringComparison.Ordinal));
+        var review = CheckPublication(Source, Conversion(), changed);
+        Assert.False(review.PublicationAligned);
+        Assert.Contains(new PublicationIssue(resource, id, reason, OriginalTargetId: target), review.Issues);
+        Assert.Throws<InvalidOperationException>(() => Read(Source, Conversion(), changed));
     }
 
     [Fact]
@@ -147,7 +188,7 @@ public sealed class YzpCutoverWriteTests
          "pageOwners":[{"id":"104","kind":"GENERATED_PAGE","yzAdminTypeId":"102"},{"id":"105","kind":"GENERATED_PAGE","yzAdminTypeId":"102"},
                        {"id":"106","kind":"CUSTOM_PAGE","yzAdminTypeId":"102","isQuery":1}],
          "roleGrants":[{"roleId":"107","yzAdminTypeId":"102","menuIds":["110"],"buttonIds":["112"],
-                        "pagePermissions":{"104":["is_query"],"105":[]},
+                        "pagePermissions":{"104":["is_query"],"105":[],"106":[]},
                         "pageGrantDocuments":{"105":{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}}}],
          "unassignedCustomPageIds":[]}
         """.Replace("SOURCE_SHA", Digest(Source), StringComparison.Ordinal));

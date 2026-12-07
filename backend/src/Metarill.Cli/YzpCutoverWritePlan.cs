@@ -8,7 +8,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Cli;
 
 /// <summary>把已审核的离线转换绑定原快照及目标发布目录，并编译到固定的写入字段。</summary>
-internal sealed class YzpCutoverWritePlan
+internal sealed partial class YzpCutoverWritePlan
 {
     private static readonly JsonSerializerOptions Json = YzpCutoverDataCommand.Json;
 
@@ -34,6 +34,20 @@ internal sealed class YzpCutoverWritePlan
     internal required IReadOnlyList<long> Roles { get; init; }
 
     internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published)
+    {
+        var plan = Compile(snapshot, conversion, published, out var review);
+        return plan ?? throw new InvalidOperationException(
+            $"有 {review.Issues.Length} 项发布目录差异。请用 metarill cutover publication-check 查看标识、原绑定和原因。");
+    }
+
+    internal static PublicationReview CheckPublication(byte[] snapshot, byte[] conversion, byte[] published)
+    {
+        _ = Compile(snapshot, conversion, published, out var review);
+        return review;
+    }
+
+    private static YzpCutoverWritePlan? Compile(byte[] snapshot, byte[] conversion, byte[] published,
+        out PublicationReview review)
     {
         using var source = JsonDocument.Parse(Utf8(snapshot));
         var policy = YzpCutoverDataCommand.ReadSourcePolicy(Encoding.UTF8.GetBytes(source.RootElement.GetRawText()));
@@ -64,8 +78,8 @@ internal sealed class YzpCutoverWritePlan
         var admins = ActiveIds(root, "yzAdminTypes").ToHashSet(StringComparer.Ordinal);
         void RequireAdmin(string? id)
         {
-            if (id is null || !admins.Contains(id) || !catalog.YzAdminTypes.Any(admin => admin.Id == id && admin.YzProjectId == plan.YzProjectId))
-                throw new InvalidOperationException("后台归属超出原快照及目标发布目录。");
+            if (id is null || !admins.Contains(id))
+                throw new InvalidOperationException("后台归属超出原快照。");
         }
         var roleOwners = root.GetProperty("yzRoles").EnumerateArray().Where(Active)
             .ToDictionary(role => role.GetProperty("id").GetString()!, role => role.GetProperty("yzAdminTypeId").GetString(), StringComparer.Ordinal);
@@ -78,24 +92,12 @@ internal sealed class YzpCutoverWritePlan
         foreach (var owner in plan.PageOwners) RequireAdmin(owner.YzAdminTypeId);
         foreach (var owner in plan.TableOwners.Where(owner => owner.YzAdminTypeId is not null)) RequireAdmin(owner.YzAdminTypeId);
         ValidateOwnership(root, plan);
-        var releasedMenus = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
-        var inconsistentMenus = new List<string>();
-        foreach (var menu in menus.Values)
-        {
-            RequireAdmin(menu.YzAdminTypeId);
-            if (!releasedMenus.TryGetValue(menu.Id, out var released) || menu.YzProjectId != plan.YzProjectId || released.YzProjectId != menu.YzProjectId ||
-                released.YzAdminTypeId != menu.YzAdminTypeId || released.Kind != menu.Kind ||
-                Empty(released.ParentMenuId) != Empty(menu.ParentMenuId) || Empty(released.ConfigPageId) != Empty(menu.ConfigPageId) ||
-                Empty(released.ConfigCustomPageId) != Empty(menu.ConfigCustomPageId))
-                inconsistentMenus.Add(menu.Id);
-        }
-        if (inconsistentMenus.Count != 0)
-            throw new InvalidOperationException($"有 {inconsistentMenus.Count} 个菜单与目标发布目录的身份或绑定不一致。标识 {string.Join("、", inconsistentMenus.Order(StringComparer.Ordinal).Take(20))}。");
-        foreach (var menu in menus.Values)
-        {
-            var pageId = Empty(menu.ConfigPageId) ?? Empty(menu.ConfigCustomPageId);
-            if (pageId is not null) _ = PageActions(catalog, owners[pageId], menu.YzAdminTypeId, plan.YzProjectId);
-        }
+        foreach (var menu in menus.Values) RequireAdmin(menu.YzAdminTypeId);
+        foreach (var role in plan.RoleGrants)
+            if (role.MenuIds is null || role.PagePermissions is null || role.ButtonIds is null)
+                throw new InvalidOperationException("角色转换缺少完整的资源类型。");
+        review = ComparePublication(root, plan, catalog, owners, Digest(conversion), Digest(published));
+        if (!review.PublicationAligned) return null;
 
         var writes = plan.TableOwners.Select(owner => OwnerRow("config_table", owner)).ToList();
         foreach (var owner in plan.PageOwners)
@@ -114,8 +116,6 @@ internal sealed class YzpCutoverWritePlan
         var grants = new List<Grant>();
         foreach (var role in plan.RoleGrants.OrderBy(role => Id(role.RoleId)))
         {
-            if (role.MenuIds is null || role.PagePermissions is null || role.ButtonIds is null)
-                throw new InvalidOperationException("角色转换缺少完整的资源类型。");
             var roleId = Id(role.RoleId);
             foreach (var menuId in role.MenuIds)
             {
@@ -124,16 +124,7 @@ internal sealed class YzpCutoverWritePlan
                 grants.Add(new(roleId, "config_menu_id", Id(menuId), "[]"));
             }
             foreach (var button in role.ButtonIds)
-            {
-                var definition = catalog.ConfigButtons.SingleOrDefault(item => item.GetProperty("id").ToString() == button);
-                var pageId = definition.ValueKind != JsonValueKind.Object ? null :
-                    (definition.TryGetProperty("configCustomPageId", out var custom) ? Empty(custom.ToString()) : null) ??
-                    (definition.TryGetProperty("configPageId", out var standard) ? Empty(standard.ToString()) : null);
-                if (pageId is null || !owners.TryGetValue(pageId, out var owner))
-                    throw new InvalidOperationException("角色按钮未在目标项目发布。");
-                _ = PageActions(catalog, owner, role.YzAdminTypeId, plan.YzProjectId);
                 grants.Add(new(roleId, "config_button_id", Id(button), "[]"));
-            }
             foreach (var (pageId, actions) in role.PagePermissions)
             {
                 var owner = owners[pageId];
@@ -152,7 +143,7 @@ internal sealed class YzpCutoverWritePlan
             throw new InvalidOperationException("角色授权计划包含重复对象。");
         return new()
         {
-            Project = plan.YzProjectId, PlanSha256 = Digest(conversion), PublishedSha256 = Digest(published),
+            Project = plan.YzProjectId, PlanSha256 = review.PlanSha256, PublishedSha256 = review.PublishedSha256,
             Source = root.Clone(), Policy = policy,
             Menus = menus.Values.OrderBy(menu => Depth(menu, menus)).ThenBy(menu => Id(menu.Id)).Select(MenuRow).ToArray(),
             Owners = writes.OrderBy(row => row.Table, StringComparer.Ordinal).ThenBy(row => row.Id).ToArray(),
