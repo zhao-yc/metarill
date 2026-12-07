@@ -1,7 +1,9 @@
 using Metarill.Core.Contracts;
 using Metarill.Runtime.Files;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Net.Http.Headers;
 
 namespace Metarill.Api.Controllers;
@@ -20,6 +22,7 @@ public sealed record MoveFolderRequest(string? TargetParentId);
 [ApiController,Route("api/admin/sys/file-library")]
 public sealed class FileLibraryController(IFileLibraryResolver resolver):ControllerBase
 {
+    private const string LegacyPublicPrefix = "/api/files/public/";
     // 只有需要认证的动作才解析当前项目，公开内容允许在无登录身份时定位。
     private FileLibraryService Files => resolver.RequireCurrent();
     /// <summary>沿原字段访问级别及真实读取权浏览，搜索按原规则跨目录。</summary>
@@ -64,18 +67,48 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
     }
     /// <summary>公开和私有流分开核验，范围和条件请求交给框架，响应禁止 MIME 嗅探与共享缓存。</summary>
     [HttpGet("protected-content/{id:long}"),HttpHead("protected-content/{id:long}")]
-    public Task<IActionResult> ProtectedContent(long id,CancellationToken token)=>Content(id,false,token);
+    public Task<IActionResult> ProtectedContent(long id,CancellationToken token) =>
+        Content(false, () => Files.OpenContentAsync(id, cancellationToken: token));
     [HttpGet("public-content/{id:long}"),HttpHead("public-content/{id:long}")]
-    public Task<IActionResult> PublicContent(long id,CancellationToken token)=>Content(id,true,token);
-    private async Task<IActionResult> Content(long id,bool isPublic,CancellationToken token)
+    public Task<IActionResult> PublicContent(long id,CancellationToken token) => id <= 0
+        ? Task.FromResult(EmptyContentError(StatusCodes.Status404NotFound))
+        : Content(true, () => resolver.OpenPublicAsync(id, Request.Query.TryGetValue("projectId", out var project) ? project.ToString() : null, token));
+
+    /// <summary>旧公开链接使用对象键而非 ID，读取原始地址并只解码一次。</summary>
+    [HttpGet(LegacyPublicPrefix + "{**objectKey}"), HttpHead(LegacyPublicPrefix + "{**objectKey}")]
+    public Task<IActionResult> LegacyPublicContent(CancellationToken token)
     {
-        if (isPublic && id <= 0) return EmptyContentError(StatusCodes.Status404NotFound);
+        var rawTarget = HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        var key = LegacyObjectKey(rawTarget, Request.PathBase.ToUriComponent());
+        return key is null ? Task.FromResult(EmptyContentError(StatusCodes.Status404NotFound))
+            : Content(true, () => resolver.OpenLegacyPublicAsync(key, token));
+    }
+
+    /// <summary>宿主只为匹配到原公开读取动作的 GET/HEAD 略过身份中间件。</summary>
+    public static bool IsLegacyPublicRequest(HttpContext context) =>
+        (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
+        context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>() is { } action &&
+        action.ControllerTypeInfo.AsType() == typeof(FileLibraryController) && action.MethodInfo.Name == nameof(LegacyPublicContent);
+
+    internal static string? LegacyObjectKey(string? rawTarget, string pathBase)
+    {
+        var prefix = pathBase + LegacyPublicPrefix;
+        if (rawTarget is null || !rawTarget.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var encoded = rawTarget[prefix.Length..].Split('?', 2)[0];
+        if (encoded.Contains("%2f", StringComparison.OrdinalIgnoreCase) || encoded.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+            return null;
+        for (var index = encoded.IndexOf('%'); index >= 0; index = encoded.IndexOf('%', index + 3))
+            if (!Uri.IsHexEncoding(encoded, index)) return null;
+        var key = Uri.UnescapeDataString(encoded);
+        return FileValidation.LegacyObjectProject(key) is null ? null : key;
+    }
+
+    private async Task<IActionResult> Content(bool isPublic, Func<Task<FileContentHandle>> open)
+    {
         FileContentHandle handle;
         try
         {
-            handle = isPublic
-                ? await resolver.OpenPublicAsync(id, Request.Query.TryGetValue("projectId", out var project) ? project.ToString() : null, token)
-                : await Files.OpenContentAsync(id, cancellationToken: token);
+            handle = await open();
         }
         catch (FileObjectReadException error)
         {

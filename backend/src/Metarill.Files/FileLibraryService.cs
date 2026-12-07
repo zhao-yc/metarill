@@ -1,6 +1,7 @@
 using Metarill.Core.Contracts;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
@@ -166,6 +167,54 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 || expectedProjectId is not null && SqlRowStore.Text(row, "yz_project_id") != expectedProjectId) throw new UnauthorizedAccessException("文件不存在或不可公开访问。");
         }
         else await RequireReadableAsync(row, authorization.RequireActor(), cancellationToken);
+        return await OpenStoredContentAsync(row, cancellationToken);
+    }
+
+    /// <summary>原公开键读取迁移后的文件，仅使用当前位置且同键私有或失效记录会否决公开读取。</summary>
+    public async Task<FileContentHandle> OpenLegacyPublicContentAsync(string objectKey, string project, CancellationToken token)
+    {
+        if (FileValidation.LegacyObjectProject(objectKey) != project) throw new UnauthorizedAccessException("公开文件不存在。");
+        var rows = await store.ReadLegacyPublicFileCandidatesAsync(objectKey, token);
+        return await OpenStoredContentAsync(SelectLegacyPublicRow(rows, objectKey, project), token);
+    }
+
+    /// <summary>按原同键否决规则选择文件。多个已迁移副本必须具有相同旧定位和实际正文摘要。</summary>
+    internal static IReadOnlyDictionary<string, object?> SelectLegacyPublicRow(
+        IReadOnlyList<Dictionary<string, object?>> rows, string objectKey, string project)
+    {
+        Dictionary<string, object?>? selected = null;
+        JsonElement selectedAttributes = default;
+        string? selectedHash = null;
+        foreach (var row in rows)
+        {
+            var provider = SqlRowStore.Text(row, "provider_code");
+            if (SqlRowStore.Text(row, "yz_project_id") != project || row.GetValueOrDefault("delete_no") is not null ||
+                SqlRowStore.Text(row, "status") != "ready" || SqlRowStore.Text(row, "access_mode") != "PUBLIC" ||
+                SqlRowStore.Text(row, "object_key") != objectKey || string.IsNullOrEmpty(SqlRowStore.Text(row, "storage_key")) ||
+                provider is not ("local" or "s3" or "aliyun-oss") ||
+                !FileValidation.TryReadLegacyLocator(SqlRowStore.Text(row, "storage_locator_json"), provider, "PUBLIC", objectKey, out var attributes) ||
+                !FileValidation.TryNormalizeDigest(SqlRowStore.Text(row, "sha256"), out var digest) || digest is null)
+                throw new UnauthorizedAccessException("公开文件不存在。");
+            if (selected is not null)
+            {
+                var sameAttributes = selectedAttributes.ValueKind != JsonValueKind.Object && attributes.ValueKind != JsonValueKind.Object ||
+                    selectedAttributes.ValueKind == attributes.ValueKind && JsonElement.DeepEquals(selectedAttributes, attributes);
+                if (SqlRowStore.Text(selected, "provider_code") != provider || !sameAttributes || selectedHash != digest ||
+                    SqlRowStore.Id(selected, "size") != SqlRowStore.Id(row, "size"))
+                    throw new UnauthorizedAccessException("公开文件不存在。");
+            }
+            else
+            {
+                selected = row;
+                selectedHash = digest;
+                selectedAttributes = attributes;
+            }
+        }
+        return selected ?? throw new UnauthorizedAccessException("公开文件不存在。");
+    }
+
+    private async Task<FileContentHandle> OpenStoredContentAsync(IReadOnlyDictionary<string, object?> row, CancellationToken cancellationToken)
+    {
         var (stream, lastModified) = await Storage.OpenWithMetadataAsync(SqlRowStore.Text(row, "storage_key"), Root,
             SqlRowStore.Id(row, "size"), SqlRowStore.Text(row, "sha256"), cancellationToken);
         if (stream.Length != SqlRowStore.Id(row, "size")) { await stream.DisposeAsync(); throw new InvalidOperationException("文件对象大小异常。"); }

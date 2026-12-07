@@ -23,6 +23,81 @@ namespace Metarill.Files.Tests;
 /// <summary>实际调用文件浏览Service，以明确替身验证适配器路由、原事务和连接所有权；不冒充实库权限验收。</summary>
 public sealed class FileCommandFactoryTests
 {
+    /// <summary>从原键查询到的同键行均须为本项目公开已完成文件，选中后走实际存储流。</summary>
+    [Theory]
+    [InlineData("public", true)]
+    [InlineData("same-locator", true)]
+    [InlineData("protected", false)]
+    [InlineData("deleted", false)]
+    [InlineData("old-ready", false)]
+    [InlineData("different-locator", false)]
+    [InlineData("different-project", false)]
+    public async Task Legacy_public_object_lookup_preserves_same_key_denials(string scenario, bool allowed)
+    {
+        const string key = "19/2026/11/05/old.png";
+        const string storageKey = "0123456789abcdef0123456789abcdef.blob";
+        byte[] bytes = [1, 3, 5, 7];
+        var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var locator = JsonSerializer.Serialize(new { providerCode = "local", accessMode = "PUBLIC", objectKey = key, attributes = new { } });
+        var provider = new Provider
+        {
+            Read = command =>
+            {
+                Assert.EndsWith("WHERE object_key=@legacy_object_key ORDER BY id", command.CommandText, StringComparison.Ordinal);
+                Assert.Equal(key, command.Parameters["legacy_object_key"].Value);
+                var data = new DataTable();
+                string[] columns = ["id", "yz_project_id", "delete_no", "status", "access_mode", "object_key", "provider_code",
+                    "storage_locator_json", "name", "content_type", "size", "storage_key", "sha256"];
+                foreach (var column in columns) data.Columns.Add(column, typeof(object));
+                object[] first = [21L, 19L, DBNull.Value, "ready", "PUBLIC", key, "local", locator, "原.png", "image/png",
+                    (long)bytes.Length, storageKey, digest];
+                data.Rows.Add(first);
+                if (scenario != "public")
+                {
+                    var second = first.ToArray();
+                    second[0] = 22L;
+                    if (scenario == "protected") second[4] = "PROTECTED";
+                    if (scenario == "deleted") second[2] = new DateTime(2026, 11, 5);
+                    if (scenario == "old-ready") second[3] = "READY";
+                    if (scenario == "different-locator")
+                        second[7] = locator.Replace("\"attributes\":{}", "\"attributes\":{\"bucket\":\"other\"}", StringComparison.Ordinal);
+                    if (scenario == "different-project") second[1] = 20L;
+                    data.Rows.Add(second);
+                }
+                return data.CreateDataReader();
+            }
+        };
+        var catalog = new MetadataCatalog { YzProjectId = "19" };
+        using var session = new DatabaseSession(
+            new() { ExpectedDatabase = "offline", ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" },
+            null, provider);
+        var root = Path.Combine(Path.GetTempPath(), "metarill-legacy-public-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(root, storageKey);
+        try
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllBytes(path, bytes);
+            var files = new FileLibraryService(new SqlRowStore(session, catalog), new FileMetadataContext([catalog]),
+                new SnowflakeIdGenerator(29), new Authorization(), new FileLibraryOptions { RootDirectory = root });
+            if (allowed)
+            {
+                var content = await files.OpenLegacyPublicContentAsync(key, "19", default);
+                await using var stream = content.Stream;
+                using var output = new MemoryStream();
+                await stream.CopyToAsync(output);
+                Assert.Equal(bytes, output.ToArray());
+                Assert.Equal(digest, content.Sha256);
+            }
+            else await Assert.ThrowsAsync<UnauthorizedAccessException>(() => files.OpenLegacyPublicContentAsync(key, "19", default));
+            Assert.Equal(1, provider.Last!.Command!.Executions);
+        }
+        finally
+        {
+            File.Delete(path);
+            if (Directory.Exists(root)) Directory.Delete(root);
+        }
+    }
+
     /// <summary>原文件库的名称和目录拒绝必须回滚并保留可返回页面的业务提示。</summary>
     [Theory]
     [InlineData("create-missing", "文件夹名称不能为空")]

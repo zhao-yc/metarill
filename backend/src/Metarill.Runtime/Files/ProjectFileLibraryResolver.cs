@@ -19,6 +19,13 @@ public sealed class ProjectFileLibraryResolver(ProjectFileRuntimes runtimes, IRu
         return Service(runtimes.Resolve(project)).OpenContentAsync(id, publicOnly: true, cancellationToken: token, expectedProjectId: project);
     }
 
+    /// <summary>原地址的项目段只选择既有项目槽，访问权限继续由真实文件记录决定。</summary>
+    public Task<FileContentHandle> OpenLegacyPublicAsync(string objectKey, CancellationToken token = default)
+    {
+        var project = FileValidation.LegacyObjectProject(objectKey) ?? throw new UnauthorizedAccessException("公开文件不存在。");
+        return Service(runtimes.Resolve(project)).OpenLegacyPublicContentAsync(objectKey, project, token);
+    }
+
     /// <summary>服务使用槽内固定会话与模型，公开构造过程不会尝试取得登录身份。</summary>
     private FileLibraryService Service(ProjectFileRuntime runtime) => new(runtime.Store, runtime.Metadata, ids, authorization, runtime.Options, objectStorage);
 }

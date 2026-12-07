@@ -9,6 +9,9 @@ public interface IFileLibraryResolver
     FileLibraryService RequireCurrent();
     /// <summary>公开流仍核验实际记录项目、完成状态与公开级别。</summary>
     Task<FileContentHandle> OpenPublicAsync(long id, string? projectId, CancellationToken token = default);
+    /// <summary>旧公开对象键也由已发布项目定位，默认解析器无旧文件授权能力。</summary>
+    Task<FileContentHandle> OpenLegacyPublicAsync(string objectKey, CancellationToken token = default) =>
+        Task.FromException<FileContentHandle>(new UnauthorizedAccessException("公开文件不存在。"));
 }
 
 /// <summary>独立应用只有一个发布项目，客户端提示不能把访问切换到其他项目。</summary>
@@ -30,4 +33,8 @@ public sealed class SingleDatabaseFileLibraryResolver(FileLibraryService files, 
         if (projectId is not null && projectId != project) throw new UnauthorizedAccessException("公开文件项目未发布。");
         return files.OpenContentAsync(id, true, cancellationToken: token, expectedProjectId: project);
     }
+
+    /// <summary>独立宿主只允许读取原对象键指向自身项目的记录。</summary>
+    public Task<FileContentHandle> OpenLegacyPublicAsync(string objectKey, CancellationToken token = default) =>
+        files.OpenLegacyPublicContentAsync(objectKey, project, token);
 }

@@ -111,22 +111,8 @@ internal static partial class YzpCutoverFileObjects
     /// <summary>旧 Java 记录使用同一供应商和对象键，访问模式有文本及枚举序号两种编码。</summary>
     private static void RequireLocator(LegacyFile row)
     {
-        try
-        {
-            using var locator = JsonDocument.Parse(row.Locator);
-            var value = locator.RootElement;
-            var access = value.GetProperty("accessMode");
-            var mode = access.ValueKind == JsonValueKind.Number
-                ? (access.GetInt32() switch { 0 => "PUBLIC", 1 => "PROTECTED", _ => "" }) : access.GetString();
-            if (value.GetProperty("providerCode").GetString() == row.Provider &&
-                value.GetProperty("objectKey").GetString() == row.ObjectKey && mode == row.AccessMode)
-                return;
-        }
-        catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            throw Invalid(row, "旧定位格式无效");
-        }
-        throw Invalid(row, "旧定位与对象字段不一致");
+        if (!FileValidation.TryReadLegacyLocator(row.Locator, row.Provider, row.AccessMode, row.ObjectKey, out _))
+            throw Invalid(row, "旧定位与对象字段不一致");
     }
 
     private static FileStream OpenSource(string path)

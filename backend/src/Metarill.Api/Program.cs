@@ -155,9 +155,10 @@ builder.Services.AddScoped<McpCustomPageConfigurationBusiness>();
 builder.Services.AddScoped<McpChildRelationBusiness>();
 builder.Services.AddScoped<McpButtonConfigurationBusiness>();
 builder.Services.AddScoped<IndexWorkbenchBusiness>();
-// 文件端点与凭据只绑定宿主私有配置；既有本地根与公开URL协议保持。
+// 文件根和凭据只绑定宿主私有配置。默认目录仍相对平台根目录。
 var fileOptions=builder.Configuration.GetSection("Metarill:Files").Get<FileLibraryOptions>()??new();
-builder.Services.AddSingleton(fileOptions with {RootDirectory=Path.Combine(root,".local","files")});
+fileOptions=fileOptions with {RootDirectory=Path.GetFullPath(fileOptions.RootDirectory,root)};
+builder.Services.AddSingleton(fileOptions);
 builder.Services.AddSingleton<FileObjectStorage>();
 builder.Services.AddScoped<IFileLibraryResolver,ProjectFileLibraryResolver>();
 builder.Services.AddSingleton(new ExportOptions{RootDirectory=Path.Combine(root,".local","exports")});
@@ -251,7 +252,7 @@ app.Use(async(context,next)=>
     await next(context);
 });
 app.MapRuntimeHealth(builder.Configuration.GetSection("Metarill:ProjectMonitoring").Get<RuntimeHealthOptions>() ?? new(),
-    Path.Combine(root, ".local", "files"), retainPublicCapabilities: true);
+    fileOptions.RootDirectory, retainPublicCapabilities: true);
 app.MapAccountAppearance(builder.Configuration.GetValue<bool>("Metarill:Appearance:Enabled"));
 app.MapControllers();
 app.MapMcp("/api/mcp");

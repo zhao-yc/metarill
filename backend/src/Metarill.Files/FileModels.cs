@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Globalization;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 
@@ -97,6 +98,41 @@ public static partial class FileValidation
             name.IndexOfAny(['/', '\\', ':', '<', '>', '|', '?', '*']) >= 0 || name.Any(char.IsControl))
             throw new BusinessRuleException("文件名无效，不允许路径或控制字符。");
         return name;
+    }
+
+    /// <summary>原对象键首段选择已发布项目，余下路径只参与数据库匹配。</summary>
+    public static string? LegacyObjectProject(string key)
+    {
+        if (key.Length > 500 || key.Contains('\\') || key.Any(char.IsControl)) return null;
+        var parts = key.Split('/');
+        if (parts.Length < 2 || parts.Any(part => part.Length == 0 || part is "." or "..") ||
+            !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
+            id <= 0 || parts[0] != id.ToString(CultureInfo.InvariantCulture))
+            return null;
+        return parts[0];
+    }
+
+    /// <summary>原定位的供应商、模式和键必须与该记录吻合，旧枚举序号与文本采用同一语义。</summary>
+    public static bool TryReadLegacyLocator(string locator, string provider, string mode, string key, out JsonElement attributes)
+    {
+        attributes = default;
+        try
+        {
+            using var document = JsonDocument.Parse(locator);
+            var value = document.RootElement;
+            var source = value.GetProperty("accessMode");
+            var access = source.ValueKind == JsonValueKind.Number
+                ? (source.GetInt32() switch { 0 => "PUBLIC", 1 => "PROTECTED", _ => "" }) : source.GetString();
+            if (value.GetProperty("providerCode").GetString() != provider ||
+                value.GetProperty("objectKey").GetString() != key || access != mode)
+                return false;
+            if (value.TryGetProperty("attributes", out var properties)) attributes = properties.Clone();
+            return attributes.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object;
+        }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>只把服务端随机键映射到固定根目录，不信任数据库中的任意路径。</summary>

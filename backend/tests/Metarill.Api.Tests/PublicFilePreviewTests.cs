@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using Metarill.Api.Controllers;
 using Metarill.Runtime.Files;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -200,15 +202,74 @@ public sealed class PublicFilePreviewTests
         }
     }
 
+    /// <summary>原对象键地址实际通过 MVC 处理匿名 GET、HEAD 和 Range，并只解码一次。</summary>
+    [Fact]
+    public async Task Legacy_object_url_uses_the_original_key_and_public_response_contract()
+    {
+        var fixture = new PublicObject("image/png");
+        await using var app = CreateApplication(fixture, checkLegacyEndpoint: true);
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        const string path = "/api/files/public/19/2026/11/05/old+name%2520.png";
+
+        using var range = new HttpRequestMessage(HttpMethod.Get, path + "?projectId=20");
+        range.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(1, 3);
+        using var request = await client.SendAsync(range);
+        Assert.Equal(HttpStatusCode.PartialContent, request.StatusCode);
+        Assert.Equal(Content[1..4], await request.Content.ReadAsByteArrayAsync());
+        Assert.Equal("19/2026/11/05/old+name%20.png", fixture.LastLegacyKey);
+
+        using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        Assert.Equal(Content.Length, head.Content.Headers.ContentLength);
+        Assert.Empty(await head.Content.ReadAsByteArrayAsync());
+
+        fixture.LastLegacyKey = null;
+        using var encodedSeparator = await client.GetAsync("/api/files/public/19/old%2fname.png");
+        Assert.Equal(HttpStatusCode.NotFound, encodedSeparator.StatusCode);
+        Assert.Null(fixture.LastLegacyKey);
+        var previousCalls = fixture.LegacyCalls;
+        using var post = await client.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, post.StatusCode);
+        Assert.Equal(previousCalls, fixture.LegacyCalls);
+    }
+
+    /// <summary>旧公开入口对不存在或受保护内容保留同一个空正文应答。</summary>
+    [Fact]
+    public async Task Legacy_object_url_returns_empty_404_for_denied_rows()
+    {
+        var fixture = new PublicObject("image/png", new UnauthorizedAccessException());
+        await using var app = CreateApplication(fixture, checkLegacyEndpoint: true);
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var response = await client.GetAsync("/api/files/public/19/old.png");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.Private);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        Assert.Equal(1, fixture.LegacyCalls);
+    }
+
     /// <summary>使用实际 MVC 和控制器执行公开流的 HTTP 合同。</summary>
-    private static WebApplication CreateApplication(PublicObject fixture)
+    private static WebApplication CreateApplication(PublicObject fixture, bool checkLegacyEndpoint = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseTestServer();
+        // 旧地址依赖实际 HTTP 请求行；回环 Kestrel 提供真实 RawTarget。
+        if (checkLegacyEndpoint) builder.WebHost.UseUrls("http://127.0.0.1:0");
+        else builder.WebHost.UseTestServer();
         builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly);
         builder.Services.AddSingleton<IFileLibraryResolver>(fixture);
         var app = builder.Build();
+        if (checkLegacyEndpoint)
+        {
+            app.UseRouting();
+            app.Use(async (context, next) =>
+            {
+                if (FileLibraryController.IsLegacyPublicRequest(context)) await next(context);
+                else context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            });
+        }
         app.MapControllers();
         return app;
     }
@@ -217,6 +278,8 @@ public sealed class PublicFilePreviewTests
     private sealed class PublicObject(string contentType, Exception? readError = null, byte[]? content = null) : IFileLibraryResolver
     {
         public Stream? LastOpenedStream { get; private set; }
+        public string? LastLegacyKey { get; set; }
+        public int LegacyCalls { get; private set; }
 
         public FileLibraryService RequireCurrent() => throw new InvalidOperationException("公开预览不能依赖登录项目。");
 
@@ -224,6 +287,18 @@ public sealed class PublicFilePreviewTests
         {
             Assert.Equal(17, id);
             Assert.Equal("19", projectId);
+            return Open();
+        }
+
+        public Task<FileContentHandle> OpenLegacyPublicAsync(string objectKey, CancellationToken token)
+        {
+            LastLegacyKey = objectKey;
+            LegacyCalls++;
+            return Open();
+        }
+
+        private Task<FileContentHandle> Open()
+        {
             if (readError is not null) throw readError;
             var bytes = content ?? Content;
             var stream = new MemoryStream(bytes);

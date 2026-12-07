@@ -255,7 +255,8 @@ app.UseFrontendRuntimeConfiguration(() => !authenticationMode.Development && aut
 // 原登录前GET配置、登录、下载票据和公开文件不读取旧会话；其余API采用严格Web/Agent分流。
 bool RequiresIdentity(HttpContext context)=>context.Request.Path.StartsWithSegments("/api")&&context.Request.Path!="/api/admin/sys/yz_manager/login"
     && !(HttpMethods.IsGet(context.Request.Method) && context.Request.Path == RuntimeHealthEndpoints.Route)
-    &&!IsPublicLoginConfiguration(context.Request)&&!context.Request.Path.StartsWithSegments("/api/agent/oauth")&&!IsPublicFileContent(context.Request)&&!ExportDownloadAccess.CanUseGrant(context.Request);
+    &&!IsPublicLoginConfiguration(context.Request)&&!context.Request.Path.StartsWithSegments("/api/agent/oauth")&&!IsPublicFileContent(context.Request)
+    &&!FileLibraryController.IsLegacyPublicRequest(context)&&!ExportDownloadAccess.CanUseGrant(context.Request);
 if(!authenticationMode.Development)
 {
     app.UseWhen(RequiresIdentity,branch=>

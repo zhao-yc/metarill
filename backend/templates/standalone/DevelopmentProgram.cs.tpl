@@ -119,7 +119,9 @@ app.Use(async (context, next) =>
     try
     {
         var path = context.Request.Path;
-        if (path.StartsWithSegments("/api") && path != "/api/admin/sys/yz_manager/login" && !IsPublicFileContent(context.Request) && !ExportDownloadAccess.CanUseGrant(context.Request)) context.RequestServices.GetRequiredService<IRuntimeAuthorization>().RequireActor();
+        if (path.StartsWithSegments("/api") && path != "/api/admin/sys/yz_manager/login" && !IsPublicFileContent(context.Request) &&
+            !FileLibraryController.IsLegacyPublicRequest(context) && !ExportDownloadAccess.CanUseGrant(context.Request))
+            context.RequestServices.GetRequiredService<IRuntimeAuthorization>().RequireActor();
         await next(context);
     }
     catch (Exception error) when (!context.Response.HasStarted)

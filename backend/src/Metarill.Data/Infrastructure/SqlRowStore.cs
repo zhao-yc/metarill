@@ -6,6 +6,7 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Data;
+using MySqlConnector;
 
 namespace Metarill.Runtime.Persistence;
 
@@ -119,6 +120,36 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
         if (id <= 0) throw new InvalidOperationException("文件或目录标识无效。");
         var rows = await ReadInternalAsync("yz_file_library", new Dictionary<string, object?> { ["id"] = id }, true, token, includeDeleted: true);
         return rows.SingleOrDefault();
+    }
+
+    /// <summary>按原对象键读取固定投影，保留墓碑及私有同键行供原公开拒绝规则核验。</summary>
+    public async Task<IReadOnlyList<Dictionary<string, object?>>> ReadLegacyPublicFileCandidatesAsync(string objectKey, CancellationToken token = default)
+    {
+        if (session.Provider.Name != "mysql") return [];
+        return await CommandAsync<IReadOnlyList<Dictionary<string, object?>>>(async command =>
+        {
+            command.CommandText = "SELECT id,yz_project_id,delete_no,status,access_mode,object_key,provider_code,storage_locator_json," +
+                "name,content_type,size,storage_key,sha256 FROM yz_file_library WHERE object_key=" +
+                AddParameter(command, "legacy_object_key", objectKey) + " ORDER BY id";
+            var rows = new List<Dictionary<string, object?>>();
+            try
+            {
+                await using var reader = await command.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                {
+                    var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    for (var index = 0; index < reader.FieldCount; index++)
+                        row.Add(reader.GetName(index), await reader.IsDBNullAsync(index, token) ? null : reader.GetValue(index));
+                    rows.Add(row);
+                }
+            }
+            catch (MySqlException error) when (error.ErrorCode == MySqlErrorCode.BadFieldError)
+            {
+                // 全新 C# 库不含旧定位列，没有可解析的旧地址。
+                return [];
+            }
+            return rows;
+        }, token);
     }
 
     public Task<List<Dictionary<string,object?>>> ReadForUpdateAsync(string table,IReadOnlyDictionary<string,object?> filters,CancellationToken cancellationToken=default)
