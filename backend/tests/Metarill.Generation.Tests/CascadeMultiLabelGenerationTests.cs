@@ -1895,6 +1895,7 @@ public sealed class CascadeMultiLabelGenerationTests
                     var ownerPage=owner.Pages.Single(item=>item.Source.Id=="901");
                     var names=checkbox?Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,ownerPage)).Names:
                         Assert.Single(MultiSelectCompilation.ForPage(model,owner,ownerPage)).Names!;
+                    Assert.NotNull(names);
                     var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!.Invoke(read,[names.Source.ColumnName]));
                     Assert.Contains("`target_scope_id`",expression);
                     Assert.Contains("`store_id`",expression);
@@ -1984,6 +1985,7 @@ public sealed class CascadeMultiLabelGenerationTests
                             var sourcePage=owner.Pages.Single(item=>item.Source.Id=="901");
                             var cache=checkbox?Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,sourcePage)).Names:
                                 Assert.Single(MultiSelectCompilation.ForPage(model,owner,sourcePage)).Names!;
+                            Assert.NotNull(cache);
                             var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!.Invoke(read,[cache.Source.ColumnName]));
                             Assert.Contains("`yz_project_id`",expression);
                             Assert.Contains("`other_country_id`",expression);
@@ -2120,6 +2122,7 @@ public sealed class CascadeMultiLabelGenerationTests
                     var page=owner.Pages.Single(item=>item.Source.Id=="901");
                     var field=kind=="MultiSelectPage"?Assert.Single(MultiSelectCompilation.ForPage(model,owner,page)).Names!:
                         Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page)).Names;
+                    Assert.NotNull(field);
                     var expression=Assert.IsType<string>(sql.GetType().GetMethod("Expression",hidden)!.Invoke(sql,[field.Source.ColumnName]));
                     Assert.Contains("BINARY CAST(",expression);
                     Assert.Contains("`"+dependency+"`",expression);
@@ -2140,6 +2143,7 @@ public sealed class CascadeMultiLabelGenerationTests
                     var page=owner.Pages.Single(item=>item.Source.Id=="901");
                     var cache=kind=="MultiSelectPage"?Assert.Single(MultiSelectCompilation.ForPage(model,owner,page)).Names!:
                         Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page)).Names;
+                    Assert.NotNull(cache);
                     var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!.Invoke(read,[cache.Source.ColumnName]));
                     Assert.Contains("BINARY CAST(",expression);
                     Assert.Contains("`"+dependency+"`",expression);

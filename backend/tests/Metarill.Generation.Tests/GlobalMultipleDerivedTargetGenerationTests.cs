@@ -18,6 +18,7 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
     {
         var c=Catalog(mode,automatic,inner);var before=JsonSerializer.Serialize(c);var model=GenerationModel.Create(c,"Example.GlobalMultipleDerivedTarget");Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var table=model.Tables.Single(t=>t.Source.Id=="3");var page=table.Pages.Single(p=>p.Source.Id=="30");var multi=Assert.Single(MultiSelectCompilation.ForPage(model,table,page));var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page));
+        Assert.NotNull(checkbox.Names);
         Assert.Equal("14",multi.Name.Source.Id);Assert.Equal("14",checkbox.Name.Source.Id);Assert.Equal("global_source_global_target_names",multi.Names!.Source.ColumnName);Assert.Equal("selected_global_source_global_target_names",checkbox.Names.Source.ColumnName);
         Assert.DoesNotContain(page.Writable,f=>f.Source.Id==multi.Names.Source.Id||f.Source.Id==checkbox.Names.Source.Id);Assert.DoesNotContain(RelationPropagationCompilation.Bindings(model),b=>b.Source.Source.Id=="3");
         var maintenance=MixedRelationPropagationCompilation.ForModel(model);Assert.DoesNotContain("global_source",maintenance.MixedSourceColumns.Keys);
@@ -334,7 +335,10 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
     public void Global_r0_physical_labels_keep_original_array_ownership(int mode,bool automatic)
     {
         var c=Catalog(mode,automatic,"string");c.ConfigColumns.Add(new(){Id="16",ConfigTableId="1",YzProjectId="100",ColumnName="caption",LogicalType="string",ColumnLength="100"});c.ConfigPageColumns.Add(new(){Id="1016",ConfigPageId="10",ConfigColumnId="16",YzProjectId="100",IsShow=1,IsEdit=1});foreach(var field in c.ConfigColumns.Where(f=>f.Id is "34" or "38"))field.ControlDetail=field.ControlDetail.Replace("global_target_name","caption",StringComparison.Ordinal);foreach(var field in c.ConfigColumns.Where(f=>f.Id is "35" or "40")){field.ColumnName=field.ColumnName.Replace("global_target_names","captions",StringComparison.Ordinal);field.Extra["columnFullName"]=JsonSerializer.SerializeToElement(field.Id=="35"?"global_source.caption":"selected_global_source.caption");}
-        var model=GenerationModel.Create(c,"Example.GlobalR0PhysicalArray");Assert.Empty(GenerationCapabilityAudit.Collect(model));var table=model.Tables.Single(t=>t.Source.Id=="3");var page=table.Pages.Single(p=>p.Source.Id=="30");Assert.Equal("global_source_captions",Assert.Single(MultiSelectCompilation.ForPage(model,table,page)).Names!.Source.ColumnName);Assert.Equal("selected_global_source_captions",Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page)).Names.Source.ColumnName);Assert.Equal(mode==1?2:0,RelationPropagationCompilation.Bindings(model).Count(b=>b.Source.Source.Id=="3"));
+        var model=GenerationModel.Create(c,"Example.GlobalR0PhysicalArray");Assert.Empty(GenerationCapabilityAudit.Collect(model));var table=model.Tables.Single(t=>t.Source.Id=="3");var page=table.Pages.Single(p=>p.Source.Id=="30");
+        var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page));
+        Assert.NotNull(checkbox.Names);
+        Assert.Equal("global_source_captions",Assert.Single(MultiSelectCompilation.ForPage(model,table,page)).Names!.Source.ColumnName);Assert.Equal("selected_global_source_captions",checkbox.Names.Source.ColumnName);Assert.Equal(mode==1?2:0,RelationPropagationCompilation.Bindings(model).Count(b=>b.Source.Source.Id=="3"));
     }
     /// <summary>仅解开反射调用的同步异常外壳，不改变真实Service异步错误或数据库行为。</summary>
     private static async Task InvokeAsync(object service,string method,object?[] arguments)

@@ -626,6 +626,7 @@ public sealed class DerivedCheckboxNamesTests
         Assert.Equal("201", binding.SourcePageId);
         Assert.Equal("301", binding.TargetPageId);
 
+        Assert.NotNull(definition.Names);
         var names = definition.Names.Source.ColumnName;
         var plan = NonRedundantReadCompilation.CompilePage(model, source, ["id", names], [names], [], view.SingleTargets, view.MultiTargets);
         const System.Reflection.BindingFlags internalInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -698,6 +699,9 @@ public sealed class DerivedCheckboxNamesTests
         catalog.ConfigColumns.Single(column=>column.Id=="38").LogicalType="int64";
         catalog.ConfigColumns.Add(new(){Id="3051",ConfigTableId="3",ColumnName="assigned_id",LogicalType="int64",YzProjectId=catalog.YzProjectId});
         var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="201");
+        // 复选列表从本页筛选读取 segment，不能借目标页范围省略来源字段。
+        catalog.ConfigPageColumns.Single(column=>column.ConfigPageId==sourcePage.Id&&column.ConfigColumnId=="28")
+            .Extra["isInFilter"]=JsonSerializer.SerializeToElement(1);
         var sourceParentField=customParent?"parent_key":"parent_id";
         var targetParentField=customParent?"parent_key":"parent_id";
         if(customParent)
@@ -717,6 +721,8 @@ public sealed class DerivedCheckboxNamesTests
         var model=GenerationModel.Create(catalog,"Example.ControlRead");
         var source=model.Tables.Single(table=>table.Source.Id=="2");
         var page=source.Pages.Single(page=>page.Source.Id=="201");
+        var resolved=DatabaseCheckboxCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="25"));
+        Assert.True(resolved.Reason is null,resolved.Reason);
         var definition=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,source,page));
         var view=NonRedundantReadCompilation.ForPage(model,source,page);
         var binding=Assert.Single(view.MultiTargets);
@@ -724,6 +730,7 @@ public sealed class DerivedCheckboxNamesTests
         Assert.True(binding.ApplyControlScope);
         Assert.Equal(pageScope?"301":null,binding.TargetPageId);
 
+        Assert.NotNull(definition.Names);
         var name=definition.Names.Source.ColumnName;
         var plan=NonRedundantReadCompilation.CompilePage(model,source,["id",name],[name],[],view.SingleTargets,view.MultiTargets);
         Assert.True(plan.RequiresAccount);
@@ -949,6 +956,7 @@ public sealed class DerivedCheckboxNamesTests
         Assert.Equal(condition!="none",binding.ApplyControlScope);
         Assert.Equal(targetPage.Id,binding.TargetPageId);
 
+        Assert.NotNull(definition.Names);
         var names=definition.Names.Source.ColumnName;
         var plan=NonRedundantReadCompilation.CompilePage(model,source,["id",names],[names],[],view.SingleTargets,view.MultiTargets);
         Assert.Equal(account,plan.RequiresAccount);
@@ -1657,6 +1665,7 @@ public sealed class DerivedCheckboxNamesTests
         if(alternateName.Length>0)
         {
             Assert.Equal("short_label",checkbox.Name.Source.ColumnName);
+            Assert.NotNull(checkbox.Names);
             Assert.Equal("selected_names",checkbox.Names.Source.ColumnName);
         }
         if(globalParent&&scopeFromPage||logicalTarget)
@@ -1819,6 +1828,7 @@ public sealed class DerivedCheckboxNamesTests
         var page = table.Pages.Single(candidate => candidate.Source.Id == "201");
         var checkbox = Assert.Single(DatabaseCheckboxCompilation.ForPage(model, table, page));
         Assert.Equal("caption", checkbox.Name.Source.ColumnName);
+        Assert.NotNull(checkbox.Names);
         Assert.Equal("target_captions", checkbox.Names.Source.ColumnName);
         Assert.True(checkbox.DerivedName);
         var alternate=table.Pages.Single(candidate=>candidate.Source.Id=="202");

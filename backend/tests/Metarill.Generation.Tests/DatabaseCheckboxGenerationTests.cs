@@ -372,6 +372,7 @@ public sealed class DatabaseCheckboxGenerationTests
         var table=model.Tables.Single(table=>table.Source.Id=="2");var pageModel=table.Pages.Single();
         var effective=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,pageModel));
         Assert.Equal("short_name",effective.Name.Source.ColumnName);
+        Assert.NotNull(effective.Names);
         Assert.Equal("targetNames",effective.Names.JsonName);
         Assert.Contains(effective.Scopes,scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName=="parent_id");
         if(formParent)Assert.Equal("26",effective.FormParentField?.Source.Id);
@@ -658,6 +659,7 @@ public sealed class DatabaseCheckboxGenerationTests
         var actual=table.Pages.Single(page=>page.Source.Id==current.Id);
         var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,actual));
         Assert.Equal("alias",checkbox.Name.Source.ColumnName);
+        Assert.NotNull(checkbox.Names);
         Assert.Equal("targetAlias",checkbox.Names.JsonName);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var cacheBindings=joinedFields.Length>0&&!accountScoped
@@ -1495,6 +1497,7 @@ public sealed class DatabaseCheckboxGenerationTests
             {
                 var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page));
                 var view=NonRedundantReadCompilation.ForPage(model,owner,page);
+                Assert.NotNull(checkbox.Names);
                 var names=checkbox.Names.Source.ColumnName;
                 var read=NonRedundantReadCompilation.CompilePage(model,owner,["id",names],[names],[],
                     view.SingleTargets,view.MultiTargets);
@@ -1695,6 +1698,7 @@ public sealed class DatabaseCheckboxGenerationTests
         var table=model.Tables.Single(item=>item.Source.Id=="2");var page=Assert.Single(table.Pages);
         var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page));
         Assert.True(checkbox.IntegerLabel);
+        Assert.NotNull(checkbox.Names);
         Assert.Equal(automatic&&!nonRedundant,MultiNameStorageCompilation.IsImplicit(model,checkbox.Names));
         Assert.Empty(GenerationCapabilityAudit.Collect(model));new FrontendPackager().Validate(catalog);
         var importer=ImportRenderer.Service(model,table,page);

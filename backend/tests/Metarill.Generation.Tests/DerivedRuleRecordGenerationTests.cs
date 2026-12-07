@@ -539,7 +539,13 @@ public sealed class RuleProbeController:ControllerBase
             }
             Record(command,transaction);
             if(command.CommandText.StartsWith("SELECT multi_value.",StringComparison.Ordinal))
-            {data.Columns.Add("id",typeof(long));data.Columns.Add("name",typeof(string));var names=((Transaction)transaction).Names;for(var index=0;index<names.Length;index++)data.Rows.Add(101L+index,names[index]);return data.CreateDataReader();}
+            {
+                data.Columns.Add("id",typeof(long));
+                data.Columns.Add("name",typeof(string));
+                var names=Assert.IsType<Transaction>(transaction).Names;
+                for(var index=0;index<names.Length;index++)data.Rows.Add(101L+index,names[index]);
+                return data.CreateDataReader();
+            }
             var extras = System.Text.RegularExpressions.Regex.Matches(command.CommandText,
                 @" AS `(metarill_(?:multi_input|cross_input|cross_valid|rule_value)_[0-9]+)`")
                 .Select(match => match.Groups[1].Value).ToArray();

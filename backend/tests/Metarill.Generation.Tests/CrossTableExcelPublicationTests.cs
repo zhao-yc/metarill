@@ -717,7 +717,7 @@ public sealed class CrossTableExcelPublicationTests
                     await using var stream=content.Stream;
                     using var workbook=new XLWorkbook(stream);
                     var sheet=workbook.Worksheet(1);
-                    var data=Assert.Single(sheet.RowsUsed().Skip(1).Where(row=>row.Cell(1).GetString().Length!=0));
+                    var data=Assert.Single(sheet.RowsUsed().Skip(1),row=>row.Cell(1).GetString().Length!=0);
                     var imported=export.Headers.Select((title,index)=>(title,value:(object?)data.Cell(index+1).GetString()))
                         .ToDictionary(cell=>cell.title,cell=>cell.value,StringComparer.Ordinal);
                     var reimport=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([imported]));
