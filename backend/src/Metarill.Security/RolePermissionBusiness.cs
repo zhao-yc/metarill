@@ -26,16 +26,15 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     {
         var principal=await Principal(token);var role=await Role(roleId,principal,false,token);
         var catalog=await Catalog(principal,token);RequireRoleAction(principal,catalog,"is_query");
-        return Snapshot(role,catalog,await Grants(roleId,false,token));
+        return Snapshot(role,catalog,await Grants(roleId,false,token),principal.ProjectId);
     }
     /// <summary>写入口只需原修改动作；内部生成回执不额外要求查询权，避免提交成功后又返回无权。</summary>
     // 原页面展示字段只从真实目录派生；TableNames不进入既有revision预像。
-    private static object Snapshot(Dictionary<string,object?> role,RealmCatalog catalog,IReadOnlyList<Dictionary<string,object?>> rows)
+    private static object Snapshot(Dictionary<string,object?> role,RealmCatalog catalog,IReadOnlyList<Dictionary<string,object?>> rows,string project)
     {
         var roleId=SqlRowStore.Text(role,"id");
         object[] Tree(string? parent)=>catalog.ConfigMenus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).Select(m=>(object)new{m.Id,m.Name,parentId=m.ParentMenuId,kind=m.Kind,targetPageId=m.ConfigPageId??m.ConfigCustomPageId,children=Tree(m.Id)}).ToArray();
-        var pageGrants=new Dictionary<string,string[]>();
-        foreach(var row in rows){var page=SqlRowStore.Text(row,"config_page_id");if(page.Length>0)pageGrants[page]=Values(SqlRowStore.Text(row,"permission_values"));}
+        var pageGrants=ReadPageGrants(rows,project).ToDictionary(pair=>pair.Key,pair=>pair.Value.Actions,StringComparer.Ordinal);
         return new{supported=true,mode="RESOURCE",roleId,roleName=SqlRowStore.Text(role,"name"),revision=Revision(role,catalog,rows),isSuper=SqlRowStore.Text(role,"is_super")=="1",issues=Array.Empty<string>(),
             catalog=new{issues=Array.Empty<string>(),menus=new{roots=Tree(null)},pages=catalog.ConfigPages.Select(p=>(object)new{p.Id,p.Name,tableId=p.ConfigTableId,tableName=catalog.TableNames[p.ConfigTableId],actions=PageActions(p,catalog.RecordTables.Contains(p.ConfigTableId))})
                 .Concat(catalog.CustomPages.Select(p=>(object)new{p.Id,p.Name,tableId="",tableName=p.PagePath,kind="CUSTOM_PAGE",actions=CustomPagePermissionPolicy.Actions(p)})),
@@ -77,14 +76,24 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
                     new Dictionary<string,object?> { ["delete_no"] = BusinessCalendar.Now }, token);
                 if (affected != 1) throw Changed();
             }
-            async Task Add(string field,string resource,string[] actions)
+            async Task Add(string field,string resource,string value)
             {
-                await store.InsertAsync("yz_role_permission",new Dictionary<string,object?>{{"id",ids.NextId()},{"yz_role_id",long.Parse(request.RoleId)},{field,long.Parse(resource)},{"permission_values",JsonSerializer.Serialize(actions)},{"yz_project_id",long.Parse(principal.ProjectId)},{"insert_time",BusinessCalendar.Now},{"insert_manager_id",actor.AccountId}},token);
+                await store.InsertAsync("yz_role_permission",new Dictionary<string,object?>{{"id",ids.NextId()},{"yz_role_id",long.Parse(request.RoleId)},{field,long.Parse(resource)},{"permission_values",value},{"yz_project_id",long.Parse(principal.ProjectId)},{"insert_time",BusinessCalendar.Now},{"insert_manager_id",actor.AccountId}},token);
             }
-            foreach(var menu in request.Grants.MenuIds.Distinct())await Add("config_menu_id",menu,[]);
-            foreach(var(page,actions)in request.Grants.PagePermissions.OrderBy(p=>p.Key,StringComparer.Ordinal))if(actions.Length>0)await Add("config_page_id",page,actions.Distinct().Order(StringComparer.Ordinal).ToArray());
-            foreach(var button in request.Grants.ButtonIds.Distinct())await Add("config_button_id",button,[]);
-            return Snapshot(role,catalog,await Grants(request.RoleId,true,token));
+            var previousPages=ReadPageGrants(existing,principal.ProjectId);
+            var pageIds=request.Grants.PagePermissions.Keys.Union(previousPages.Where(pair=>pair.Value.ChildOverride).Select(pair=>pair.Key),StringComparer.Ordinal);
+            foreach(var menu in request.Grants.MenuIds.Distinct())await Add("config_menu_id",menu,"[]");
+            foreach(var page in pageIds.Order(StringComparer.Ordinal))
+            {
+                var actions=(request.Grants.PagePermissions.GetValueOrDefault(page)??[]).Distinct().Order(StringComparer.Ordinal).ToArray();
+                var previous=previousPages.GetValueOrDefault(page);
+                // 原工作台省略空动作的页面。接管过的子页仍须留下空覆盖，不能在保存其它草稿时恢复继承。
+                if(actions.Length==0&&previous?.ChildOverride!=true)continue;
+                var grant=previous?.WithActions(actions)??new RolePageGrantValue(actions);
+                await Add("config_page_id",page,grant.Encode());
+            }
+            foreach(var button in request.Grants.ButtonIds.Distinct())await Add("config_button_id",button,"[]");
+            return Snapshot(role,catalog,await Grants(request.RoleId,true,token),principal.ProjectId);
         },token);
     }
     /// <summary>沿用现有冲突回执，保留工作台草稿及重新读取操作。</summary>
@@ -205,7 +214,21 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(source,RolePermissionRevisionJson.Options)))).ToLowerInvariant();
     }
-    private static string[] Values(string value){try{return JsonSerializer.Deserialize<string[]>(value)??[];}catch(JsonException){return [];}}
+    /// <summary>回显仍是原动作数组，覆盖和旧来源留在服务器端，不能由请求伪造。</summary>
+    private static Dictionary<string,RolePageGrantValue> ReadPageGrants(IEnumerable<Dictionary<string,object?>> rows,string project)
+    {
+        var result=new Dictionary<string,RolePageGrantValue>(StringComparer.Ordinal);
+        foreach(var row in rows)
+        {
+            var page=SqlRowStore.Text(row,"config_page_id");
+            if(page.Length==0)continue;
+            var grant=RolePageGrantValue.Read(SqlRowStore.Text(row,"permission_values"));
+            if(grant.IsImported&&!RolePageGrantValue.IsScopedPageRow(SqlRowStore.Text(row,"yz_project_id"),project,
+                SqlRowStore.Text(row,"config_menu_id"),SqlRowStore.Text(row,"config_button_id")))continue;
+            result[page]=result.TryGetValue(page,out var previous)?RolePageGrantValue.Merge(previous,grant,unionOrdinary:false):grant;
+        }
+        return result;
+    }
     private static string[] PageActions(PageMetadata page,bool recordTable=false)
     {
         var result=new List<string>{"is_query","is_all"};if(page.IsNew==1)result.Add("is_new");if(Metarill.Core.Metadata.PageUpdatePolicy.CanUpdate(page))result.Add("is_update");if(page.IsDelete==1)result.Add("is_delete");

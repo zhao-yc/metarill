@@ -45,6 +45,88 @@ public sealed class InheritedPermissionDecisionTests
         var catalog=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child),new("200","300",PagePermissionInheritanceKind.Child),new("200","100",PagePermissionInheritanceKind.Selection));
         var realm=Evaluate(catalog,[Role(5,1)],[Grant(5,"100","is_all")]);Assert.Contains("200:is_query",realm.Permissions);Assert.DoesNotContain(realm.Permissions,key=>key.StartsWith("300:",StringComparison.Ordinal));Assert.DoesNotContain("300:is_query",realm.FileQueryPermissions);
     }
+    /// <summary>显式空授权只封住本角色，包括选择来源和文件；其它角色的有效授权保留原精确范围。</summary>
+    [Theory]
+    [InlineData(PagePermissionInheritanceKind.Child)]
+    [InlineData(PagePermissionInheritanceKind.Selection)]
+    public void Imported_empty_override_preserves_other_roles_and_their_scope(PagePermissionInheritanceKind kind)
+    {
+        var catalog=Catalog(new PagePermissionInheritanceLink("100","200",kind));
+        var blocked=ImportedGrant(6,"200", """{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}""");
+        var other=Grant(5,"200","is_query");
+        var denied=Evaluate(catalog,[Role(6,0)],[Grant(6,"100","is_all"),Grant(6,"200","is_all"),blocked]);
+        Assert.DoesNotContain(denied.Permissions,key=>key.StartsWith("200:",StringComparison.Ordinal));
+        Assert.DoesNotContain("200:is_query",denied.FileQueryPermissions);
+        Assert.DoesNotContain("200:is_all",denied.InheritedAllPermissions);
+
+        var union=Evaluate(catalog,[Role(5,1),Role(6,0)],[Grant(6,"100","is_all"),blocked,other]);
+        Assert.Contains("200:is_query",union.Permissions);
+        Assert.Contains("200:is_query",union.ExactDataManagePermissions);
+        Assert.Contains("200:is_query",union.FileExactDataManagePermissions);
+    }
+
+    /// <summary>显式的子页动作替换原授予，可被直属下级读取。补充动作保持直接或选择来源语义。</summary>
+    [Fact]
+    public void Imported_override_and_supplemental_sources_keep_the_original_direct_edges()
+    {
+        var graph=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child),
+            new("200","300",PagePermissionInheritanceKind.Child));
+        var grant=ImportedGrant(5,"200", """{"schema":"metarill.yzp-page.v1","actions":["is_update"],"childOverride":true}""");
+        var realm=Evaluate(graph,[Role(5,1)],[Grant(5,"100","is_all"),grant,Grant(5,"200","is_all")]);
+        Assert.Contains("200:is_update",realm.Permissions);
+        Assert.DoesNotContain("200:is_query",realm.Permissions);
+        Assert.Contains("300:is_update",realm.ExactDataManagePermissions);
+        Assert.DoesNotContain("300:is_query",realm.Permissions);
+
+        graph=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child),
+            new("100","300",PagePermissionInheritanceKind.Selection));
+        grant=ImportedGrant(5,"100", """{"schema":"metarill.yzp-page.v1","actions":["is_query","is_update"],"childSourceActions":["is_update"]}""");
+        realm=Evaluate(graph,[Role(5,1)],[grant]);
+        Assert.Contains("100:is_query",realm.FileQueryPermissions);
+        Assert.DoesNotContain("200:is_query",realm.Permissions);
+        Assert.Contains("200:is_update",realm.ExactDataManagePermissions);
+        Assert.Contains("300:is_query",realm.Permissions);
+        Assert.DoesNotContain("300:is_query",realm.FileQueryPermissions);
+    }
+
+    /// <summary>损坏或冲突的已识别接管规则不能回退成旧父级授权。</summary>
+    [Theory]
+    [InlineData("""{"schema":"metarill.yzp-page.v1","actions":[]""")]
+    [InlineData("""{"schema":"metarill.yzp-page.v1","actions":["invalid"],"childOverride":true}""")]
+    [InlineData("""{"schema":"metarill.yzp-page.v1","actions":[],"childSourceActions":["is_all"]}""")]
+    [InlineData("""{"schema":"metarill.yzp-page.v2","actions":["is_all"],"childOverride":true}""")]
+    public void Malformed_imported_document_denies_the_page_for_the_role(string document)
+    {
+        var catalog=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child));
+        var realm=Evaluate(catalog,[Role(5,1)],[Grant(5,"100","is_all"),ImportedGrant(5,"200",document)]);
+        Assert.DoesNotContain("200:is_query",realm.Permissions);
+        Assert.DoesNotContain("200:is_all",realm.InheritedAllPermissions);
+    }
+
+    [Fact]
+    public void Conflicting_imported_documents_cannot_grant_the_page()
+    {
+        var catalog=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child));
+        var allowed=ImportedGrant(5,"200", """{"schema":"metarill.yzp-page.v1","actions":["is_query"],"childOverride":true}""");
+        var blocked=ImportedGrant(5,"200", """{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}""");
+        foreach(var grants in new[] { new[]{Grant(5,"100","is_all"),allowed,blocked}, new[]{Grant(5,"100","is_all"),blocked,allowed} })
+            Assert.DoesNotContain("200:is_query",Evaluate(catalog,[Role(5,1)],grants).Permissions);
+    }
+
+    /// <summary>接管文档必须属于当前项目并只指定标准页面，组合行或跨项目行都不能授予动作。</summary>
+    [Fact]
+    public void Imported_documents_are_bound_to_one_page_in_the_role_project()
+    {
+        var catalog=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child));
+        var document="""{"schema":"metarill.yzp-page.v1","actions":["is_all"],"childOverride":true}""";
+        var foreign=ImportedGrant(5,"200",document);
+        foreign["yz_project_id"]=2L;
+        var multiResource=ImportedGrant(5,"200",document);
+        multiResource["config_menu_id"]=1000L;
+        var realm=Evaluate(catalog,[Role(5,1)],[foreign,multiResource]);
+        Assert.Empty(realm.Permissions);
+        Assert.Empty(realm.FileQueryPermissions);
+    }
     /// <summary>父页关闭修改时，继承is_all仅供复制/导入，不能作为目标标准修改的通用通行条件。</summary>
     [Fact]
     public void Inherited_all_cannot_bypass_the_source_action_switch()
@@ -130,6 +212,8 @@ public sealed class InheritedPermissionDecisionTests
     private static Dictionary<string,object?> Role(long id,int scope)=>Row(("id",id),("yz_admin_type_id",10L),("is_scope",scope));
     /// <summary>授权保留真实动作编码，页面ID不从控件请求接受。</summary>
     private static Dictionary<string,object?> Grant(long role,string page,string action)=>Row(("yz_role_id",role),("config_page_id",page),("permission_values",JsonSerializer.Serialize(new[]{action})));
+    private static Dictionary<string,object?> ImportedGrant(long role,string page,string json)=>
+        Row(("yz_role_id",role),("config_page_id",page),("permission_values",json),("yz_project_id",1L));
     /// <summary>只构造策略读取的原列字典。</summary>
     private static Dictionary<string,object?> Row(params (string Key,object? Value)[] values)=>values.ToDictionary(value=>value.Key,value=>value.Value,StringComparer.Ordinal);
     private sealed class Registry(SecurityResourceCatalog catalog):ISecurityResourceRegistry

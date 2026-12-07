@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { mapLegacyMenus, retiredRolePermissionPageId } from './yzp-legacy-menu.mjs';
 
 const generatedActions = ['is_all', 'is_query', 'is_new', 'is_update', 'is_delete', 'is_export', 'is_copy', 'is_import'];
+const importedPageSchema = 'metarill.yzp-page.v1';
 const maxId = 9223372036854775807n;
 const auditFields = [
   'insertTime', 'updateTime', 'insertManagerId', 'updateManagerId', 'insertUserName',
@@ -163,8 +164,8 @@ function grantsForRole(role, exports, catalog, flags) {
   const label = `角色 ${role.id}`;
   const primary = exports.primary && readDocument(exports.primary.permissionValues, label, false);
   const supplement = exports.supplement && readDocument(exports.supplement.permissionValues, `${label} 的补充授权`, true);
-  require(!flags.childPageGrantsEnabled || !Object.keys(supplement?.childPagePermissions ?? {}).length,
-    `${label} 有显式子页授权，包含撤权在内的规则需单独转换。`);
+  const explicit = flags.childPageGrantsEnabled ? supplement?.childPagePermissions ?? {} : {};
+  const pageGrantDocuments = new Map();
 
   function apply(document, supplemental) {
     for (const menuId of document.menuIds) {
@@ -194,14 +195,30 @@ function grantsForRole(role, exports, catalog, flags) {
 
   if (primary) apply(primary, false);
   if (supplement && flags.supplementalEnabled) apply(supplement, true);
+
+  // 原补充页动作可直接访问，但作为真实父页时只有主授权或显式子页动作可以继承。
+  for (const [id, actions] of pageGrants) {
+    if (pages.get(id).custom || Object.hasOwn(explicit, id)) continue;
+    const primaryActions = [...new Set(primary?.pagePermissions[id] ?? [])].sort();
+    if ([...actions].some(action => !primaryActions.includes(action)))
+      pageGrantDocuments.set(id, { schema: importedPageSchema, actions: [...actions].sort(), childSourceActions: primaryActions });
+  }
+  for (const [id, rawActions] of Object.entries(explicit)) {
+    const page = sameRealm(lookup(pages, id, `${label} 的显式子页授权`), '显式子页授权');
+    require(!page.custom && parents.has(id) && rawActions.every(action => page.actions.includes(action)),
+      `${label} 的显式子页 ${id} 没有有效父子关系或包含未开放动作。`);
+    const actions = [...new Set(rawActions)].sort();
+    pageGrants.set(id, new Set(actions));
+    pageGrantDocuments.set(id, { schema: importedPageSchema, actions, childOverride: true });
+  }
   const allowsQuery = actions => actions?.includes('is_query') || actions?.includes('is_all');
   for (const menu of menus.values()) {
     if (menu.yzAdminTypeId !== role.yzAdminTypeId || menu.kind === 'DIRECTORY') continue;
     if (!flags.registeredMenuUsesPagePermission && menu.kind === 'GENERATED_PAGE') continue;
     const pageId = menu.configPageId ?? menu.configCustomPageId;
     const direct = pageGrants.get(pageId);
-    const inherited = flags.childPageGrantsEnabled && menu.kind === 'GENERATED_PAGE' &&
-      parents.get(pageId)?.some(id => allowsQuery(primary?.pagePermissions[id]));
+    const inherited = flags.childPageGrantsEnabled && menu.kind === 'GENERATED_PAGE' && !Object.hasOwn(explicit, pageId) &&
+      parents.get(pageId)?.some(id => allowsQuery(Object.hasOwn(explicit, id) ? explicit[id] : primary?.pagePermissions[id]));
     if (direct?.has('is_query') || direct?.has('is_all') || inherited) menuIds.add(menu.id);
   }
   return {
@@ -209,6 +226,8 @@ function grantsForRole(role, exports, catalog, flags) {
     menuIds: [...menuIds].sort(),
     pagePermissions: Object.fromEntries([...pageGrants.keys()].sort().map(id => [id, [...pageGrants.get(id)].sort()])),
     buttonIds: [...buttonIds].sort(),
+    ...(pageGrantDocuments.size ? { pageGrantDocuments: Object.fromEntries([...pageGrantDocuments.keys()].sort()
+      .map(id => [id, pageGrantDocuments.get(id)])) } : {}),
   };
 }
 

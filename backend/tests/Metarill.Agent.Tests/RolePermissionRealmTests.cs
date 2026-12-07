@@ -41,6 +41,44 @@ public sealed class RolePermissionRealmTests
         Assert.Equal(stored, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
     }
 
+    /// <summary>原工作台回显动作，保存其它更改和清空后的子页继续保留接管语义。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Workbench_preserves_imported_page_policy_when_resaving(bool childOverride)
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var page = f.Registry.Platform.ConfigPages[0].Id;
+        var document = childOverride
+            ? """{"schema":"metarill.yzp-page.v1","actions":["is_query"],"childOverride":true}"""
+            : """{"schema":"metarill.yzp-page.v1","actions":["is_query"],"childSourceActions":[]}""";
+        f.Add("yz_role_permission", ("id", 101L), ("yz_role_id", 11L), ("config_page_id", long.Parse(page)),
+            ("yz_project_id", long.Parse(f.PlatformProject)), ("permission_values", document));
+
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var actions = snapshot.GetProperty("grants").GetProperty("pagePermissions").GetProperty(page);
+        Assert.Equal("is_query", Assert.Single(actions.EnumerateArray()).GetString());
+        var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
+            new([], new() { [page] = ["is_query"] }, []))));
+        var grant = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        Assert.Equal(document, SqlRowStore.Text(grant, "permission_values"));
+
+        var cleared = Json(await business.SaveAsync(new("11", saved.GetProperty("revision").GetString()!, new([], new(), []))));
+        var remaining = await f.Store.ReadAsync("yz_role_permission");
+        if (childOverride)
+        {
+            Assert.Empty(cleared.GetProperty("grants").GetProperty("pagePermissions").GetProperty(page).EnumerateArray());
+            Assert.Equal("""{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}""",
+                SqlRowStore.Text(Assert.Single(remaining), "permission_values"));
+        }
+        else
+        {
+            Assert.Empty(remaining);
+        }
+    }
+
     /// <summary>撤销任一旧授权未生效时，前面的撤销和整份新草稿一起回滚，重试后才返回成功。</summary>
     [Fact]
     public async Task Role_replacement_rolls_back_when_an_existing_grant_is_not_revoked()

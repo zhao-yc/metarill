@@ -133,6 +133,48 @@ test('源宿主采用独立菜单时，保留勾选入口且不从页面动作�
   assert.deepEqual(roleGrants[1].pagePermissions, { [listPage]: ['is_update'] });
 });
 
+test('显式空子页覆盖原直授和父级继承，并保留空规则供写入', () => {
+  const input = snapshot();
+  input.permissionFlags.childPageGrantsEnabled = true;
+  input.yzRolePermissions[0].permissionValues = document({ pages: {
+    [listPage]: ['is_query'], [childPage]: ['is_query'],
+  } });
+  input.yzRolePageGrants[0].permissionValues = document({ children: { [childPage]: [] } });
+  const { roleGrants: [role] } = planYzpCutover(input);
+  assert.deepEqual(role.pagePermissions[childPage], []);
+  assert.ok(!role.menuIds.includes(inheritedMenu));
+  assert.deepEqual(role.pageGrantDocuments[childPage],
+    { schema: 'metarill.yzp-page.v1', actions: [], childOverride: true });
+});
+
+test('显式允许子页查看时补齐原菜单，未启用显式子页功能时忽略该文档', () => {
+  const input = snapshot();
+  input.permissionFlags.childPageGrantsEnabled = true;
+  input.yzRolePermissions[0].permissionValues = document();
+  input.yzRolePageGrants[0].permissionValues = document({ children: { [childPage]: ['is_query'] } });
+  const enabled = planYzpCutover(input).roleGrants[0];
+  assert.ok(enabled.menuIds.includes(inheritedMenu));
+  assert.deepEqual(enabled.pageGrantDocuments[childPage],
+    { schema: 'metarill.yzp-page.v1', actions: ['is_query'], childOverride: true });
+  input.permissionFlags.childPageGrantsEnabled = false;
+  const disabled = planYzpCutover(input).roleGrants[0];
+  assert.ok(!disabled.menuIds.includes(inheritedMenu));
+  assert.equal(disabled.pageGrantDocuments, undefined);
+});
+
+test('标准页的补充查看动作保留直接授权，只有主授权参与父级继承及菜单推导', () => {
+  const input = snapshot();
+  input.permissionFlags.childPageGrantsEnabled = true;
+  input.yzRolePermissions[0].permissionValues = document({ pages: { [listPage]: ['is_update'] } });
+  input.yzRolePageGrants[0].permissionValues = document({ pages: { [listPage]: ['is_query'] } });
+  const { roleGrants: [role] } = planYzpCutover(input);
+  assert.ok(role.menuIds.includes(listMenu));
+  assert.ok(!role.menuIds.includes(inheritedMenu));
+  assert.deepEqual(role.pageGrantDocuments[listPage], {
+    schema: 'metarill.yzp-page.v1', actions: ['is_query', 'is_update'], childSourceActions: ['is_update'],
+  });
+});
+
 const rejected = [
   ['拒绝数值 ID 精度丢失', input => { input.configFirstMenus[0].id = Number(root); }, /字符串标识/],
   ['拒绝两表标识冲突', input => { input.configSecondMenus[0].id = root; }, /共用标识/],
@@ -148,10 +190,14 @@ const rejected = [
   ['拒绝跨后台授权', input => { input.yzRoles[0].yzAdminTypeId = otherAdmin; }, /授权跨后台/],
   ['拒绝超出原页有效配置的授权', input => { input.yzRolePermissions[0].permissionValues = document({ pages: { [listPage]: ['is_delete'] } }); }, /未开放或无法转换/],
   ['禁止将选择页变成直接授权页面', input => { input.yzRolePermissions[0].permissionValues = document({ pages: { [selectionPage]: ['is_query'] } }); }, /未开放或无法转换/],
-  ['显式空子页授权阻止无损转换', input => {
+  ['拒绝没有真实父子关系的显式子页授权', input => {
     input.permissionFlags.childPageGrantsEnabled = true;
-    input.yzRolePageGrants[0].permissionValues = document({ children: { [childPage]: [] } });
-  }, /显式子页授权/],
+    input.yzRolePageGrants[0].permissionValues = document({ children: { [listPage]: [] } });
+  }, /没有有效父子关系/],
+  ['拒绝显式子页文档授予未开放的动作', input => {
+    input.permissionFlags.childPageGrantsEnabled = true;
+    input.yzRolePageGrants[0].permissionValues = document({ children: { [childPage]: ['is_all'] } });
+  }, /包含未开放动作/],
   ['拒绝缺少查看权的自定义按钮', input => { input.yzRolePageGrants[0].permissionValues = document({ buttons: [customButton] }); }, /缺同角色页面查看权/],
   ['拒绝未指定宿主授权规则', input => { delete input.permissionFlags.registeredMenuUsesPagePermission; }, /授权规则/],
   ['拒绝对旧权限模式套用 V8 算法', input => { input.permissionMode = 'LEGACY'; }, /只接受明确标记 RESOURCE/],

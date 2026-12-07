@@ -37,7 +37,7 @@ public static partial class PrincipalRolePolicy
         var publishedButtons=catalogs.SelectMany(catalog=>catalog.Buttons).ToDictionary(button=>button.Id,StringComparer.Ordinal);
         var buttons=(currentCatalog?.Buttons??publishedButtons.Values.ToList()).Where(button=>publishedButtons.TryGetValue(button.Id,out var fixedButton)&&
             pages.ContainsKey(button.PageId)&&fixedButton.PageId==button.PageId).Select(button=>button.Id).ToHashSet(StringComparer.Ordinal);
-        var scopedGrants=new HashSet<string>(StringComparer.Ordinal);var unrestrictedGrants=new HashSet<string>(StringComparer.Ordinal);
+        var pageGrantsByRole=new Dictionary<string,Dictionary<string,RolePageGrantValue>>(StringComparer.Ordinal);
         var scopedButtons=new HashSet<string>(StringComparer.Ordinal);var unrestrictedButtons=new HashSet<string>(StringComparer.Ordinal);
         var scopeRoleIds=roles.Where(row=>SqlRowStore.Text(row,"is_scope")=="1").Select(row=>SqlRowStore.Text(row,"id")).ToHashSet(StringComparer.Ordinal);
         var permissions=new HashSet<string>(StringComparer.Ordinal);var grantedMenus=new HashSet<string>(StringComparer.Ordinal);var grantedButtons=new HashSet<string>(StringComparer.Ordinal);
@@ -50,20 +50,27 @@ public static partial class PrincipalRolePolicy
         if (roleIds.Count>0)
         foreach(var row in grantRows)
         {
-            if(row.GetValueOrDefault("delete_no") is not null || !roleIds.Contains(SqlRowStore.Text(row,"yz_role_id")))continue;
-            var menu=SqlRowStore.Text(row,"config_menu_id");if(menus.Contains(menu))grantedMenus.Add(menu);
-            var button=SqlRowStore.Text(row,"config_button_id");if(buttons.Contains(button)){grantedButtons.Add(button);(scopeRoleIds.Contains(SqlRowStore.Text(row,"yz_role_id"))?scopedButtons:unrestrictedButtons).Add(button);}
-            var pageId=SqlRowStore.Text(row,"config_page_id");if(!pages.TryGetValue(pageId,out var definition))continue;
-            var enabled=PageActions(definition);enabled.IntersectWith(PageActions(publishedPages[pageId]));
-            foreach(var action in PermissionValues(SqlRowStore.Text(row,"permission_values")))
+            var roleId=SqlRowStore.Text(row,"yz_role_id");
+            if(row.GetValueOrDefault("delete_no") is not null || !roleIds.Contains(roleId))continue;
+            var menu=SqlRowStore.Text(row,"config_menu_id");
+            var button=SqlRowStore.Text(row,"config_button_id");
+            var pageId=SqlRowStore.Text(row,"config_page_id");
+            var pageGrant=EmptyId(pageId)?null:RolePageGrantValue.Read(SqlRowStore.Text(row,"permission_values"));
+            // 接管规则只允许真实项目下的单一标准页，不能在同一行附送菜单或按钮授权。
+            if(pageGrant?.IsImported==true)
             {
-                if(!enabled.Contains(action))continue;var key=pageId+":"+action;permissions.Add(key);
-                // 只有当前页当前动作的有效授权参与范围聚合，其他动作或菜单授权不能取消限制。
-                (scopeRoleIds.Contains(SqlRowStore.Text(row,"yz_role_id"))?scopedGrants:unrestrictedGrants).Add(key);
+                var grantProject=SqlRowStore.Text(row,"yz_project_id");
+                if(!RolePageGrantValue.IsScopedPageRow(grantProject,projectText,menu,button))continue;
             }
+            if(menus.Contains(menu))grantedMenus.Add(menu);
+            if(buttons.Contains(button)){grantedButtons.Add(button);(scopeRoleIds.Contains(roleId)?scopedButtons:unrestrictedButtons).Add(button);}
+            if(pageGrant is null||!pages.ContainsKey(pageId))continue;
+            if(!pageGrantsByRole.TryGetValue(roleId,out var rolePages))pageGrantsByRole.Add(roleId,rolePages=new(StringComparer.Ordinal));
+            rolePages[pageId]=rolePages.TryGetValue(pageId,out var previous)?
+                RolePageGrantValue.Merge(previous,pageGrant,unionOrdinary:true):pageGrant;
         }
         var customPages = EvaluateCustomPages(catalogs, currentCatalog?.CustomPages ?? currentCustomPages, projectText, adminText, super, roleIds, scopeRoleIds, grantRows);
-        var inherited=ApplyInheritance(pages,publishedPages,catalogs,currentCatalog,permissions,scopedGrants,unrestrictedGrants,super);
+        var inherited=ApplyInheritance(pages,publishedPages,catalogs,currentCatalog,permissions,pageGrantsByRole,scopeRoleIds,super);
         var exactPermissions=inherited.Exact;
         // 按钮是独立授权资源；同页普通查询、其它按钮或菜单不能解除该按钮的数据范围。
         var exactButtons=super?new HashSet<string>(StringComparer.Ordinal):scopedButtons.Except(unrestrictedButtons,StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
