@@ -21,16 +21,19 @@ public static class CascadeTreeStorageColumns
     }
 
     /// <summary>页面展示、排序和筛选可以覆盖，父范围、缓存和维护仍沿同一棵实树。</summary>
-    public static bool KeepsDefinition(string definition,string? overlay)
+    public static bool KeepsDefinition(string definition,string? overlay)=>KeepsDefinition(definition,overlay,allowPageName:false);
+
+    /// <summary>保留节点及父级定义，只在显式允许时比较名称以外的配置。</summary>
+    public static bool KeepsDefinition(string definition,string? overlay,bool allowPageName)
     {
         if(string.IsNullOrWhiteSpace(overlay))return true;
-        var baseline=StoredDefinition(definition);
-        var effective=StoredDefinition(overlay);
+        var baseline=StoredDefinition(definition,allowPageName);
+        var effective=StoredDefinition(overlay,allowPageName);
         return baseline is not null&&effective is not null&&JsonNode.DeepEquals(baseline,effective);
     }
 
     /// <summary>只忽略原页面的显示和查找设置，并归一原编辑器明确写出的默认字段。</summary>
-    private static JsonObject? StoredDefinition(string detail)
+    private static JsonObject? StoredDefinition(string detail,bool allowPageName)
     {
         if(JsonNode.Parse(detail) is not JsonObject root||root["selfTree"] is not JsonObject tree)
             return null;
@@ -46,7 +49,8 @@ public static class CascadeTreeStorageColumns
             tree.Remove("filterMatchMode");
         NormalizeTargetFields(tree);
         if(IsDefaultText(tree["idField"],"id"))tree.Remove("idField");
-        if(IsDefaultText(tree["nameField"],"name"))tree.Remove("nameField");
+        if(IsDefaultText(tree["nameField"],"name")||
+            allowPageName&&tree["nameField"]?.GetValueKind()==JsonValueKind.String)tree.Remove("nameField");
         if(IsDefaultText(tree["rootMode"],"blank"))tree.Remove("rootMode");
         return root;
     }

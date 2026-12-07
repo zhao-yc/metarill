@@ -318,9 +318,11 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>固定业务页在同一读取计划中绑定单值目标和已有跨表路径。</summary>
     internal static MySqlNonRedundantReadPlan CompileProjectPage(MetadataCatalog catalog,string tableId,IReadOnlyList<string> outputs,
         IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope> crossTables,
-        IReadOnlyList<NonRedundantSingleTargetScope> singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null)=>
+        IReadOnlyList<NonRedundantSingleTargetScope> singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null,
+        string? selfTreePageId=null)=>
         CompileRelationScope(catalog,tableId,outputs,crossTables,dependencies,deferCascadeNames:true,
-            singleTargets:singleTargets,multiTargets:multiTargets);
+            singleTargets:singleTargets,multiTargets:multiTargets,selfTreeSourcePage:selfTreePageId is null?null:
+                catalog.ConfigPages.Single(page=>page.Id==selfTreePageId&&page.ConfigTableId==tableId));
 
     /// <summary>共用方言、输出与发布目录校验，候选用途单独由构建器核验。</summary>
     private static MySqlNonRedundantReadPlan CompileRelationScope(MetadataCatalog catalog, string tableId, IReadOnlyList<string> outputNames,
@@ -329,7 +331,7 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null,IReadOnlyList<string>? storedConditionCaches=null,
         IReadOnlySet<string>? conditionJoins=null,PageMetadata? conditionSourcePage=null,bool globalPageCondition=false,
         bool projectPageCondition=false,bool projectBusinessRows=false,bool projectSelectionRows=false,
-        (MultiTargetParentScope Parent,PageMetadata Page)? physicalTreeScope=null)
+        (MultiTargetParentScope Parent,PageMetadata Page)? physicalTreeScope=null,PageMetadata? selfTreeSourcePage=null)
     {
         ArgumentNullException.ThrowIfNull(crossTables);
         ArgumentNullException.ThrowIfNull(catalog); ArgumentNullException.ThrowIfNull(outputNames);
@@ -344,6 +346,7 @@ public static partial class MySqlNonRedundantReadCompiler
             StoredConditionCaches=(storedConditionCaches??[]).ToFrozenSet(StringComparer.Ordinal),
             ControlConditionJoins=conditionJoins??FrozenSet<string>.Empty,
             ConditionSourcePage=conditionSourcePage,
+            SelfTreeSourcePage=selfTreeSourcePage,
             GlobalCrossCandidate=globalPageCondition,MultiCandidateProjectScoped=projectPageCondition,
             ExactProjectBusinessRows=projectBusinessRows,
             ExactProjectSelectionRows=projectSelectionRows,

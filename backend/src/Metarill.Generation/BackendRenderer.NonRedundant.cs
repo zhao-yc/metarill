@@ -247,6 +247,13 @@ internal static partial class BackendRenderer
             .Concat(model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
                 .SelectMany(table=>table.Pages.SelectMany(page=>CascadeTreeReadCompilation.ForService(model,table,page))))
             .Select(tree=>tree.TargetPage.Source.Id).ToHashSet(StringComparer.Ordinal);
+        var selfTreeNameSourcePages=model.Tables.SelectMany(table=>table.Pages
+            .Where(page=>NonRedundantReadCompilation.HasSelfTreePageName(model,table,page)).Select(page=>page.Source.Id)).ToHashSet(StringComparer.Ordinal);
+        cascadeNamePages.UnionWith(selfTreeNameSourcePages);
+        // 只有真的使用页级名称的项目才需要下发新的编译参数。
+        var selfTreePageParameter=selfTreeNameSourcePages.Count>0?",string? selfTreePageId=null":"";
+        var selfTreePageArgument=selfTreeNameSourcePages.Count>0?",selfTreePageId":"";
+        var selfTreeRuleArgument=selfTreeNameSourcePages.Count>0?",selfTreePageId:selfTreePageId":"";
         // 同父复选的名称投影在精简目录中也要重新校验真实自树及祖先。
         cascadeNamePages.UnionWith(scopedRelations.Select(relation=>relation.SharedSelfTreeParent)
             .OfType<CascadeTreeReadModel>().Select(tree=>tree.TargetPage.Source.Id));
@@ -288,21 +295,21 @@ internal static partial class BackendRenderer
         if(model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>SharedCrossTableCompilation.ForPage(model,table,page).Groups.Count>0)))helpers+="    /// <summary>共享R0由整组编译，成员不能分别打包覆盖。</summary>\n    internal static Metarill.Core.Metadata.SharedCrossTableSparseSelection CompileSharedSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.SharedCrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n";
         if(scopedRelations.Any(relation=>NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
             NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation))||multiPageIds.Count>0||
-            singleNamePages.Count>0||projectMiddlePages.Count>0||
+            singleNamePages.Count>0||projectMiddlePages.Count>0||selfTreeNameSourcePages.Count>0||
             model.Tables.Any(table=>table.Pages.Any(FixedPageConditionCompilation.HasJoinedFields))||
             relations.Any(relation=>NonRedundantReadCompilation.PageSingleDisplayOverride(model,
                 model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId),
                 relation.SourceColumn,relation.Target,relation.NameColumn) is not null)||
             relations.Any(relation=>DerivedRelationNamesCompilation.UsesExactSingle(relation)&&
                 ExactDataManageCompilation.Resolve(model,relation.Target,relation.TargetPage)?.SingleTargets.Count>0))
-            helpers+="    /// <summary>业务页实时关系名的目标及父范围由生成时固定。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileProjectPage(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] cross,Metarill.Data.Queries.NonRedundantSingleTargetScope[] single,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multi=null)=>Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(Snapshot,tableId,outputs,dependencies,cross,single,multi);\n";
+            helpers+="    /// <summary>业务页实时关系名的目标及父范围由生成时固定。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileProjectPage(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] cross,Metarill.Data.Queries.NonRedundantSingleTargetScope[] single,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multi=null"+selfTreePageParameter+")=>Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(Snapshot,tableId,outputs,dependencies,cross,single,multi"+selfTreePageArgument+");\n";
         if(relations.Any(relation=>!DerivedRelationNamesCompilation.UsesLogicalPage(relation)&&
             DerivedRelationNamesCompilation.ProjectCandidateTargets(model,relation).Count>0))
             helpers+="    /// <summary>派生候选沿实际中间页范围编译完整名称。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileProjectRelation(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[] single)=>Metarill.Data.Queries.NonRedundantReads.CompileProjectRelation(Snapshot,tableId,outputs,dependencies,single);\n";
         if(scopedRelations.Any(relation=>!relation.Target.IsGlobal&&(DerivedRelationNamesCompilation.UsesLogicalPage(relation)||
                 DerivedRelationNamesCompilation.UsesSeparateExactImportPlan(relation)))||
             model.Tables.Any(table=>table.Pages.Any(FixedPageConditionCompilation.HasJoinedFields))||
-            hasExactCheckboxMembership)helpers+="    /// <summary>单值候选、回读及保存共享发布页的逻辑条件。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileRelationMembership(string tableId,string pageId,string[] fields,string[] cross,string[] tree,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompilePageMembership(Snapshot,Snapshot.ConfigTables.Single(table=>table.Id==tableId),Snapshot.ConfigPages.Single(page=>page.Id==pageId),fields,cross.ToHashSet(StringComparer.Ordinal),tree.ToHashSet(StringComparer.Ordinal),outputs,dependencies,singleTargets);\n";
+            selfTreeNameSourcePages.Count>0||hasExactCheckboxMembership)helpers+="    /// <summary>单值候选、回读及保存共享发布页的逻辑条件。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileRelationMembership(string tableId,string pageId,string[] fields,string[] cross,string[] tree,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompilePageMembership(Snapshot,Snapshot.ConfigTables.Single(table=>table.Id==tableId),Snapshot.ConfigPages.Single(page=>page.Id==pageId),fields,cross.ToHashSet(StringComparer.Ordinal),tree.ToHashSet(StringComparer.Ordinal),outputs,dependencies,singleTargets);\n";
         if(scopedRelations.Any(relation=>(relation.Target.IsGlobal||DerivedRelationNamesCompilation.EmbedsParentScope(relation))&&relation.Conditions?.HasLogicalFields==true))
             helpers+="    /// <summary>全局下拉复用原发布页与附加逻辑字段的固定读取范围。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalListCandidate(string tableId,string pageId,string[] fields,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalListCandidate(Snapshot,tableId,pageId,fields,outputs,dependencies,singleTargets);\n";
         if (scopedRelations.Any(relation => DerivedRelationNamesCompilation.EmbedsParentScope(relation) &&
@@ -313,7 +320,7 @@ internal static partial class BackendRenderer
         if(recursiveCandidates||scopedRelations.Any(relation=>DerivedRelationNamesCompilation.EmbedsParentScope(relation)))helpers+="    /// <summary>候选通过发布目录保留实际依赖的逻辑级联条件。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCrossPageCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileCrossPageCandidate(Snapshot,tableId,pageId,outputs,dependencies,bindings,singleTargets);\n";
         if(recursiveCandidates)helpers+="    /// <summary>跨表字典按实际发布页同时限定逻辑路径和认证项目。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCrossLevelCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileCrossLevelCandidate(Snapshot,tableId,pageId,outputs,dependencies,bindings,singleTargets);\n";
         if(selfTrees.Any(tree=>tree.UsesProjectCrossCondition))helpers+="    /// <summary>自树字典继承自身项目和跨表名称筛选。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileSelfTreePageCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileSelfTreePageCandidate(Snapshot,tableId,pageId,outputs,dependencies,singleTargets);\n";
-        if(model.Tables.Any(table=>RuleRecordEntity(model,table)))helpers+="    /// <summary>规则实体保留根物理存储；父范围及条件使用同一冻结逻辑投影。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileRuleRecord(string tableId,string[] outputs,string[] storage,string[] dependencies,string[] rules,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singles=null,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multis=null)=>Metarill.Data.Queries.NonRedundantReads.CompileRuleRecord(Snapshot,tableId,outputs,storage,bindings,dependencies,deferCascadeNames:true,logicalOutputs:rules,singleTargets:singles,multiTargets:multis);\n";
+        if(model.Tables.Any(table=>RuleRecordEntity(model,table)))helpers+="    /// <summary>规则实体保留根物理存储；父范围及条件使用同一冻结逻辑投影。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileRuleRecord(string tableId,string[] outputs,string[] storage,string[] dependencies,string[] rules,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singles=null,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multis=null"+selfTreePageParameter+")=>Metarill.Data.Queries.NonRedundantReads.CompileRuleRecord(Snapshot,tableId,outputs,storage,bindings,dependencies,deferCascadeNames:true,logicalOutputs:rules,singleTargets:singles,multiTargets:multis"+selfTreeRuleArgument+");\n";
         if(globalExactPages.Length>0)
             helpers+="    /// <summary>全局精确读取沿实际发布页绑定业务行范围或选档范围。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalExactSingleCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,string[]? listFields=null,bool projectBusinessRows=false,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multiTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(Snapshot,tableId,pageId,outputs,dependencies,singleTargets,bindings,listFields,projectBusinessRows,multiTargets);\n";
         if(globalExactPages.Any(item=>ExactDataManageCompilation.Resolve(model,item.table,item.page) is {Derived:true}))
@@ -492,13 +499,14 @@ internal static class GeneratedNonRedundantReadCatalog
         if(ExactDataManageCompilation.Resolve(model,table,page) is {Derived:true} exact)
             result.AppendLine("    /// <summary>匹配计划只含当前范围所需路径，避免锁住无关输出关系。</summary>")
                 .AppendLine($"    internal static readonly NonRedundantReadPlan ExactReadPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{ExactDataManageCompilation.MatchPlanCall(table,page,exact)};");
-        if(FixedPageConditionCompilation.HasJoinedFields(page))
+        if(FixedPageConditionCompilation.HasJoinedFields(page)||
+            FixedPageConditionCompilation.HasSelfTreeFields(page)&&NonRedundantReadCompilation.HasSelfTreePageName(model,table,page))
         {
             var condition=page.Condition!;
             string Fields(IEnumerable<string> fields)=>"new string[]{"+string.Join(",",fields.Select(Literal))+"}";
             var targets=NonRedundantReadCompilation.ProjectPathTargets(model,table,page,condition.JoinedFields);
             var singleTargets=NonRedundantReadCompilation.SingleTargetArgument(targets);
-            result.AppendLine("    /// <summary>联接条件在当前读锁中使用发布的单值范围。</summary>")
+            result.AppendLine("    /// <summary>锁定记录时复用业务页的联接和自树名称范围。</summary>")
                 .AppendLine($"    private static readonly NonRedundantReadPlan CrossConditionPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileRelationMembership({Literal(table.Source.Id)},{Literal(suffix)},{Fields(condition.Syntax.Fields)},{Fields(condition.CrossFields)},{Fields(condition.SelfTreeFields)},new string[]{{\"id\"}},Array.Empty<string>(){singleTargets});");
         }
         else if(logicalCondition)

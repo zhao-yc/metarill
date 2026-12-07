@@ -12,11 +12,13 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<string> outputs,IReadOnlyList<string> storageOutputs,IReadOnlyList<NonRedundantCrossTableScope> crossTables,
         IReadOnlyList<string>? dependencies,bool deferCascadeNames,IReadOnlyList<string>? logicalOutputs,
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,
-        IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null)
+        IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null,string? selfTreePageId=null)
     {
         ArgumentNullException.ThrowIfNull(storageOutputs);
+        var sourcePage=selfTreePageId is null?null:
+            catalog.ConfigPages.Single(page=>page.Id==selfTreePageId&&page.ConfigTableId==tableId);
         var plan=CompileRelationScope(catalog,tableId,outputs,crossTables,dependencies,deferCascadeNames,
-            singleTargets:singleTargets,multiTargets:multiTargets);
+            singleTargets:singleTargets,multiTargets:multiTargets,selfTreeSourcePage:sourcePage);
         // 与普通编译使用同一根别名和字段来源；适配器内生成标识符，不向Service泄漏方言。
         return new Builder(catalog,tableId,deferCascadeNames:deferCascadeNames,crossTables:crossTables).RecordStorage(plan,storageOutputs,logicalOutputs??[]);
     }

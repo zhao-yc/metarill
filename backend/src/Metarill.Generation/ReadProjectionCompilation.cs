@@ -724,6 +724,9 @@ internal static class ReadProjectionCompilation
                             projectBusinessRows,multiTargets:projectBusinessRows?published.MultiTargets:null)
                         : purpose != ReadProjectionPurpose.Detail && NonRedundantReadCompilation.GlobalSelectionPage(table, page)
                         ? NonRedundantReads.CompileGlobalCandidate(model.Catalog, table.Source.Id, page.Source.Id, outputs, published.Dependencies)
+                        : NonRedundantReadCompilation.HasSelfTreePageName(model,table,page)
+                        ? NonRedundantReadCompilation.CompilePage(model,table,outputs,published.Dependencies,
+                            NonRedundantCrossTableCompilation.Bindings(model,table,page),published.SingleTargets,published.MultiTargets,page)
                         : NonRedundantReads.CompileWithCrossTables(model.Catalog, table.Source.Id, outputs,
                             NonRedundantCrossTableCompilation.Bindings(model, table, page), published.Dependencies, deferCascadeNames: true);
                 }

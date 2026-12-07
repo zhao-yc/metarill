@@ -173,7 +173,7 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("固定逻辑页面范围必须属于普通非冗余来源。");
 
         var declared=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
-        if(!selfTreeFields.SetEquals(SelfTreeConditionFields(catalog,table,page,declared,selfTreeFields)))
+        if(!selfTreeFields.SetEquals(SelfTreeConditionFields(catalog,table,page,declared,selfTreeFields,allowPageName:true)))
             throw new NotSupportedException("固定自树范围缺少已声明的叶名。");
 
         // 业务行与显式绑定项目的精确单选沿各自发布范围读取同项目的树。
@@ -189,7 +189,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 (exactProjectBusiness||
                     GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true)||
                     GlobalCrossTableTarget.IsProjectListParentPage(catalog,table,page)),
-            projectBusinessRows:exactProjectBusiness,projectSelectionRows:exactProjectSelection);
+            projectBusinessRows:exactProjectBusiness,projectSelectionRows:exactProjectSelection,
+            selfTreeSourcePage:selfTreeFields.Count>0?page:null);
         foreach(var field in joinedFields)
         {
             plan.RequireScalarLabelOrigin(field);
@@ -227,16 +228,18 @@ public static partial class MySqlNonRedundantReadCompiler
         PublishedSingleExactColumn(catalog,table,page,columns) is {} match&&
         SelfTreeConditionFields(catalog,table,page,columns,[match.ColumnName]).Count==1;
 
-    /// <summary>只有与表级控件一致的叶名才能用于固定范围。附件和候选页共用同一份证明。</summary>
+    /// <summary>固定范围可以引用本页叶名，节点键和父范围仍须沿用表级自树。</summary>
     internal static IReadOnlySet<string> SelfTreeConditionFields(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
-        IReadOnlyList<ColumnMetadata> declared,IEnumerable<string> fields)
+        IReadOnlyList<ColumnMetadata> declared,IEnumerable<string> fields,bool allowPageName=false)
     {
         var names=fields.Where(field=>CascadeTreeStorageColumns.IsLogicalNameField(table,declared,field)).ToHashSet(StringComparer.Ordinal);
         foreach(var field in names)
         {
             var control=declared.Single(column=>column.ColumnName==field[..^5]+"_id");
             var overlay=catalog.ConfigPageColumns.SingleOrDefault(column=>column.ConfigPageId==page.Id&&column.ConfigColumnId==control.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
-            if(!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,overlay))
+            if(!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,overlay)&&
+                (!allowPageName||table is not {IsRongyu:0,IsFunctionTable:0}||
+                    !CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay,allowPageName:true)))
                 throw new NotSupportedException("自树固定页面条件必须沿用表级级联定义。");
         }
         return names;

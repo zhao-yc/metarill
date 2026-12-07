@@ -81,7 +81,7 @@ public sealed record TextSelfTreeParentPlan(TableMetadata Target,ColumnMetadata 
 public static partial class MySqlNonRedundantReadCompiler
 {
     private sealed record SelfTreeLabelProof(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Name,ColumnMetadata Parent,
-        PageMetadata Page,FixedConditionSqlPlan? Condition,bool Scoped,bool SelfTreeScoped,bool GlobalProjectScope);
+        PageMetadata Page,FixedConditionSqlPlan? Condition,bool Scoped,bool SelfTreeScoped,bool GlobalProjectScope,ColumnMetadata? TableNameColumn=null);
 
     /// <summary>保留旧版文件运行时的 INT 编译入口。</summary>
     public static Int32SelfTreeParentPlan? CompileInt32SelfTreeParent(MetadataCatalog catalog,TableMetadata source,
@@ -292,7 +292,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
 
     /// <summary>读取原自树配置、物理父键及唯一可读页。维持非凭据叶名和固定范围约束。</summary>
-    private static SelfTreeLabelProof SelfTreeLabel(MetadataCatalog catalog,ColumnMetadata control)
+    private static SelfTreeLabelProof SelfTreeLabel(MetadataCatalog catalog,ColumnMetadata control,PageMetadata? sourcePage=null)
     {
         var definition=Definition(control);
         var tree=definition.GetProperty("selfTree");
@@ -315,6 +315,28 @@ public static partial class MySqlNonRedundantReadCompiler
         if(control.LogicalType=="int32"&&key.LogicalType!="int32")
             throw new NotSupportedException("INT 自树控件必须绑定实际 INT 节点键。");
         var name=members.Single(column=>string.Equals(column.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"),StringComparison.OrdinalIgnoreCase));
+        // 查询仅采用同一字典页、同一物理拓扑的页级简称。关系持久化和名称副本继续使用表级定义。
+        string? boundPageId=null;
+        ColumnMetadata? tableNameColumn=null;
+        if(sourcePage?.ConfigTableId==control.ConfigTableId&&
+            catalog.ConfigTables.Any(table=>table.Id==control.ConfigTableId&&table is {IsRongyu:0,IsFunctionTable:0}))
+        {
+            var overlay=catalog.ConfigPageColumns.SingleOrDefault(column=>column.ConfigPageId==sourcePage.Id&&
+                column.ConfigColumnId==control.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
+            if(!CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay))
+            {
+                if(!CascadeTreeStorageColumns.KeepsDefinition(control.ControlDetail,overlay,allowPageName:true))
+                    throw new NotSupportedException("自树页级名称不能替换节点键、父字段或候选范围。");
+                using var pageDefinition=System.Text.Json.JsonDocument.Parse(overlay!);
+                var label=Value(pageDefinition.RootElement.GetProperty("selfTree"),"nameField");
+                var labelField=CascadeTreeStorageColumns.NormalizePrimaryField(string.IsNullOrWhiteSpace(label)?"name":label);
+                var replacement=members.Single(column=>column.ColumnName.Equals(labelField,StringComparison.OrdinalIgnoreCase));
+                boundPageId=CrossTableStorageColumns.DictionaryNameOverridePage(catalog,target,name,replacement,parent.ColumnName)?.Id
+                    ??throw new NotSupportedException("自树页级名称须由同一张发布字典页开放。");
+                tableNameColumn=name;
+                name=replacement;
+            }
+        }
         if(parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
             !CascadeTreeStorageColumns.CanStoreParentKey(parent,key)||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||
             parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id||
@@ -324,7 +346,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 !SelfTreeCache.IsPublishedStoredName(catalog,target,name):
                 storage.Kind(name)!=MetadataFieldStorage.Join||target.IsRongyu!=0))
             throw new NotSupportedException("多值名称的自树父键或标量叶名无效。");
-        var (page,condition)=CascadeLabelPage(catalog,target,name.ColumnName,parent.ColumnName,allowSelfTree:true,implicitPrimaryLabel:true);
+        var (page,condition)=CascadeLabelPage(catalog,target,name.ColumnName,parent.ColumnName,allowSelfTree:true,
+            implicitPrimaryLabel:true,boundPageId:boundPageId);
         var fields=FixedConditionPlan.Compile(page.WhereSql,members.Select(column=>column.ColumnName)).Fields;
         var selfTreeScoped=fields.Any(field=>CascadeTreeStorageColumns.IsLogicalNameField(target,members,field));
         // 联接归入每一层的固定节点读计划，使不可见祖先失效并保留字典反查。
@@ -353,7 +376,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new NotSupportedException("文本自树的来源和父键都必须是物理文本列。");
         }
         return new(target,key,name,parent,page,condition,scoped,selfTreeScoped,
-            GlobalCrossTableTarget.Declared(target)&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true));
+            GlobalCrossTableTarget.Declared(target)&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true),tableNameColumn);
     }
 
     /// <summary>同表父字段也可以承载原树控件，只有真实物理自关联键允许同时作为拓扑列。</summary>
@@ -427,6 +450,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private bool BindPublishedTreeCacheOwner{get;init;}
         internal bool PublishedSelfTreeProjectScope{get;init;}
         internal IReadOnlySet<string> SelfTreeCandidateFields{get;init;}=new HashSet<string>(StringComparer.Ordinal);
+        internal PageMetadata? SelfTreeSourcePage{get;init;}
         internal HashSet<(string TableId,string ControlId)> ActiveSelfTreeScopes{get;init;}=[];
 
         /// <summary>内层项目树只继承实际树字典页的已验证项目范围，其他候选层位仍用自己的发布证明。</summary>
@@ -475,8 +499,10 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string" or "int32"))
                 throw new NotSupportedException("自树多值名称要求物理选择位。");
-            var proof=SelfTreeLabel(catalog,control);
             var keyOnly=column is null;
+            var sourcePage=!keyOnly&&!joinedLeaf&&publishedPageId is null&&owner==rootAlias
+                ?SelfTreeSourcePage:null;
+            var proof=SelfTreeLabel(catalog,control,sourcePage);
             if ((joinedLeaf||keyOnly) && !globalTreeJoin && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table)))
                 throw new NotSupportedException("普通联接的自树层位要求业务来源和中间表属于当前项目。");
             var recordOrigin = !keyOnly&&(publishedPageId is not null || joinedLeaf);
@@ -488,7 +514,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ValidateTarget(proof.Target);
             cascadeLabelPages.Add(proof.Page.Id);
             if(column is not null&&RelationStorageColumns.ReadJoinPath(column).Length>0&&
-                !RelationStorageColumns.MatchesSingleJoinPath(column,control.ColumnName,proof.Name.ColumnName))
+                !RelationStorageColumns.MatchesSingleJoinPath(column,control.ColumnName,(proof.TableNameColumn??proof.Name).ColumnName))
                 throw new NotSupportedException("自树名称的已声明来源路径与原控件不符。");
             var global=GlobalCrossTableTarget.Declared(proof.Target);
             var projectScoped=!global||proof.GlobalProjectScope;

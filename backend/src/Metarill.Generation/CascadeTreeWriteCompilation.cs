@@ -41,7 +41,7 @@ internal static class CascadeTreeWriteCompilation
         {
             if(name.Source.IsVirtualColumn!=0)return Gap("非冗余叶子名称不能是任意虚拟表达式。");
             if(RelationStorageColumns.ReadJoinPath(name.Source).Length>0&&
-                !RelationStorageColumns.MatchesSingleJoinPath(name.Source,source.Source.ColumnName,plan.Name.Source.ColumnName))
+                !RelationStorageColumns.MatchesSingleJoinPath(name.Source,source.Source.ColumnName,(plan.TableNameColumn??plan.Name).Source.ColumnName))
                 return Gap("非冗余叶子名称与明确selfTree来源冲突。");
         }
         // 同表书签的名称可能取决于它自己的业务列；按真实树页冻结写后重验字段。

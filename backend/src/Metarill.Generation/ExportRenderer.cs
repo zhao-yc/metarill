@@ -98,7 +98,7 @@ internal static class ExportRenderer
                 ?NonRedundantReads.CompileGlobalSingleParentPage(model.Catalog,table.Source.Id,page.Source.Id,names,plan.Dependencies,crossScopes,plan.SingleTargets)
                 :joinedMulti
                 ?NonRedundantReads.CompileCrossPageCandidate(model.Catalog,table.Source.Id,page.Source.Id,names,plan.Dependencies,crossScopes,plan.SingleTargets)
-                :NonRedundantReadCompilation.CompilePage(model,table,names,plan.Dependencies,crossScopes,plan.SingleTargets,plan.MultiTargets);
+                :NonRedundantReadCompilation.CompilePage(model,table,names,plan.Dependencies,crossScopes,plan.SingleTargets,plan.MultiTargets,page);
             var outputs="new string[]{"+string.Join(",",names.Select(Literal))+"}";var fixedDependencies="new string[]{"+string.Join(",",plan.Dependencies.Select(Literal))+"}";
             var businessRows=projectBusinessRows?",projectBusinessRows:true"+
                 NonRedundantReadCompilation.MultiTargetArgument(plan.MultiTargets,"multiTargets"):"";

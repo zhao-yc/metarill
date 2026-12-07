@@ -1484,15 +1484,15 @@ public sealed class NonRedundantSelfTreeTests
     }
     /// <summary>不能把尚未证明的名称用途和目标派生范围落成宽查询或无效物理SQL。</summary>
     [Theory]
-    [InlineData("scopeChangingOverlay")][InlineData("nameAccountCondition")][InlineData("virtualName")][InlineData("conflictingNamePath")][InlineData("derivedTargetCondition")][InlineData("nestedName")]
+    [InlineData("unpublishedNameOverlay")][InlineData("nameAccountCondition")][InlineData("virtualName")][InlineData("conflictingNamePath")][InlineData("derivedTargetCondition")][InlineData("nestedName")]
     public void Rejects_unproven_name_dependencies_and_derived_target_scope(string kind)
     {
         var catalog=Catalog("nr_tree");
-        if(kind=="scopeChangingOverlay")
+        if(kind=="unpublishedNameOverlay")
         {
             var targetPage=catalog.ConfigPages.Single(page=>page.Id=="301");
             catalog.ConfigColumns.Add(new(){Id="84",ConfigTableId="3",ColumnName="alternate_name",LogicalType="string"});
-            catalog.ConfigPageColumns.Add(new(){Id="30184",ConfigPageId=targetPage.Id,ConfigColumnId="84",IsShow=1});
+            catalog.ConfigPageColumns.Add(new(){Id="30184",ConfigPageId=targetPage.Id,ConfigColumnId="84",IsShow=0,IsEdit=0});
             var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
             var overlay=System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!;
             overlay["selfTree"]!["nameField"]="alternate_name";
@@ -1513,7 +1513,10 @@ public sealed class NonRedundantSelfTreeTests
         {
             catalog.ConfigTables.Add(new(){Id="4",TableName="nr_consumer",IsRongyu=0});
             catalog.ConfigColumns.AddRange([new(){Id="41",ConfigTableId="4",ColumnName="id",LogicalType="int64",IsDbNotNull=1},new(){Id="42",ConfigTableId="4",ColumnName="yz_project_id",LogicalType="int64"},new(){Id="43",ConfigTableId="4",ColumnName="ref_id",LogicalType="int64",LinkConfigTableId="2"},new(){Id="44",ConfigTableId="4",ColumnName="ref_label",LogicalType="string",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("ref.tree_name")}}]);
-            Assert.Throws<NotSupportedException>(()=>Metarill.Data.Queries.NonRedundantReads.Compile(catalog,"4",["ref_label"]));return;
+            // 联接读可以显示来源叶名，精确匹配仍不能消费该递归联接值。
+            Assert.Equal("string",NonRedundantReads.Compile(catalog,"4",["ref_label"]).OutputTypes["ref_label"]);
+            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMatch(catalog,"4","ref_label"));
+            return;
         }
         Assert.Throws<InvalidOperationException>(()=>{var model=GenerationModel.Create(catalog,"Example.RejectedTree");var table=model.Tables.Single(table=>table.Source.Id=="2");NonRedundantReadCompilation.ForPage(model,table,Assert.Single(table.Pages));});
     }
@@ -1541,7 +1544,9 @@ public sealed class NonRedundantSelfTreeTests
     [Theory]
     [InlineData(false, "list")]
     [InlineData(true, "edit")]
-    public async Task Fixed_leaf_name_queries_use_the_original_tree_scope(bool derived, string exportMode)
+    [InlineData(false, "list", true)]
+    [InlineData(false, "edit", true)]
+    public async Task Fixed_leaf_name_queries_use_the_original_tree_scope(bool derived, string exportMode, bool pageNameOverride = false)
     {
         const string application = "Example.FixedLeafSearch";
         var catalog = derived ? DerivedSelfTreeTests.Catalog("query_tree", "int64", "string", false)
@@ -1565,10 +1570,33 @@ public sealed class NonRedundantSelfTreeTests
         target.WhereSql += " AND store_id=@current_store_id";
         catalog.ConfigColumns.Add(new() { Id = "93", ConfigTableId = "3", YzProjectId = catalog.YzProjectId, ColumnName = "store_id", LogicalType = "int64" });
 
+        if (pageNameOverride)
+        {
+            // 第二个字典页同样显示简称，但其账号范围和状态都不同。
+            catalog.ConfigColumns.Add(new() { Id = "94", ConfigTableId = "3", YzProjectId = catalog.YzProjectId, ColumnName = "short_name", LogicalType = "string" });
+            catalog.ConfigPages.Add(new() { Id = "302", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                YzAdminTypeId = target.YzAdminTypeId, WhereSql = "yz_project_id=@current_yz_project_id AND status=2" });
+            catalog.ConfigPageColumns.AddRange([
+                new() { Id = "30194", ConfigPageId = target.Id, ConfigColumnId = "94", YzProjectId = catalog.YzProjectId },
+                new() { Id = "30294", ConfigPageId = "302", ConfigColumnId = "94", YzProjectId = catalog.YzProjectId },
+                new() { Id = "30235", ConfigPageId = "302", ConfigColumnId = "35", YzProjectId = catalog.YzProjectId }
+            ]);
+            var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+            var options = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+            options["selfTree"]!["nameField"] = "short_name";
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == sourcePage.Id && field.ConfigColumnId == "25")
+                .Extra["controlDetail"] = JsonSerializer.SerializeToElement(options.ToJsonString());
+            catalog.ConfigColumns.Single(column => column.Id == "26").Extra["columnFullName"] = JsonSerializer.SerializeToElement("tree.name");
+            sourcePage.WhereSql += " AND tree_name LIKE '甲%'";
+        }
+
         var model = GenerationModel.Create(catalog, application);
         var table = model.Tables.Single(table => table.Source.Id == "2");
         var page = Assert.Single(table.Pages);
-        Assert.Equal(target.Id, Assert.Single(NonRedundantReadCompilation.SelfTreeNameQueries(model, table, page)).TargetPage.Source.Id);
+        var tree = Assert.Single(NonRedundantReadCompilation.SelfTreeNameQueries(model, table, page));
+        Assert.Equal(target.Id, tree.TargetPage.Source.Id);
+        Assert.Equal(pageNameOverride ? "short_name" : "name", tree.Name.Source.ColumnName);
+        Assert.Equal(tree.Name.Source.Id, Assert.Single(CascadeTreeWriteCompilation.ForService(model, table, page)).Read.Name.Source.Id);
         Assert.Empty(ReadProjectionCompilation.ForPage(model, table, page).List.Gaps);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
@@ -1597,7 +1625,9 @@ public sealed class NonRedundantSelfTreeTests
             Assert.Equal(new FixedReadOrder("tree_name", true),
                 Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<FixedReadOrder>>(order.Invoke(null, [request]))));
 
-            foreach (var planField in new[] { "ReadPlan201", "ExportReadPlan201" })
+            var plans = new List<string> { "ReadPlan201", "ExportReadPlan201" };
+            if (pageNameOverride) plans.Add("CrossConditionPlan201");
+            foreach (var planField in plans)
             {
                 var plan = Assert.IsType<NonRedundantReadPlan>(type.GetField(planField, flags)!.GetValue(null));
                 Assert.NotSame(plan, plan.BindAccount(actor));
@@ -1610,6 +1640,7 @@ public sealed class NonRedundantSelfTreeTests
                 Assert.Contains("JSON_CONTAINS", expression);
                 Assert.Contains(".`store_id`=@", expression);
                 Assert.Contains(".`delete_no` IS NULL", expression);
+                if (pageNameOverride) Assert.Contains(".`short_name`", expression);
                 Assert.Equal(derived, expression.Contains(" AS CHAR)", StringComparison.Ordinal) && expression.Contains("`company_id`", StringComparison.Ordinal));
             }
         }

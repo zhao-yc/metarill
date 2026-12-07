@@ -18,7 +18,10 @@ public sealed partial class DerivedRuleRecordGenerationTests
     [InlineData(true)]
     [InlineData(false,true)]
     [InlineData(true,true)]
-    public async Task Self_tree_leaf_used_only_in_record_rules_respects_the_published_tree(bool derived,bool hasParent=false)
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public async Task Self_tree_leaf_used_only_in_record_rules_respects_the_published_tree(bool derived,bool hasParent=false,
+        bool pageNameOverride=false)
     {
         const string application="Example.RuleTree";
         const string prefix="rule_tree";
@@ -35,6 +38,17 @@ public sealed partial class DerivedRuleRecordGenerationTests
         var target=catalog.ConfigPages.Single(page=>page.Id=="301");
         target.WhereSql+=" AND store_id=@current_store_id";
         catalog.ConfigColumns.Add(new(){Id="93",ConfigTableId="3",YzProjectId=catalog.YzProjectId,ColumnName="store_id",LogicalType="int64"});
+        if(pageNameOverride)
+        {
+            catalog.ConfigColumns.Add(new(){Id="94",ConfigTableId="3",YzProjectId=catalog.YzProjectId,
+                ColumnName="short_name",LogicalType="string"});
+            catalog.ConfigPageColumns.Add(new(){Id="30194",ConfigPageId=target.Id,ConfigColumnId="94",YzProjectId=catalog.YzProjectId});
+            var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            var options=System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+            options["selfTree"]!["nameField"]="short_name";
+            catalog.ConfigPageColumns.Single(column=>column.ConfigPageId==source.Id&&column.ConfigColumnId==control.Id)
+                .Extra["controlDetail"]=JsonSerializer.SerializeToElement(options.ToJsonString());
+        }
         if(hasParent)AddExactRuleSourceParent(catalog,source);
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-rule-tree");
@@ -94,6 +108,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 Assert.Contains(".`delete_no`",command.Sql);
                 Assert.Contains(".`store_id`",command.Sql);
                 Assert.Contains(".`status`",command.Sql);
+                if(pageNameOverride)Assert.Contains(".`short_name`",command.Sql);
                 Assert.Contains(command.Values,value=>value is long accountStore&&accountStore==storeId);
                 Assert.Contains(command.Values,value=>value is int integer&&integer==1||value is long number&&number==1L);
                 Assert.DoesNotContain(storeId.ToString(),command.Sql);
@@ -103,7 +118,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
                     Assert.Same(session.CurrentTransaction,command.Transaction);
                     Assert.True(System.Text.RegularExpressions.Regex.Matches(command.Sql,"FOR SHARE").Count>=3);
                 }
-                if(derived)Assert.Contains(prefix+"_company",command.Sql);
+                Assert.Equal(derived&&!pageNameOverride,command.Sql.Contains(prefix+"_company",StringComparison.Ordinal));
             }
             await VerifyRead("ReadAgentRecord201Async",BindingFlags.Public|BindingFlags.Instance,
                 [Transport.Id,requestParent,"update",actor,authorization,CancellationToken.None],false);

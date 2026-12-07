@@ -129,7 +129,7 @@ internal static partial class NonRedundantReadCompilation
             table.Columns.Select(item=>item.Source),column.Source.ColumnName)?column:null;
     }
 
-    /// <summary>固定叶名与目标页一起发布；仅显示、顺序等范围不变的页面覆盖可以继续使用表级读取定义。</summary>
+    /// <summary>固定叶名随业务页发布。页级简称只在原字典页和拓扑通过核对时使用。</summary>
     internal static IReadOnlyList<CascadeTreeReadModel> SelfTreeNameQueries(GenerationModel model, TableModel table, PageModel page,
         IReadOnlyList<string>? ruleFields=null)
     {
@@ -148,12 +148,13 @@ internal static partial class NonRedundantReadCompilation
             var baseline = CascadeTreeReadCompilation.Resolve(model, table, page, tree.Source, usePageDetail: false).Definition;
             if (baseline is null || baseline.TargetPage.Source.Id != tree.TargetPage.Source.Id ||
                 baseline.Key.Source.Id != tree.Key.Source.Id ||
-                baseline.Parent.Source.Id != tree.Parent.Source.Id || baseline.Name.Source.Id != tree.Name.Source.Id)
+                baseline.Parent.Source.Id != tree.Parent.Source.Id ||
+                !tree.PageNameOverride&&baseline.Name.Source.Id != tree.Name.Source.Id)
                 throw new InvalidOperationException("自树名称查询必须与页面实际目标页、节点键、父字段及名称字段一致。");
             if(name.Source.ColumnName==exactName||page.Condition?.SelfTreeFields.Contains(name.Source.ColumnName)==true)
             {
                 var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==tree.Source.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
-                if(!CrossTableStorageColumns.KeepsDefinition(tree.Source.Source.ControlDetail,overlay))
+                if(!tree.PageNameOverride&&!CrossTableStorageColumns.KeepsDefinition(tree.Source.Source.ControlDetail,overlay))
                     throw new InvalidOperationException("自树固定页面条件必须沿用表级级联定义。");
             }
             result.Add(tree);
@@ -287,7 +288,7 @@ internal static partial class NonRedundantReadCompilation
         var singleTargets=ProjectSingleTargets(model,table,page,readOutputs.Concat(dependencies));
         var crossBindings=NonRedundantCrossTableCompilation.Bindings(crossPlans);
         var multiTargets=ProjectMultiTargets(model,table,page);
-        var compiled=CompilePage(model,table,readOutputs,dependencies,crossBindings,singleTargets,multiTargets);
+        var compiled=CompilePage(model,table,readOutputs,dependencies,crossBindings,singleTargets,multiTargets,page);
         // 原文本框的联接 JSON 筛选使用当前页已编译的关系。数组和文件描述继续走专用控件。
         foreach (var field in page.Searchable.Where(column => column.Source.LogicalType == "json" && !Physical(model, table, column)))
         {
@@ -510,9 +511,18 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>生成验证与导出窄投影使用完全相同的各页固定目标。</summary>
     internal static NonRedundantReadPlan CompilePage(GenerationModel model,TableModel table,IReadOnlyList<string> outputs,
         IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope> crosses,
-        IReadOnlyList<NonRedundantSingleTargetScope> singles,IReadOnlyList<NonRedundantMultiTargetScope> multis)=>
-        singles.Count==0&&multis.Count==0?NonRedundantReads.CompileWithCrossTables(model.Catalog,table.Source.Id,outputs,crosses,dependencies,deferCascadeNames:true):
-            NonRedundantReads.CompileProjectPage(model.Catalog,table.Source.Id,outputs,dependencies,crosses,singles,multis);
+        IReadOnlyList<NonRedundantSingleTargetScope> singles,IReadOnlyList<NonRedundantMultiTargetScope> multis,PageModel? page=null)
+    {
+        var selfTreePage=page is not null&&HasSelfTreePageName(model,table,page)?page.Source.Id:null;
+        return singles.Count==0&&multis.Count==0&&selfTreePage is null
+            ?NonRedundantReads.CompileWithCrossTables(model.Catalog,table.Source.Id,outputs,crosses,dependencies,deferCascadeNames:true)
+            :NonRedundantReads.CompileProjectPage(model.Catalog,table.Source.Id,outputs,dependencies,crosses,singles,multis,selfTreePage);
+    }
+
+    /// <summary>仅当页级名称实际引用本页配置时，向生成读取目录发布来源页。</summary>
+    internal static bool HasSelfTreePageName(GenerationModel model,TableModel table,PageModel page)=>
+        table.Source is {IsRongyu:0,IsFunctionTable:0}&&
+        CascadeTreeReadCompilation.ForService(model,table,page).Any(tree=>tree.PageNameOverride);
 
     /// <summary>列表、详情与导出下发同一固定页绑定，旧的无条件生成保持原调用。</summary>
     internal static string PagePlanCall(GenerationModel model,TableModel table,PageModel page,
@@ -520,11 +530,12 @@ internal static partial class NonRedundantReadCompilation
     {
         var arguments=JsonSerializer.Serialize(table.Source.Id)+","+outputs+","+dependencies;
         var cross=NonRedundantCrossTableCompilation.BindingArgument(model,table,page);
-        if(plan.SingleTargets.Count==0&&plan.MultiTargets.Count==0)
+        var selfTreePage=HasSelfTreePageName(model,table,page)?",selfTreePageId:"+JsonSerializer.Serialize(page.Source.Id):"";
+        if(plan.SingleTargets.Count==0&&plan.MultiTargets.Count==0&&selfTreePage.Length==0)
             return (cross.Length==0?"Compile":"CompileCross")+"("+arguments+cross+")";
         var singles=plan.SingleTargets.Count==0?",Array.Empty<NonRedundantSingleTargetScope>()":SingleTargetArgument(plan.SingleTargets);
         return "CompileProjectPage("+arguments+(cross.Length==0?",Array.Empty<NonRedundantCrossTableScope>()":cross)+
-            singles+MultiTargetArgument(plan.MultiTargets)+")";
+            singles+MultiTargetArgument(plan.MultiTargets)+selfTreePage+")";
     }
 
     /// <summary>普通查询和业务规则使用同一已发布多值绑定字面量。</summary>

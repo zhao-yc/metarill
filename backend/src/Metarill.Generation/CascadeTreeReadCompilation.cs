@@ -5,8 +5,9 @@ using Metarill.Data.Relations;
 
 namespace Metarill.Generation;
 
-internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target,PageModel TargetPage,ColumnModel Key,ColumnModel Name,ColumnModel Parent,string Joiner,IReadOnlyList<(ColumnModel Column,bool Descending)> Order,bool Exact,bool DerivedName=false,bool DerivedOrder=false)
+internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target,PageModel TargetPage,ColumnModel Key,ColumnModel Name,ColumnModel Parent,string Joiner,IReadOnlyList<(ColumnModel Column,bool Descending)> Order,bool Exact,bool DerivedName=false,bool DerivedOrder=false,ColumnModel? TableNameColumn=null)
 {
+    internal bool PageNameOverride=>TableNameColumn is not null;
     internal bool ScopedCondition=>FixedPageConditionCompilation.HasLogicalFields(TargetPage);
     internal bool UsesProjectCrossCondition=>Target.IsGlobal&&FixedPageConditionCompilation.HasCrossFields(TargetPage)&&
         TargetPage.Scopes.Any(scope=>scope.Source=="project");
@@ -192,7 +193,23 @@ internal static class CascadeTreeReadCompilation
             // 下拉的辅助投影可以进入响应，但已存联接列作为树名称时仍须由同一页面显式开放。
             var publishedNames=storedName?model.Catalog.ConfigPageColumns.Where(column=>column.ConfigColumnId==name.Source.Id&&
                 (column.IsVisibleInGrid()||column.IsVisibleInEdit())).Select(column=>column.ConfigPageId).ToHashSet(StringComparer.Ordinal):null;
-            var candidates=target.Pages.Where(candidate=>!candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&
+            // 只替换名称时沿用表级发布页。其他页即使展示相同简称，也不能改变树的候选范围。
+            string? boundPageId=null;
+            ColumnModel? tableNameColumn=null;
+            if(table.Source is {IsRongyu:0,IsFunctionTable:0}&&
+                !CascadeTreeStorageColumns.KeepsDefinition(source.Source.ControlDetail,overlay)&&
+                CascadeTreeStorageColumns.KeepsDefinition(source.Source.ControlDetail,overlay,allowPageName:true))
+            {
+                var baseline=Resolve(model,table,page,source,usePageDetail:false).Definition;
+                if(baseline is null)return Gap("页级名称缺少表级发布字典。");
+                boundPageId=CrossTableStorageColumns.DictionaryNameOverridePage(model.Catalog,target.Source,
+                    baseline.Name.Source,name.Source,parent.Source.ColumnName)?.Id;
+                if(boundPageId is null||boundPageId!=baseline.TargetPage.Source.Id)
+                    return Gap("页级名称须由同一张发布字典页开放。");
+                tableNameColumn=baseline.Name;
+            }
+            var candidates=target.Pages.Where(candidate=>(boundPageId is null||candidate.Source.Id==boundPageId)&&
+                !candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&
                 candidate.Readable.Any(column=>column.Source.Id==name.Source.Id)&&candidate.Readable.Any(column=>column.Source.Id==parent.Source.Id)&&
                 (publishedNames is null||publishedNames.Contains(candidate.Source.Id))).ToArray();
             if(candidates.Length!=1)return Gap("目标缺少唯一、无父参数的可读页面。");
@@ -223,7 +240,7 @@ internal static class CascadeTreeReadCompilation
                 return Gap("排序字段须为物理标量或目标页已开放的固定单值联接。");
             if(!ordering.Any(item=>item.Column.IsId))ordering.Add((target.Columns.Single(column=>column.IsId),false));
             var joiner=CascadeDisplayJoiner.Read(root);if(joiner.Length>32)return Gap("路径分隔符过长。");
-            var plan=new CascadeTreeReadModel(source,target,candidates[0],key,name,parent,joiner,ordering,Text(tree,"filterMatchMode","selfAndDescendants")=="exact",derived,joinedOrder.Length>0);
+            var plan=new CascadeTreeReadModel(source,target,candidates[0],key,name,parent,joiner,ordering,Text(tree,"filterMatchMode","selfAndDescendants")=="exact",derived,joinedOrder.Length>0,TableNameColumn:tableNameColumn);
             if(!key.IsId&&key==parent)
                 return Gap("业务节点键必须与父字段分别声明。");
             if(plan.TextKey&&(source.Type!="string?"||parent.Type!="string?"))return Gap("文本业务节点键要求文本来源列和真实文本父键。");

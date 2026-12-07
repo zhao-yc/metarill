@@ -219,7 +219,13 @@ public static class NonRedundantReads
     public static NonRedundantReadPlan CompileProjectPage(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,
         IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope> crossTables,
         IReadOnlyList<NonRedundantSingleTargetScope> singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets)=>
-        new(MySqlNonRedundantReadCompiler.CompileProjectPage(metadata,tableId,outputs,dependencies,crossTables,singleTargets,multiTargets));
+        CompileProjectPage(metadata,tableId,outputs,dependencies,crossTables,singleTargets,multiTargets,null);
+
+    /// <summary>绑定原业务页发布的自树名称，保留该页的查询范围。</summary>
+    public static NonRedundantReadPlan CompileProjectPage(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,
+        IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope> crossTables,
+        IReadOnlyList<NonRedundantSingleTargetScope> singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets,string? selfTreePageId)=>
+        new(MySqlNonRedundantReadCompiler.CompileProjectPage(metadata,tableId,outputs,dependencies,crossTables,singleTargets,multiTargets,selfTreePageId));
 
     /// <summary>派生候选通过实际中间页的单值范围读取名称。</summary>
     public static NonRedundantReadPlan CompileProjectRelation(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,
@@ -428,13 +434,21 @@ public static class NonRedundantReads
     public static NonRedundantReadPlan CompileRuleRecord(MetadataCatalog metadata,string tableId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> storageOutputs,IReadOnlyList<NonRedundantCrossTableScope> crossTables,
         IReadOnlyList<string>? dependencies,bool deferCascadeNames,IReadOnlyList<string>? logicalOutputs,
-        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets)
+        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets)=>
+        CompileRuleRecord(metadata,tableId,outputs,storageOutputs,crossTables,dependencies,deferCascadeNames,logicalOutputs,singleTargets,multiTargets,null);
+
+    /// <summary>按钮与只读规则沿用业务页发布的自树名称和账号范围。</summary>
+    public static NonRedundantReadPlan CompileRuleRecord(MetadataCatalog metadata,string tableId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> storageOutputs,IReadOnlyList<NonRedundantCrossTableScope> crossTables,
+        IReadOnlyList<string>? dependencies,bool deferCascadeNames,IReadOnlyList<string>? logicalOutputs,
+        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets,
+        string? selfTreePageId)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         return metadata.DatabaseProvider switch
         {
             "mysql"=>new(MySqlNonRedundantReadCompiler.CompileRuleRecord(metadata,tableId,outputs,storageOutputs,
-                crossTables,dependencies,deferCascadeNames,logicalOutputs,singleTargets,multiTargets)),
+                crossTables,dependencies,deferCascadeNames,logicalOutputs,singleTargets,multiTargets,selfTreePageId)),
             _=>throw new NotSupportedException("该数据库尚未完成规则记录读取适配。")
         };
     }
