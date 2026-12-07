@@ -330,6 +330,7 @@ activeSonItem() {
         return Template("original-detail.methods.js.tpl")
             .Replace("##defaults##",c.Defaults.ToString(),StringComparison.Ordinal)
             .Replace("##api##",Js(c.Api),StringComparison.Ordinal)
+            .Replace("##button_parent_query##", c.HasParentScopedBusinessButton ? "+that.buildParentIdQuery()" : "", StringComparison.Ordinal)
             .Replace("##confirm_prepare##", c.HasConfirmableButton ? " let confirmationPending=true;\n" : "", StringComparison.Ordinal)
             .Replace("##confirm_claim##", c.HasConfirmableButton ? "if(!confirmationPending)return;confirmationPending=false;" : "", StringComparison.Ordinal)
             .Replace("##decimal_response_fields##",decimalResponse,StringComparison.Ordinal)

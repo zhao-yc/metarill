@@ -208,7 +208,7 @@ if(scenario==='json-visibility'){
   assert.equal(hasRemark(f.tree),true)
  }finally{f.app.unmount()}
 }
-if(!['selection','json-visibility','button-dialog'].includes(scenario)){
+ if(!['selection','json-visibility','button-dialog','button-parent'].includes(scenario)){
 {
  const f=fixture();try{
  await f.loaded();assert.equal(f.state.originalChildrenReady,true);assert.equal(f.state.entity.rtf,null);assert.equal(f.state.entity.protectedFiles,null);f.state.receiveCascadeTree516({cascadeId:'9007199254746000',cascadeName:'原分类'});assert.equal(f.state.entity.cascadeId,'9007199254746000');assert.equal(f.state.entity.cascadeName,'原分类')
@@ -331,6 +331,25 @@ if(scenario==='selection'){
  f.state.openSelect25();await f.flush();f.setParentReadonly(true);await f.flush();f.state.onPopSelect25([]);assert.equal(f.state.entity.targetIds.length,2);f.state.onPopClose25();f.state.openSelect28();assert.equal(f.state.originalSelection28,false)
  }finally{f.app.unmount()}
  console.log('通过：原选择页props/events、长ID、取消不写、完整row[]、父切换/父只读与迟到确认隔离')
+}
+if(scenario==='button-parent'){
+ const parent='9007199254742000'
+ const f=fixture({id,parent_id:parent});try{
+  await f.loaded()
+  f.state.customerButtonHandler900()
+  const confirm=f.modals.at(-1).success
+  confirm({confirm:true})
+  const sent=f.requests.at(-1)
+  assert.equal(sent.url,'/admin/sys/config_button/execute?parentId='+parent)
+  assert.equal(sent.data.entityId,id)
+  assert.equal(Object.hasOwn(sent.data,'parentId'),false)
+  f.state.customerButtonHandler900()
+  const stale=f.modals.at(-1).success
+  f.state.initPage({id,parent_id:'9007199254742001'})
+  const count=f.requests.length
+  stale({confirm:true})
+  assert.equal(f.requests.length,count,'切换父记录后，旧确认不能发送请求')
+ }finally{f.app.unmount()}
 }
 if(scenario==='button-dialog'){
  const f=fixture();try{

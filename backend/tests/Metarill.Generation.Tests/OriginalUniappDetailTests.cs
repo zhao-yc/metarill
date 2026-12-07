@@ -162,6 +162,20 @@ public sealed class OriginalUniappDetailTests
         Assert.Contains("v-if=\"originalChildrenReady\"",detail);Assert.Contains(":parent_id='id'",detail);Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'",detail);Assert.Contains(":parent_page_sn='page_sn'",detail);Assert.Contains(":child_page_open_type='2'",detail);Assert.Contains("this.$refs.ChildList88?.refreshData()",detail);Assert.True(detail.IndexOf("</uni-forms>",StringComparison.Ordinal)<detail.IndexOf("<ChildList88",StringComparison.Ordinal));
         await Probe(detail,"children");
     }
+
+    /// <summary>实际挂载普通子页详情，验证原按钮使用当前父级及原 JSON 正文。</summary>
+    [Fact]
+    public async Task Original_child_detail_button_sends_its_opening_parent()
+    {
+        var catalog = Catalog();
+        var page = catalog.ConfigPages.Single();
+        page.WhereSql += " AND parent_id=@parent_id";
+        catalog.ConfigColumns.Add(new() { Id = "9991", ConfigTableId = page.ConfigTableId, ColumnName = "parent_id", LogicalType = "int64" });
+        var model = GenerationModel.Create(catalog, "Example.ChildDetailButton");
+        var table = model.Tables.Single();
+        await Probe(OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []), "button-parent");
+    }
+
     /// <summary>选择页保留原弹层和props/events，内部多选仍使用已验证完整行回执。</summary>
     [Fact]
     public async Task Original_detail_selection_keeps_original_popup_and_complete_row_bridge()

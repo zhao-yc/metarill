@@ -4,6 +4,7 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Runtime;
 using Metarill.Runtime.Agent;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -118,6 +119,65 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal("901", handler.Request.ParentId);
         Assert.Null(handler.Request.Entity);
         Assert.Equal(2, fixture.Guard.Released);
+    }
+
+    [Fact]
+    public async Task Ordinary_child_button_checks_the_query_parent_before_running_the_handler()
+    {
+        using var fixture = new Fixture("parent");
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, []);
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993");
+        var context = fixture.Context("Preview");
+        foreach (var query in new[] { "", "?parentId=", "?parentId=%20", "?parentId=901&parentId=902", "?parentId=901&other=1" })
+        {
+            context.Request.QueryString = new QueryString(query);
+            await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, context));
+        }
+        context.Request.QueryString = QueryString.Create("parentId", "9007199254740997");
+        await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request with { ParentId = "901" }, context));
+        Assert.Equal(0, fixture.Reader.Calls);
+
+        fixture.Reader.Visible = false;
+        var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, context));
+        Assert.Equal("当前记录不存在或无权限", rejected.Message);
+        Assert.Equal("9007199254740997", fixture.Reader.Parent);
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+
+        fixture.Reader.Visible = true;
+        context.Request.QueryString = QueryString.Create("parentId", " 栋 A+/&% ");
+        await executor.ExecuteAsync(request, context);
+        Assert.Equal(" 栋 A+/&% ", fixture.Reader.Parent);
+        Assert.Equal(fixture.Reader.Parent, handler.Request!.ParentId);
+        Assert.Equal("9007199254740993", handler.Request.EntityId);
+        Assert.Equal(1, handler.ExecuteCalls);
+        Assert.Equal(1, fixture.Guard.Calls);
+        Assert.Equal(0, fixture.Authorization.PageChecks);
+    }
+
+    [Fact]
+    public async Task Parent_queries_cannot_change_root_and_dialog_request_contracts()
+    {
+        using var root = new Fixture();
+        var rootHandler = new InputHandler();
+        var rootExecutor = InputExecutor(root, rootHandler, []);
+        var context = root.Context("Preview");
+        context.Request.QueryString = QueryString.Create("parentId", "901");
+        await Assert.ThrowsAsync<BusinessRuleException>(() => rootExecutor.ExecuteAsync(new("31", "7"), context));
+        Assert.Equal(0, root.Reader.Calls);
+        Assert.Equal(0, rootHandler.ExecuteCalls);
+
+        using var dialog = new Fixture("dialog-parent");
+        var handler = new InputHandler();
+        var executor = InputExecutor(dialog, handler, [handler]);
+        var dialogContext = dialog.Context("Preview");
+        dialogContext.Request.QueryString = QueryString.Create("parentId", "901");
+        var request = new OriginalBusinessButtonRequest("31", "7", ParentId: "901");
+        await Assert.ThrowsAsync<BusinessRuleException>(() => executor.PrepareInputAsync(request, dialogContext));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, dialogContext));
+        Assert.Equal(0, dialog.Reader.Calls);
+        Assert.Equal(0, handler.ExecuteCalls);
     }
 
     [Fact]

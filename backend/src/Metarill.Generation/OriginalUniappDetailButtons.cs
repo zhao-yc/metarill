@@ -57,6 +57,7 @@ customerButtonHandler{{id}}() {
             }
             var needsConfirmation = button.TryGetProperty("isNeedConfirm", out var confirm) && Integer(confirm, 0) == 1;
             c.HasConfirmableButton |= needsConfirmation && input is null;
+            c.HasParentScopedBusinessButton |= action == 1 && input is null && c.Page.Scopes.Any(scope => scope.Source == "parent");
             var confirmMsg = Property(button, "confirmMsg", "您确定" + name + "吗？");
             // 普通按钮沿用原生成器的空白判断，输入弹窗仍由准备接口提供确认文案。
             if (needsConfirmation && input is null && JavaWhitespace.IsBlank(confirmMsg))

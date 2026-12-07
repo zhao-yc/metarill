@@ -51,6 +51,8 @@ try {
   confirm()
   assert.equal(requests('/admin/sys/config_button/execute').length, 1, '同一行内提示只接受一次确认')
   const direct = requests('/admin/sys/config_button/execute').at(-1)
+  assert.equal(direct.options.url, '/admin/sys/config_button/execute?parentId=' + parentB)
+  assert.equal(Object.hasOwn(direct.options.data, 'parentId'), false)
   page.respond(direct, { type: 'path', path: '/pages/custom/current' })
   assert.equal(buttonReceipts.at(-1)[5], rowId, '原生成行内回执用点击行标识补齐路径')
 
@@ -61,6 +63,7 @@ try {
   confirm()
   const row = requests('/admin/sys/config_button/execute').at(-1)
   assert.equal(row.options.data.entityId, rowId)
+  assert.equal(row.options.url, '/admin/sys/config_button/execute?parentId=' + parentB)
   await switchParent(parentA)
   assert.equal(row.options.isCurrent(), false)
   page.respond(row, { type: 'path', path: '/pages/custom/old' })

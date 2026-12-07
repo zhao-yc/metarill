@@ -19,6 +19,7 @@ internal static partial class OriginalUniappListRenderer
         var markup = new StringBuilder(); var cells = new StringBuilder(); var methods = new StringBuilder();
         var endpoint = "/admin/auto/" + table.Source.TableName + "/" + page.Source.Id;
         var child = page.Scopes.Any(scope => scope.Source == "parent");
+        var gridButtonUrl = child ? "'/admin/sys/config_button/execute?parentId='+encodeURIComponent(parentId ?? '')" : "'/admin/sys/config_button/execute'";
         if (ExportRenderer.Enabled(page))
         {
             markup.Append("<button size='mini' ").Append(child ? "" : "v-if=\"permissionVersion >= 0 && $yzp.hasPagePermission(page_sn, 'is_export')\" ").Append("@click='initExport'>导出</button>");
@@ -50,9 +51,11 @@ internal static partial class OriginalUniappListRenderer
                 ObjText(button, "visibleScheme", "Normal"), ObjText(button, "visibleRuleJson")));
             cells.Append('\n').Append(Link(ObjText(button,"name"),visible+"(item)",handler+"(item)",ButtonType(button)));
             methods.Append(visible).Append("(item){this.permissionVersion;return yzp.isButtonVisible(").Append(config).Append(",item,this.readOnlyCondition);},");
-            methods.Append(handler).Append("(item){const that=this,current=this.captureListActionContext();const available=()=>current()&&that.").Append(visible)
+            // 在确认前固定父键，旧列表失效时不能用后来打开的父记录发请求。
+            methods.Append(handler).Append("(item){const that=this,current=this.captureListActionContext()")
+                .Append(child ? ",parentId=this.parent_id" : "").Append(";const available=()=>current()&&that.").Append(visible)
                 .Append("(item);if(!available())return;const entityId=item.id;this.clicked_id=entityId;").Append(ConfirmStart(button));
-            methods.Append("yzp.request({url:'/admin/sys/config_button/execute',data:{buttonId:").Append(J(id)).Append(",entityId,visibleScheme:").Append(J(ObjText(button,"visibleScheme","Normal"))).Append(",visibleRuleJson:").Append(J(ObjText(button,"visibleRuleJson"))).Append("},sendSessionId:true,method:'POST',isCurrent:current,success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,").Append(B(ObjInt(button,"isAutoCloseAfterAction")==1)).Append(",'list',current,entityId);}});").Append(ConfirmEnd(button)).Append("},");
+            methods.Append("yzp.request({url:").Append(gridButtonUrl).Append(",data:{buttonId:").Append(J(id)).Append(",entityId,visibleScheme:").Append(J(ObjText(button,"visibleScheme","Normal"))).Append(",visibleRuleJson:").Append(J(ObjText(button,"visibleRuleJson"))).Append("},sendSessionId:true,method:'POST',isCurrent:current,success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,").Append(B(ObjInt(button,"isAutoCloseAfterAction")==1)).Append(",'list',current,entityId);}});").Append(ConfirmEnd(button)).Append("},");
         }
         foreach (var button in top)
         {

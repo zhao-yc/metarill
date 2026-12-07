@@ -38,6 +38,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     internal List<string> Mixins { get; } = [];
     internal List<string> RemoteOptions { get; } = [];
     internal bool HasConfirmableButton { get; set; }
+    internal bool HasParentScopedBusinessButton { get; set; }
     internal bool UsesTextParentKeyCheck { get; set; }
     internal bool UsesInt32ParentKeyCheck { get; set; }
 

@@ -134,24 +134,35 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
         return (button, matches[0]);
     }
 
-    /// <summary>输入弹窗要求已保存记录、页面查询权限和与发布范围一致的父键。</summary>
+    /// <summary>按发布记录范围核对父键；输入弹窗额外要求已保存记录和页面查询权限。</summary>
     private async Task<OriginalBusinessButtonRequest> RequireRecordAsync(AgentPublishedButton button, OriginalBusinessButtonRequest request, HttpContext context)
     {
+        const string scopeError = "按钮的父记录标识与当前页面范围不一致";
         var input = button.InputDialog is not null;
+        var query = context.Request.Query;
         if (input)
         {
             if (button.Page.IsFunctionTable || request.Entity is { ValueKind: not JsonValueKind.Null })
                 throw new BusinessRuleException("输入弹窗只接受已保存记录的标识及已配置字段");
             // 父键沿用原 Java 判空规则，保留原文交给生成服务验证类型和父范围。
-            if (button.Page.RequiresParent ? JavaWhitespace.IsBlank(request.ParentId) : !string.IsNullOrEmpty(request.ParentId))
-                throw new BusinessRuleException("按钮的父记录标识与当前页面范围不一致");
+            if (query.ContainsKey("parentId") ||
+                (button.Page.RequiresParent ? JavaWhitespace.IsBlank(request.ParentId) : !string.IsNullOrEmpty(request.ParentId)))
+                throw new BusinessRuleException(scopeError);
             authorization.RequirePagePermission(button.Page.Id, "detail");
             request = request with { Entity = null, VisibleScheme = null, VisibleRuleJson = null };
         }
         else
         {
             RejectUnexpectedInput(request);
-            if (button.Page.RequiresParent) throw new NotSupportedException("该原按钮尚缺父范围传递协议，未执行业务。");
+            if (button.Page.RequiresParent)
+            {
+                // 普通按钮保留原正文。只接受 URL 中的单个父键，并把验证过的同一值交给业务处理器。
+                if (button.Page.IsFunctionTable || query.Count != 1 || !query.TryGetValue("parentId", out var parents) ||
+                    parents.Count != 1 || JavaWhitespace.IsBlank(parents[0]))
+                    throw new BusinessRuleException(scopeError);
+                request = request with { ParentId = parents[0] };
+            }
+            else if (query.ContainsKey("parentId")) throw new BusinessRuleException(scopeError);
         }
         long id = 0;
         if (!button.Page.IsFunctionTable)
@@ -175,10 +186,10 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
             if (!AgentActionBinding.TryRecordAccess(button, registered, out var access, out var reader))
                 throw new NotSupportedException("业务按钮缺少唯一的正式生成记录入口。");
             if (!await AgentActionBinding.ValidateRecordIfPresentAsync(
-                button, access!, reader!, id, input ? request.ParentId : null, context, authorization))
+                button, access!, reader!, id, request.ParentId, context, authorization))
             {
                 // 范围查询无结果时沿用各按钮的原提示，并统一处理消失、删除及移出可见范围。
-                throw new BusinessRuleException(input ? "当前记录不存在或无权限" : "当前记录不存在或已删除");
+                throw new BusinessRuleException(input || button.Page.RequiresParent ? "当前记录不存在或无权限" : "当前记录不存在或已删除");
             }
         }
         return request;

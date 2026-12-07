@@ -166,12 +166,15 @@ public sealed partial class DerivedRuleRecordGenerationTests
             }
             Assert.Equal(0,guard.Calls);Assert.Equal(0,handler.Calls);
             var original=new OriginalBusinessButtonRequest("86000",Transport.Id.ToString(),JsonSerializer.SerializeToElement(new{id=Transport.Id.ToString(),customerNotes="允许",customerNotesShow="允许"}));var web=services.GetRequiredService<OriginalBusinessButtonExecutor>();
-            if(webWithoutParent)await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,context));else await Assert.ThrowsAsync<NotSupportedException>(()=>web.ExecuteAsync(original,context));Assert.Equal(0,guard.Calls);Assert.Equal(0,handler.Calls);
+            var webContext=new DefaultHttpContext{RequestServices=services};
+            webContext.Request.Path="/api/admin/sys/config_button/execute";
+            await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,webContext));
+            Assert.Equal(0,guard.Calls);Assert.Equal(0,handler.Calls);
             if(constantDisplay)
             {
                 transport.DerivedValue="审计";
                 await capabilities.ValidateRecordWriteInvocationAsync("page:101:update",context,body);
-                var webError=await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,context));
+                var webError=await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,webContext));
                 var agentError=await Assert.ThrowsAsync<BusinessRuleException>(ValidateAction);
                 Assert.Equal(webError.Message,agentError.Message);
                 Assert.Contains("不允许执行该按钮",webError.Message);
@@ -180,7 +183,22 @@ public sealed partial class DerivedRuleRecordGenerationTests
             }
             transport.DerivedValue=null;
             if(webWithoutParent) await ValidateAction();
-            if(webWithoutParent){var allowed=Assert.IsType<OkObjectResult>(await web.ExecuteAsync(original,context));Assert.Equal(200,Assert.IsType<R<object>>(allowed.Value).Code);Assert.Equal(1,guard.Calls);Assert.Equal(1,handler.Calls);}
+            if(!webWithoutParent)
+            {
+                // 两个真实生成查询均收到 URL 中的父键。合成传输对其他父记录下的子行返回空集。
+                transport.HasRow=false;
+                webContext.Request.QueryString=new("?parentId=72");
+                var wrongParent=await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,webContext));
+                Assert.Equal("当前记录不存在或无权限",wrongParent.Message);
+                Assert.Contains(transport.ParentReads[^1].Values,value=>Convert.ToString(value)=="72");
+                Assert.Contains(transport.Commands[^1].Values,value=>Convert.ToString(value)=="72");
+                Assert.Equal(0,guard.Calls);Assert.Equal(0,handler.Calls);
+                transport.HasRow=true;
+                webContext.Request.QueryString=new("?parentId=71");
+            }
+            var allowed=Assert.IsType<OkObjectResult>(await web.ExecuteAsync(original,webContext));
+            Assert.Equal(200,Assert.IsType<R<object>>(allowed.Value).Code);Assert.Equal(1,guard.Calls);Assert.Equal(1,handler.Calls);
+            if(!webWithoutParent)Assert.Contains(transport.Commands[^1].Values,value=>Convert.ToString(value)=="71");
             await capabilities.ValidateRecordWriteInvocationAsync("page:101:update",context,body);var nullable=Assert.IsAssignableFrom<IGeneratedRuleRecord>(await Read("update"));Assert.True(nullable.TryGetLoadedRuleValue(ruleColumn,out var nullValue));Assert.Null(nullValue);
             transport.HasRow=false;Assert.Null(await Read("delete"));authorization.Operation="update";var missing=await Assert.ThrowsAsync<AgentTaskException>(()=>capabilities.ValidateRecordWriteInvocationAsync("page:101:update",context,body));Assert.Equal("not_applied",missing.Outcome);transport.HasRow=true;
             var count=transport.Commands.Count;authorization.Allow=false;await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read("copy"));Assert.Equal(count,transport.Commands.Count);authorization.Allow=true;
