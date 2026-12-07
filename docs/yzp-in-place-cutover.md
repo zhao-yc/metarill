@@ -136,22 +136,25 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 #### 平台配置关联 ID
 
-按原 YZP V8 `66ce0752` 建表脚本和 Metarill 发布模型，结构计划纳入六张表的 14 个旧文本关联列。
+按原 YZP V8 `66ce0752` 建表脚本、A19 历史库结构记录及 Metarill 发布模型，接管计划检查七张表的 20 个关联列。A19 涉及的六列已合入同一条接管链，仍是旧文本类型时按表锁和数据摘要流程改型。
 
 | 表 | 改为有符号 BIGINT 的关联列 |
 | --- | --- |
 | `config_page` | `config_table_id`、`parent_config_table_id`、`parent_config_page_id`、`yz_project_id` |
-| `config_column` | `config_table_id`、`yz_project_id` |
-| `config_page_column` | `config_column_id`、`config_page_id` |
+| `config_child` | `child_config_page_id` |
+| `config_column` | `config_table_id`、`yz_project_id`、`link_config_table_id`、`link_config_page_id` |
+| `config_page_column` | `config_column_id`、`config_page_id`、`link_config_table_id`、`link_config_page_id`、`combine_super_column_id` |
 | `config_index` | `config_table_id`、`yz_project_id`，均必填 |
 | `config_index_column` | `config_index_id`、`config_column_id`、`yz_project_id`，索引及项目 ID 必填 |
 | `yz_admin_type` | `yz_project_id` |
 
-原快照逐值核对有 1,746 个有效 ID 和 460 个空值。现场以 `platformReferenceIds` 的核验结果为准。可空列仅将精确空串置为 NULL。必填列保留 `NOT NULL`，发现 NULL、空串、非规范整数或越界时停止。已兼容的物理列无需改型。缺少后台类型的 `insert_user_name`、`update_user_name` 时，补为发布模型的可空 `varchar(100)`，历史行留空。
+先前 14 列的原快照逐值核对有 1,746 个有效 ID 和 460 个空值。A19 六列的历史开发库统计见[开发库六列改型](testing/platform-schema-readonly-audit.md#2026-12-07-a19-开发库六列改型)。现场以 `platformReferenceIds` 的核验结果为准。可空列仅将精确空串置为 NULL。必填列保留 `NOT NULL`，发现 NULL、空串、非规范整数或越界时停止。已兼容的物理列无需改型。缺少后台类型的 `insert_user_name`、`update_user_name` 时，补为发布模型的可空 `varchar(100)`，历史行留空。
 
 重新采集结构以包含 `config_index_column`、`yz_admin_type`，并按当前 CLI 重新预览确认。数据采集中的项目和父级 ID 按完整十进制字节比较，使文本和数值列混用时保持雪花 ID 精度。结构执行前后，用相同规则投影允许清理的旧空串。旧数据快照应使用当前 CLI 重新采集。 [MySQL 类型比较规则](https://dev.mysql.com/doc/refman/8.4/en/type-conversion.html)
 
 2026-12-08 严格 Release 编译通过，42 项结构执行和 100 项接管元数据专项离线通过。覆盖 14 列调度、必填列拒绝空串、完整长 ID 回读、两列审计补缺和重复预览零变化。实际接管及普通角色操作留待演练。
+
+合入 A19 六列后，严格 Release 编译下的 46 项结构执行和 126 项接管定向回归通过。以发布模型核对六列从 `varchar(50)` 无损改为可空 BIGINT，以及当前 BIGINT 结构重复预览无改动。子页 ID 和排序号同时改型时，分别核对 ID、原值和父页内顺序。目标库执行留待接管演练。
 
 #### 账号与角色项目归属
 
@@ -362,6 +365,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | 原按钮类型为文本，原表可能缺少 `config_custom_page_id` | 只读采集已兼容缺列。结构预览支持无损改型至可空 `INT` 及补齐可空 `BIGINT` 归属列。实际迁移及按钮权限留待演练。 |
 | 原 `config_column.is_copy`、`control_width` 为 `INT`，发布字段为文本 | 已接入可空 `varchar(50)` 改型与按原值回读核对，然后可按现场类型回填。实际改型留待演练。 |
 | 原六张配置表的 14 个关联列为文本，后台类型缺少两列审计账号名 | 已接入精确采集、无损结构计划及回读。实库改型与原配置操作留待演练。 |
+| A19 历史结构的六个子页和关联 ID 列可能为文本 | 已纳入同一结构计划，现场按物理类型决定是否改型。已为兼容 BIGINT 的列直接通过，旧文本列保留合法长 ID，仅空串置 NULL。 |
 | 原账号、角色与授权缺少项目列 | 已接入结构补齐和同一数据事务。兼容项目列按原账号与角色所属后台补齐。实际登录与角色权限留待演练。 |
 | 原文件库目录、业务引用和对象定位与发布模型不同 | 已接入结构、目录／引用回填和正文接管。支持旧本地目录与 S3／OSS 导出，按原文件 ID 切换到 C# 可读键。真实附件和旧链接仍待接管演练。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |

@@ -121,7 +121,7 @@ public sealed partial class DescendingIndexSchemaTests
             columns[index] = columns[index] with { Type = "int", Charset = null, Collation = null };
         }
 
-        // 两种 INT 改型都走同一套严格会话及依赖核验，表数据和锁仍分别模拟。
+        // 改型共用严格会话，同表多个列的模拟读取都要收到加锁通知。
         private void ConfigureNumericConversion(Func<string, int?> tableWrite)
         {
             var priorScalar = Provider.SchemaScalar;
@@ -142,7 +142,10 @@ public sealed partial class DescendingIndexSchemaTests
                     Provider.SqlMode = (string)parameters["@mode"].Value!;
                     return 0;
                 }
-                return tableWrite(sql) ?? priorWrite?.Invoke(sql, parameters) ??
+                var handled = tableWrite(sql);
+                if (sql.StartsWith("LOCK TABLES ", StringComparison.Ordinal))
+                    return priorWrite?.Invoke(sql, parameters) ?? handled;
+                return handled ?? priorWrite?.Invoke(sql, parameters) ??
                     (sql is "COMMIT" or "ROLLBACK" or "UNLOCK TABLES" or
                         "SET SESSION autocommit=0" or "SET SESSION autocommit=@value" ? 0 : null);
             };

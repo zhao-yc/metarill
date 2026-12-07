@@ -7,25 +7,34 @@ namespace Metarill.Data.Tests;
 
 public sealed partial class DescendingIndexSchemaTests
 {
-    /// <summary>实际结构入口按六表复核 14 个旧引用，保留长 ID、可空性及原注释。</summary>
+    /// <summary>平台旧引用和子页排序号可一起改型，保留长 ID、可空性及原注释。</summary>
     [Fact]
     public async Task Yzp_platform_references_preserve_bigint_precision_and_required_columns()
     {
-        var fixture = new CutoverFixture(textPlatformReferences: true);
+        var fixture = new CutoverFixture(textPlatformReferences: true, textChildSort: true);
+        var childIds = fixture.PlatformRows[("config_child", "child_config_page_id")];
+        foreach (var id in fixture.ChildSortRows.Keys)
+            childIds.TryAdd(id, null);
         using var session = Session(fixture.Provider);
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
-        Assert.Equal(14, review.PlatformReferenceIds!.Count);
-        Assert.Equal(10, review.Plan.Changes.Count(change => change.Kind == "normalizeEmptyPlatformReferenceIds"));
+        var references = Assert.IsAssignableFrom<IReadOnlyList<YzpCutoverReferenceReview>>(review.PlatformReferenceIds);
+        Assert.Equal(20, references.Count);
+        var child = Assert.Single(references, reference => reference.Table == "config_child");
+        Assert.Equal("child_config_page_id", child.Column);
+        Assert.Equal((7, 4, 1, 2), (child.Values.RowCount, child.Values.NullCount, child.Values.EmptyCount, child.Values.IdCount));
+        var sort = Assert.IsType<YzpCutoverChildSortReview>(review.ChildSortOrder);
+        Assert.Equal((7, 1, 1, 5), (sort.RowCount, sort.NullCount, sort.EmptyCount, sort.NumberCount));
+        Assert.Equal(16, review.Plan.Changes.Count(change => change.Kind == "normalizeEmptyPlatformReferenceIds"));
         Assert.Equal(4, review.Plan.Changes.Count(change => change.Kind == "convertPlatformReferenceId" &&
             change.Sql.Contains("bigint NOT NULL", StringComparison.Ordinal)));
-        Assert.All(review.PlatformReferenceIds, reference => Assert.Equal(2, reference.Values.IdCount));
+        Assert.All(references, reference => Assert.Equal(2, reference.Values.IdCount));
         Assert.Equal(0, fixture.Provider.Ddl);
         Assert.Equal("", fixture.PlatformRows[("config_page", "parent_config_page_id")][5]);
 
         var applied = await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
         Assert.True(applied.Succeeded);
-        Assert.Equal(45, applied.AppliedStatements);
+        Assert.Equal(59, applied.AppliedStatements);
         Assert.Contains("`config_index_id` bigint NOT NULL COMMENT '原配置引用'", fixture.Definition("config_index_column"));
         Assert.Contains("`insert_user_name` varchar(100)", fixture.Definition("yz_admin_type"));
         Assert.Contains("`update_user_name` varchar(100)", fixture.Definition("yz_admin_type"));

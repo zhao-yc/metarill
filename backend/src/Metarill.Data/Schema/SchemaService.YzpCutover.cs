@@ -57,8 +57,9 @@ public sealed partial class SchemaService
         var directory = references.SingleOrDefault(review => review.Table == YzpCutoverSchema.DirectoryTable &&
             review.Column == YzpCutoverSchema.DirectoryColumn)?.Values;
         var devices = references.Where(review => review.Table is "yz_manager_devices" or "yz_manager_devices_project").ToArray();
-        var sort = references.SingleOrDefault(review => review.Table == YzpCutoverSchema.ChildSortOrder.Table)?.Values;
-        var button = references.SingleOrDefault(review => review.Table == YzpCutoverSchema.ButtonType.Table)?.Values;
+        // 子页顺序及类型各自按具体列找回。排序号和子页 ID 可在同一预览中改型。
+        var sort = ValuesFor(YzpCutoverSchema.ChildSortOrder);
+        var button = ValuesFor(YzpCutoverSchema.ButtonType);
         var platform = references.Where(review => YzpCutoverSchema.PlatformReferences.Any(reference =>
             reference.Table == review.Table && reference.Column == review.Column)).ToArray();
         var options = references.Where(review => YzpCutoverSchema.IsColumnOption(review.Table, review.Column))
@@ -72,6 +73,9 @@ public sealed partial class SchemaService
                 button.BeforeSha256, button.ExpectedSha256),
             platform.Length == 0 ? null : platform,
             options.Length == 0 ? null : options);
+
+        YzpCutoverDirectoryReview? ValuesFor(YzpCutoverSchema.LegacyReference column) =>
+            references.SingleOrDefault(review => review.Table == column.Table && review.Column == column.Column)?.Values;
     }
 
     /// <summary>专用计划只接受同一现场重编译后的审查摘要，执行沿用既有结构锁、漂移检查与回执。</summary>
@@ -89,7 +93,7 @@ public sealed partial class SchemaService
     private static string ConfirmCutover(PendingPlan pending) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Version = 8,
+            Version = 9,
             pending.Identity,
             pending.Plan.Provider,
             pending.Plan.Database,

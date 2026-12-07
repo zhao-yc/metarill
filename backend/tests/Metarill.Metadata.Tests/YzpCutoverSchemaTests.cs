@@ -307,6 +307,42 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains(new("addColumn", "yz_admin_type", "update_user_name", null, "varchar(100)"), review.Changes);
     }
 
+    /// <summary>带 A19 历史类型的旧库能走统一接管，当前 BIGINT 列无需二次迁移。</summary>
+    [Fact]
+    public void Legacy_a19_references_are_converted_to_the_published_bigints()
+    {
+        var references = new (string Table, string Column)[]
+        {
+            ("config_child", "child_config_page_id"),
+            ("config_column", "link_config_table_id"),
+            ("config_column", "link_config_page_id"),
+            ("config_page_column", "link_config_table_id"),
+            ("config_page_column", "link_config_page_id"),
+            ("config_page_column", "combine_super_column_id"),
+        };
+        var source = Legacy();
+        var model = PlatformModel();
+        var tables = source.Schema.Tables.Select(table =>
+        {
+            var old = references.Where(field => field.Table == table.Name).Select(field => field.Column).ToHashSet();
+            if (old.Count == 0) return table;
+            var columns = table.Columns.Select(field => old.Contains(field.Name) ? field with { StoreType = "varchar(50)" } : field).ToArray();
+            var declaration = string.Join(",", old.Order(StringComparer.Ordinal).Select(field => $"`{field}` varchar(50) DEFAULT NULL"));
+            return table with
+            {
+                Columns = columns,
+                SnapshotDefinition = $"CREATE TABLE `{table.Name}` (`id` bigint NOT NULL,{declaration},PRIMARY KEY (`id`)) ENGINE=InnoDB",
+            };
+        }).ToArray();
+
+        var before = YzpCutoverSchemaCommand.Build(Snapshot(tables), model);
+        var changes = before.Changes.Where(change => change.Kind == "convertPlatformReferenceId").ToArray();
+        Assert.Equal(references.Length, changes.Length);
+        foreach (var field in references)
+            Assert.Contains(new YzpCutoverSchemaCommand.Change("convertPlatformReferenceId", field.Table, field.Column, "varchar(50)", "bigint"), changes);
+        Assert.DoesNotContain(YzpCutoverSchemaCommand.Build(source, model).Changes, change => change.Kind == "convertPlatformReferenceId");
+    }
+
     /// <summary>旧安全模型缺列时，使用当前发布模型补齐精确字段。</summary>
     [Fact]
     public void Legacy_security_preview_adds_project_keys_for_existing_accounts_roles_and_grants()
@@ -344,14 +380,16 @@ public sealed class YzpCutoverSchemaTests
             new("config_table_id", "bigint", true), new("parent_config_table_id", "bigint", true),
             new("parent_config_page_id", "bigint", true), new("yz_project_id", "bigint", true)),
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),
-            new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true)),
+            new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true), new("child_config_page_id", "bigint", true)),
         RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),
         RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),
         RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true),
-            new("is_copy", "varchar(50)", true), new("control_width", "varchar(50)", true)),
-        RowTable("config_page_column", new ColumnSchema("config_column_id", "bigint", true), new("config_page_id", "bigint", true)),
+            new("is_copy", "varchar(50)", true), new("control_width", "varchar(50)", true),
+            new("link_config_table_id", "bigint", true), new("link_config_page_id", "bigint", true)),
+        RowTable("config_page_column", new ColumnSchema("config_column_id", "bigint", true), new("config_page_id", "bigint", true),
+            new("link_config_table_id", "bigint", true), new("link_config_page_id", "bigint", true), new("combine_super_column_id", "bigint", true)),
         RowTable("config_index", new ColumnSchema("config_table_id", "bigint", false), new("yz_project_id", "bigint", false)),
         RowTable("config_index_column", new ColumnSchema("config_index_id", "bigint", false), new("config_column_id", "bigint", true),
             new("yz_project_id", "bigint", false)),
