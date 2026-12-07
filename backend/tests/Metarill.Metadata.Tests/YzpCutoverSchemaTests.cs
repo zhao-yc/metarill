@@ -163,6 +163,47 @@ public sealed class YzpCutoverSchemaTests
         Assert.False(plan.ReadyForApply);
     }
 
+    /// <summary>从正式发布物理模型核对四个设备引用及旧快照兼容边界。</summary>
+    [Fact]
+    public void Existing_device_bindings_report_exact_reference_conversions()
+    {
+        var source = Legacy();
+        var model = PlatformModel();
+        var before = Snapshot(source.Schema.Tables.Select(table => table.Name switch
+        {
+            "yz_manager_devices" => table with
+            {
+                Columns = table.Columns.Select(column => column.Name == "yz_manager_id"
+                    ? column with { StoreType = "varchar(50)" } : column).ToArray(),
+                SnapshotDefinition = """
+                    CREATE TABLE `yz_manager_devices` (`id` bigint NOT NULL,`yz_manager_id` varchar(50) DEFAULT NULL,`token` varchar(500),PRIMARY KEY (`id`)) ENGINE=InnoDB
+                    """,
+            },
+            "yz_manager_devices_project" => table with
+            {
+                Columns = table.Columns.Select(column => column.Name != "id"
+                    ? column with { StoreType = "varchar(50)" } : column).ToArray(),
+                SnapshotDefinition = """
+                    CREATE TABLE `yz_manager_devices_project` (`id` bigint NOT NULL,`yz_manager_id` varchar(50) DEFAULT NULL,`yz_manager_devices_id` varchar(50) DEFAULT NULL,`yz_project_id` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                    """,
+            },
+            _ => table,
+        }).ToArray());
+
+        var plan = YzpCutoverSchemaCommand.Build(before, model);
+        Assert.False(plan.ReadyForApply);
+        Assert.Equal(new YzpCutoverSchemaCommand.Change[]
+        {
+            new("convertDeviceReferenceId", "yz_manager_devices", "yz_manager_id", "varchar(50)", "bigint"),
+            new("convertDeviceReferenceId", "yz_manager_devices_project", "yz_manager_id", "varchar(50)", "bigint"),
+            new("convertDeviceReferenceId", "yz_manager_devices_project", "yz_manager_devices_id", "varchar(50)", "bigint"),
+            new("convertDeviceReferenceId", "yz_manager_devices_project", "yz_project_id", "varchar(50)", "bigint"),
+        }, plan.Changes.Where(change => change.Table.StartsWith("yz_manager_devices", StringComparison.Ordinal)));
+        var missingDevice = Snapshot(before.Schema.Tables.Where(table => table.Name != "yz_manager_devices").ToArray());
+        Assert.Contains("yz_manager_devices", Assert.Throws<InvalidOperationException>(() =>
+            YzpCutoverSchemaCommand.Build(missingDevice, model)).Message);
+    }
+
     [Fact]
     public async Task Cutover_structure_apply_rejects_an_absent_or_invalid_confirmation_before_connecting()
     {
@@ -181,6 +222,9 @@ public sealed class YzpCutoverSchemaTests
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
         RowTable("config_column"), RowTable("config_page_column"), RowTable("config_index"),
         RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true)),
+        RowTable("yz_manager_devices", new ColumnSchema("yz_manager_id", "bigint", true), new("token", "varchar(500)", true)),
+        RowTable("yz_manager_devices_project", new ColumnSchema("yz_manager_id", "bigint", true),
+            new("yz_manager_devices_id", "bigint", true), new("yz_project_id", "bigint", true)),
     ]);
 
     private static TableSchema RowTable(string name, params ColumnSchema[] columns) => new(name, [new("id", "bigint", false, true), .. columns]);

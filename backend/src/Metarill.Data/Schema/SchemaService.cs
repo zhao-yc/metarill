@@ -15,7 +15,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
 {
     private sealed record PendingPlan(SchemaChangePlan Plan, DatabaseSchema Desired, string Identity, string Signature,
         DateTimeOffset ExpiresAt, SchemaOperationScope? Operation, DatabaseSchema Before, string? CutoverPlatformFingerprint = null,
-        YzpCutoverDirectoryReview? CutoverDirectory = null)
+        IReadOnlyList<YzpCutoverReferenceReview>? CutoverReferences = null)
     {
         public bool LegacyCutover => CutoverPlatformFingerprint is not null;
     }
@@ -39,7 +39,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     /// <summary>全库预览和定向预览共用不可变计划存储及过期策略。</summary>
     private PendingPlan RegisterPlan(DatabaseSchema current, DatabaseSchema desired, IReadOnlyList<SchemaChange> changes,
         string identity, SchemaOperationScope? operation = null, string? cutoverPlatformFingerprint = null,
-        YzpCutoverDirectoryReview? cutoverDirectory = null)
+        IReadOnlyList<YzpCutoverReferenceReview>? cutoverReferences = null)
     {
         var plan = new SchemaChangePlan(Guid.NewGuid().ToString("N"), "mysql", desired.Database,
             MySqlSchemaPlanner.Fingerprint(current), MySqlSchemaPlanner.Fingerprint(desired), changes);
@@ -48,7 +48,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         foreach (var expired in _pending.Where(x => x.Value.ExpiresAt <= DateTimeOffset.UtcNow).Select(x => x.Key)) _pending.TryRemove(expired, out _);
         if (_pending.Count >= 1000) throw new InvalidOperationException("未执行计划过多，请稍后重新预览。");
         var pending = new PendingPlan(copy, desired, identity, Sign(copy), DateTimeOffset.UtcNow.AddMinutes(30), operation, current,
-            cutoverPlatformFingerprint, cutoverDirectory);
+            cutoverPlatformFingerprint, cutoverReferences);
         _pending[plan.Id] = pending;
         // 返回单独副本，已注册计划的SQL不会因调用者持有的集合而变化。
         return pending with { Plan = plan };
@@ -105,11 +105,11 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             if (isDrop)
                 await ValidateDropAsync(connection, pending.Identity, pending.Operation!.Kind, pending.Desired.Tables.Single(),
                     plan.Changes.SingleOrDefault(), cancellationToken);
-            if (pending.CutoverDirectory is not null)
-                await ApplyCutoverDirectoryAsync(connection, pending, () => applied++, cancellationToken);
+            if (pending.CutoverReferences is { Count: > 0 })
+                await ApplyCutoverReferencesAsync(connection, pending, () => applied++, cancellationToken);
             foreach (var change in pending.Plan.Changes)
             {
-                if (change.Kind is YzpCutoverSchema.DirectoryConversion or YzpCutoverSchema.DirectoryNormalization) continue;
+                if (pending.LegacyCutover && YzpCutoverSchema.IsReferenceStep(change)) continue;
                 cancellationToken.ThrowIfCancellationRequested();
                 await using var command = session.Provider.CreateCommand(connection);
                 command.CommandText = change.Sql;
@@ -121,7 +121,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 VerifyDrop(pending, actual);
             else if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
                 throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
-            if (plan.Changes.Count > 0 && !isDrop) VerifyRetainedColumnAttributes(pending.Before, actual, pending.CutoverDirectory is not null);
+            if (plan.Changes.Count > 0 && !isDrop) VerifyRetainedColumnAttributes(pending.Before, actual, pending.CutoverReferences);
             if (pending.LegacyCutover) YzpCutoverSchema.VerifyExistingTables(pending.Before, actual, plan.Changes);
             if (pending.Operation is { Kind: SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn })
                 VerifyOutsideColumns(pending.Before, actual, pending.Desired.Tables.Single().Columns.Select(column => column.Name));
@@ -351,15 +351,17 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             .SequenceEqual(after.Tables.SelectMany(table => table.Columns.Select(column => column.MySqlCharacterWidth)));
 
     /// <summary>改列后重新读取原物理属性，防止类型核验通过却丢失列注释或排序语义。</summary>
-    private static void VerifyRetainedColumnAttributes(DatabaseSchema before, DatabaseSchema after, bool convertedDirectory = false)
+    private static void VerifyRetainedColumnAttributes(DatabaseSchema before, DatabaseSchema after,
+        IReadOnlyList<YzpCutoverReferenceReview>? convertedReferences)
     {
+        var converted = convertedReferences?.Select(reference => (reference.Table, reference.Column)).ToHashSet();
         foreach (var original in before.Tables)
         {
             var current = after.Tables.SingleOrDefault(table => table.Name == original.Name);
             if (current is null) continue;
             var columns = current.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
             if (original.Columns.Any(column => columns.TryGetValue(column.Name, out var found) &&
-                (convertedDirectory && original.Name == YzpCutoverSchema.DirectoryTable && column.Name == YzpCutoverSchema.DirectoryColumn
+                (converted?.Contains((original.Name, column.Name)) == true
                     ? found.MySqlAttributes?.CharacterSet is not null || found.MySqlAttributes?.Collation is not null ||
                         (found.MySqlAttributes?.Comment ?? "") != (column.MySqlAttributes?.Comment ?? "")
                     : found.MySqlAttributes != column.MySqlAttributes)))

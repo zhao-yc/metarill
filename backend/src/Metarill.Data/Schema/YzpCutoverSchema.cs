@@ -16,6 +16,8 @@ public static partial class YzpCutoverSchema
         ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default"]),
         ("config_page_column", ["yz_project_id"]),
         ("config_index", ["is_unique"]),
+        ("yz_manager_devices", ["yz_manager_id"]),
+        ("yz_manager_devices_project", ["yz_manager_id", "yz_manager_devices_id", "yz_project_id"]),
     ];
 
     public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(
@@ -82,14 +84,23 @@ public static partial class YzpCutoverSchema
                         throw new InvalidOperationException("字段逻辑类型列与发布模型不兼容，需先核对实际列定义。");
                     return stored;
                 }
-                if (table == DirectoryTable && column == DirectoryColumn &&
-                    existing.Columns.SingleOrDefault(field => field.Name == column) is { } directory &&
-                    TryVarcharLength(directory.StoreType, out _))
+                if (FindReference(table, column) is { } reference)
                 {
-                    var converted = ConvertDirectoryColumn(current, existing, directory, configured);
-                    statements.Insert(0, converted.Change);
-                    changes.Insert(0, new(DirectoryConversion, table, column, directory.StoreType, converted.Column.StoreType));
-                    return converted.Column;
+                    var stored = reference == DirectoryReference
+                        ? existing.Columns.SingleOrDefault(field => field.Name == column)
+                        : RequiredColumn(existing, column);
+                    if (stored is not null && TryVarcharLength(stored.StoreType, out _))
+                    {
+                        var converted = ConvertReferenceColumn(current, existing, stored, configured, reference);
+                        statements.Add(converted.Change);
+                        changes.Add(new(reference.ConversionKind, table, column, stored.StoreType, converted.Column.StoreType));
+                        return converted.Column;
+                    }
+                    // 改型失败续跑时，已完成的列保留核验后的默认值和原注释。
+                    if (stored is { StoreType: "bigint", Generated: false, PrimaryKey: false } &&
+                        configured.StoreType == "bigint" && stored.Nullable == configured.Nullable &&
+                        (stored.DefaultSql is null || IsLegacyReferenceId(stored.DefaultSql)))
+                        return stored;
                 }
                 // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
                 if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)
@@ -101,7 +112,7 @@ public static partial class YzpCutoverSchema
             var target = new TableSchema(table, selected);
             var difference = Compare(target with
             {
-                Columns = selected.Where(column => !statements.Any(change => change.Kind == DirectoryConversion &&
+                Columns = selected.Where(column => !statements.Any(change => IsReferenceConversion(change) &&
                     change.Table == table && change.Column == column.Name)).ToArray()
             });
             foreach (var change in difference)
@@ -137,7 +148,8 @@ public static partial class YzpCutoverSchema
             changes.Add(new("widenColumn", manager.Name, password.Name, password.StoreType, targetPassword.StoreType));
         }
         desired.Add(passwords);
-        return new(new(current.Database, desired.ToArray()), MySqlSchemaPlanner.Fingerprint(platform), statements.ToArray(), changes.ToArray());
+        return new(new(current.Database, desired.ToArray()), MySqlSchemaPlanner.Fingerprint(platform), statements.OrderBy(change => IsReferenceConversion(change) ? 0 : 1).ToArray(),
+            changes.OrderBy(change => change.Kind is DirectoryConversion or DeviceReferenceConversion ? 0 : 1).ToArray());
 
         IReadOnlyList<SchemaChange> Compare(TableSchema expected) =>
             MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));
@@ -164,7 +176,8 @@ public static partial class YzpCutoverSchema
             var additions = changes.Where(change => change.Table == old.Name && change.Kind == "addColumn")
                 .Select(change => change.Column!).ToHashSet(StringComparer.Ordinal);
             var widen = changes.SingleOrDefault(change => change.Table == old.Name && change.Kind == "widenColumn");
-            var directory = changes.SingleOrDefault(change => change.Table == old.Name && change.Kind == DirectoryConversion);
+            var convertedColumns = changes.Where(change => change.Table == old.Name && IsReferenceConversion(change))
+                .Select(change => change.Column!);
             var oldDefinition = old.SnapshotDefinition ?? throw new InvalidOperationException("旧表缺少 CREATE 定义。");
             var newDefinition = actual.SnapshotDefinition ?? throw new InvalidOperationException("结构核验缺少 CREATE 定义。");
             var ignoredOld = new HashSet<string>(StringComparer.Ordinal);
@@ -179,7 +192,7 @@ public static partial class YzpCutoverSchema
                 ignoredOld.Add(name);
                 additions.Add(name);
             }
-            if (directory?.Column is { } converted)
+            foreach (var converted in convertedColumns)
             {
                 ignoredOld.Add(converted);
                 additions.Add(converted);

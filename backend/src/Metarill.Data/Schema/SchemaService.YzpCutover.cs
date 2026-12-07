@@ -5,7 +5,8 @@ using Metarill.Core.Metadata;
 namespace Metarill.Data.Schema;
 
 public sealed record YzpCutoverSchemaReview(SchemaChangePlan Plan, string ServerIdentity,
-    string PlatformSchemaFingerprint, string Confirmation, YzpCutoverDirectoryReview? DirectoryIds = null);
+    string PlatformSchemaFingerprint, string Confirmation, YzpCutoverDirectoryReview? DirectoryIds = null,
+    IReadOnlyList<YzpCutoverReferenceReview>? DeviceReferenceIds = null);
 
 public sealed partial class SchemaService
 {
@@ -21,12 +22,26 @@ public sealed partial class SchemaService
         var source = await ReadSchemaAsync(connection, YzpCutoverSchema.TableNames, token, requireExactNames: true);
         var plan = YzpCutoverSchema.Build(source, published);
         RequireIndexDirectionSupport(connection, plan.Desired);
-        var directory = plan.Sql.Any(change => change.Kind == YzpCutoverSchema.DirectoryConversion)
-            ? await ReadDirectoryReviewAsync(connection, token) : null;
-        var statements = directory?.Normalization is { } normalization ? [normalization, .. plan.Sql] : plan.Sql;
+        var references = new List<YzpCutoverReferenceReview>();
+        var statements = new List<SchemaChange>();
+        foreach (var change in plan.Sql)
+        {
+            if (YzpCutoverSchema.IsReferenceConversion(change))
+            {
+                var reference = YzpCutoverSchema.ReferenceFor(change);
+                var review = await ReadReferenceReviewAsync(connection, reference, token);
+                references.Add(new(reference.Table, reference.Column, review.Values));
+                if (review.Normalization is { } normalization) statements.Add(normalization);
+            }
+            statements.Add(change);
+        }
         var pending = RegisterPlan(source, plan.Desired, statements, identity, cutoverPlatformFingerprint: plan.PlatformSchemaFingerprint,
-            cutoverDirectory: directory?.Values);
-        return new(pending.Plan, identity, plan.PlatformSchemaFingerprint, ConfirmCutover(pending), directory?.Values);
+            cutoverReferences: references.AsReadOnly());
+        var directory = references.SingleOrDefault(review => review.Table == YzpCutoverSchema.DirectoryTable &&
+            review.Column == YzpCutoverSchema.DirectoryColumn)?.Values;
+        var devices = references.Where(review => review.Table != YzpCutoverSchema.DirectoryTable).ToArray();
+        return new(pending.Plan, identity, plan.PlatformSchemaFingerprint, ConfirmCutover(pending), directory,
+            devices.Length == 0 ? null : devices);
     }
 
     /// <summary>专用计划只接受同一现场重编译后的审查摘要，执行沿用既有结构锁、漂移检查与回执。</summary>
@@ -44,7 +59,7 @@ public sealed partial class SchemaService
     private static string ConfirmCutover(PendingPlan pending) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Version = 1,
+            Version = 2,
             pending.Identity,
             pending.Plan.Provider,
             pending.Plan.Database,
@@ -52,7 +67,7 @@ public sealed partial class SchemaService
             pending.Plan.DesiredFingerprint,
             pending.CutoverPlatformFingerprint,
             pending.Plan.Changes,
-            pending.CutoverDirectory,
+            pending.CutoverReferences,
             pending.Before.NoBackslashEscapes,
             pending.Before.NewTableIndexLayout,
             Existing = pending.Before.Tables.Select(table => new

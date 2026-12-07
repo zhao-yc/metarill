@@ -114,7 +114,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? FailAttempt { get; set; }
         internal int? ChangeOtherTableAt { get; set; }
 
-        internal CutoverFixture(bool textDirectory = false)
+        internal CutoverFixture(bool textDirectory = false, bool textDevices = false)
         {
             foreach (var table in YzpCutoverSchema.TableNames.Except(Foundations))
                 tables.Add(table, [new("id", "bigint", false)]);
@@ -126,7 +126,7 @@ public sealed partial class DescendingIndexSchemaTests
             tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
 
             foreach (var table in Foundations.Concat(["config_page", "config_table", "config_custom_page", "yz_role_permission", "yz_manager",
-                "config_column", "config_page_column", "config_index"]))
+                "config_column", "config_page_column", "config_index", "yz_manager_devices", "yz_manager_devices_project"]))
             {
                 Published.ConfigTables.Add(new() { Id = table, TableName = table });
                 Field(table, "id", "int64", required: true);
@@ -144,9 +144,11 @@ public sealed partial class DescendingIndexSchemaTests
             Field("config_column", "is_empty_string_default", "int32", required: true, defaultValue: "0");
             Field("config_page_column", "yz_project_id", "int64");
             Field("config_index", "is_unique", "int32");
+            AddDeviceReferences(textDevices);
             Provider.ReadSchema = Read;
             Provider.ApplyDdl = Apply;
             if (textDirectory) AddLegacyDirectory();
+            if (textDevices) ConfigureDeviceReferences();
         }
 
         private void Field(string table, string column, string type, bool required = false, string length = "", string defaultValue = "") =>
@@ -173,6 +175,8 @@ public sealed partial class DescendingIndexSchemaTests
                 tables[table][1] = tables[table][1] with { Type = "varchar(255)" };
             else if (table == "config_custom_page" && names[3] == "config_first_menu_id")
                 ApplyDirectory(sql);
+            else if (DeviceRows.ContainsKey((table, names[3])))
+                ApplyDeviceReference(sql, table, names[3]);
             else throw new InvalidOperationException("出现超出接管范围的DDL。");
             if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();
         }
@@ -190,6 +194,7 @@ public sealed partial class DescendingIndexSchemaTests
 
         private DbDataReader? Read(string sql, DbParameterCollection parameters)
         {
+            if (ReadDeviceReference(sql, parameters) is { } device) return device;
             if (ReadDirectory(sql) is { } directory) return directory;
             if (sql.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))
             {

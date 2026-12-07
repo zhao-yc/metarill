@@ -56,7 +56,7 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 ## 旧库结构预检
 
-使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、账号密码列和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
+使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、账号密码列、两张设备绑定表和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
 
 ```powershell
 metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid $yzpServerUuid > .local/yzp-cutover-schema.json
@@ -96,6 +96,17 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 执行取得结构锁后，再取当前表的写锁并复核结构、值摘要和清理范围。清理空串的账号需要该表的触发器可见权限，存在触发器、生成列副作用或目录外键依赖时需先核对。原自动更新时间列在清理时保持原值。先验证空串清理并提交，再执行改列。MySQL 改列可能释放显式表锁，执行器重新取锁后比对每个主键的目录值摘要。改列失败时，已确认提交的空串清理仍会计入回执，重新预览可继续从剩余改型执行。正式操作仍需停止旧应用写入并提前备份。[MySQL 表锁规则](https://dev.mysql.com/doc/refman/8.4/en/lock-tables.html)
 
 2026-12-08 离线回归。旧库夹具的 18 条结构操作覆盖新元数据列和基础设施。模拟连接验证同结构重新预览、错误确认、实例与结构漂移、扩宽保留原列属性、部分 DDL 执行后重跑及审核范围外的结构变化。实际扩列和存量回填继续跟踪。
+
+#### 设备与项目绑定 ID 改型
+
+结构预览按实际物理类型核对下列四个引用。已符合可空有符号 BIGINT 的列保留。旧 VARCHAR 仅接受 NULL、可无损转换的正整数或精确空串。旧快照需要重新采集，包含两张设备表。
+
+| 表 | 关联列 |
+| --- | --- |
+| `yz_manager_devices` | `yz_manager_id` |
+| `yz_manager_devices_project` | `yz_manager_id`、`yz_manager_devices_id`、`yz_project_id` |
+
+`schema-prepare` 的 `deviceReferenceIds` 为需要改型的列记录原值与预期值摘要。执行按表加锁复核，空串置 NULL 后保留完整 ID、原注释和普通索引。已有外键依赖、残缺结构和无法保留的旧值须先审查。Token、设备及项目的主键、路径和其它列均保留。单列改型失败后，重新预览将以已提交的空串清理及已完成列为基础续跑。当前已用离线夹具验证，实际旧库迁移及原 Token 登录纳入接管演练。
 
 ## 发布目录离线核对
 
@@ -198,7 +209,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | 原 `config_page.config_first_menu_id`、`yz_role_permission.config_second_menu_id` 与新后台及授权引用 | V8 两种导航规则、显式子页限制和有效资源文档可生成离线计划，事务写入已实现。实库执行及普通账号权限回放继续跟踪。 |
 | `yz_manager.password` 在 YZP 中为 `varchar(50)`，Java 使用旧盐值和 MD5，C# 使用 PBKDF2 | 旧密码验证和扩宽预检已接通。登录保留原摘要，主动改密写 PBKDF2。实际扩宽、旧账号登录和回退演练继续跟踪。 |
 | 原库缺少 `sys_session`、`sys_agent_grant`、`sys_agent_task` 等目标表 | 已纳入结构预检。实际升级补齐并核对其它必要的元数据、列及索引，记录旧会话、重新登录与新授权边界。 |
-| `yz_manager_devices.token` 两边均为可空 `varchar(500)`，所属账号 ID 类型不同 | 保留哈希和值，预检账号 ID 能否无损转换并保留设备及项目绑定。 |
+| `yz_manager_devices.token` 两边均为可空 `varchar(500)`，旧设备和项目绑定可能使用文本 ID | 四列的无损改型已接入结构计划，保留原哈希和值。实际改型及旧 Token 登录继续跟踪。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |
 
 接管演练先在副本上输出结构和数据预检，验证菜单映射、已有码值及 ID、密码登录、原设备 Token、普通角色和业务 CRUD。演练同时核对备份恢复与停止新写入后的回退。实际启用时先停止原库相关写入、取得可恢复备份，再在原库执行已验证计划并复核。保留原 YZP 业务表和历史记录。旧版业务源码与暂未映射的配置在接管清单中保留并逐项核对。旧密码升级后的数据能否由 Java 回读须随回退方案一同验证。
