@@ -129,6 +129,12 @@ public static class CrossTableStorageColumns
         return pages is [var page] ? page : null;
     }
 
+    /// <summary>实体主键随字典页隐式返回，候选页仍须证明实际父字段及范围。</summary>
+    public static bool IsImplicitDictionaryPrimaryLabel(MetadataCatalog catalog, TableMetadata target,
+        ColumnMetadata name, MetadataStoragePlan? storage = null) =>
+        name.ColumnName == "id" && name.LogicalType == "int64" &&
+        GlobalPhysicalRelationValue.IsScalar(storage ?? MetadataStoragePolicy.ForTable(catalog, target), target, name);
+
     /// <summary>有表级绑定时，只核对实际字典页的投影和范围。</summary>
     private static IEnumerable<PageMetadata> DictionaryListPages(MetadataCatalog catalog, TableMetadata target,
         ColumnMetadata name, string parentField, string? pageId = null)
@@ -137,8 +143,7 @@ public static class CrossTableStorageColumns
         var parent=columns.SingleOrDefault(column=>string.Equals(column.ColumnName,parentField,StringComparison.OrdinalIgnoreCase));
         if(parentField.Length>0&&parent is null)return [];
         // 实体主键本来就由生成页返回，仍按本层实际父字段确定唯一候选页。
-        var primaryLabel = name.ColumnName == "id" && name.LogicalType == "int64" &&
-            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog, target), target, name);
+        var primaryLabel = IsImplicitDictionaryPrimaryLabel(catalog, target, name);
         var namePages = primaryLabel ? null : ReadablePages(name.Id);
         var parentPages = parent is null ? null : ReadablePages(parent.Id);
         return catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&(pageId is null||page.Id==pageId)&&

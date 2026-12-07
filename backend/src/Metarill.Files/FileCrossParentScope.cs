@@ -107,7 +107,9 @@ internal sealed class FileCrossParentScope
             }
             else
             {
-                var required = parentColumn is null ? new[] { display.Id } : new[] { display.Id, parentColumn.Id };
+                var implicitPrimary = CrossTableStorageColumns.IsImplicitDictionaryPrimaryLabel(catalog, target, display, storage);
+                var required = new[] { implicitPrimary ? null : display, parentColumn }.OfType<ColumnMetadata>()
+                    .Select(column => column.Id).ToArray();
                 candidates = catalog.ConfigPages.Where(candidate => candidate.ConfigTableId == target.Id &&
                     required.All(id => catalog.ConfigPageColumns.Any(field => field.ConfigPageId == candidate.Id &&
                         field.ConfigColumnId == id && Readable(field))));

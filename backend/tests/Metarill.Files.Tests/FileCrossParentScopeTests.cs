@@ -93,6 +93,69 @@ public sealed class FileCrossParentScopeTests
         Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
     }
 
+    /// <summary>表级主键显示沿用原页面的实体投影，父列和候选范围仍须明确发布。</summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    [InlineData(false, 0, true)]
+    [InlineData(false, 1, true)]
+    [InlineData(true, 0, true)]
+    [InlineData(true, 1, true)]
+    public void Table_level_primary_label_reuses_the_implicit_dictionary_projection(bool shared, int dictionaryStorage,
+        bool globalDictionary = false)
+    {
+        var catalog = shared ? FileSharedCrossParentScopeTests.Catalog("string", "int64") :
+            Catalog("file_primary_label", "string", "int64");
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        var page = catalog.ConfigPages.Single(item => item.Id == "101");
+        var control = catalog.ConfigColumns.Single(column => column.Id == "15");
+        var definition = JsonNode.Parse(control.ControlDetail)!;
+        var leaf = definition["levels"]!.AsArray()[^1]!;
+        leaf["nameField"] = "ID";
+        control.ControlDetail = definition.ToJsonString();
+
+        var dictionary = catalog.ConfigTables.Single(table => table.TableName == leaf["table"]!.GetValue<string>());
+        dictionary.IsRongyu = dictionaryStorage;
+        if (globalDictionary)
+        {
+            catalog.YzAdminTypes.Add(new() { Id = "9", YzProjectId = catalog.YzProjectId });
+            foreach (var candidate in catalog.ConfigPages) candidate.YzAdminTypeId = "9";
+            dictionary.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        }
+        var published = catalog.ConfigPages.Single(item => item.ConfigTableId == dictionary.Id);
+        var primary = catalog.ConfigColumns.Single(column => column.ConfigTableId == dictionary.Id && column.ColumnName == "id");
+        var parent = catalog.ConfigColumns.Single(column => column.ConfigTableId == dictionary.Id &&
+            column.ColumnName == leaf["parentField"]!.GetValue<string>());
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == published.Id && field.ConfigColumnId == primary.Id);
+
+        var context = new FileMetadataContext([catalog]);
+        var current = Assert.Single(context.Catalogs);
+        var currentPage = current.ConfigPages.Single(item => item.Id == page.Id);
+        var scope = Assert.Single(context.PageScope(current, currentPage).Crosses);
+        Assert.Equal(shared, scope.IsShared);
+        var bound = scope.ReadBindings.Single(binding => binding.SourceColumnId == control.Id).Levels[^1];
+        Assert.Equal(published.Id, bound.PageId);
+        Assert.Equal("id", bound.NameField);
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;" });
+        using var command = new MySqlConnector.MySqlCommand();
+        Assert.Contains("enabled", bound.Condition!.BindConstants(command, session, "file_cross"));
+        Assert.Single(command.Parameters);
+
+        catalog.ConfigPages.Add(new() { Id = "993", ConfigTableId = dictionary.Id, YzProjectId = catalog.YzProjectId,
+            WhereSql = "yz_project_id=@current_yz_project_id AND enabled=0" });
+        var duplicateParent = new PageColumnMetadata
+        { Id = "994", ConfigPageId = "993", ConfigColumnId = parent.Id, IsShow = 1 };
+        catalog.ConfigPageColumns.Add(duplicateParent);
+        Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
+        catalog.ConfigPageColumns.Remove(duplicateParent);
+
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == published.Id && field.ConfigColumnId == parent.Id);
+        Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
+    }
+
     /// <summary>四种来源／父键类型冻结为逻辑范围，原目录变化不污染已发布路径。</summary>
     [Theory][InlineData("string","string")][InlineData("string","int64")][InlineData("int64","string")][InlineData("int64","int64")]
     public void Published_file_scope_has_frozen_logical_path_instead_of_fake_physical_parent(string type,string parentType)

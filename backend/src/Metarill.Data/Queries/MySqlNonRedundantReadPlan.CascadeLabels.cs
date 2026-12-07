@@ -995,8 +995,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var nameColumn=columns.Single(column=>string.Equals(column.ColumnName,name,StringComparison.OrdinalIgnoreCase));
         var parentColumn=parent.Length==0?null:columns.Single(column=>string.Equals(column.ColumnName,parent,StringComparison.OrdinalIgnoreCase));
         // 主键是业务页已有的投影，级联仍按实际字典核对父字段和发布范围。
-        var exposesPrimary = implicitPrimaryLabel && nameColumn.ColumnName == "id" &&
-            nameColumn.LogicalType == "int64" && GlobalPhysicalRelationValue.IsScalar(storage, target, nameColumn);
+        var exposesPrimary = implicitPrimaryLabel &&
+            CrossTableStorageColumns.IsImplicitDictionaryPrimaryLabel(catalog, target, nameColumn, storage);
         var required = new[] { exposesPrimary ? null : nameColumn, parentColumn }
             .OfType<ColumnMetadata>().Select(column => column.Id).ToArray();
         var allFields=columns.Select(column=>column.ColumnName).ToArray();
