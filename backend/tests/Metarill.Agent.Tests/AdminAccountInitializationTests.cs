@@ -26,21 +26,30 @@ public sealed partial class AdminAccountInitializationTests
         Assert.DoesNotContain(f.Memory.Provider.Commands,sql=>sql.StartsWith("DELETE ",StringComparison.Ordinal));
     }
 
-    /// <summary>旧Web重置不能绕过没有活跃session的有效刷新授权，拒绝后不改旧凭据或角色。</summary>
+    /// <summary>即使没有活动 Agent 会话，重置也会撤销目标账号的刷新授权，且不会撤销他人的授权。</summary>
     [Fact]
-    public async Task Existing_refresh_grant_without_agent_session_is_rejected_before_reset()
+    public async Task Existing_refresh_grant_without_agent_session_is_revoked_by_reset()
     {
-        using var f=new Fixture();f.ExistingAccount();f.Memory.Add("sys_agent_grant",("id",72L),("account_id",30L),("status","approved"),("refresh_expires_at",DateTime.UtcNow.AddHours(1)));
-        var before=JsonSerializer.Serialize(f.Memory.Provider.Rows);var business=await f.Business();
-        await Assert.ThrowsAsync<NotSupportedException>(()=>business.InitializeAsync("91"));Assert.Equal(before,JsonSerializer.Serialize(f.Memory.Provider.Rows));
+        using var f=new Fixture();f.ExistingAccount();
+        f.Memory.Add("sys_agent_grant",("id",72L),("account_id",30L),("status","approved"),("refresh_hash","目标授权摘要"),("refresh_expires_at",DateTime.UtcNow.AddHours(1)));
+        f.Memory.Add("sys_agent_grant",("id",73L),("account_id",8L),("status","approved"),("refresh_hash","其他账号摘要"),("refresh_expires_at",DateTime.UtcNow.AddHours(1)));
+        var otherGrant=JsonSerializer.Serialize(f.Memory.Row("sys_agent_grant",73));
+        var result=await(await f.Business()).InitializeAsync("91");
+        Assert.Equal("30",result.AccountId);
+        Assert.True(PasswordHasher.Verify("原初始化密码",SqlRowStore.Text(f.Memory.Row("yz_manager",30),"password")));
+        var revoked=f.Memory.Row("sys_agent_grant",72);
+        Assert.Equal("revoked",revoked["status"]);
+        Assert.Null(revoked["refresh_hash"]);
+        Assert.Equal(otherGrant,JsonSerializer.Serialize(f.Memory.Row("sys_agent_grant",73)));
     }
-    /// <summary>保留同后台账号ID与档案，只撤销目标账号的既有Web会话。</summary>
+    /// <summary>保留同后台账号 ID、档案和防重放记录，撤销目标账号的 Web 与 Agent 会话。</summary>
     [Fact]
     public async Task Existing_same_admin_account_keeps_id_profile_references_and_revokes_old_web_sessions()
     {
         using var f=new Fixture();f.ExistingAccount();f.Memory.Add("sys_session",("id",50L),("account_id",30L),("kind","web"),("expires_at",DateTime.UtcNow.AddHours(1)));
         f.Memory.Add("sys_session",("id",51L),("account_id",8L),("kind","web"),("expires_at",DateTime.UtcNow.AddHours(1)));
         f.Memory.Add("sys_session",("id",52L),("account_id",30L),("kind","agent_refresh_used"),("grant_id",72L));
+        f.Memory.Add("sys_session",("id",53L),("account_id",30L),("kind","agent"),("grant_id",72L),("expires_at",DateTime.UtcNow.AddHours(1)));
         f.Memory.Add("yz_role",("id",40L),("yz_admin_type_id",91L),("is_super",1));
         var result=await(await f.Business()).InitializeAsync("91");
         Assert.Equal("30",result.AccountId);Assert.Single(f.TargetAccounts);Assert.Single(f.TargetRoles);
@@ -48,6 +57,7 @@ public sealed partial class AdminAccountInitializationTests
         Assert.Null(f.Memory.Row("yz_manager",30)["salt"]);Assert.Null(f.Memory.Row("yz_manager",30)["old_password"]);
         Assert.NotNull(f.Memory.Row("sys_session",50)["delete_no"]);Assert.Null(f.Memory.Row("sys_session",51).GetValueOrDefault("delete_no"));
         Assert.Null(f.Memory.Row("sys_session",52).GetValueOrDefault("delete_no"));
+        Assert.NotNull(f.Memory.Row("sys_session",53)["delete_no"]);
         Assert.Null(f.Memory.WebSession.GetValueOrDefault("delete_no"));
     }
 

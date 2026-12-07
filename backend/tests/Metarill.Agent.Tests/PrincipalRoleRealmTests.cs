@@ -231,7 +231,13 @@ public sealed class PrincipalRoleRealmTests
     public async Task Agent_exchange_refresh_and_access_reject_platform_account_moved_into_business_realm()
     {
         using var f=new PrincipalRealmFixture();var device=await f.OAuth.StartDeviceAsync(AgentOAuthService.ClientId,null);
-        await f.OAuth.ApproveAsync((string)device["user_code"]!,true,await f.Identity(f.DemoProject));
+        var identity=await f.Identity(f.DemoProject);
+        f.Provider.Commands.Clear();
+        await f.OAuth.ApproveAsync((string)device["user_code"]!,true,identity);
+        // 与初始化共用账号锁，先取账号锁再读取会话身份。
+        Assert.Contains("FROM `yz_manager`",f.Provider.Commands[0]);
+        Assert.EndsWith("FOR UPDATE",f.Provider.Commands[0]);
+        Assert.Contains("FROM `sys_session`",f.Provider.Commands[1]);
         var pending=await f.OAuth.StartDeviceAsync(AgentOAuthService.ClientId,null);
         await f.OAuth.ApproveAsync((string)pending["user_code"]!,true,await f.Identity(f.DemoProject));
         var token=await f.OAuth.TokenAsync(AgentOAuthService.ClientId,AgentOAuthService.DeviceGrant,(string)device["device_code"]!,null);

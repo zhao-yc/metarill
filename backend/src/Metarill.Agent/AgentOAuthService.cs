@@ -59,6 +59,8 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
     /// <summary>人工决定只接受真实web会话和当前项目管理员，批准后项目冻结。</summary>
     public Task ApproveAsync(string userCode, bool approve, AuthenticatedIdentity identity, CancellationToken cancellationToken = default) => store.Session.InTransactionAsync(async () =>
     {
+        // 与密码重置串行。等待账号锁后再读取 Web 会话，防止重置前的会话批准新授权。
+        await store.ReadForUpdateAsync("yz_manager", new Dictionary<string, object?> { ["id"] = identity.Actor.AccountId }, cancellationToken);
         var access = await RequireWebAsync(identity, true, cancellationToken);
         var row = (await store.ReadForUpdateAsync("sys_agent_grant", new Dictionary<string, object?> { ["user_code"] = NormalizeCode(userCode) }, cancellationToken)).SingleOrDefault();
         if (row is null || Date(row, "expires_at") <= _clock.GetUtcNow().UtcDateTime || SqlRowStore.Text(row, "status") != "pending") throw new InvalidOperationException("授权已处理或过期，请重新发起。");
@@ -199,7 +201,14 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
         [ProjectAccountAccessProof.Column] = grant.GetValueOrDefault(ProjectAccountAccessProof.Column),
         ["project_id"] = SqlRowStore.Id(grant, "project_id"), ["expires_at"] = AccessExpiry(grant), ["insert_time"] = _clock.GetUtcNow().UtcDateTime }, cancellationToken);
     /// <summary>撤销授权和所有当前访问会话共享同一数据库事务。</summary>
-    private async Task RevokeGrantAsync(long id, CancellationToken token) { await store.UpdateAsync("sys_agent_grant", id, new Dictionary<string, object?> { ["status"] = "revoked", ["refresh_hash"] = null }, token); await InvalidateAccessAsync(id, token); }
+    private async Task RevokeGrantAsync(long id, CancellationToken token)
+    {
+        await MarkGrantRevokedAsync(store, id, token);
+        await InvalidateAccessAsync(id, token);
+    }
+    /// <summary>在调用方事务清除刷新摘要，并将授权标记为撤销。</summary>
+    internal static Task<int> MarkGrantRevokedAsync(SqlRowStore target, long id, CancellationToken token) =>
+        target.UpdateAsync("sys_agent_grant", id, new Dictionary<string, object?> { ["status"] = "revoked", ["refresh_hash"] = null }, token);
     /// <summary>刷新或撤权后旧访问令牌立即失效，保留已消费刷新摘要供重放检测。</summary>
     private async Task InvalidateAccessAsync(long id, CancellationToken token)
     { foreach (var session in await store.ReadForUpdateAsync("sys_session", new Dictionary<string, object?> { ["grant_id"] = id, ["kind"] = "agent" }, token)) await store.UpdateAsync("sys_session", SqlRowStore.Id(session), new Dictionary<string, object?> { ["delete_no"] = _clock.GetUtcNow().UtcDateTime }, token); }

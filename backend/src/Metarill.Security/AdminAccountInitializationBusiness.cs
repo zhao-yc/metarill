@@ -65,9 +65,9 @@ public sealed class AdminAccountInitializationBusiness(SqlRowStore store,Securit
         // Agent表协议由独立模块负责；保持账号→grant→session锁序，共享账号核心不读取OAuth表。
         if(existing is not null)await agentPolicy.PrepareAsync(store,SqlRowStore.Id(existing),token);
         var sessions=existing is null?[]:await store.ReadForUpdateAsync("sys_session",new Dictionary<string,object?>{{"account_id",SqlRowStore.Id(existing)}},token);
-        // 防重放账本须保留，其他非Web会话继续拒绝，不能绕过Agent授权策略。
+        // 保留防重放账本，统一撤销已接入的 Agent 和 Web 会话。
         sessions.RemoveAll(session=>agentPolicy.IsRetainedReplayRecord(session));
-        if(sessions.Any(session=>SqlRowStore.Text(session,"kind")!="web"))
+        if(sessions.Any(session=>SqlRowStore.Text(session,"kind")!="web"&&!agentPolicy.IsAgentAccessSession(session)))
             throw new InvalidOperationException("目标账号存在未接线的非Web会话，未执行账号初始化。");
         // 保留原非空、最长50字符配置语义；普通新账号的12字符规则不在此入口强加到原页面。
         var digest=PasswordHasher.HashInitializationConfiguration(configuredPassword);
@@ -94,8 +94,9 @@ public sealed class AdminAccountInitializationBusiness(SqlRowStore store,Securit
             values["update_time"]=now;
             if(await store.UpdateAsync("yz_manager",accountId,values,token)!=1)throw new InvalidOperationException("YZP_CONFLICT：初始化账号已变化。");
         }
+        var revokedAt=DateTime.UtcNow;
         foreach(var session in sessions)
-            if(await store.UpdateAsync("sys_session",SqlRowStore.Id(session),new Dictionary<string,object?>{{"delete_no",DateTime.UtcNow}},token)!=1)
+            if(await store.UpdateAsync("sys_session",SqlRowStore.Id(session),new Dictionary<string,object?>{{"delete_no",revokedAt}},token)!=1)
                 throw new InvalidOperationException("YZP_CONFLICT：初始化会话已变化。");
         return new(true,accountId.ToString(CultureInfo.InvariantCulture));
     }

@@ -123,13 +123,21 @@ public sealed class PlatformAdminInitializationTests
         else await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>f.Source.Session.InTransactionAsync(()=>f.Guard.PreparePlatformAdminInitializationAsync(targetId)));
         Assert.Empty(f.Target.Provider.Commands);
     }
-    /// <summary>没有活跃agent session仍可能有刷新授权；按Web重置边界拒绝，不能遗留旧CLI重新签发能力。</summary>
+    /// <summary>跨库重置仅撤销目标账号的 Agent 授权和会话，保留源账号的同编号授权。</summary>
     [Fact]
-    public async Task Refreshable_agent_grant_without_session_blocks_reset_without_mutation()
+    public async Task Cross_database_reset_revokes_target_agent_grant_and_access()
     {
         using var f=new Pair();await f.Prepare();f.Target.Account["name"]="initial-account";
-        f.Target.Add("sys_agent_grant",("id",71L),("account_id",8L),("status","approved"),("refresh_expires_at",DateTime.UtcNow.AddHours(1)));
-        var before=f.TargetSnapshot();await Assert.ThrowsAsync<NotSupportedException>(()=>f.Execute());Assert.Equal(before,f.TargetSnapshot());
+        f.Source.Add("sys_agent_grant",("id",71L),("account_id",8L),("status","approved"));
+        f.Target.Add("sys_agent_grant",("id",71L),("account_id",8L),("status","approved"),("refresh_hash","目标授权摘要"),("refresh_expires_at",DateTime.UtcNow.AddHours(1)));
+        f.Target.Add("sys_session",("id",74L),("account_id",8L),("kind","agent"),("grant_id",71L));
+        var source=f.SourceSnapshot();
+        Assert.Equal("8",(await f.Execute()).AccountId);
+        var revoked=f.Target.Row("sys_agent_grant",71);
+        Assert.Equal("revoked",revoked["status"]);
+        Assert.Null(revoked["refresh_hash"]);
+        Assert.NotNull(f.Target.Row("sys_session",74)["delete_no"]);
+        Assert.Equal(source,f.SourceSnapshot());
     }
     /// <summary>已过期或已撤销的授权不被复活；仅旧Web会话和当前密码按已确认规则处理。</summary>
     [Theory][InlineData("approved",-1)][InlineData("revoked",1)]
@@ -175,11 +183,14 @@ public sealed class PlatformAdminInitializationTests
         Assert.Equal((f.Source.PlatformProject,AdminAccountInitializationBusiness.ButtonId),Assert.Single(lease.Scopes));
         Assert.Single(f.Target.Provider.Rows["yz_manager"],row=>SqlRowStore.Text(row,"name")=="initial-account");
     }
-    /// <summary>目标提交故障不产生成功证明，不被源清理处理器吞掉，账号与角色一起回滚。</summary>
+    /// <summary>目标提交故障不产生成功证明，账号、角色、会话和授权一起回滚。</summary>
     [Fact]
     public async Task Target_commit_failure_is_not_converted_to_success()
     {
-        using var f=new Pair();await f.Prepare();var target=f.TargetSnapshot();var warnings=0;
+        using var f=new Pair();await f.Prepare();f.Target.Account["name"]="initial-account";
+        f.Target.Add("sys_agent_grant",("id",71L),("account_id",8L),("status","approved"),("refresh_hash","回滚前授权摘要"),("refresh_expires_at",DateTime.UtcNow.AddHours(1)));
+        f.Target.Add("sys_session",("id",74L),("account_id",8L),("kind","agent"),("grant_id",71L));
+        var target=f.TargetSnapshot();var warnings=0;
         f.Target.Provider.BeforeCommit=()=>throw new InvalidOperationException("受控目标提交异常");
         var business=new PlatformAdminAccountInitializationBusiness(f.Source.Store,f.Guard,_=>f.Target.Store,f.Target.Ids,new Execution(),new AgentAdminInitializationPolicy(),()=>warnings++);
         await Assert.ThrowsAsync<InvalidOperationException>(()=>business.InitializeAsync(f.Source.DemoAdmin));Assert.Equal(target,f.TargetSnapshot());Assert.Equal(0,warnings);

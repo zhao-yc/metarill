@@ -40,12 +40,11 @@ public sealed partial class FreshInstallMySqlTests
         info.Environment["METARILL_TEST_PROCESS_EVIDENCE_DIRECTORY"] = evidence;
         return await FreshHost.StartAsync(info, "/health");
     }
-    /// <summary>用真实 OAuth 授权验证当前初始化门禁，凭据和物理快照仅在内存比较。</summary>
-    private static async Task<JsonElement> VerifySplitAdminAgentGrantGuardAsync(HttpClient owner, HttpClient standalone,
-        SqlRowStore target, long accountId, string adminTypeId, object initialization)
+    /// <summary>用真实 OAuth 授权验证初始化同步撤权，凭据与防重放记录只在内存校验。</summary>
+    private static async Task<JsonElement> VerifySplitAdminAgentRevocationAsync(HttpClient owner, HttpClient standalone,
+        SqlRowStore target, long accountId, object initialization)
     {
         const string clientId = "metarill-agent-cli", tokenRoute = "/api/agent/oauth/token", meRoute = "/api/admin/sys/agent/me";
-        const string guardMessage = "该账号的Agent授权重置规则尚待确认，本次未执行初始化。";
         using var oauth = new HttpClient { BaseAddress = standalone.BaseAddress };
         var device = await OAuthFormAsync("/api/agent/oauth/device", HttpStatusCode.OK, new() { ["client_id"] = clientId });
         var userCode = device.GetProperty("user_code").GetString();
@@ -62,8 +61,7 @@ public sealed partial class FreshInstallMySqlTests
         var grantId = identity.GetProperty("grantId").ToString();
         var grantKey = long.Parse(grantId, CultureInfo.InvariantCulture);
         var grantFilter = new Dictionary<string, object?> { ["id"] = grantKey };
-        var accountFilter = new Dictionary<string, object?> { ["id"] = accountId };
-        var sessionFilter = new Dictionary<string, object?> { ["account_id"] = accountId };
+        var replayFilter = new Dictionary<string, object?> { ["account_id"] = accountId, ["kind"] = "agent_refresh_used" };
         var agentSession = Assert.Single(await target.ReadAsync("sys_session", new Dictionary<string, object?>
         {
             ["grant_id"] = grantKey, ["kind"] = "agent"
@@ -74,16 +72,12 @@ public sealed partial class FreshInstallMySqlTests
             ["expires_at"] = DateTime.UtcNow.AddMinutes(-1)
         }));
         await FreshWebHttp.SendAsync(agent, HttpMethod.Get, meRoute, expected: HttpStatusCode.Unauthorized);
-        var before = await SnapshotAsync();
-        await DeniedAsync(owner, HttpMethod.Post, "/api/admin/sys/config_button/execute", initialization, guardMessage);
-        await DeniedAsync(owner, HttpMethod.Post, "/api/admin/custom/index/init_admin", new { id = adminTypeId }, guardMessage);
-        Assert.True(JsonElement.DeepEquals(before, await SnapshotAsync()), "两个初始化入口拒绝后，目标账号、会话和授权必须保持。");
-        await FreshWebHttp.SendAsync(standalone, HttpMethod.Get, "/api/admin/sys/yz_manager/getCurrentPermissions");
-
         var refreshed = await RefreshAsync(issued, HttpStatusCode.OK);
         SetAccess(refreshed);
         await FreshWebHttp.SendAsync(agent, HttpMethod.Get, meRoute);
-        await FreshWebHttp.SendAsync(standalone, HttpMethod.Post, "/api/admin/sys/agent/revoke", new { grantId });
+        var replayBefore = JsonSerializer.SerializeToElement(Assert.Single(await target.ReadAsync("sys_session", replayFilter)));
+        await FreshWebHttp.SendAsync(owner, HttpMethod.Post, "/api/admin/sys/config_button/execute", initialization);
+        Assert.True(JsonElement.DeepEquals(replayBefore, JsonSerializer.SerializeToElement(Assert.Single(await target.ReadAsync("sys_session", replayFilter)))));
         await FreshWebHttp.SendAsync(agent, HttpMethod.Get, meRoute, expected: HttpStatusCode.Unauthorized);
         var rejected = await RefreshAsync(refreshed, HttpStatusCode.BadRequest);
         Assert.Equal("invalid_grant", rejected.GetProperty("error").GetString());
@@ -112,13 +106,6 @@ public sealed partial class FreshInstallMySqlTests
             return await response.Content.ReadFromJsonAsync<JsonElement>();
         }
 
-        async Task<JsonElement> SnapshotAsync() => JsonSerializer.SerializeToElement(new
-        {
-            Account = Assert.Single(await target.ReadAsync("yz_manager", accountFilter)),
-            Roles = (await target.ReadAsync("yz_role", new Dictionary<string, object?> { ["yz_admin_type_id"] = long.Parse(adminTypeId, CultureInfo.InvariantCulture) })).OrderBy(row => SqlRowStore.Id(row)).ToArray(),
-            Sessions = (await target.ReadIncludingDeletedAsync("sys_session", sessionFilter)).OrderBy(row => SqlRowStore.Id(row)).ToArray(),
-            Grant = Assert.Single(await target.ReadAsync("sys_agent_grant", grantFilter))
-        });
     }
     /// <summary>保留实际撤权后的授权和刷新防重放记录，复验初始化不改动它们。</summary>
     private static async Task<JsonElement> CaptureRevokedGrantAndReplayAsync(SqlRowStore target, long accountId) =>
@@ -265,8 +252,12 @@ public sealed partial class FreshInstallMySqlTests
                     platformTokenProbe.DefaultRequestHeaders.Add("loginStateId", token);
                     await RequireRevokedSessionAsync(platformTokenProbe);
 
-                    var revokedGrant = await VerifySplitAdminAgentGrantGuardAsync(owner, standalone, target, accountId, adminTypeId, initialization);
-                    // 第二次口令轮换使用真正由独立应用签发的业务库会话，而非前面的合成会话。
+                    var revokedGrant = await VerifySplitAdminAgentRevocationAsync(owner, standalone, target, accountId, initialization);
+                    await RequireRevokedSessionAsync(standalone);
+                    Assert.Equal(initializedRole, await AssertResetAsync());
+                    standalone.DefaultRequestHeaders.Remove("loginStateId");
+                    await FreshWebHttp.LoginAsync(standalone, username, previousPassword, form: true);
+                    // 接下来的口令轮换使用由独立应用签发的业务库会话。
                     var active = Assert.Single(await target.ReadAsync("sys_session", new Dictionary<string, object?> { ["account_id"] = accountId, ["kind"] = "web" }));
                     savedPassword = Guid.NewGuid().ToString("N");
                     Assert.Equal(1, await platform.UpdateAsync("yz_admin_type", admin, new Dictionary<string, object?> { ["password"] = savedPassword }));

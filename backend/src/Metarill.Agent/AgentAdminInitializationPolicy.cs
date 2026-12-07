@@ -3,20 +3,28 @@ using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 namespace Metarill.Runtime.Agent;
 
-/// <summary>授权重置规则待用户确认；明确拒绝仍可刷新授权，避免仅撤Web会话后旧CLI继续签发令牌。</summary>
+/// <summary>密码重置时撤销目标账号的有效 Agent 授权，保留已消费凭据的防重放记录。</summary>
 public sealed class AgentAdminInitializationPolicy:IAdminInitializationAgentPolicy
 {
     /// <summary>刷新消费凭据只用于检测重放，不是可认证的Agent访问会话。</summary>
     public bool IsRetainedReplayRecord(IReadOnlyDictionary<string,object?> row)=>
         SqlRowStore.Text(row,"kind")=="agent_refresh_used"&&SqlRowStore.Id(row,"grant_id")>0;
 
-    /// <summary>复用账号→grant→session锁序；只检查当前目标事务，不修改授权或会话。</summary>
+    /// <summary>识别由 Agent 管理的访问会话，允许与 Web 会话一并撤销。</summary>
+    public bool IsAgentAccessSession(IReadOnlyDictionary<string,object?> row)=>
+        SqlRowStore.Text(row,"kind")=="agent"&&SqlRowStore.Id(row,"grant_id")>0;
+
+    /// <summary>目标账号已锁定，在原事务内先撤销授权，再由账号初始化统一撤销会话。</summary>
     public async Task PrepareAsync(SqlRowStore target,long accountId,CancellationToken token)
     {
         if(target.Session.CurrentTransaction is null)throw new InvalidOperationException("Agent初始化检查必须加入目标事务。");
         var grants=await target.ReadForUpdateAsync("sys_agent_grant",new Dictionary<string,object?>{{"account_id",accountId}},token);
-        if(grants.Any(grant=>SqlRowStore.Text(grant,"status")=="approved"&&(grant.GetValueOrDefault("refresh_expires_at") is null
-            ||Convert.ToDateTime(grant["refresh_expires_at"],CultureInfo.InvariantCulture)>DateTime.UtcNow)))
-            throw new NotSupportedException("该账号的Agent授权重置规则尚待确认，本次未执行初始化。");
+        var now=DateTime.UtcNow;
+        foreach(var grant in grants.Where(grant=>SqlRowStore.Text(grant,"status")=="approved"&&(grant.GetValueOrDefault("refresh_expires_at") is not{} expiry
+            ||Convert.ToDateTime(expiry,CultureInfo.InvariantCulture)>now)))
+        {
+            if(await AgentOAuthService.MarkGrantRevokedAsync(target,SqlRowStore.Id(grant),token)!=1)
+                throw new InvalidOperationException("初始化时撤销 Agent 授权失败，请重试。");
+        }
     }
 }
