@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text.Json;
+using Metarill.Data.Relations;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -6,14 +8,50 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class RelationPropagationGenerationTests
 {
-    /// <summary>两类普通控件的显式／自动缓存生成同一静态传播入口，消费者保存仍走原服务。</summary>
+    /// <summary>显式与自动名称缓存按字典范围生成物理或混合传播，目标保存继续调用已发布计划。</summary>
     [Theory][InlineData(false,false)][InlineData(false,true)][InlineData(true,false)][InlineData(true,true)]
-    public async Task Generated_project_compiles_static_plan_and_target_hook(bool checkbox,bool automatic)
+    public async Task Generated_project_compiles_propagation_plan_and_target_hook(bool checkbox,bool automatic)
     {
-        var catalog=checkbox?DatabaseCheckboxGenerationTests.Catalog(false,automatic):MultiPageNameCacheTests.Catalog(automatic,false);var boundary=Path.Combine(Path.GetTempPath(),"metarill-propagation-generation");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        // 传播计划以已发布的项目及字典页为边界，与完整包采用相同的归属声明。
+        var catalog=RedundantMultiNameCacheTests.Published(checkbox
+            ?DatabaseCheckboxGenerationTests.Catalog(false,automatic)
+            :MultiPageNameCacheTests.Catalog(automatic,false));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-propagation-generation");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            var output=Path.Combine(directory,"generated");new CSharpGenerator().Generate(catalog,output,"Example.PropagationPlan");await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);var registration=File.ReadAllText(Path.Combine(output,"GeneratedRegistration.g.cs"));Assert.Contains("GeneratedRelationMutation",registration);Assert.Contains("RelationMutationPlan.Compile",registration);var target=File.ReadAllText(Path.Combine(output,"Services/RelationTargetService.g.cs"));Assert.Contains("AfterMutationAsync",target);Assert.DoesNotContain("AfterMutationAsync",File.ReadAllText(Path.Combine(output,"Services/RelationParentService.g.cs")));using var capabilities=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"generation-capabilities.json")));Assert.All(capabilities.RootElement.GetProperty("supportedControlSubsets").EnumerateArray(),item=>Assert.True(item.GetProperty("renamePropagationSupported").GetBoolean()));
+            const string ns="Example.PropagationPlan";
+            var model=GenerationModel.Create(catalog,ns);
+            Assert.Empty(GenerationCapabilityAudit.Collect(model));
+            var bindings=checkbox?RelationPropagationCompilation.Bindings(model):RelationPropagationCompilation.DerivedBindings(model);
+            Assert.NotEmpty(bindings);
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var target=File.ReadAllText(Path.Combine(output,"Services/RelationTargetService.g.cs"));
+            var parent=File.ReadAllText(Path.Combine(output,"Services/RelationParentService.g.cs"));
+            Assert.Contains("AfterMutationAsync",target);
+            if(checkbox)
+            {
+                var type=assembly.GetType(ns+".Generated.GeneratedRelationMutation",throwOnError:true)!;
+                var plan=Assert.IsType<RelationMutationPlan>(type.GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                Assert.Matches("^[0-9a-f]{64}$",plan.Fingerprint);
+                Assert.DoesNotContain("AfterMutationAsync",parent);
+            }
+            else
+            {
+                // 多选字典依赖父键，两个名称副本一起登记，父记录变化也触发同一传播计划。
+                var type=assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",throwOnError:true)!;
+                var plan=Assert.IsType<RelationMaintenanceCatalog>(type.GetProperty("Catalog")!.GetValue(null));
+                Assert.Contains("relation_parent",plan.MixedTargets);
+                Assert.Contains("relation_target",plan.MixedTargets);
+                Assert.Equal(new[]{"target_names","target_titles"},plan.MixedSourceColumns["relation_source"].Order());
+                Assert.Contains("AfterMutationAsync",parent);
+            }
+            using var capabilities=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"generation-capabilities.json")));
+            var subsets=capabilities.RootElement.GetProperty("supportedControlSubsets").EnumerateArray().ToArray();
+            Assert.NotEmpty(subsets);
+            Assert.All(subsets,item=>Assert.True(item.GetProperty("renamePropagationSupported").GetBoolean()));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

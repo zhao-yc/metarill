@@ -35,12 +35,7 @@ public sealed class DerivedCheckboxNamesTests
         var catalog = storage == 1 ? RedundantDerivedCheckboxTests.Catalog("relation", false, "int64") : Catalog("relation", false);
         var source = catalog.ConfigColumns.Single(column => column.Id == "25");
         var name = catalog.ConfigColumns.Single(column => column.Id == "32");
-        if (storage == 1)
-        {
-            // 列表已开放复选筛选，原候选请求需要同页的分组值来绑定表单条件。
-            var segment = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "28");
-            segment.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
-        }
+
         if (!derived)
         {
             name.Extra.Remove("isJoinColumn");

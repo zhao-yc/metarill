@@ -39,7 +39,13 @@ public sealed class RedundantDerivedCheckboxTests
     /// <summary>原来源父和候选父按各自物理键处理；只改变存储模式，不重写页面。</summary>
     internal static MetadataCatalog Catalog(string prefix,bool automatic,string parent,bool nested=false)
     {
-        var c=DerivedCheckboxNamesTests.Catalog(prefix,automatic);c.ConfigTables.Single(t=>t.Id=="2").IsRongyu=1;foreach(var column in c.ConfigColumns.Where(x=>x.ConfigTableId is "2" or "3"&&x.ColumnName=="parent_id"))column.LogicalType=parent;
+        var c=DerivedCheckboxNamesTests.Catalog(prefix,automatic);
+        c.ConfigTables.Single(t=>t.Id=="2").IsRongyu=1;
+        foreach(var column in c.ConfigColumns.Where(x=>x.ConfigTableId is "2" or "3"&&x.ColumnName=="parent_id"))
+            column.LogicalType=parent;
+        // 原列表启用复选筛选时，需要同页的分组筛选值来证明候选范围。
+        c.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="28")
+            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         if(nested)
         {
             c.ConfigTables.Single(t=>t.Id=="4").IsRongyu=0;c.ConfigColumns.Single(x=>x.Id=="42").Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("brand.label")};c.ConfigTables.Add(new(){Id="6",YzProjectId=c.YzProjectId,TableName=prefix+"_brand",IsRongyu=1});c.ConfigColumns.AddRange([new(){Id="61",ConfigTableId="6",YzProjectId=c.YzProjectId,ColumnName="id",LogicalType="int64",IsDbNotNull=1},new(){Id="62",ConfigTableId="6",YzProjectId=c.YzProjectId,ColumnName="label",LogicalType="string"},new(){Id="63",ConfigTableId="6",YzProjectId=c.YzProjectId,ColumnName="yz_project_id",LogicalType="int64"},new(){Id="64",ConfigTableId="6",YzProjectId=c.YzProjectId,ColumnName="delete_no",LogicalType="datetime"},new(){Id="45",ConfigTableId="4",YzProjectId=c.YzProjectId,ColumnName="brand_id",LogicalType="int64",LinkConfigTableId="6"}]);c.ConfigPages.Add(new(){Id="601",ConfigTableId="6",YzProjectId=c.YzProjectId,YzAdminTypeId="5",WhereSql="yz_project_id=@current_yz_project_id"});c.ConfigPageColumns.AddRange([new(){Id="60162",ConfigPageId="601",ConfigColumnId="62",YzProjectId=c.YzProjectId,IsShow=1,IsEdit=1},new(){Id="40145",ConfigPageId="401",ConfigColumnId="45",YzProjectId=c.YzProjectId,IsShow=1,IsEdit=1}]);
