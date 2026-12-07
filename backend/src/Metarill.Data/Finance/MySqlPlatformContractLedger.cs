@@ -8,7 +8,7 @@ namespace Metarill.Data.Finance;
 public sealed record ContractPaymentPlanBalance(long Id, decimal Amount, decimal? Received, int? Status);
 
 /// <summary>原 YZP 商务表的 MySQL 持久化，所有读取和更新沿传入的写事务执行。</summary>
-public static class MySqlPlatformContractLedger
+public static partial class MySqlPlatformContractLedger
 {
     /// <summary>锁固定平台项目行，锁由事务统一释放。</summary>
     public static async Task LockProjectAsync(DbTransaction transaction, long projectId, CancellationToken token)

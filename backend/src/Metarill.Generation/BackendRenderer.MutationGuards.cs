@@ -70,7 +70,9 @@ internal static partial class BackendRenderer
             && table.Source.Id == "1675764388766908417" && table.Source.TableName == "config_button";
         var platformCustomPage = model.Catalog.YzProjectId == "1608097412978577409"
             && table.Source.Id == "2062361618091741184" && table.Source.TableName == "config_custom_page";
+        var (ledgerFields, derivedFields) = PlatformLedgerFields(table, model.Catalog.YzProjectId);
         var columns = table.Columns.Where(column => SecurityValueNames.Contains(column.Source.ColumnName)
+            || ledgerFields.Contains(column.Source.ColumnName)
             || platformButton && column.Source.ColumnName is ("config_custom_page_id" or "config_page_id" or "config_table_id")
             || platformCustomPage && CustomPagePermissionPolicy.Fields.Contains(column.Source.ColumnName)
             || platformTableConfig && column.Source.ColumnName is ("is_rongyu" or "table_name")
@@ -83,6 +85,11 @@ internal static partial class BackendRenderer
             .Concat(table.Pages.SelectMany(page => SafeGuardScopes(model, page).Select(scope => scope.Column)))
             .Where(column => !NonRedundantCrossParentCompilation.IsSlot(model, table, column)).Distinct().ToArray();
         var values = string.Join("\n", columns.Select(column => $"            [{Literal(column.Source.ColumnName)}] = entity.{column.Property},"));
+        var setter = derivedFields.Length == 0 ? null : BuildLedgerSetter(table, derivedFields);
+        var initializer = new List<string>();
+        if (business) initializer.Add("BusinessButtonId = businessButtonId");
+        if (setter is not null) initializer.Add("SetDerivedValue = (name, value) => SetLedgerValue(entity, submitted, name, value)");
+        var validationInitializer = initializer.Count == 0 ? "" : " { " + string.Join(", ", initializer) + " }";
         return $$"""
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues({{table.EntityType}} entity) => guards.Any()
@@ -109,10 +116,10 @@ internal static partial class BackendRenderer
 {{(TrustedSecurityServiceCompilation.Applies(model,table) ? "        SecurityRealmMutationGuard.RequirePrepared(guards,session.CurrentTransaction,\""+table.Source.TableName+"\",entity.Id,actor,operation is RecordMutationOperation.Create or RecordMutationOperation.Copy,operation==RecordMutationOperation.Delete);" : "        if (!guards.Any()) return;")}}
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入复核要求当前事务。");
         var validation = new RecordMutationValidation(pageId, "{{table.Source.TableName}}", operation, entity.Id, actor,
-            original ?? EmptyMutationScope, MutationScopeValues(entity), new HashSet<string>(submitted, StringComparer.Ordinal), transaction){{(business?" { BusinessButtonId = businessButtonId }":"")}};
+            original ?? EmptyMutationScope, MutationScopeValues(entity), new HashSet<string>(submitted, StringComparer.Ordinal), transaction){{validationInitializer}};
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
 
-""";
+""" + setter;
     }
 }

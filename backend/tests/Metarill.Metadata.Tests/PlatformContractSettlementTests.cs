@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
@@ -13,6 +14,7 @@ public sealed class PlatformContractSettlementTests
 {
     private const string Receipt = "project_payment_record";
     private const string Plan = "project_payment_plan";
+    private const string Bank = "bank_transaction";
     private const long Id = 9007199254740993L, Old = Id + 1, New = Id + 2;
     private static readonly RuntimeActor Actor = new(1, "商务", false, "1608097412978577409", "2");
     private static readonly IReadOnlyDictionary<string, object?> NoFields = new Dictionary<string, object?>();
@@ -91,25 +93,182 @@ public sealed class PlatformContractSettlementTests
         fixture.Verify(commits: 1, rollbacks: 0);
     }
 
+    [Fact]
+    public async Task LinkedReceiptUsesOriginalQueryPermissionAndOnlyRemainingCredit()
+    {
+        using var fixture = new Fixture();
+        fixture.ExpectProjectLock();
+        fixture.ExpectIncome(Old, 1, 100m, "流水单号");
+        fixture.ExpectLinkedPayments(Old, Id, 65m, DBNull.Value);
+        fixture.ExpectReference(Receipt, DBNull.Value);
+        fixture.ExpectReference(Receipt, DBNull.Value);
+
+        await fixture.Session.InTransactionAsync(async () =>
+        {
+            await fixture.PrepareAsync(Receipt, RecordMutationOperation.Update);
+            await fixture.ValidateAsync(Receipt, RecordMutationOperation.Update,
+                original: Payment(Old.ToString(), 20), current: Payment($" {Old} ", 35, "伪造名称"));
+            await fixture.NotifyAsync(Receipt);
+            return true;
+        });
+
+        Assert.Equal(new[] { ("2096805771277705217", "list") }, fixture.PagePermissions);
+        Assert.Equal(Old.ToString(), fixture.Derived["bank_transaction_id"]);
+        Assert.Equal("流水单号", fixture.Derived["bank_transaction_transaction_no"]);
+        fixture.Verify(commits: 1, rollbacks: 0);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task ClearingBankLinkKeepsExplicitNullAndEmptySeparate(string? value)
+    {
+        using var fixture = new Fixture();
+        fixture.ExpectProjectLock();
+        fixture.ExpectReference(Receipt, DBNull.Value);
+        fixture.ExpectReference(Receipt, DBNull.Value);
+        await fixture.Session.InTransactionAsync(async () =>
+        {
+            await fixture.PrepareAsync(Receipt, RecordMutationOperation.Update);
+            await fixture.ValidateAsync(Receipt, RecordMutationOperation.Update, Payment(Old.ToString(), 25), Payment(value, 25, "旧编号"));
+            await fixture.NotifyAsync(Receipt);
+            return true;
+        });
+        Assert.Single(fixture.PagePermissions);
+        Assert.Equal(value, fixture.Derived["bank_transaction_transaction_no"]);
+        fixture.Verify(commits: 1, rollbacks: 0);
+    }
+
+    [Fact]
+    public async Task DeletingLinkedReceiptWithoutBankPermissionRollsBackBeforeReadingFinancialData()
+    {
+        using var fixture = new Fixture { DenyBankQuery = true };
+        fixture.ExpectProjectLock();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Session.InTransactionAsync(async () =>
+        {
+            await fixture.PrepareAsync(Receipt, RecordMutationOperation.Delete);
+            await fixture.ValidateAsync(Receipt, RecordMutationOperation.Delete, Payment(Old.ToString(), 15));
+            return true;
+        }));
+        fixture.Verify(commits: 0, rollbacks: 1);
+    }
+
+    [Theory]
+    [InlineData("35.001", "最多保留两位小数", false)]
+    [InlineData("35.01", "累计回款金额不能超过", true)]
+    public async Task InvalidReceiptRollsBackBeforeWritingDerivedValues(string value, string warning, bool readSums)
+    {
+        using var fixture = new Fixture();
+        fixture.ExpectProjectLock();
+        fixture.ExpectIncome(Old, 1, 100m, "流水单号");
+        if (readSums) fixture.ExpectLinkedPayments(Old, Id, 65m);
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => fixture.Session.InTransactionAsync(async () =>
+        {
+            await fixture.PrepareAsync(Receipt, RecordMutationOperation.Create);
+            await fixture.ValidateAsync(Receipt, RecordMutationOperation.Create, current: Payment(Old.ToString(), decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture)));
+            return true;
+        }));
+        Assert.Contains(warning, error.Message);
+        Assert.Empty(fixture.Derived);
+        fixture.Verify(commits: 0, rollbacks: 1);
+    }
+
+    [Fact]
+    public async Task BankMoveRecalculatesBothAccountsAndRetainsSourceFields()
+    {
+        using var fixture = new Fixture();
+        var time = new DateTime(2026, 1, 1, 9, 1, 0);
+        fixture.ExpectProjectLock();
+        fixture.ExpectBankName(New, "新账户");
+        fixture.ExpectLinkedPayments(Id, null, 85m);
+        fixture.ExpectEntries(Old);
+        fixture.ExpectLatest(Old, DBNull.Value, DBNull.Value);
+        fixture.ExpectEntries(New, [8L, time, 70m, 30m, 0m, 0, "A", 1],
+            [9L, time, 100m, 0m, 100m, 1, "A", 2], [7L, time.AddDays(1), 60m, 10m, 0m, 0, DBNull.Value, DBNull.Value]);
+        fixture.ExpectOrder(9, 0);
+        fixture.ExpectOrder(8, 1);
+        fixture.ExpectLatest(New, 60m, time.AddDays(1));
+
+        await fixture.Session.InTransactionAsync(async () =>
+        {
+            await fixture.PrepareAsync(Bank, RecordMutationOperation.Update);
+            await fixture.ValidateAsync(Bank, RecordMutationOperation.Update,
+                original: Entry(Old, time, "原导入文件"), current: Entry(New, time, "伪造文件"));
+            await fixture.NotifyAsync(Bank);
+            return true;
+        });
+
+        Assert.Equal("原导入文件", fixture.Derived["source_file"]);
+        Assert.Equal("新账户", fixture.Derived["bank_account_name"]);
+        Assert.Equal(1, fixture.Derived["direction"]);
+        Assert.Equal(0m, fixture.Derived["debit_amount"]);
+        fixture.Verify(commits: 1, rollbacks: 0);
+    }
+
+    [Fact]
+    public async Task LinkedBankTransactionCannotBeDeletedEvenIfLinkedAmountIsNull()
+    {
+        using var fixture = new Fixture();
+        fixture.ExpectProjectLock();
+        fixture.ExpectLinkedPayments(Id, null, DBNull.Value);
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => fixture.Session.InTransactionAsync(async () =>
+        {
+            await fixture.PrepareAsync(Bank, RecordMutationOperation.Delete);
+            await fixture.ValidateAsync(Bank, RecordMutationOperation.Delete, original: Entry(Old, DateTime.Today, "导入"));
+            return true;
+        }));
+        Assert.Contains("流水已关联回款", error.Message);
+        fixture.Verify(commits: 0, rollbacks: 1);
+    }
+
+    private static Dictionary<string, object?> Payment(string? reference, decimal? amount, string? label = null) => new()
+    {
+        ["bank_transaction_id"] = reference, ["payment_amount"] = amount, ["bank_transaction_transaction_no"] = label
+    };
+
+    private static Dictionary<string, object?> Entry(long account, DateTime time, string file) => new()
+    {
+        ["bank_account_id"] = account.ToString(), ["transaction_time"] = time, ["bank_account_name"] = null, ["direction"] = 2,
+        ["debit_amount"] = null, ["credit_amount"] = 100m, ["balance"] = 100m, ["source_file"] = file,
+        ["source_sheet"] = null, ["source_row"] = 5, ["transaction_order"] = 1, ["import_fingerprint"] = "固定指纹"
+    };
+
     /// <summary>脚本化数据库验证 SQL、完整 ID、锁定读、写入顺序和事务归属，不连接实库。</summary>
-    private sealed class Fixture : IDatabaseProvider, IDisposable
+    private sealed class Fixture : IDatabaseProvider, IRuntimeAuthorization, IDisposable
     {
         private readonly Queue<Func<DbCommand, object>> steps = new();
         private readonly Metarill.Runtime.Finance.PlatformContractSettlement business;
         private int commits, rollbacks;
         public DatabaseSession Session { get; }
+        public bool DenyBankQuery { get; init; }
+        public List<(string Page, string Operation)> PagePermissions { get; } = [];
+        public Dictionary<string, object?> Derived { get; } = new();
 
         public Fixture()
         {
             Session = new(new() { Provider = "mysql", ExpectedDatabase = "offline", ConnectionString = "Database=offline" }, null, this);
-            business = new(Session);
+            business = new(Session, this);
+        }
+
+        public RuntimeActor RequireActor() => Actor;
+        public void RequirePagePermission(string pageId, string operation)
+        {
+            PagePermissions.Add((pageId, operation));
+            if (DenyBankQuery) throw new UnauthorizedAccessException("无银行流水查询权限");
         }
 
         public Task PrepareAsync(string table, RecordMutationOperation operation, RuntimeActor? actor = null) =>
             business.BeforeMutationAsync(new("10", table, operation, actor ?? Actor, Session.CurrentTransaction!));
 
-        public Task ValidateAsync(string table, RecordMutationOperation operation) =>
-            business.BeforeWriteAsync(new("10", table, operation, Id, Actor, NoFields, NoFields, new HashSet<string>(), Session.CurrentTransaction!));
+        public Task ValidateAsync(string table, RecordMutationOperation operation, IReadOnlyDictionary<string, object?>? original = null,
+            IReadOnlyDictionary<string, object?>? current = null)
+        {
+            var fallback = table == Receipt ? Payment(null, null) : NoFields;
+            return business.BeforeWriteAsync(new("10", table, operation, Id, Actor, original ?? fallback, current ?? fallback, new HashSet<string>(), Session.CurrentTransaction!)
+            {
+                SetDerivedValue = (name, value) => Derived[name] = value
+            });
+        }
 
         public Task NotifyAsync(string table, bool delete = false) =>
             business.BeforeCommitAsync(new("10", table, Id, Actor.ProjectId, NoFields, delete, Session.CurrentTransaction!));
@@ -130,6 +289,24 @@ public sealed class PlatformContractSettlementTests
 
         public void ExpectPlanUpdate(long id, decimal amount, int status, int affected = 1) =>
             Expect("UPDATE project_payment_plan SET received_amount", affected, ("@id", id), ("@amount", amount), ("@status", status));
+
+        public void ExpectIncome(long id, int direction, decimal credit, string label) =>
+            Expect("SELECT direction, credit_amount, transaction_no", Rows([typeof(int), typeof(decimal), typeof(string)], [direction, credit, label]), ("@id", id));
+
+        public void ExpectLinkedPayments(long bankId, long? exclude, params object[] amounts) =>
+            Expect("id <> @excluded", Rows([typeof(decimal)], amounts.Select(amount => new[] { amount }).ToArray()),
+                ("@bank", bankId.ToString()), ("@excluded", (object?)exclude ?? DBNull.Value));
+
+        public void ExpectBankName(long id, string name) => Expect("SELECT name FROM bank_account", name, ("@id", id));
+
+        public void ExpectEntries(long accountId, params object[][] rows) => Expect("WHERE bank_account_id = @account",
+            Rows([typeof(long), typeof(DateTime), typeof(decimal), typeof(decimal), typeof(decimal), typeof(int), typeof(string), typeof(int)], rows),
+            ("@account", accountId.ToString()));
+
+        public void ExpectOrder(long id, int order) => Expect("UPDATE bank_transaction SET transaction_order", 1, ("@id", id), ("@order", order));
+
+        public void ExpectLatest(long account, object balance, object time) => Expect("UPDATE bank_account SET latest_balance", 1,
+            ("@id", account), ("@balance", balance), ("@time", time));
 
         private void Expect(string sql, object result, params (string Name, object Value)[] parameters) => steps.Enqueue(command =>
         {

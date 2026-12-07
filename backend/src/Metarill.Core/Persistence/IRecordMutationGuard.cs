@@ -24,6 +24,8 @@ public sealed record RecordMutationValidation(string PageId, string TableName, R
 {
     /// <summary>与准备阶段同一按钮，宿主不能把它解释为页面修改授权。</summary>
     [System.Text.Json.Serialization.JsonIgnore] public string? BusinessButtonId { get; init; }
+    /// <summary>固定平台表由生成服务提供窄派生列写入器，调用方无法指定允许修改的字段。</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Action<string, object?>? SetDerivedValue { get; init; }
 }
 
 /// <summary>宿主可在首次记录锁之前取得聚合范围锁，未注册守卫的普通应用保持原写入流程。</summary>

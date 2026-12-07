@@ -1,27 +1,31 @@
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Metarill.Core.Persistence;
+using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Finance;
 
 namespace Metarill.Runtime.Finance;
 
 /// <summary>在原写入事务内汇总回款与付款计划，合同和银行业务共用固定的平台项目行锁。</summary>
-public sealed class PlatformContractSettlement(DatabaseSession platform) : IRecordMutationGuard, IRecordMutationObserver
+public sealed partial class PlatformContractSettlement(DatabaseSession platform, IRuntimeAuthorization authorization) : IRecordMutationGuard, IRecordMutationObserver
 {
     private const string ProjectId = "1608097412978577409";
     private const long ProjectKey = 1608097412978577409L;
     private const string Contract = "project_contract";
     private const string Receipt = "project_payment_record";
     private const string Plan = "project_payment_plan";
+    private const string BankTransaction = "bank_transaction";
+    private const string BankAccount = "bank_account";
     private readonly ConditionalWeakTable<DbTransaction, MutationState> states = new();
 
     private sealed class MutationState
     {
         public Dictionary<(string Table, long Id), long?> PreviousContracts { get; } = new();
+        public Dictionary<long, (long? Previous, long? Current)> BankAccounts { get; } = new();
     }
 
-    public bool RequiresWriteValidation(string tableName) => tableName is Receipt or Plan;
+    public bool RequiresWriteValidation(string tableName) => tableName is Receipt or Plan or BankTransaction or BankAccount;
     public bool CanBufferScalarAppend(string tableName) => !UsesLedgerLock(tableName);
     public bool CanBufferScalarAppend(string pageId, string tableName) => CanBufferScalarAppend(tableName);
 
@@ -42,6 +46,20 @@ public sealed class PlatformContractSettlement(DatabaseSession platform) : IReco
         if (!Owns(validation.Actor.ProjectId, transaction) || !RequiresWriteValidation(validation.TableName)) return;
 
         var state = RequirePrepared(transaction);
+        if (validation.TableName == BankTransaction)
+        {
+            state.BankAccounts.Add(validation.RecordId, await ValidateBankTransactionAsync(validation, cancellationToken));
+            return;
+        }
+        if (validation.TableName == BankAccount)
+        {
+            await ValidateBankAccountAsync(validation, cancellationToken);
+            return;
+        }
+
+        if (validation.TableName == Receipt)
+            await ValidateBankLinkAsync(validation, cancellationToken);
+
         var previous = validation.Operation is RecordMutationOperation.Update or RecordMutationOperation.Delete
             ? await MySqlPlatformContractLedger.ReadContractAsync(transaction, validation.TableName, validation.RecordId, cancellationToken)
             : null;
@@ -55,6 +73,19 @@ public sealed class PlatformContractSettlement(DatabaseSession platform) : IReco
         if (!Owns(context.ProjectId, transaction) || !RequiresWriteValidation(context.TableName)) return;
 
         var state = RequirePrepared(transaction);
+        if (context.TableName == BankAccount)
+        {
+            if (!context.IsDelete) await RecalculateBankAsync(transaction, context.RecordId, cancellationToken);
+            return;
+        }
+        if (context.TableName == BankTransaction)
+        {
+            if (!state.BankAccounts.Remove(context.RecordId, out var accounts))
+                throw new InvalidOperationException("银行流水缺少写入前的账户归属。");
+            foreach (var accountId in new[] { accounts.Previous, accounts.Current }.OfType<long>().Distinct().Order())
+                await RecalculateBankAsync(transaction, accountId, cancellationToken);
+            return;
+        }
         if (!state.PreviousContracts.Remove((context.TableName, context.RecordId), out var previous))
             throw new InvalidOperationException("商务结算缺少写入前的合同归属。");
 
@@ -66,7 +97,7 @@ public sealed class PlatformContractSettlement(DatabaseSession platform) : IReco
     private bool Owns(string projectId, DbTransaction transaction) =>
         projectId == ProjectId && ReferenceEquals(platform.CurrentTransaction, transaction);
 
-    private static bool UsesLedgerLock(string tableName) => tableName is Contract or Receipt or Plan or "bank_transaction" or "bank_account";
+    private static bool UsesLedgerLock(string tableName) => tableName is Contract or Receipt or Plan or BankTransaction or BankAccount;
 
     private MutationState RequirePrepared(DbTransaction transaction) => states.TryGetValue(transaction, out var state)
         ? state : throw new InvalidOperationException("商务结算必须先取得项目行锁。");
