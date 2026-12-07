@@ -41,6 +41,7 @@ const standard = [
  ['insert_manager_real_name','创建姓名','string',true],['update_manager_real_name','修改姓名','string',true],
  ['delete_no','删除时间','datetime',true]
 ];
+const appearanceThemeId='2119765246326476800';
 const excludedTables = new Set(['config_first_menu','config_second_menu','yz_yzp_version']);
 const copyTableId='1762697476550234114',copyTableMenuPageId='2092484830187962370',copyTableMenuFieldId='1762697713180282881';
 let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(t=>({...t, yzProjectId:projectId, configFirstMenuId:undefined, configFirstMenuName:undefined}));
@@ -68,10 +69,16 @@ function logical(c) {
  if(type==='json')return 'json';
  return 'string';
 }
-function addColumn(table,name,label,type='string',nullable=true,length='255') {
+function addColumn(table,name,label,type='string',nullable=true,length='255',physicalType=null) {
  let c=columns.find(c=>c.configTableId===table.id&&c.columnName===name);
- if(!c){c={id:id('column:'+table.tableName+':'+name),configTableId:table.id,configTableName:table.name,columnName:name,name:label,yzProjectId:projectId,sortNo:columns.filter(x=>x.configTableId===table.id).length*10};columns.push(c);}
- c.logicalType=type;c.isDbNotNull=nullable?0:1;c.columnLength=String(length);c.defaultValue='';return c;
+ if(!c){
+  // 主题字段后增于已发布账号列，已有系统字段的排序沿原编号。
+  const sortNo=columns.filter(x=>x.configTableId===table.id&&x.id!==appearanceThemeId).length*10;
+  c={id:id('column:'+table.tableName+':'+name),configTableId:table.id,configTableName:table.name,columnName:name,name:label,yzProjectId:projectId,sortNo};columns.push(c);
+ }
+ c.logicalType=type;
+ if(physicalType)c.columnType=physicalType;
+ c.isDbNotNull=nullable?0:1;c.columnLength=String(length);c.defaultValue='';return c;
 }
 for(const t of tables) {
  // 复制表是原无记录功能页，四个输入来自原配置，无需建立实体表或附加系统列。
@@ -93,7 +100,12 @@ for(const t of tables) {
  if(t.tableName==='config_table')addColumn(t,'scope_kind','数据归属模式','string',true,'30');
  if(t.tableName==='yz_role_permission'){addColumn(t,'config_page_id','页面','int64',true,'');addColumn(t,'config_menu_id','菜单','int64',true,'');addColumn(t,'config_button_id','按钮','int64',true,'');}
  if(t.tableName==='config_index')addColumn(t,'is_unique','唯一索引','int32',true,'');
- if(t.tableName==='config_column'){addColumn(t,'logical_type','逻辑类型','string',false,'30');addColumn(t,'precision','数值精度','int32',true,'');addColumn(t,'scale','小数位数','int32',true,'');}
+ if(t.tableName==='config_column'){
+  addColumn(t,'logical_type','逻辑类型','string',false,'30');
+  addColumn(t,'precision','数值精度','int32',true,'');
+  addColumn(t,'scale','小数位数','int32',true,'');
+  addColumn(t,'is_empty_string_default','显式空串默认值','int32',false,'','int').sortNo=1000;
+ }
  if(t.tableName==='yz_manager') {const p=columns.find(c=>c.configTableId===t.id&&c.columnName==='password');p.columnLength='255';}
 }
 function newTable(tableName,name,specs,pageId=null) {
@@ -123,7 +135,8 @@ Object.assign(customRoot,{columnType:'bigint',sortNo:90,controlKind:'List',joinT
 const customAdminField=oldPageColumns.find(field=>field.configPageId===customPageId&&field.configColumnId===customPageAdmin.id);
 if(customAdminField)customAdminField.isAutoPostBack=1;
 else oldPageColumns.push({configPageId:customPageId,configColumnId:customPageAdmin.id,isAutoPostBack:1});
-oldPageColumns.push({id:customMenuFieldId,configPageId:customPageId,configColumnId:customMenuColumnId,sortNo:91,isInEdit:1,isInGrid:1});
+oldPageColumns.push({id:customMenuFieldId,configPageId:customPageId,configColumnId:customMenuColumnId,
+ controlDetail:JSON.stringify({optionDetailField:'yz_admin_type_id'}),sortNo:91,isInEdit:1,isInGrid:1});
 // 旧一级菜单选择页继续采用原单选列表模板，数据来自合并后同项目的一级目录。
 const copyMenuPage=input.configPages.find(p=>p.id===copyTableMenuPageId);
 const copyMenuField=columns.find(c=>c.id===copyTableMenuFieldId&&c.configTableId===copyTableId);
@@ -144,8 +157,14 @@ for(const [oldId,columnName] of [
 }
 for(const p of pages)if(['yz_role_permission','config_index','config_index_column'].includes(tables.find(t=>t.id===p.configTableId)?.tableName))Object.assign(p,{isNew:0,isSave:0,isUpdate:0,isDelete:0});
 menus.push({id:id('menu:workbench'),name:'菜单',parentMenuId:input.configFirstMenus[0].id,kind:'GENERATED_PAGE',configPageId:'2200000000000099000',yzAdminTypeId:adminId,yzProjectId:projectId,sortNo:35});
-newTable('sys_session','登录会话',[['account_id','账号','int64',false],['token_hash','令牌摘要','string',false,'64'],['expires_at','过期时间','datetime',false],['kind','授权类型','string',false,'20'],['grant_id','设备授权','int64'],['project_id','授权项目','int64']]);
-newTable('sys_agent_grant','Agent设备授权',[['account_id','账号','int64'],['project_id','项目','int64',false],['device_code_hash','设备码摘要','string',false,'64'],['user_code','用户码','string',false,'16'],['client_name','设备名称','string',false,'100'],['status','授权状态','string',false,'20'],['expires_at','过期时间','datetime',false],['refresh_hash','刷新摘要','string',true,'64'],['client_id','客户端','string',true,'100'],['last_poll_at','上次轮询','datetime'],['poll_interval_seconds','轮询间隔秒','int32'],['device_redeemed_at','设备兑换时间','datetime'],['refresh_expires_at','刷新有效期','datetime']]);
+const sessionTable=newTable('sys_session','登录会话',[['account_id','账号','int64',false],['token_hash','令牌摘要','string',false,'64'],['expires_at','过期时间','datetime',false],['kind','授权类型','string',false,'20'],['grant_id','设备授权','int64'],['project_id','授权项目','int64']]);
+const grantTable=newTable('sys_agent_grant','Agent设备授权',[['account_id','账号','int64'],['project_id','项目','int64',false],['device_code_hash','设备码摘要','string',false,'64'],['user_code','用户码','string',false,'16'],['client_name','设备名称','string',false,'100'],['status','授权状态','string',false,'20'],['expires_at','过期时间','datetime',false],['refresh_hash','刷新摘要','string',true,'64'],['client_id','客户端','string',true,'100'],['last_poll_at','上次轮询','datetime'],['poll_interval_seconds','轮询间隔秒','int32'],['device_redeemed_at','设备兑换时间','datetime'],['refresh_expires_at','刷新有效期','datetime']]);
+// 账号访问摘要沿用已发布的字段顺序和排序值，与各自的令牌摘要分列保存。
+for(const [table,previous] of [[sessionTable,'token_hash'],[grantTable,'refresh_hash']]){
+ const digest=addColumn(table,'account_access_digest','账号访问版本摘要','string',true,'64');
+ columns.splice(columns.indexOf(digest),1);
+ columns.splice(columns.findIndex(c=>c.configTableId===table.id&&c.columnName===previous)+1,0,digest);
+}
 newTable('sys_agent_task','Agent请求任务',[['account_id','账号','int64',false],['project_id','项目','int64',false],['request_id','请求标识','string',false,'36'],['capability','能力','string',false,'150'],['request_hash','请求摘要','string',false,'64'],['status','状态','string',false,'20'],['outcome','结果状态','string',false,'20'],['result_id','结果标识','int64'],['http_status','HTTP状态','int32'],['business_code','业务状态','int32'],['expires_at','过期时间','datetime',false]]);
 newTable('yz_file_library','文件库',[['name','名称','string',false,'255'],['content_type','文件类型','string',false,'150'],['size','文件大小','int64',false],['storage_key','存储标识','string',false,'100'],['access_mode','访问模式','string',false,'20'],['status','文件状态','string',false,'20'],['owner_id','所有者','int64',false],['folder_id','文件夹','int64'],['yz_project_id','项目','int64',false],['sha256','校验摘要','string',true,'64']]);
 newTable('yz_file_library_folder','文件夹',[['name','名称','string',false,'100'],['parent_folder_id','上级','int64'],['owner_id','所有者','int64',false],['yz_project_id','项目','int64',false]]);
@@ -197,6 +216,8 @@ for(const p of pages){
  p.isSave=Number(p.isEdit??1)===1&&Number(p.isUpdate??p.isSave??1)===1?1:0;
  if(p.whereSql && !/^[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId)(?:\s+and\s+[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId))*$/i.test(p.whereSql))p.whereSql='yz_project_id=@current_yz_project_id';
  for(const c of byTable.get(t.id)||[]){
+  // 外观由个人设置写入，显式空串由原结构编辑器维护。二者沿用已发布页面范围。
+  if(c.id===appearanceThemeId||c.id==='2200000000000000913')continue;
   const old=oldFields.get(p.id+':'+c.id);
   if(p.id===copyTableMenuPageId&&!old)continue;
   // 仅恢复原账号三凭据控件；后端固定协议只写新口令，绝不回显摘要或允许客户端盐。

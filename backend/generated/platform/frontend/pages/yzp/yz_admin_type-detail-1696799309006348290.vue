@@ -66,7 +66,7 @@ export default {
       detailLoadState: 'loading',
       detailLoadError: '',
       detailLoadOptions: null,
-      originalButtons:[{"id":"1696805746482847746","name":"\u521D\u59CB\u5316\u8D26\u53F7","action":1,"save":"NotSave","confirm":true,"confirmMsg":"","target":"/admin/custom/index/init_admin","close":false}],page_is_update:true,page_is_save:true,page_is_delete:true,page_is_new:true,page_is_copy:false,page_is_function_table:false,detailGridColumns:2,permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{},
+      originalButtons:[{"id":"1696805746482847746","name":"\u521D\u59CB\u5316\u8D26\u53F7","action":1,"save":"NotSave","confirm":true,"confirmMsg":"\u60A8\u786E\u5B9A\u521D\u59CB\u5316\u8D26\u53F7\u5417\uFF1F","target":"/admin/custom/index/init_admin","close":false}],page_is_update:true,page_is_save:true,page_is_delete:true,page_is_new:true,page_is_copy:false,page_is_function_table:false,detailGridColumns:2,permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{},
       
       
       entity: {

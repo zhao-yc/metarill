@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile, mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { mergePlatformShellNavigation } from '../scripts/merge-custom-routes.mjs'
 
@@ -84,4 +87,43 @@ test('缺少或重复固定页签、未注册页面与越界素材声明在写�
  const badSource=structuredClone(shell);badSource.tabBar.list[0].iconPath='../private.png';cases.push([document,badSource])
  const badTabs=structuredClone(shell);badTabs.tabBar.list[1].pagePath=badTabs.tabBar.list[0].pagePath;cases.push([document,badTabs])
  for(const [input,source] of cases){const before=structuredClone(input);assert.throws(()=>mergePlatformShellNavigation(input,source),/无效|重复|唯一/);assert.deepEqual(input,before)}
+})
+
+test('平台路由同步保留复制表及选菜单弹层源码，缺少页面时不更新路由', async()=>{
+ const root=await mkdtemp(join(tmpdir(),'metarill-copy-table-routes-'))
+ try {
+  const frontend='frontend/metarill_uni_admin/'
+  const owned=['copy_table-detail-1762697476680257537','config_menu-list-2092484830187962370']
+  const input=structuredClone(document)
+  input.pages=input.pages.filter(route=>!owned.some(page=>route.path==='pages/yzp/'+page))
+  const details=owned.map((page,index)=>[frontend+'pages/yzp/'+page+'.vue', '<template>原平台实现'+index+'</template>\n'])
+  const files=[
+   [frontend+'scripts/merge-custom-routes.mjs',await read('scripts/merge-custom-routes.mjs')],
+   [frontend+'scripts/custom-routes.json',await read('scripts/custom-routes.json')],
+   [frontend+'pages.json',JSON.stringify(input,null,2)+'\n'],
+   ['backend/templates/standalone-frontend/frontend-pages.json.tpl',JSON.stringify(shell)],
+   ...details,
+   ...owned.map(page=>['backend/generated/platform/frontend/pages/yzp/'+page+'.vue','<template>未接平台候选的生成样板</template>\n'])
+  ]
+  for (const [relative,content] of files) {
+   const target=join(root,relative)
+   await mkdir(dirname(target),{recursive:true})
+   await writeFile(target,content)
+  }
+  const {syncCustomRoutes}=await import(pathToFileURL(join(root,frontend,'scripts/merge-custom-routes.mjs')).href)
+  const routes=join(root,frontend,'pages.json')
+  assert.equal((await syncCustomRoutes()).changed,true)
+  const recorded=await readFile(routes,'utf8')
+  for (const [relative,content] of details) assert.equal(await readFile(join(root,relative),'utf8'),content)
+  for (const page of owned) assert.ok(JSON.parse(recorded).pages.some(route=>route.path==='pages/yzp/'+page))
+  assert.equal((await syncCustomRoutes()).changed,false)
+  await rm(join(root,details[0][0]))
+  await assert.rejects(()=>syncCustomRoutes(),{code:'ENOENT'})
+  assert.equal(await readFile(routes,'utf8'),recorded)
+ } finally {
+  const actual=await realpath(root), parent=await realpath(tmpdir())
+  assert.equal(dirname(actual),parent)
+  assert.ok(basename(actual).startsWith('metarill-copy-table-routes-'))
+  await rm(actual,{recursive:true})
+ }
 })

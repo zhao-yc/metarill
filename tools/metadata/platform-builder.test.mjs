@@ -61,9 +61,32 @@ test('完整builder保留已发布声明且两轮稳定，不依赖原YZP目录'
   assertProtected(canonical); const first = generate(workspace); assert.equal(hash(first), hash(canonical), '完整metadata语义摘要必须保留'); assertProtected(first);
   const files = ['platform.json', 'identifiers.json', 'demo.json'];
   const before = files.map(file => readFileSync(join(workspace, 'backend/metadata', file)));
+  // 随包模块绑定平台快照的字节摘要，键顺序也必须与仓库中的发布快照一致。
+  files.forEach((file, index) => assert.ok(before[index].equals(readFileSync(join(repository, 'backend/metadata', file))),
+    '重建文件须与发布快照逐字一致：' + file));
   assert.deepEqual(generate(workspace), first);
   files.forEach((file, index) => assert.deepEqual(readFileSync(join(workspace, 'backend/metadata', file)), before[index]));
   execFileSync(process.execPath, [join(workspace, 'tools/metadata/derive-files.mjs'), '--check'], { cwd: workspace, encoding: 'utf8' });
+}));
+
+test('缺少已发布快照时仍准确重建原四列和稳定标识', () => withSandbox(workspace => {
+  rmSync(join(workspace, 'backend/metadata/platform.json'));
+  const rebuilt = generate(workspace);
+  const identifiers = JSON.parse(readFileSync(join(workspace, 'backend/metadata/identifiers.json'), 'utf8'));
+  const columns = [
+    ['yz_manager', 'appearance_theme_key', '2119765246326476800'],
+    ['config_column', 'is_empty_string_default', '2200000000000000913'],
+    ['sys_session', 'account_access_digest', '2300000000000000651'],
+    ['sys_agent_grant', 'account_access_digest', '2300000000000000652']
+  ];
+  for (const [table, name, id] of columns) {
+    const before = canonical.configColumns.find(column => column.id === id);
+    const after = rebuilt.configColumns.find(column => column.id === id);
+    assert.equal(identifiers['column:' + table + ':' + name], id);
+    assert.deepEqual(after, before);
+    assert.ok(!rebuilt.configPageColumns.some(field => field.configColumnId === id));
+  }
+  assert.equal(hash(rebuilt), hash(canonical));
 }));
 
 // 负证明都真实执行错误source生成；冻结合同应捕获回退，不用字符串断言冒充生成行为。
@@ -134,6 +157,7 @@ test('原自定义页面快捷菜单使用单表根目录和固定按钮标识',
   assert.equal(JSON.parse(source.controlDetail).whereSql,
     "yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId");
   assert.deepEqual([field.configPageId, field.configColumnId, field.isInEdit, field.isInGrid], [page.id, source.id, 1, 1]);
+  assert.deepEqual(JSON.parse(field.controlDetail), { optionDetailField: 'yz_admin_type_id' });
   assert.deepEqual([button.configPageId, button.place, button.saveOption, button.sql],
     [page.id, 'Edit', 'NotSave', '/admin/custom/config_custom_page/create_menu']);
 }));
@@ -193,7 +217,7 @@ test('原账号三凭据按已发布尾部顺序重建，保留完整对象和�
   const restoredIds = ['1679698326770069506', '1679698328187744258', '1679698328317767682'];
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
-  assert.equal(Object.keys(beforeIdentifiers).length, 1490);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1494);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);
