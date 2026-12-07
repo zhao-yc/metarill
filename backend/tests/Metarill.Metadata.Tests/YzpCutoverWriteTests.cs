@@ -13,6 +13,24 @@ public sealed class YzpCutoverWriteTests
 {
     private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
     private const string OldV8Version = "9007199254740993";
+
+    [Fact]
+    public void Template_activation_checks_the_current_projects_pending_metadata()
+    {
+        var checks = YzpCutoverMySqlTarget.LegacyMetadataChecks.ToDictionary(check => check.Field, check => check.Sql);
+        Assert.Equal(4, checks.Count);
+        Assert.Contains("`logical_type` IS NULL", checks["config_column.logical_type"]);
+        Assert.Contains("`precision` IS NULL OR c.`scale` IS NULL", checks["config_column.precision/scale"]);
+        Assert.Contains("f.`yz_project_id` <> @p0", checks["config_page_column.yz_project_id"]);
+        Assert.Contains("`is_unique` IS NULL", checks["config_index.is_unique"]);
+        Assert.All(checks.Values, sql =>
+        {
+            Assert.StartsWith("SELECT ", sql);
+            Assert.Contains("`yz_project_id` = @p0", sql);
+            Assert.Contains("`delete_no` IS NULL", sql);
+            Assert.EndsWith("LIMIT 1", sql);
+        });
+    }
     private static readonly byte[] Source = Bytes("""
         {"schemaVersion":1,"yzProjectId":"101","permissionMode":"RESOURCE",
          "permissionFlags":{"supplementalEnabled":true,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true},

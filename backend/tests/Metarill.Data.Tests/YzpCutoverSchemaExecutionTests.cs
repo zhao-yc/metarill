@@ -19,42 +19,52 @@ public sealed partial class DescendingIndexSchemaTests
         var again = await new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid).PreviewYzpCutoverAsync(fixture.Published);
         Assert.NotEqual(review.Plan.Id, again.Plan.Id);
         Assert.Equal(review.Confirmation, again.Confirmation);
-        Assert.Equal(11, review.Plan.Changes.Count);
+        Assert.Equal(18, review.Plan.Changes.Count);
         Assert.DoesNotContain(review.Plan.Changes, edit => edit.Table is "config_first_menu" or "config_second_menu");
         var password = Assert.Single(review.Plan.Changes, edit => edit.Column == "password");
         Assert.Contains("varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'old' COMMENT '旧列'", password.Sql);
         Assert.EndsWith("COLUMN_FORMAT DEFAULT", password.Sql);
+        var logicalType = Assert.Single(review.Plan.Changes, edit => edit.Column == "logical_type");
+        Assert.Equal("ALTER TABLE `config_column` ADD COLUMN `logical_type` varchar(30) NULL", logicalType.Sql);
+        var uniqueness = Assert.Single(review.Plan.Changes, edit => edit.Column == "is_unique");
+        Assert.Equal("ALTER TABLE `config_index` ADD COLUMN `is_unique` int NULL", uniqueness.Sql);
+        var emptyDefault = Assert.Single(review.Plan.Changes, edit => edit.Column == "is_empty_string_default");
+        Assert.Equal("ALTER TABLE `config_column` ADD COLUMN `is_empty_string_default` int NOT NULL DEFAULT 0", emptyDefault.Sql);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(review.Plan));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyYzpCutoverAsync(review.Plan, new string('0', 64)));
         Assert.Equal(0, fixture.Provider.Ddl);
 
         var applied = await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
         Assert.True(applied.Succeeded);
-        Assert.Equal(11, applied.AppliedStatements);
+        Assert.Equal(18, applied.AppliedStatements);
         Assert.Equal(1, fixture.Provider.Locks);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
         Assert.Contains("legacy retained", fixture.Definition("yz_manager"));
     }
 
     /// <summary>DDL 的已完成数量来自实际回执。中途失败后只执行重新预览确认的剩余差异。</summary>
-    [Fact]
-    public async Task Yzp_cutover_partial_ddl_requires_a_fresh_review_and_resumes_missing_changes()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(14)]
+    public async Task Yzp_cutover_partial_ddl_requires_a_fresh_review_and_resumes_missing_changes(int failAttempt)
     {
-        var fixture = new CutoverFixture { FailAttempt = 3 };
+        var fixture = new CutoverFixture { FailAttempt = failAttempt };
         using var session = Session(fixture.Provider);
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
         var failure = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation));
-        Assert.Equal(2, failure.Result.AppliedStatements);
+        Assert.Equal(failAttempt - 1, failure.Result.AppliedStatements);
         Assert.False(failure.Result.Succeeded);
 
         fixture.FailAttempt = null;
         var fresh = await service.PreviewYzpCutoverAsync(fixture.Published);
-        Assert.Equal(9, fresh.Plan.Changes.Count);
+        var remaining = 18 - (failAttempt - 1);
+        Assert.Equal(remaining, fresh.Plan.Changes.Count);
+        if (failAttempt == 14) Assert.DoesNotContain(fresh.Plan.Changes, change => change.Column == "logical_type");
         Assert.NotEqual(review.Confirmation, fresh.Confirmation);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyYzpCutoverAsync(fresh.Plan, review.Confirmation));
-        Assert.Equal(3, fixture.Provider.Ddl);
-        Assert.Equal(9, (await service.ApplyYzpCutoverAsync(fresh.Plan, fresh.Confirmation)).AppliedStatements);
+        Assert.Equal(failAttempt, fixture.Provider.Ddl);
+        Assert.Equal(remaining, (await service.ApplyYzpCutoverAsync(fresh.Plan, fresh.Confirmation)).AppliedStatements);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
     }
 
@@ -67,10 +77,10 @@ public sealed partial class DescendingIndexSchemaTests
         using var session = Session(fixture.Provider);
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
-        if (after) fixture.ChangeOtherTableAt = 11;
+        if (after) fixture.ChangeOtherTableAt = 18;
         else fixture.AddUnexpectedColumn();
         var error = await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation));
-        Assert.Equal(after ? 11 : 0, error.Result.AppliedStatements);
+        Assert.Equal(after ? 18 : 0, error.Result.AppliedStatements);
         Assert.Contains(after ? "审核范围外" : "预览后发生变化", error.InnerException!.Message);
     }
 
@@ -113,7 +123,8 @@ public sealed partial class DescendingIndexSchemaTests
             tables["yz_manager"].Add(new("password", "varchar(50)", false, "utf8mb4", "utf8mb4_bin", "old", "旧列"));
             tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
 
-            foreach (var table in Foundations.Concat(["config_page", "config_table", "config_custom_page", "yz_role_permission", "yz_manager"]))
+            foreach (var table in Foundations.Concat(["config_page", "config_table", "config_custom_page", "yz_role_permission", "yz_manager",
+                "config_column", "config_page_column", "config_index"]))
             {
                 Published.ConfigTables.Add(new() { Id = table, TableName = table });
                 Field(table, "id", "int64", required: true);
@@ -123,13 +134,20 @@ public sealed partial class DescendingIndexSchemaTests
             foreach (var column in new[] { "config_menu_id", "config_page_id", "config_button_id" })
                 Field("yz_role_permission", column, "int64");
             Field("yz_manager", "password", "string", length: "255");
+            Field("config_table", "scope_kind", "string", length: "30");
+            Field("config_column", "logical_type", "string", required: true, length: "30", defaultValue: "string");
+            Field("config_column", "precision", "int32");
+            Field("config_column", "scale", "int32");
+            Field("config_column", "is_empty_string_default", "int32", required: true, defaultValue: "0");
+            Field("config_page_column", "yz_project_id", "int64");
+            Field("config_index", "is_unique", "int32");
             Provider.ReadSchema = Read;
             Provider.ApplyDdl = Apply;
         }
 
-        private void Field(string table, string column, string type, bool required = false, string length = "") =>
+        private void Field(string table, string column, string type, bool required = false, string length = "", string defaultValue = "") =>
             Published.ConfigColumns.Add(new() { Id = table + "_" + column, ConfigTableId = table, ColumnName = column,
-                LogicalType = type, IsDbNotNull = required ? 1 : 0, ColumnLength = length });
+                LogicalType = type, IsDbNotNull = required ? 1 : 0, ColumnLength = length, DefaultValue = defaultValue });
 
         internal void AddUnexpectedColumn() => tables["config_first_menu"].Add(new("legacy_change", "int"));
 
@@ -139,7 +157,14 @@ public sealed partial class DescendingIndexSchemaTests
             var names = sql.Split('`');
             var table = names[1];
             if (sql.StartsWith("CREATE TABLE ", StringComparison.Ordinal)) tables.Add(table, [new("id", "bigint", false)]);
-            else if (sql.Contains(" ADD COLUMN ", StringComparison.Ordinal)) tables[table].Add(new(names[3], "bigint"));
+            else if (sql.Contains(" ADD COLUMN ", StringComparison.Ordinal))
+            {
+                var declaration = names[4].Trim();
+                var position = declaration.IndexOf(" DEFAULT ", StringComparison.Ordinal);
+                var value = position < 0 ? null : declaration[(position + " DEFAULT ".Length)..].Trim('\'');
+                tables[table].Add(new(names[3], declaration.Split(' ')[0],
+                    Nullable: !declaration.Contains(" NOT NULL", StringComparison.Ordinal), Default: value));
+            }
             else if (table == "yz_manager" && names[3] == "password")
                 tables[table][1] = tables[table][1] with { Type = "varchar(255)" };
             else throw new InvalidOperationException("出现超出接管范围的DDL。");

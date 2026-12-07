@@ -15,7 +15,27 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
     DbTransaction transaction, MySqlDatabaseProvider provider, bool lockRows) : ITargetTransaction
 {
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_role_permission"];
+    private static readonly string[] TemplateActivationTables = ["yz_project", "config_column", "config_page_column", "config_index"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
+    internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
+    [
+        ("config_column.logical_type",
+            "SELECT c.`id` FROM `config_column` c JOIN `config_table` t ON t.`id` = c.`config_table_id` " +
+            "WHERE t.`yz_project_id` = @p0 AND t.`delete_no` IS NULL AND c.`delete_no` IS NULL " +
+            "AND (c.`logical_type` IS NULL OR TRIM(c.`logical_type`) = '') LIMIT 1"),
+        ("config_column.precision/scale",
+            "SELECT c.`id` FROM `config_column` c JOIN `config_table` t ON t.`id` = c.`config_table_id` " +
+            "WHERE t.`yz_project_id` = @p0 AND t.`delete_no` IS NULL AND c.`delete_no` IS NULL " +
+            "AND c.`logical_type` = 'decimal' AND (c.`precision` IS NULL OR c.`scale` IS NULL) LIMIT 1"),
+        ("config_page_column.yz_project_id",
+            "SELECT f.`id` FROM `config_page_column` f JOIN `config_page` p ON p.`id` = f.`config_page_id` " +
+            "WHERE p.`yz_project_id` = @p0 AND p.`delete_no` IS NULL AND f.`delete_no` IS NULL " +
+            "AND (f.`yz_project_id` IS NULL OR f.`yz_project_id` <> @p0) LIMIT 1"),
+        ("config_index.is_unique",
+            "SELECT i.`id` FROM `config_index` i JOIN `config_table` t ON t.`id` = i.`config_table_id` " +
+            "WHERE t.`yz_project_id` = @p0 AND t.`delete_no` IS NULL AND i.`delete_no` IS NULL " +
+            "AND (i.`is_unique` IS NULL OR i.`is_unique` NOT IN (0, 1)) LIMIT 1"),
+    ]);
     private readonly SnowflakeIdGenerator ids = new();
     private bool verifiedTables;
     private string LockClause => lockRows ? " FOR UPDATE" : "";
@@ -25,7 +45,7 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         if (!verifiedTables)
         {
             var tables = TargetTables.Concat(plan.WorkbenchSeeds.Select(row => row.Table));
-            if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
+            if (plan.SwitchTemplateVersion) tables = tables.Concat(TemplateActivationTables);
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
                 await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token);
@@ -46,6 +66,7 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
+        if (template?.LegacyVersionName?.Trim() == "v8") await RequireLegacyMetadataReadyAsync(token);
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
         foreach (var row in plan.WorkbenchSeeds.Concat(plan.Menus).Concat(plan.Owners))
         {
@@ -60,6 +81,17 @@ internal sealed class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnecti
             found.Add((row.Table, row.Id), values);
         }
         return new(found, await ReadGrantsAsync(token), template);
+    }
+
+    /// <summary>旧项目切换模板前确认新增列已回填，避免字段变成文本、页面字段漏读或索引丢失唯一性。</summary>
+    private async Task RequireLegacyMetadataReadyAsync(CancellationToken token)
+    {
+        foreach (var (field, sql) in LegacyMetadataChecks)
+        {
+            await using var command = Command(sql + LockClause, Id(plan.Project));
+            if (await command.ExecuteScalarAsync(token) is not null)
+                throw new InvalidOperationException($"原项目 {field} 仍有需要回填的配置，未切换 C# 模板版本。");
+        }
     }
 
     /// <summary>种子预览前明确报告缺失的物理列，未升级的旧表不会进入写入阶段。</summary>

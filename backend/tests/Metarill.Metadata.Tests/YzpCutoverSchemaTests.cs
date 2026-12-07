@@ -24,14 +24,34 @@ public sealed class YzpCutoverSchemaTests
         Assert.False(preview.ReadyForApply);
         Assert.Equal(LegacyDatabase, preview.Database);
         Assert.Equal(snapshot.Fingerprint, preview.SnapshotFingerprint);
-        Assert.Equal(11, preview.Changes.Count);
+        Assert.Equal(18, preview.Changes.Count);
         Assert.Equal(["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"],
             preview.Changes.Where(change => change.Kind == "createTable").Select(change => change.Table));
         Assert.Equal(["config_menu_id", "config_page_id", "config_button_id"],
             preview.Changes.Where(change => change.Table == "yz_role_permission").Select(change => change.Column));
-        Assert.All(preview.Changes.Where(change => change.Kind == "addColumn"), change => Assert.Equal("bigint", change.To));
+        Assert.All(preview.Changes.Where(change => change.Kind == "addColumn" && change.Column!.EndsWith("_id", StringComparison.Ordinal)),
+            change => Assert.Equal("bigint", change.To));
+        Assert.Contains(new("addColumn", "config_table", "scope_kind", null, "varchar(30)"), preview.Changes);
+        Assert.Contains(new("addColumn", "config_column", "logical_type", null, "varchar(30)"), preview.Changes);
+        foreach (var field in new[] { "precision", "scale", "is_empty_string_default" })
+            Assert.Contains(new("addColumn", "config_column", field, null, "int"), preview.Changes);
+        Assert.Contains(new("addColumn", "config_page_column", "yz_project_id", null, "bigint"), preview.Changes);
+        Assert.Contains(new("addColumn", "config_index", "is_unique", null, "int"), preview.Changes);
         Assert.Contains(new("widenColumn", "yz_manager", "password", "varchar(50)", "varchar(255)"), preview.Changes);
         Assert.DoesNotContain(preview.Changes, change => change.Table is "config_first_menu" or "config_second_menu" || change.Column == "legacy_notes");
+    }
+
+    [Fact]
+    public void Legacy_logical_type_accepts_the_nullable_backfill_stage_and_rejects_an_incompatible_column()
+    {
+        var snapshot = Legacy();
+        var model = PlatformModel();
+        var staged = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == "config_column"
+            ? table with { Columns = [.. table.Columns, new ColumnSchema("logical_type", "varchar(30)", true)] } : table).ToArray());
+        Assert.DoesNotContain(YzpCutoverSchemaCommand.Build(staged, model).Changes, change => change.Column == "logical_type");
+        var wrong = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == "config_column"
+            ? table with { Columns = [.. table.Columns, new ColumnSchema("logical_type", "int", true)] } : table).ToArray());
+        Assert.Contains("逻辑类型列", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(wrong, model)).Message);
     }
 
     /// <summary>可重跑预检忽略已正确补齐的列，并保留现有的更宽密码列。</summary>
@@ -141,6 +161,7 @@ public sealed class YzpCutoverSchemaTests
         RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true)),
+        RowTable("config_column"), RowTable("config_page_column"), RowTable("config_index"),
         RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true)),
     ]);
 

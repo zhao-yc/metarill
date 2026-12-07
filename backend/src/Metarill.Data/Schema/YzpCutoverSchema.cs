@@ -9,10 +9,13 @@ public static class YzpCutoverSchema
     private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
     private static readonly (string Table, string[] Columns)[] CutoverColumns =
     [
-        ("config_table", ["yz_admin_type_id"]),
+        ("config_table", ["yz_admin_type_id", "scope_kind"]),
         ("config_page", ["yz_admin_type_id"]),
         ("config_custom_page", ["yz_admin_type_id", "is_query"]),
         ("yz_role_permission", ["config_menu_id", "config_page_id", "config_button_id"]),
+        ("config_column", ["logical_type", "precision", "scale", "is_empty_string_default"]),
+        ("config_page_column", ["yz_project_id"]),
+        ("config_index", ["is_unique"]),
     ];
 
     public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(
@@ -70,6 +73,15 @@ public static class YzpCutoverSchema
             var selected = columns.Select(column =>
             {
                 var configured = RequiredColumn(models[table], column);
+                if (column == "logical_type")
+                {
+                    // 旧字段尚未分类时保留 NULL，避免加列时把历史数字、关系及时间字段统一赋成 string。
+                    var stored = existing.Columns.SingleOrDefault(field => field.Name == column);
+                    if (stored is null) return configured with { Nullable = true, DefaultSql = null };
+                    if (stored.StoreType != configured.StoreType || stored.Generated || stored.PrimaryKey)
+                        throw new InvalidOperationException("字段逻辑类型列与发布模型不兼容，需先核对实际列定义。");
+                    return stored;
+                }
                 // 旧自定义页已可能有查询开关。保留既有默认值及可空性，只核对该列能承载原开关。
                 if (column != "is_query" || existing.Columns.SingleOrDefault(field => field.Name == column) is not { } query)
                     return configured;
