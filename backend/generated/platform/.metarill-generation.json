@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "9d742cb16a14174a8638758452ba75f784ff8826bbb4cf8fc7834de7f641c3d2",
+  "metadataSha256": "5f3aceb4a76d5ba03ea51c757596b063a77a0b021668ad31ff230f9a826ef1f1",
   "files": [
     {
       "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
@@ -442,7 +442,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "e29185e25c46ac67a61c69a978c50e4d96b022034be962573885fc5343d82e60"
+      "sha256": "94caa61c669adbbb43bacb912ede3c835f1e6ccb7b7915b78e5984ecd7de48fb"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",

@@ -89,6 +89,22 @@ test('缺少已发布快照时仍准确重建原四列和稳定标识', () => wi
   assert.equal(hash(rebuilt), hash(canonical));
 }));
 
+test('发布的配置文本列保留原 YZP 结构容量', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace);
+  const reference = JSON.parse(readFileSync(join(workspace, 'backend/metadata/platform-schema-reference.json'), 'utf8'));
+  const fields = [
+    ['config_button', 'confirm_msg', '100'], ['config_column', 'column_full_name', '200'],
+    ['config_page_column', 'hint', '100'], ['config_page_column', 'developer_remarks', '500'],
+    ['config_page_column', 'description', '500']
+  ];
+  for (const [tableName, name, length] of fields) {
+    const table = rebuilt.configTables.find(record => record.tableName === tableName);
+    const column = rebuilt.configColumns.find(record => record.configTableId === table.id && record.columnName === name);
+    assert.equal(reference.tables.find(record => record.tableName === tableName).columns.find(record => record.name === name).length, length);
+    assert.equal(column.columnLength, length, `${tableName}.${name} 容量`);
+  }
+}));
+
 // 负证明都真实执行错误source生成；冻结合同应捕获回退，不用字符串断言冒充生成行为。
 test('丢失固定父owner声明会被发布合同发现', () => withSandbox(workspace => {
   const path = join(workspace, 'backend/metadata/platform-source.json'), source = JSON.parse(readFileSync(path, 'utf8'));

@@ -89,9 +89,21 @@ internal static class OriginalUniappDetailFields
         else if (f.Column.Type is "decimal?" or "double?") rules.Add(new { format = "number", errorMessage = "只能输入数字" });
         c.Rules.Append(f.Column.JsonName).Append(":{rules:").Append(Js(rules)).Append("},");
     }
-    /// <summary>点列没有文本列宽，避免原控件把空长度转成零；账号密码仍沿用原输入上限。</summary>
-    private static string InputLength(OriginalDetailContext c,OriginalDetailField f) => f.Column.IsPoint ? "max" :
-        ManagerCredentialCompilation.IsOriginal(c.Table,c.Page)&&ManagerCredentialCompilation.IsPassword(c.Table,f.Column)?"50":f.Column.Source.ColumnLength;
+    /// <summary>平台原页面保留原输入上限，数据库按原容量接收联接路径与配置数据。</summary>
+    private static string InputLength(OriginalDetailContext c, OriginalDetailField f)
+    {
+        if (f.Column.IsPoint) return "max";
+        if (ManagerCredentialCompilation.IsOriginal(c.Table, c.Page) && ManagerCredentialCompilation.IsPassword(c.Table, f.Column))
+            return "50";
+
+        return (c.Page.Source.Id, f.Column.Source.Id) switch
+        {
+            ("1870796062470516738" or "7097193256583168", "1675765999312535554") => "50",
+            ("6217715532627968", "1670726649755389953") => "50",
+            ("6218036784398336", "1676901027559944194" or "1676901027815796738" or "1676901027941625858") => "50",
+            _ => f.Column.Source.ColumnLength,
+        };
+    }
     /// <summary>原只读选择显示为文本，编辑态才挂载原选择控件。</summary>
     private static string Choice(string ro, string display, string control) => $"<text v-if='{ro}'>{{{{{display}}}}}</text><template v-if='!{ro}'>{control}</template>";
     private static string Hidden(OriginalDetailField f) => $"<uni-easyinput style='display: none;' v-model='entity.{f.Column.JsonName}' maxlength='{Html(f.Column.Source.ColumnLength)}' />";

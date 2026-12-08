@@ -90,6 +90,33 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains("config_page.where_sql", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, physical)).Message);
     }
 
+    /// <summary>原 YZP 库保留足够的容量，旧 Metarill 模型中的五个短列按实际发布值扩宽。</summary>
+    [Fact]
+    public void Configuration_text_capacity_preserves_yzp_and_repairs_narrow_metarill_columns()
+    {
+        var fields = new Dictionary<(string Table, string Column), string>
+        {
+            [("config_button", "confirm_msg")] = "varchar(100)", [("config_column", "column_full_name")] = "varchar(200)",
+            [("config_page_column", "hint")] = "varchar(100)", [("config_page_column", "description")] = "varchar(500)",
+            [("config_page_column", "developer_remarks")] = "varchar(500)",
+        };
+        var physical = PlatformModel();
+        var legacy = Legacy();
+        Assert.DoesNotContain(YzpCutoverSchemaCommand.Build(legacy, physical).Changes,
+            change => fields.ContainsKey((change.Table, change.Column ?? "")));
+
+        var previous = Snapshot(legacy.Schema.Tables.Select(table => table with
+        {
+            Columns = table.Columns.Select(column => fields.ContainsKey((table.Name, column.Name))
+                ? column with { StoreType = "varchar(50)" } : column).ToArray(),
+        }).ToArray());
+        var repairs = YzpCutoverSchemaCommand.Build(previous, physical).Changes
+            .Where(change => change.Column is not null && fields.ContainsKey((change.Table, change.Column))).ToArray();
+        Assert.Equal(fields.Count, repairs.Length);
+        Assert.All(repairs, change => Assert.Equal(new("widenColumn", change.Table, change.Column, "varchar(50)",
+            fields[(change.Table, change.Column!)]), change));
+    }
+
     /// <summary>拒绝绑定不一致的快照、旧库来源缺失和现有基础表差异。</summary>
     [Fact]
     public void Drift_and_conflicts_do_not_produce_an_upgrade_preview()
@@ -283,10 +310,10 @@ public sealed class YzpCutoverSchemaTests
     public void Legacy_buttons_report_the_type_conversion_and_missing_custom_page_owner()
     {
         var source = Legacy();
-        var raw = RowTable("config_button", new ColumnSchema("type", "varchar(50)", true)) with
+        var raw = RowTable("config_button", new ColumnSchema("type", "varchar(50)", true), new("confirm_msg", "varchar(100)", true)) with
         {
             SnapshotDefinition = """
-                CREATE TABLE `config_button` (`id` bigint NOT NULL,`type` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                CREATE TABLE `config_button` (`id` bigint NOT NULL,`type` varchar(50) DEFAULT NULL,`confirm_msg` varchar(100) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
                 """,
         };
         var review = YzpCutoverSchemaCommand.Build(
@@ -399,17 +426,20 @@ public sealed class YzpCutoverSchemaTests
             new("parent_config_page_id", "bigint", true), new("yz_project_id", "bigint", true), new("export_method", "varchar(50)", true)),
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),
             new("parent_config_page_id", "bigint", true), new("delete_no", "datetime(6)", true), new("child_config_page_id", "bigint", true)),
-        RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true)),
+        RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true),
+            new("confirm_msg", "varchar(100)", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),
         RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),
         RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true),
             new("is_copy", "varchar(50)", true), new("control_width", "varchar(50)", true),
             new("link_config_table_id", "bigint", true), new("link_config_page_id", "bigint", true),
-            new("align", "varchar(50)", true), new("column_length", "varchar(50)", true), new("column_type", "varchar(50)", true), new("match_type", "varchar(50)", true)),
+            new("align", "varchar(50)", true), new("column_length", "varchar(50)", true), new("column_type", "varchar(50)", true),
+            new("match_type", "varchar(50)", true), new("column_full_name", "varchar(200)", true)),
         RowTable("config_page_column", new ColumnSchema("config_column_id", "bigint", true), new("config_page_id", "bigint", true),
             new("link_config_table_id", "bigint", true), new("link_config_page_id", "bigint", true), new("combine_super_column_id", "bigint", true),
-            new("match_type", "varchar(50)", true)),
+            new("match_type", "varchar(50)", true), new("hint", "varchar(100)", true), new("description", "varchar(500)", true),
+            new("developer_remarks", "varchar(500)", true)),
         RowTable("config_index", new ColumnSchema("config_table_id", "bigint", false), new("yz_project_id", "bigint", false)),
         RowTable("config_index_column", new ColumnSchema("config_index_id", "bigint", false), new("config_column_id", "bigint", true),
             new("yz_project_id", "bigint", false)),

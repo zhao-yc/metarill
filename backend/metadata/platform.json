@@ -1326,7 +1326,7 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "50",
+      "columnLength": "100",
       "columnName": "confirm_msg",
       "columnType": "nvarchar",
       "columnTypeShow": "字符",
@@ -5740,7 +5740,7 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "50",
+      "columnLength": "200",
       "columnName": "column_full_name",
       "columnType": "nvarchar",
       "columnTypeShow": "字符",
@@ -7082,7 +7082,7 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "50",
+      "columnLength": "100",
       "columnName": "hint",
       "columnType": "nvarchar",
       "columnTypeShow": "字符",
@@ -7162,7 +7162,7 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "50",
+      "columnLength": "500",
       "columnName": "developer_remarks",
       "columnType": "nvarchar",
       "columnTypeShow": "字符",
@@ -7188,7 +7188,7 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "50",
+      "columnLength": "500",
       "columnName": "description",
       "columnType": "nvarchar",
       "columnTypeShow": "字符",

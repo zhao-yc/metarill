@@ -12,8 +12,10 @@ public static partial class YzpCutoverSchema
     // V8 的短配置列按随包模型扩宽，列名与实际用途绑定。
     private static readonly HashSet<(string Table, string Column)> ConfigurationVarcharColumns =
     [
-        ("config_column", "align"), ("config_column", "column_length"), ("config_column", "column_type"), ("config_column", "match_type"),
-        ("config_page", "export_method"), ("config_page_column", "match_type"),
+        ("config_button", "confirm_msg"), ("config_column", "align"), ("config_column", "column_full_name"),
+        ("config_column", "column_length"), ("config_column", "column_type"), ("config_column", "match_type"),
+        ("config_page", "export_method"), ("config_page_column", "description"), ("config_page_column", "developer_remarks"),
+        ("config_page_column", "hint"), ("config_page_column", "match_type"),
     ];
     // 旧 V8 建表中的条件及脚本列已在当前发布模型声明为 LONGTEXT。
     private static readonly HashSet<(string Table, string Column)> ConfigurationTextColumns =

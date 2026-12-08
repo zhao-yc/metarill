@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Runtime.Metadata;
 using Xunit;
@@ -136,7 +137,8 @@ public sealed class JoinColumnWorkbenchRulesTests
 
         f.Columns.Add(Row(90, ("config_table_id", 1L), ("column_name", "older_rank"),
             ("column_full_name", "buyer_id.rank_no"), ("is_join_column", 1)));
-        Assert.Throws<InvalidOperationException>(() => JoinColumnWorkbenchRules.Select(selections, f.Build()));
+        Assert.Equal("联接字段候选已变化、重复或无效，请刷新后重试。",
+            Assert.Throws<BusinessRuleException>(() => JoinColumnWorkbenchRules.Select(selections, f.Build())).Message);
     }
 
     /// <summary>已有辅助列继续使用真实 ID；共享目标矛盾时不能回退查同名前缀表。</summary>
@@ -252,15 +254,38 @@ public sealed class JoinColumnWorkbenchRulesTests
     {
         var f=new Sample();var row=kind=="table"?f.Tables[1]:kind=="page"?f.Pages[0]:f.Columns[1];row[kind=="deleted"?"delete_no":"yz_project_id"]=kind=="deleted"?DateTime.UtcNow:20L;Assert.Throws<InvalidOperationException>(()=>f.Build());
     }
-    /// <summary>任一无效选择阻断整批；合法子集不能被静默提交。</summary>
+    /// <summary>重复或混入失效项阻断整批，合法子集不能被静默提交。</summary>
     [Theory]
-    [InlineData("[]")][InlineData("null")][InlineData("[{}]")]
     [InlineData("[{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\"},{\"sourceColumnId\":\"30\",\"targetColumnId\":\"999\"}]")]
     [InlineData("[{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\"},{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\"}]")]
-    [InlineData("[{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\",\"columnName\":\"injected\"}]")]
-    public void Invalid_duplicate_or_stale_selection_rejects_the_whole_batch(string json)
+    public void Duplicate_or_stale_selection_rejects_the_whole_batch(string json)
     {
-        var f=new Sample();using var document=JsonDocument.Parse(json);Assert.Throws<InvalidOperationException>(()=>JoinColumnWorkbenchRules.Select(document.RootElement,f.Build()));
+        var f = new Sample();
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal("联接字段候选已变化、重复或无效，请刷新后重试。",
+            Assert.Throws<BusinessRuleException>(() => JoinColumnWorkbenchRules.Select(document.RootElement, f.Build())).Message);
+    }
+
+    /// <summary>空数组沿用原候选为空的提示。</summary>
+    [Fact]
+    public void Empty_selection_uses_the_original_empty_result_message()
+    {
+        var f = new Sample();
+        using var document = JsonDocument.Parse("[]");
+        Assert.Equal("没有可添加的联接字段，可能已被创建或候选字段无效",
+            Assert.Throws<BusinessRuleException>(() => JoinColumnWorkbenchRules.Select(document.RootElement, f.Build())).Message);
+    }
+
+    /// <summary>无效 JSON 形状在解析阶段拒绝，防止客户端为候选指定任意名字。</summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[{}]")]
+    [InlineData("[{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\",\"columnName\":\"injected\"}]")]
+    public void Invalid_selection_payload_stops_before_business_rules(string json)
+    {
+        var f = new Sample();
+        using var document = JsonDocument.Parse(json);
+        Assert.Throws<InvalidOperationException>(() => JoinColumnWorkbenchRules.Select(document.RootElement, f.Build()));
     }
     /// <summary>客户端选择顺序不改变原排序；ID以字符串或JSON整数提交均保持精度。</summary>
     [Fact]
@@ -302,7 +327,11 @@ public sealed class JoinColumnWorkbenchRulesTests
     [Fact]
     public void Two_selected_paths_cannot_write_the_same_column_alias()
     {
-        var f=new Sample();f.Columns.Add(Row(31,("config_table_id",1L),("column_name","buyer_id"),("join_table","customer")));using var document=JsonDocument.Parse("[{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\"},{\"sourceColumnId\":\"31\",\"targetColumnId\":\"41\"}]");Assert.Throws<InvalidOperationException>(()=>JoinColumnWorkbenchRules.Select(document.RootElement,f.Build()));
+        var f = new Sample();
+        f.Columns.Add(Row(31, ("config_table_id", 1L), ("column_name", "buyer_id"), ("join_table", "customer")));
+        using var document = JsonDocument.Parse("[{\"sourceColumnId\":\"30\",\"targetColumnId\":\"41\"},{\"sourceColumnId\":\"31\",\"targetColumnId\":\"41\"}]");
+        Assert.Equal("联接字段候选已变化、重复或无效，请刷新后重试。",
+            Assert.Throws<BusinessRuleException>(() => JoinColumnWorkbenchRules.Select(document.RootElement, f.Build())).Message);
     }
     /// <summary>辅助字段遵循原nameField配置；选择ID作显示字段时不再排除普通名称字段。</summary>
     [Theory]
