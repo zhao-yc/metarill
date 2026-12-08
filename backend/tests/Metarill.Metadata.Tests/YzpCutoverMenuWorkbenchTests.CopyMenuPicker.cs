@@ -106,6 +106,8 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         var original = source["configPages"]!.AsArray().Single(row => (string?)row!["id"] == "2092484830187962370")!;
         original["isEdit"] = 0;
         original["isNotGenerateDetailPage"] = 0;
+        original["whereSql"] = "name='旧目录'";
+        original["orderBy"] = "id desc";
         var snapshot = Bytes(source);
         var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
         var actual = new Dictionary<string, object?>
@@ -113,6 +115,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
             ["id"] = "2092484830187962370", ["configTableId"] = "2200000000000000281",
             ["isNew"] = 0, ["isUpdate"] = 0, ["isDelete"] = 0, ["isCopy"] = 1,
             ["isEdit"] = 1, ["isNotGenerateDetailPage"] = 1,
+            ["whereSql"] = "", ["orderBy"] = "sort_no asc", ["exactDataManageMatchField"] = "changed_id",
         };
         var data = new Dictionary<string, object> { ["configPages"] = new List<Dictionary<string, object?>> { actual } };
         YzpCutoverMySqlTarget.RestorePickerSnapshotProjection(data, plan.Source, plan.CopyPickerBindings[0].Target);
@@ -121,12 +124,19 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         Assert.Equal(1, actual["isCopy"]);
         Assert.Equal(0, Assert.IsType<JsonElement>(actual["isEdit"]).GetInt32());
         Assert.Equal(0, Assert.IsType<JsonElement>(actual["isNotGenerateDetailPage"]).GetInt32());
+        Assert.Equal("name='旧目录'", Assert.IsType<JsonElement>(actual["whereSql"]).GetString());
+        Assert.Equal("id desc", Assert.IsType<JsonElement>(actual["orderBy"]).GetString());
+        Assert.Equal("changed_id", actual["exactDataManageMatchField"]);
 
         actual["configTableId"] = "101";
         actual["isEdit"] = 2;
+        actual["whereSql"] = "name='其他目录'";
+        actual["orderBy"] = "id asc";
         YzpCutoverMySqlTarget.RestorePickerSnapshotProjection(data, plan.Source, plan.CopyPickerBindings[0].Target);
         Assert.Equal("101", actual["configTableId"]);
         Assert.Equal(2, actual["isEdit"]);
+        Assert.Equal("name='其他目录'", actual["whereSql"]);
+        Assert.Equal("id asc", actual["orderBy"]);
     }
 
     private static void InstallLegacyPicker(YzpCutoverWritePlan plan, YzpCutoverWriteTests.MemoryTarget target)

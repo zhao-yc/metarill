@@ -223,6 +223,75 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>原条件和精确匹配的调整须报告字段，不将表达式或账号配置写入差异。</summary>
+    [Theory]
+    [InlineData("filter", "page", "105", "where_sql")]
+    [InlineData("literal", "page", "105", "where_sql")]
+    [InlineData("order", "page", "105", "order_by")]
+    [InlineData("default-order", "page", "105", "order_by")]
+    [InlineData("match", "page", "105", "exact_data_manage_match_field")]
+    [InlineData("manager", "admin-type", "102", "exact_data_manage_match_field")]
+    public void Publication_preserves_read_scope_and_order(string scenario, string resource, string id, string field)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var sourcePage = source["configPages"]![1]!;
+        var originalAdmin = source["yzAdminTypes"]![0]!;
+        sourcePage["whereSql"] = "visible_name='甲 乙'";
+        sourcePage["orderBy"] = scenario == "default-order" ? null : "number_no asc";
+        sourcePage["exactDataManageMatchField"] = " store_id ";
+        originalAdmin["exactDataManageMatchField"] = "storeId";
+        var released = JsonNode.Parse(Published)!;
+        var page = released["configPages"]![1]!;
+        var admin = released["yzAdminTypes"]![0]!;
+        page["whereSql"] = " visible_name='甲 乙' ";
+        page["orderBy"] = scenario == "default-order" ? " id DESC " : " number_no  ASC, id desc ";
+        page["exactDataManageMatchField"] = "storeId";
+        admin["exactDataManageMatchField"] = "store_id";
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        Assert.True(CheckPublication(snapshot, plan, Bytes(released.ToJsonString())).PublicationAligned);
+
+        switch (scenario)
+        {
+            case "filter": page["whereSql"] = null; break;
+            case "literal": page["whereSql"] = "visible_name='甲乙'"; break;
+            case "order": page["orderBy"] = "number_no desc"; break;
+            case "default-order": page["orderBy"] = "id asc"; break;
+            case "match": page["exactDataManageMatchField"] = null; break;
+            case "manager": admin["exactDataManageMatchField"] = "other_id"; break;
+        }
+        var changed = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, changed);
+        Assert.False(review.PublicationAligned);
+        Assert.Equal(new PublicationIssue(resource, id, "legacy-page-query-changed", OriginalTargetId: resource == "page" ? "103" : null, Action: field),
+            Assert.Single(review.Issues));
+        Assert.DoesNotContain("甲乙", JsonSerializer.Serialize(review.Issues));
+        Assert.DoesNotContain("other_id", JsonSerializer.Serialize(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
+    /// <summary>独立选择页可以被表单引用，即使没有菜单或角色直接授权也须保持查询范围。</summary>
+    [Fact]
+    public void Publication_compares_query_for_a_retained_page_without_direct_grants()
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["configPages"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"113","configFirstMenuId":"109","configTableId":"103","whereSql":"id > 0"}
+            """));
+        var snapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(snapshot))!;
+        conversion["pageOwners"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"113","kind":"GENERATED_PAGE","yzAdminTypeId":"102"}
+            """));
+        var released = JsonNode.Parse(Published)!;
+        released["configPages"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"113","configTableId":"103","yzProjectId":"101","yzAdminTypeId":"102","whereSql":"id > 1"}
+            """));
+        var review = CheckPublication(snapshot, Bytes(conversion.ToJsonString()), Bytes(released.ToJsonString()));
+        Assert.Equal(new PublicationIssue("page", "113", "legacy-page-query-changed", OriginalTargetId: "103", Action: "where_sql"),
+            Assert.Single(review.Issues));
+    }
+
     /// <summary>原关闭动作不能因目标默认值开启，已对齐的目录只在本项目回填原 NULL 开关。</summary>
     [Fact]
     public async Task Legacy_null_standard_page_actions_stay_closed_through_cutover()

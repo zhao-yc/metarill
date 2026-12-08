@@ -48,7 +48,7 @@ internal static class YzpCutoverDataCommand
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
     private static readonly Query[] SourceQueries =
     [
-        new("yzAdminTypes", "yz_admin_type", "id yz_project_id", ProjectScope),
+        new("yzAdminTypes", "yz_admin_type", "id yz_project_id exact_data_manage_match_field", ProjectScope),
         new("configFirstMenus", "config_first_menu", "id yz_project_id yz_admin_type_id name sort_no icon_name is_hidden " + Audit,
             ProjectScope + " OR CAST(t.yz_admin_type_id AS BINARY) IN (" + Admins + ")"),
         new("configSecondMenus", "config_second_menu",
@@ -56,7 +56,7 @@ internal static class YzpCutoverDataCommand
             ProjectScope + " OR CAST(t.config_first_menu_id AS BINARY) IN (" + Roots + ")"),
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table", ProjectScope),
         new("configPages", "config_page",
-            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place",
+            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field",
             PageScope),
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         Buttons,
