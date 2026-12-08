@@ -683,8 +683,9 @@ uni-page-body > .detail-page > .base-info > .section-view {
 	background-color: transparent;
 }
 
-/* 页签与子表卡片均由详情页画布统一控制间距，避免形成双倍左右留白。 */
-uni-page-body > .detail-page.ispc > .yzp-child-tabs {
+/* 兼容子表容器，让独立详情的表单与页签之间沿用卡片左右的外边距。 */
+uni-page-body > .detail-page > .yzp-child-tabs,
+uni-page-body > .detail-page > * > .yzp-child-tabs {
 	margin: $uni-spacing-base $uni-spacing-base 0;
 }
 
