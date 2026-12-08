@@ -71,8 +71,8 @@ internal static class ChildrenCompilation
             active.Remove(pageId); visited.Add(pageId);
         }
         foreach (var parent in children.Select(child => child.Parent.Source.Id).Distinct(StringComparer.Ordinal)) Visit(parent);
-        // 原详情将未填顺序的子表放在末尾。显式整数值（包括 0）保持正常排序。
-        return children.OrderBy(child => child.SortNo is null).ThenBy(child => child.SortNo)
+        // 原 V8 详情的空排序号在前；已填写的整数按数值排序。
+        return children.OrderBy(child => child.SortNo)
             .ThenBy(child => child.Id, StringComparer.Ordinal).ToArray();
     }
 

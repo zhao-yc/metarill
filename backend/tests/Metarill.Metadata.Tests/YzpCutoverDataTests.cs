@@ -79,6 +79,8 @@ public sealed class YzpCutoverDataTests
         Assert.Contains("config_first_menu WHERE delete_no IS NULL", pages.Sql);
         Assert.Contains("is_edit", pages.Fields);
         Assert.Contains("is_not_generate_detail_page", pages.Fields);
+        Assert.Contains("is_list_edit", pages.Fields);
+        Assert.Contains("child_place", pages.Fields);
         Assert.Contains("config_first_menu_id", queries.Single(query => query.Property == "configTables").Fields);
         var children = queries.Single(query => query.Property == "configChildren");
         Assert.Contains("CAST(t.parent_config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", children.Sql);
@@ -139,7 +141,7 @@ public sealed class YzpCutoverDataTests
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
         table.Rows.Add(9007199254740993L, "9007199254740994", 9007199254740995L,
-            DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite", DBNull.Value, (byte)1);
+            DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite", DBNull.Value, (byte)1, (byte)1, "Tab");
         await using var reader = table.CreateDataReader();
         using var result = JsonDocument.Parse(JsonSerializer.Serialize(await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default)));
         var row = Assert.Single(result.RootElement.EnumerateArray());
@@ -153,5 +155,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal("overwrite", row.GetProperty("importMethod").GetString());
         Assert.Equal(JsonValueKind.Null, row.GetProperty("isEdit").ValueKind);
         Assert.Equal(1, row.GetProperty("isNotGenerateDetailPage").GetInt32());
+        Assert.Equal(1, row.GetProperty("isListEdit").GetInt32());
+        Assert.Equal("Tab", row.GetProperty("childPlace").GetString());
     }
 }

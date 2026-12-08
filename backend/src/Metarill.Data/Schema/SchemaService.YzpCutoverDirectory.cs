@@ -128,7 +128,7 @@ public sealed partial class SchemaService
     {
         const string number = "CAST(NULLIF(CAST(`sort_no` AS BINARY), X'') AS SIGNED)";
         const string original = "CAST(`sort_no` AS BINARY), `id`";
-        var ordering = afterConversion ? $"{number} IS NULL, {number}, CAST(CAST(`id` AS CHAR) AS BINARY)" : original;
+        var ordering = afterConversion ? $"{number}, CAST(CAST(`id` AS CHAR) AS BINARY)" : original;
         await using var command = session.Provider.CreateCommand(connection);
         command.CommandText = "SELECT CAST(`id` AS CHAR),CAST(`parent_config_page_id` AS CHAR) FROM `config_child` " +
             "WHERE `delete_no` IS NULL ORDER BY `parent_config_page_id`, " + ordering;

@@ -57,19 +57,36 @@ public sealed partial class DescendingIndexSchemaTests
 
     /// <summary>过滤掉已删除记录，活动父页面的字典序或空值顺序发生变化时拒绝。</summary>
     [Theory]
-    [InlineData("2")]
-    [InlineData("")]
-    [InlineData(null)]
-    public async Task Yzp_child_sort_rejects_a_visible_order_change_for_either_legacy_case(string? value)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Yzp_child_sort_rejects_a_visible_order_change_for_either_legacy_case(bool blankBeforeNull)
     {
         var fixture = new CutoverFixture(textChildSort: true);
-        fixture.ChildSortRows[4] = (10, value);
+        fixture.ChildSortRows[4] = (10, blankBeforeNull ? null : "2");
+        if (blankBeforeNull) fixture.ChildSortRows[3] = (10, "");
         using var session = Session(fixture.Provider);
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewYzpCutoverAsync(fixture.Published));
         Assert.Contains("会改变已有父页面下的子页顺序", error.Message);
         Assert.Equal(0, fixture.ChildSortCleanups);
         Assert.Equal(0, fixture.Provider.Ddl);
+    }
+
+    /// <summary>空排序和普通编号共用同一父页时，兼容原界面把空号排在前面的顺序。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Yzp_child_sort_preserves_an_unnumbered_sibling_before_a_numbered_one(string? value)
+    {
+        var fixture = new CutoverFixture(textChildSort: true);
+        fixture.ChildSortRows[4] = (10, value);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.NotNull(review.ChildSortOrder);
+        Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
+        Assert.Null(fixture.ChildSortRows[4].Value);
+        Assert.Equal("10", fixture.ChildSortRows[3].Value);
     }
 
     /// <summary>即使排序号未变，复核仍能发现父级漂移。改型后的回读差异记为已执行但未验收。</summary>
@@ -145,9 +162,10 @@ public sealed partial class DescendingIndexSchemaTests
             {
                 Assert.Contains("WHERE `delete_no` IS NULL", sql);
                 var parent = ChildSortRows.OrderBy(row => row.Value.Parent);
+                var nullsLast = sql.Contains("AS SIGNED) IS NULL,", StringComparison.Ordinal);
                 var ordered = sql.Contains("AS SIGNED", StringComparison.Ordinal)
-                    ? parent.ThenBy(row => string.IsNullOrEmpty(row.Value.Value))
-                        .ThenBy(row => int.TryParse(row.Value.Value, CultureInfo.InvariantCulture, out var sort) ? sort : 0)
+                    ? parent.ThenBy(row => nullsLast && string.IsNullOrEmpty(row.Value.Value))
+                        .ThenBy(row => int.TryParse(row.Value.Value, CultureInfo.InvariantCulture, out var sort) ? (int?)sort : null)
                         .ThenBy(row => row.Key.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal)
                     : parent.ThenBy(row => row.Value.Value, StringComparer.Ordinal).ThenBy(row => row.Key);
                 var data = Table("id", "parent_config_page_id");

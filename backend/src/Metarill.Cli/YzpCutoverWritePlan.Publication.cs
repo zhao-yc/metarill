@@ -32,6 +32,7 @@ internal sealed partial class YzpCutoverWritePlan
         if (expectsCustomPicker && customPicker is null)
             issues.Add(new("custom-menu-picker", CustomEditorPageId, "binding-changed"));
         var referencedPages = new HashSet<string>(StringComparer.Ordinal);
+        var parentsWithChildren = new HashSet<string>(StringComparer.Ordinal);
         var releasedAdmins = catalog.YzAdminTypes.ToDictionary(admin => admin.Id, StringComparer.Ordinal);
         var activeAdmins = plan.ConfigMenus.Select(menu => menu.YzAdminTypeId)
             .Concat(plan.RoleGrants.Select(role => role.YzAdminTypeId))
@@ -138,7 +139,7 @@ internal sealed partial class YzpCutoverWritePlan
                 issues.Add(new("page", id, "table-changed", OriginalTargetId: tableId));
             else
             {
-                CompareStandardPageEntry(oldPages[id], standard);
+                CompareStandardPageEntry(oldPages[id], standard, hasBusinessList: table.IsFunctionTable != 1);
                 ComparePageActions(owner, oldPages[id], standard, legacyCanTransfer: table.IsFunctionTable != 1);
             }
         }
@@ -173,6 +174,7 @@ internal sealed partial class YzpCutoverWritePlan
                 if (retired.Contains(child) && (retired.Contains(parent) || parent == replacedPicker)) continue;
                 referencedPages.Add(parent);
                 referencedPages.Add(child);
+                parentsWithChildren.Add(parent);
                 if (!releasedLinks.TryGetValue(id, out var publishedLink))
                     issues.Add(new("child-page-link", id, "not-published", parent, child));
                 else if (Text(publishedLink, "parentConfigPageId") != parent || Text(publishedLink, "childConfigPageId") != child ||
@@ -201,7 +203,7 @@ internal sealed partial class YzpCutoverWritePlan
         }
 
         // 列表点开详情与修改权限分别配置，选择页类型和详情文件也必须与原入口对应。
-        void CompareStandardPageEntry(JsonElement old, PageMetadata publishedPage)
+        void CompareStandardPageEntry(JsonElement old, PageMetadata publishedPage, bool hasBusinessList)
         {
             if (old.TryGetProperty("type", out _))
             {
@@ -213,9 +215,23 @@ internal sealed partial class YzpCutoverWritePlan
             if (old.TryGetProperty("isEdit", out _) &&
                 (LegacyPageActionValue(old, "isEdit") == 1) != publishedPage.AllowsListDetail())
                 Changed("is_edit");
-            if (old.TryGetProperty("isNotGenerateDetailPage", out _) &&
-                (LegacyPageActionValue(old, "isNotGenerateDetailPage") != 1) != MetadataFormDefault.EmitsDetail(publishedPage))
+            var capturedDetailSwitch = old.TryGetProperty("isNotGenerateDetailPage", out _);
+            var originalEmitsDetail = !capturedDetailSwitch || LegacyPageActionValue(old, "isNotGenerateDetailPage") != 1;
+            var publishedEmitsDetail = MetadataFormDefault.EmitsDetail(publishedPage);
+            if (capturedDetailSwitch && originalEmitsDetail != publishedEmitsDetail)
                 Changed("is_not_generate_detail_page");
+
+            // 行内详情依赖详情产物；Tab 只影响仍有实际子页的父详情。
+            if (hasBusinessList && originalEmitsDetail && publishedEmitsDetail)
+            {
+                var inline = publishedPage.Extra.GetValueOrDefault("isListEdit");
+                if (old.TryGetProperty("isListEdit", out _) &&
+                    (LegacyPageActionValue(old, "isListEdit") == 1) != (inline.ValueKind == JsonValueKind.True || inline.ToString() == "1"))
+                    Changed("is_list_edit");
+                if (parentsWithChildren.Contains(publishedPage.Id) && old.TryGetProperty("childPlace", out _) &&
+                    (Text(old, "childPlace") == "Tab") != (publishedPage.Extra.GetValueOrDefault("childPlace").ToString().Trim() == "Tab"))
+                    Changed("child_place");
+            }
 
             void Changed(string field) => issues.Add(new("page", publishedPage.Id, "legacy-page-entry-changed",
                 OriginalTargetId: publishedPage.ConfigTableId, Action: field));

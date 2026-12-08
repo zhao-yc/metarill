@@ -61,13 +61,13 @@ public sealed class GeneratedChildrenTests
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
 
-    /// <summary>原子表的空排序号排在已配置的号码之后，页签和顺排使用同一顺序。</summary>
+    /// <summary>原 V8 先显示空排序号，页签和顺排均保留显式整数的数值顺序。</summary>
     [Theory]
     [InlineData("Tab", false)]
     [InlineData("Tab", true)]
     [InlineData("OneWithMany", false)]
     [InlineData("OneWithMany", true)]
-    public void Missing_child_sort_order_follows_numbered_children(string place, bool omitSort)
+    public void Missing_child_sort_order_precedes_numbered_children(string place, bool omitSort)
     {
         var catalog = Catalog();
         catalog.ConfigPages[0].Extra["childPlace"] = JsonSerializer.SerializeToElement(place);
@@ -91,8 +91,8 @@ public sealed class GeneratedChildrenTests
         var childA = page.IndexOf("<ChildListcA ", StringComparison.Ordinal);
         var childZ = page.IndexOf("<ChildListcZ ", StringComparison.Ordinal);
         var childB = page.IndexOf("<ChildListcB ", StringComparison.Ordinal);
-        Assert.True(childZero >= 0 && childZero < childA && childA < childZ && childZ < childB, "子表须按整数排序，未填写的排序号放在最后。");
-        if (place == "Tab") Assert.Contains("""sonPageIds:["204","203","202","201"]""", page);
+        Assert.True(childB >= 0 && childB < childZero && childZero < childA && childA < childZ, "原子表空排序号在前，明确整数按数字升序。");
+        if (place == "Tab") Assert.Contains("""sonPageIds:["201","204","203","202"]""", page);
     }
 
     /// <summary>未知配置、父范围错表、跨项目、循环和重复定义都在落盘前拒绝。</summary>

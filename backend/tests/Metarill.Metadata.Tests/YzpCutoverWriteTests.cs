@@ -183,6 +183,46 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(sourceBytes, conversionBytes, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>同一父子关系和原授权下也须保留页签布局与行内编辑方式。</summary>
+    [Theory]
+    [InlineData("layout-tab", "104", "child_place")]
+    [InlineData("layout-stacked", "104", "child_place")]
+    [InlineData("inline-enable", "105", "is_list_edit")]
+    [InlineData("inline-disable", "105", "is_list_edit")]
+    public void Publication_preserves_child_layout_and_inline_list_edit(string scenario, string id, string field)
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["configChildren"] = JsonNode.Parse("""
+            [{"id":"111","parentConfigPageId":"104","childConfigPageId":"105"}]
+            """);
+        var sourceParent = source["configPages"]![0]!;
+        var sourceChild = source["configPages"]![1]!;
+        var released = JsonNode.Parse(Published)!;
+        var publishedParent = released["configPages"]![0]!;
+        var publishedChild = released["configPages"]![1]!;
+        sourceParent["childPlace"] = scenario == "layout-stacked" ? "Tab" : "OneWithMany";
+        publishedParent["childPlace"] = scenario == "layout-stacked" ? "Tab" : "";
+        sourceChild["isListEdit"] = scenario == "inline-disable" ? JsonValue.Create(1) : null;
+        publishedChild["isListEdit"] = scenario == "inline-disable" ? "1" : 0;
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        Assert.True(CheckPublication(snapshot, plan, Bytes(released.ToJsonString())).PublicationAligned);
+
+        switch (scenario)
+        {
+            case "layout-tab": publishedParent["childPlace"] = "Tab"; break;
+            case "layout-stacked": publishedParent["childPlace"] = "NewPage"; break;
+            case "inline-enable": publishedChild["isListEdit"] = 1; break;
+            case "inline-disable": publishedChild["isListEdit"] = null; break;
+        }
+        var changed = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, changed);
+        Assert.False(review.PublicationAligned);
+        Assert.Equal(new PublicationIssue("page", id, "legacy-page-entry-changed", OriginalTargetId: "103", Action: field),
+            Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
     /// <summary>原关闭动作不能因目标默认值开启，已对齐的目录只在本项目回填原 NULL 开关。</summary>
     [Fact]
     public async Task Legacy_null_standard_page_actions_stay_closed_through_cutover()

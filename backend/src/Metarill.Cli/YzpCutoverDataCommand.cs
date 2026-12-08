@@ -56,7 +56,7 @@ internal static class YzpCutoverDataCommand
             ProjectScope + " OR CAST(t.config_first_menu_id AS BINARY) IN (" + Roots + ")"),
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table", ProjectScope),
         new("configPages", "config_page",
-            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page",
+            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place",
             PageScope),
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         Buttons,
