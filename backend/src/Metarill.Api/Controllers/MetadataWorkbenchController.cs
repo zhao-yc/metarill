@@ -1,7 +1,10 @@
+using System.Data.Common;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Runtime.Metadata;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.Logging;
 
 namespace Metarill.Api.Controllers;
 
@@ -75,10 +78,24 @@ public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness busine
     }
     /// <summary>原联接字段页面按关系分组读取当前配置候选，保留原JSON协议。</summary>
     [HttpPost("/api/admin/custom/config_table/join_column_candidates")]
-    public async Task<R<JoinColumnCandidates>> JoinColumnCandidates([FromBody] JsonElement request,CancellationToken token) => R<JoinColumnCandidates>.Success(await business.JoinColumnCandidatesAsync(request,token));
+    public async Task<R<JoinColumnCandidates>> JoinColumnCandidates(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request, CancellationToken token) =>
+        R<JoinColumnCandidates>.Success(await business.JoinColumnCandidatesAsync(request.GetValueOrDefault(), token));
+
     /// <summary>仅保存勾选配置，事务及完整候选校验由Business承担，不在HTTP边界改表。</summary>
     [HttpPost("/api/admin/custom/config_table/save_join_columns")]
-    public async Task<R<object>> SaveJoinColumns([FromBody] JsonElement request,CancellationToken token) => R<object>.Success(await business.SaveJoinColumnsAsync(request,token));
+    public async Task<R<object>> SaveJoinColumns(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request,
+        [FromServices] ILogger<MetadataWorkbenchController> logger, CancellationToken token)
+    {
+        try { return R<object>.Success(await business.SaveJoinColumnsAsync(request.GetValueOrDefault(), token)); }
+        catch (DbException error) when (!token.IsCancellationRequested)
+        {
+            // 等元数据事务结束后再回执，驱动异常正文只留在服务端。
+            logger.LogError(error, "保存联接字段失败，追踪标识 {TraceId}", HttpContext.TraceIdentifier);
+            return R<object>.Error("保存联接字段失败，请稍后重试");
+        }
+    }
     /// <summary>附加并发版本但不改变既有data数组。</summary>
     private static R<object> Rows(MetadataRowsSnapshot snapshot)
     { var response = R<object>.Success(snapshot.Rows); response.Map["revision"] = snapshot.Revision; return response; }

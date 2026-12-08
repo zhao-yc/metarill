@@ -13,13 +13,18 @@ public sealed partial class MetadataWorkbenchBusiness
     /// <summary>原添加联接字段页的候选响应；仅查询配置，不查询业务数据或执行DDL。</summary>
     public Task<JoinColumnCandidates> JoinColumnCandidatesAsync(JsonElement request,CancellationToken token=default)
     {
-        MetadataWorkbenchRules.Object(request,"configTableId");var table=MetadataWorkbenchRules.Id(request,"configTableId");RequireJoinWorkbenchWeb();
+        RequireJoinWorkbenchWeb();
+        var table = ReadJoinTableId(request, "configTableId");
         return InMetadataTransactionAsync(async()=> (await ReadJoinScopeAsync(table,token)).Snapshot.Detail,token);
     }
     /// <summary>项目锁内重算候选、先校验整批、再通过统一元数据联动保存；不自动同步数据库或生成。</summary>
     public Task<object> SaveJoinColumnsAsync(JsonElement request,CancellationToken token=default)
     {
-        MetadataWorkbenchRules.Object(request,"configTableId","selections");var table=MetadataWorkbenchRules.Id(request,"configTableId");if(!request.TryGetProperty("selections",out var selections))throw new InvalidOperationException("请选择联接字段。");RequireJoinWorkbenchWeb();
+        RequireJoinWorkbenchWeb();
+        var table = ReadJoinTableId(request, "configTableId", "selections");
+        if (!request.TryGetProperty("selections", out var selections) || selections.ValueKind != JsonValueKind.Array ||
+            selections.GetArrayLength() == 0)
+            throw new BusinessRuleException("请先选择要添加的联接字段");
         return InMetadataTransactionAsync<object>(async()=>
         {
             var state=await ReadJoinScopeAsync(table,token);var plans=JoinColumnWorkbenchRules.Select(selections,state.Snapshot);var maximum=state.Scope.Columns.Select(row=>Convert.ToInt32(row.GetValueOrDefault("sort_no")??0,CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
@@ -57,10 +62,23 @@ public sealed partial class MetadataWorkbenchBusiness
     }
     /// <summary>只接受真实网页登录管理员，设备授权与所选项目不能成为配置写入资格。</summary>
     private void RequireJoinWorkbenchWeb(){if(authorization.RequireIdentity().GrantId is not null)throw new UnauthorizedAccessException("联接字段工作台需要网页登录管理员。");authorization.RequireAdministrator();}
+
+    /// <summary>原入口的空请求和空白表 ID 返回同一提示，已提交的标识仍须通过严格校验。</summary>
+    private static long ReadJoinTableId(JsonElement request, params string[] allowed)
+    {
+        const string missing = "配置表ID不能为空";
+        if (request.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) throw new BusinessRuleException(missing);
+        MetadataWorkbenchRules.Object(request, allowed);
+        if (MetadataWorkbenchRules.MissingId(request, "configTableId")) throw new BusinessRuleException(missing);
+        return MetadataWorkbenchRules.Id(request, "configTableId");
+    }
+
     /// <summary>配置聚合沿既有项目锁串行；候选表、页和列均限定到同一真实项目。</summary>
     private async Task<(TableScope Scope,JoinColumnSnapshot Snapshot)> ReadJoinScopeAsync(long table,CancellationToken token)
     {
-        var scope=await ReadTableScopeAsync(table,token);var project=MetadataWorkbenchRules.ParseId(authorization.RequireActor().ProjectId);var filter=new Dictionary<string,object?>{{"yz_project_id",project}};
+        var scope = await ReadTableScopeAsync(table, token,
+            () => new BusinessRuleException("配置表不存在：" + table.ToString(CultureInfo.InvariantCulture)));
+        var project=MetadataWorkbenchRules.ParseId(authorization.RequireActor().ProjectId);var filter=new Dictionary<string,object?>{{"yz_project_id",project}};
         var tables=await store.ReadForUpdateAsync("config_table",filter,token);var pages=await store.ReadForUpdateAsync("config_page",filter,token);var columns=await store.ReadForUpdateAsync("config_column",filter,token);
         MetadataCatalog? catalog=null;
         // 级联使用已存联接时，需要同一项目事务中的发布页字段和完整上游证明。

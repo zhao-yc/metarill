@@ -152,10 +152,15 @@ internal static class JoinColumnWorkbenchRules
         }
     }
     /// <summary>整批键必须唯一且全部仍为当前可添加候选，不能默默保存合法子集。</summary>
+    /// <summary>候选已全部失效时恢复原提示。批次含有效项和失效项时保持整批拒绝。</summary>
     internal static IReadOnlyList<JoinColumnPlan> Select(JsonElement selections,JoinColumnSnapshot snapshot)
     {
-        if(selections.ValueKind!=JsonValueKind.Array||selections.GetArrayLength()<1)throw new InvalidOperationException("请先选择要添加的联接字段。");
-        var available=snapshot.Plans.ToDictionary(plan=>plan.SourceColumnId+":"+T(plan.Target,"id"),StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);var result=new List<JoinColumnPlan>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const string changed = "联接字段候选已变化、重复或无效，请刷新后重试。";
+        var available = snapshot.Plans.ToDictionary(plan=>plan.SourceColumnId+":"+T(plan.Target,"id"),StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<JoinColumnPlan>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var value in selections.EnumerateArray())
         {
             MetadataWorkbenchRules.Object(value,"sourceColumnId","targetColumnId");
@@ -163,8 +168,14 @@ internal static class JoinColumnWorkbenchRules
                 selected.GetString() is { } text&&text.StartsWith(CrossTableStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)
                 ?text:MetadataWorkbenchRules.Id(value,"sourceColumnId").ToString(CultureInfo.InvariantCulture);
             var key=source+":"+MetadataWorkbenchRules.Id(value,"targetColumnId").ToString(CultureInfo.InvariantCulture);
-            if(!seen.Add(key)||!available.TryGetValue(key,out var plan)||!names.Add(plan.Field.JoinColumnName)||!paths.Add(plan.Field.ColumnFullName))throw new InvalidOperationException("联接字段候选已变化、重复或无效，请刷新后重试。");result.Add(plan);
+            if (!seen.Add(key)) throw new BusinessRuleException(changed);
+            if (!available.TryGetValue(key, out var plan)) continue;
+            if (!names.Add(plan.Field.JoinColumnName) || !paths.Add(plan.Field.ColumnFullName))
+                throw new BusinessRuleException(changed);
+            result.Add(plan);
         }
+        if (result.Count == 0) throw new BusinessRuleException("没有可添加的联接字段，可能已被创建或候选字段无效");
+        if (result.Count != seen.Count) throw new BusinessRuleException(changed);
         // 顺序仍沿原关系/目标字段排序，客户端选择数组顺序不改变原排序规则。
         return snapshot.Plans.Where(result.Contains).ToArray();
     }

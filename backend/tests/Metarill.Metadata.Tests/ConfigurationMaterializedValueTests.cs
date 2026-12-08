@@ -8514,7 +8514,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             f.Get("config_column",depotFieldId)["delete_no"]=DateTime.UtcNow;
             var before = f.Snapshot();
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => workbench.SaveJoinColumnsAsync(request));
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SaveJoinColumnsAsync(request));
             Assert.Contains("候选已变化",error.Message);
             Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("INSERT INTO `config_page_column` ",StringComparison.Ordinal));
             Assert.Equal(before,f.Snapshot());
