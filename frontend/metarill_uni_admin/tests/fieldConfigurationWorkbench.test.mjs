@@ -12,10 +12,13 @@ const menus = await module('../common/menuWorkbench.js');
 const table = '9007199254743011';
 const otherTable = '9007199254743012';
 const field = { id: '9007199254743015', name: '标识', columnName: 'id' };
-const target = { targetColumnId: '9007199254743013', name: '客户名称' };
+const target = { targetColumnId: '9007199254743013', name: '客户名称', joinColumnName: 'buyer_name' };
 const group = { sourceColumnId: '9007199254743014', sourceName: '客户', fields: [target] };
 const candidate = { configTableId: table, groups: [group] };
 const preview = { valid: true, rows: [{ rowNumber: 1, columnName: 'name', errors: [] }] };
+const createdFieldId = '9007199254743016';
+const joinReceipt = { createdCount: 1, createdColumns: [{ id: createdFieldId, configTableId: table, columnName: 'buyer_name' }] };
+const batchReceipt = { savedCount: 1, columnIds: [createdFieldId] };
 
 /** 实际组件方法配合可控的请求、确认与存储，分别验证页面侧及传输侧的时效检查。 */
 async function mount(name) {
@@ -101,7 +104,7 @@ test('联接确认不能跨项目、沿用改变的勾选或重复提交', async
 	assert.deepEqual(JSON.parse(JSON.stringify(f.calls[2].data.selections)), [
 		{ sourceColumnId: group.sourceColumnId, targetColumnId: target.targetColumnId }
 	]);
-	respond(f.calls[2], { createdCount: 1 });
+	respond(f.calls[2], joinReceipt);
 	assert.equal(f.returns.length, 1);
 	assert.equal(f.toasts.length, 1);
 });
@@ -122,7 +125,7 @@ test('联接页卸载取消读取而保留已发保存，迟到成功不能返�
 	f.dialogs[0].success({ confirm: true });
 	f.close();
 	assert.equal(f.calls[1].task.aborted, false);
-	respond(f.calls[1], { createdCount: 1 });
+	respond(f.calls[1], joinReceipt);
 	assert.deepEqual([...f.returns, ...f.toasts], []);
 });
 
@@ -175,7 +178,7 @@ test('离开批量字段页后旧保存不取消落库请求，重开时不更�
 	assert.equal(save.task.aborted, false);
 	f.open(otherTable);
 	respond(f.calls[3], [{ ...field, name: '新表字段' }]);
-	respond(save, { savedCount: 1 });
+	respond(save, batchReceipt);
 	assert.equal(f.calls.length, 4);
 	assert.equal(f.page.savedResult, null);
 	assert.equal(f.page.saving, false);
@@ -202,8 +205,61 @@ test('批量字段请求未发出时能够结束预检，重新读取再保存�
 	f.page.save();
 	f.page.save();
 	assert.equal(f.calls.length, 3);
-	respond(f.calls[2], { savedCount: 1 });
+	respond(f.calls[2], batchReceipt);
 	assert.equal(f.page.savedResult.savedCount, 1);
 	assert.equal(f.calls[3].data.config_table_id, table);
 	assert.equal(f.page.canSave, false);
+});
+
+test('联接保存只在确认创建了当前表的所选字段后关闭页面', async () => {
+	const expected = joinReceipt.createdColumns[0];
+	for (const data of [null, { createdCount: 1, createdColumns: [] },
+		{ createdCount: 1, createdColumns: [{ ...expected, configTableId: otherTable }] },
+		{ createdCount: 1, createdColumns: [{ ...expected, columnName: 'buyer_alias' }] }]) {
+		const f = await mount('add_join_columns');
+		f.open();
+		respond(f.calls[0], candidate);
+		f.page.toggleField(group, target);
+		f.page.save();
+		f.dialogs[0].success({ confirm: true });
+		respond(f.calls[1], data);
+		assert.deepEqual([...f.returns, ...f.toasts], []);
+		assert.equal(f.page.selectedCount, 1);
+		assert.equal(f.page.saving, false);
+		assert.match(f.errors.at(-1), /保存结果未确认/);
+	}
+});
+
+test('联接保存只收到收尾时保留勾选并提示核对', async () => {
+	const f = await mount('add_join_columns');
+	f.open();
+	respond(f.calls[0], candidate);
+	f.page.toggleField(group, target);
+	f.page.save();
+	f.dialogs[0].success({ confirm: true });
+	f.calls[1].complete();
+	assert.equal(f.page.saving, false);
+	assert.equal(f.page.selectedCount, 1);
+	assert.deepEqual([...f.returns, ...f.toasts], []);
+	assert.match(f.errors.at(-1), /保存结果未确认/);
+});
+
+test('批量建字段收到零行或不完整标识时保留输入并废弃原预检', async () => {
+	for (const data of [{ savedCount: 0, columnIds: [] }, { savedCount: 1, columnIds: [] },
+		{ savedCount: 1, columnIds: [9007199254743016] }, { savedCount: 1, columnIds: ['9223372036854775808'] }]) {
+		const f = await mount('batch_create_columns');
+		f.open();
+		respond(f.calls[0], [field]);
+		f.page.onInput({ detail: { value: '名称 name' } });
+		f.page.previewFields();
+		respond(f.calls[1], preview);
+		f.page.save();
+		respond(f.calls[2], data);
+		assert.equal(f.calls.length, 3);
+		assert.equal(f.page.savedResult, null);
+		assert.equal(f.page.value, '名称 name');
+		assert.equal(f.page.saving, false);
+		assert.equal(f.page.canSave, false);
+		assert.match(f.page.error, /保存结果未确认/);
+	}
 });

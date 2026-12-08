@@ -28,6 +28,13 @@ export function metadataWorkbenchSaveResult(response, submitted, draft) {
  return { hasPendingEdits: true, revision };
 }
 
+/** 整批新建只接受完整且不重复的字符串主键，避免把缺行或数值舍入当作成功。 */
+export function metadataWorkbenchHasCreatedIds(ids, expectedCount) {
+ return expectedCount > 0 && Array.isArray(ids) && ids.length === expectedCount &&
+  new Set(ids).size === expectedCount && ids.every(id =>
+   typeof id === 'string' && /^[1-9][0-9]{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807'));
+}
+
 /** 一份工作台快照只服务打开它的登录和项目，上个实例的回执由请求层在全局提示前拦截。 */
 export function createMetadataWorkbenchRequests(request, readIdentity) {
  const identity = readIdentity();

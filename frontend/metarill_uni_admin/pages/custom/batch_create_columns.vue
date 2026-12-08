@@ -65,6 +65,7 @@
 <script>
 import yzp from '@/common/yzp';
 import { readWorkbenchIdentity } from '@/common/menuWorkbench';
+import { metadataWorkbenchHasCreatedIds } from '@/common/metadataWorkbenchPayload';
 
 const readFieldIdentity = () => readWorkbenchIdentity(key => uni.getStorageSync(key));
 
@@ -166,19 +167,20 @@ export default {
 		/** 只提交经过当前预检的原文；保存期间锁住输入和重复点击。 */
 		save() {
 			if (!this.requireFieldContext() || !this.canSave) return;
-			const revision = this.revision;
+			const revision = this.revision, expectedCount = this.preview.rows.length;
 			this.saving = true; this.error = '';
 			this.request('/admin/custom/index/save_batch_create_columns', { config_table_id: this.config_table_id, content: this.value }, {
 				isCurrent: () => !this.disposed,
 				success: res => {
-					if (res.code == 200 && res.data && Number.isInteger(res.data.savedCount)) {
+					if (res?.code == 200 && res.data?.savedCount === expectedCount &&
+						metadataWorkbenchHasCreatedIds(res.data.columnIds, expectedCount)) {
 						this.savedResult = res.data; this.savedRevision = revision; this.loadColumns();
 						if (this.selectedColumn) this.loadReferences(this.selectedColumn);
 					} else {
 						this.previewRevision = -1;
-						const preview = this.normalizePreview(res.map && res.map.preview);
+						const preview = this.normalizePreview(res?.map?.preview);
 						if (preview) { this.preview = { ...preview, valid: false }; this.previewRevision = revision; }
-						this.error = res.msg || '保存结果未确认。输入已保留，请刷新已有字段并重新检查。';
+						this.error = (res?.code != 200 && res?.msg) || '保存结果未确认。输入已保留，请刷新已有字段并重新检查。';
 					}
 				},
 				fail: () => { this.previewRevision = -1; this.error = '保存结果未确认，可能已在服务器生效。输入已保留，请刷新已有字段并重新检查，不要直接重复保存。'; },

@@ -58,7 +58,7 @@
 
 <script>
 	import yzp from "@/common/yzp";
-	import { createMetadataWorkbenchRequests } from '@/common/metadataWorkbenchPayload';
+	import { createMetadataWorkbenchRequests, metadataWorkbenchHasCreatedIds } from '@/common/metadataWorkbenchPayload';
 	import { readWorkbenchIdentity } from '@/common/menuWorkbench';
 
 	export default {
@@ -257,6 +257,8 @@
 				const scope = this._joinRequests;
 				const candidate = this.detail;
 				const selection = JSON.stringify(selections);
+				const columnNames = new Set(this.groups.flatMap(group =>
+					(group.fields || []).filter(field => this.isSelected(group, field)).map(field => field.joinColumnName)));
 				const tableId = this.config_table_id;
 				const confirmation = {};
 				this._joinConfirmation = confirmation;
@@ -269,6 +271,8 @@
 						if (!modalRes.confirm || !scope.isCurrent() || candidate !== this.detail ||
 							tableId !== this.config_table_id || selection !== JSON.stringify(this.getSelections())) return;
 						this.saving = true;
+						let received = false;
+						const unconfirmed = () => yzp.showErrorModal('保存结果未确认，请刷新候选后核对已添加的字段。');
 						scope.run({
 							url: '/admin/custom/config_table/save_join_columns',
 							sendSessionId: true,
@@ -278,14 +282,29 @@
 							},
 							method: "POST",
 							success: function(res) {
-								if (res.code == 200) {
+								if (received) return;
+								received = true;
+								if (res?.code == 200) {
+									const rows = res.data?.createdColumns;
+									// 回执必须覆盖原勾选的整批字段，并属于同一张表，才结束页面。
+									if (res.data?.createdCount !== selections.length || !Array.isArray(rows) ||
+										!metadataWorkbenchHasCreatedIds(rows.map(row => row?.id), selections.length) ||
+										columnNames.size !== selections.length ||
+										!rows.every(row => row.configTableId === tableId && columnNames.delete(row.columnName))) {
+										unconfirmed();
+										return;
+									}
 									yzp.showSuccessToast();
 									uni.navigateBack();
 								} else {
-									yzp.showErrorModal(res.msg);
+									yzp.showErrorModal(res?.msg || '添加联接字段失败，请刷新候选后重试。');
 								}
 							},
-							complete: () => { this.saving = false; }
+							fail: () => { received = true; unconfirmed(); },
+							complete: () => {
+								this.saving = false;
+								if (!received && scope.isCurrent()) unconfirmed();
+							}
 						})
 					},
 					complete: () => {
