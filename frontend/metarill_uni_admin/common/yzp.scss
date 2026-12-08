@@ -769,6 +769,19 @@ uni-page-body > .detail-page.ismobile {
 	> :is(.yzp-detail-children, .yzp-child-inline-actions) > .list-page.main-page,
 	> .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page,
 	> uni-view > .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page {
+		/* 子表记录区使用外框内的白底，网格记录用内描边区分。 */
+		> .list-page-mobile > .yz-row-container {
+			background-color: transparent;
+
+			> :is(.yz-row, .yz-row3) {
+				box-shadow: inset 0 0 0 1px $uni-border-2;
+			}
+		}
+
+		> .list-page-mobile > :is(.uni-list, .yz-row-container):has(> :is(.uni-list-item, .yz-row, .yz-row3)) + .uni-load-more {
+			border-top: 1px solid $uni-border-2;
+		}
+
 		/* 空的网格容器不占空间，原状态行和父页底栏的占位继续各自渲染。 */
 		> .list-page-mobile > .yz-row-container:empty {
 			display: none;
