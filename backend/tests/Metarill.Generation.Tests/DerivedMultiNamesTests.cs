@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -1311,8 +1312,35 @@ public sealed class DerivedMultiNamesTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
-    /// <summary>坏名称、隐藏声明、派生范围和未接线缓存仍须在完整包落盘前拒绝。</summary>
-    [Theory][InlineData("global")][InlineData("hiddenName")][InlineData("credential")][InlineData("array")][InlineData("broken")][InlineData("cycle")][InlineData("decimalKey")][InlineData("derivedScope")][InlineData("redundantBadCache")][InlineData("hiddenBad")]
+    /// <summary>原多选的导入计划按实际发布页的联接名称条件读取。</summary>
+    [Fact]
+    public async Task Published_join_name_condition_is_used_for_multi_import()
+    {
+        const string ns = "Example.JoinConditionMulti";
+        var catalog=Catalog("derived_multi",false);
+        catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND name='允许公司'";
+        new FrontendPackager().Validate(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-derived-multi-published-condition");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var type=assembly.GetType(ns+".Generated.Services.DerivedMultiSourceService",true)!;
+            var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(type
+                .GetField("MultiDerivedPlan201_25",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+            var sql=plan.GetType().GetProperty("MySql",HiddenInstance)!.GetValue(plan)!;
+            var scope=Assert.IsType<string>(sql.GetType().GetProperty("Scope",HiddenInstance)!.GetValue(sql));
+            var parameters=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                sql.GetType().GetProperty("Constants",HiddenInstance)!.GetValue(sql));
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,"允许公司")&&scope.Contains(parameter.Key,StringComparison.Ordinal));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>坏名称、隐藏声明和未接线缓存仍须在完整包落盘前拒绝。</summary>
+    [Theory][InlineData("global")][InlineData("hiddenName")][InlineData("credential")][InlineData("array")][InlineData("broken")][InlineData("cycle")][InlineData("decimalKey")][InlineData("redundantBadCache")][InlineData("hiddenBad")]
     public void Invalid_derived_multi_is_rejected_before_staging(string kind)
     {
         var c=Catalog("derived_multi",false);var name=c.ConfigColumns.Single(column=>column.Id=="32");
@@ -1324,7 +1352,6 @@ public sealed class DerivedMultiNamesTests
         if(kind=="hiddenBad")c.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="25");
         if(kind=="cycle"){name.Extra["columnFullName"]=JsonSerializer.SerializeToElement("self.name");c.ConfigColumns.Add(new(){Id="38",ConfigTableId="3",ColumnName="self_id",LogicalType="int64",LinkConfigTableId="3",ControlKind="List",ControlDetail="{\"tableId\":\"3\",\"nameField\":\"id\"}"});}
         if(kind=="decimalKey")c.ConfigColumns.Single(column=>column.Id=="37").LogicalType="decimal";
-        if(kind=="derivedScope")c.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND name='X'";
         if(kind=="redundantBadCache"){c.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;c.ConfigColumns.Single(x=>x.Id=="27").IsVirtualColumn=1;}
         var output=Path.Combine(Path.GetTempPath(),"metarill-derived-multi-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidDerivedMulti",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }

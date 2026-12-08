@@ -101,8 +101,12 @@ internal static partial class NonRedundantReadCompilation
                 var scope=ProjectTarget(model,table,page,relation);
                 return scope with{ApplyPageCondition=scoped,NestedTargets=nested,SourcePageId=globalLiteralScope?page.Source.Id:scope.SourcePageId};
             }
-            return downstream is null?null:new(foreign.Source.Id,relation.TargetPage.Source.Id)
-                {ApplyPageCondition=false,NestedTargets=nested,SourcePageId=relation.Target.IsGlobal?page.Source.Id:null};
+            if (downstream is null) return null;
+            // 全局中间页仍需保留实际来源父键，才能与同一外键的直接显示绑定合并。
+            var intermediate = relation.Target.IsGlobal
+                ? ProjectTarget(model,table,page,relation) with {SourcePageId=page.Source.Id}
+                : new NonRedundantSingleTargetScope(foreign.Source.Id,relation.TargetPage.Source.Id);
+            return intermediate with {ApplyPageCondition=false,NestedTargets=nested};
         }
     }
 

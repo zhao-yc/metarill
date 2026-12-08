@@ -467,11 +467,14 @@ public sealed class DerivedRelationNamesTests
         if(listCondition&&globalWithProject is not null)controlWhere+=" AND store_id=@current_store_id";
         foreign.ControlDetail=JsonSerializer.Serialize(new{tableId="2",pageId="201",nameField=label,whereSql=controlWhere});
         if(listCondition&&cross)
+        {
+            var publishedControlWhere = controlWhere.Replace("排除叶名","覆盖条件",StringComparison.Ordinal);
+            // 冗余全局字典的同一名称副本由多个来源页维护，表级条件须与实际页面条件一致。
+            if (redundant && globalWithProject is not null)
+                foreign.ControlDetail=JsonSerializer.Serialize(new{tableId="2",pageId="201",nameField=label,whereSql=publishedControlWhere});
             catalog.ConfigPageColumns.Single(column=>column.ConfigPageId=="101"&&column.ConfigColumnId=="15")
-                .Extra["controlDetail"]=JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new
-                {
-                    whereSql=controlWhere.Replace("排除叶名","覆盖条件",StringComparison.Ordinal)
-                }));
+                .Extra["controlDetail"]=JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new{whereSql=publishedControlWhere}));
+        }
         if(!derived)
         {
             var display=catalog.ConfigColumns.Single(column=>column.Id=="113");
@@ -682,6 +685,22 @@ public sealed class DerivedRelationNamesTests
         }
         catalog.YzAdminTypes.Clear();
         RedundantMultiNameCacheTests.Published(catalog);
+
+        if (cross && listCondition && redundant && globalWithProject is not null)
+        {
+            var owner = catalog.ConfigTables.Single(table=>table.Id=="1");
+            var dictionary = catalog.ConfigTables.Single(table=>table.Id=="2");
+            var acceptedDetail = foreign.ControlDetail;
+            try
+            {
+                // 只改表级条件，实际来源页仍保留覆盖，验证同一副本不能跨范围维护。
+                foreign.ControlDetail=JsonSerializer.Serialize(new{tableId="2",pageId="201",nameField=label,whereSql=controlWhere});
+                var conflict = Assert.Throws<InvalidOperationException>(()=>
+                    ProjectScopedSingleRelationTarget.ControlScope(catalog,owner,foreign,dictionary));
+                Assert.Equal("同一物理名称副本的来源页附加条件必须一致。",conflict.Message);
+            }
+            finally{foreign.ControlDetail=acceptedDetail;}
+        }
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-single-relation-page-scope");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -2063,14 +2082,45 @@ public sealed class DerivedRelationNamesTests
             Assert.Null(type.GetMethod("Options101_15Async",BindingFlags.Instance|BindingFlags.Public));}
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
-    /// <summary>未证明目标、派生范围及隐藏坏声明在写入stage之前拒绝，不能回退宽范围或IsIgnore SQL。</summary>
-    [Theory][InlineData("global")][InlineData("derivedScope")][InlineData("virtual")][InlineData("brokenPath")][InlineData("privateName")][InlineData("unpublishedRedundantOwner")][InlineData("hiddenScope")]
+    /// <summary>发布字典的联接条件同样适用于只接受默认值的隐藏单值关系。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Published_join_condition_keeps_the_single_relation_scope(bool hidden)
+    {
+        const string ns = "Example.JoinConditionSingle";
+        const string where = "company_name='允许公司'";
+        var catalog = Catalog("dr_names",true);
+        catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql+=" AND "+where;
+        if (hidden)
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="15");
+        new FrontendPackager().Validate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-derived-name-published-condition");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var body=await File.ReadAllTextAsync(Path.Combine(generated,"Services/DrNamesOrderService.g.cs"));
+            Assert.Contains("OptionsPageCondition101_15,\"options_page_101_15\"",body);
+            Assert.Equal(!hidden,body.Contains("OptionsSelected101_15Async",StringComparison.Ordinal));
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(ns+".Generated.Services.DrNamesOrderService",true)!;
+            var condition=Assert.IsType<FixedConditionSqlPlan>(service
+                .GetField("OptionsPageCondition101_15",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null));
+            var term=Assert.Single(FixedConditionPlan.Compile(where,["company_name"]).Terms);
+            Assert.True(condition.ContainsEquivalentTerm(term,"string"));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>未证明目标及隐藏坏声明在写入 stage 前拒绝，保留原固定范围。</summary>
+    [Theory][InlineData("global")][InlineData("virtual")][InlineData("brokenPath")][InlineData("privateName")][InlineData("unpublishedRedundantOwner")]
     public void Invalid_derived_name_configuration_is_rejected_before_staging(string kind)
     {
         var c=Catalog("dr_names",true);
         if(kind=="global")c.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-        if(kind is "derivedScope" or "hiddenScope")c.ConfigPages.Single(page=>page.Id=="201").WhereSql+=" AND company_name='X'";
-        if(kind=="hiddenScope")c.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="15");
         if(kind=="virtual")c.ConfigColumns.Single(column=>column.Id=="28").IsVirtualColumn=1;
         if(kind=="brokenPath")c.ConfigColumns.Single(column=>column.Id=="28").Extra["columnFullName"]=JsonSerializer.SerializeToElement("missing.name");
         if(kind=="privateName")c.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="28");
