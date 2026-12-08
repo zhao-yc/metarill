@@ -16,14 +16,24 @@ public sealed partial class YzpCutoverWriteTests
     private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
     private const string OldV8Version = "9007199254740993";
 
-    /// <summary>切换前检查固定发布的授权码和幂等请求键，按实际项目建立预期物理模型。</summary>
+    /// <summary>切换前检查固定发布的会话令牌、授权码和幂等请求键，按实际项目建立预期物理模型。</summary>
     [Fact]
-    public void Template_activation_requires_the_fixed_agent_unique_indexes()
+    public void Template_activation_requires_the_fixed_runtime_unique_indexes()
     {
-        var schema = YzpCutoverMySqlTarget.AgentFoundationSchema("101", Database.Database);
+        var schema = YzpCutoverMySqlTarget.RuntimeFoundationSchema("101", Database.Database);
         Assert.Equal(Database.Database, schema.Database);
         var tables = schema.Tables.ToDictionary(table => table.Name);
-        Assert.Equal(2, tables.Count);
+        Assert.Equal(3, tables.Count);
+        var sessions = tables["sys_session"];
+        Assert.Contains(sessions.Columns, column => column is { Name: "account_access_digest", StoreType: "varchar(64)" });
+        Assert.Collection(sessions.Indexes!,
+            active =>
+            {
+                Assert.Equal("ix_session_account_active", active.Name);
+                Assert.False(active.Unique);
+                Assert.Equal(["account_id", "delete_no"], active.Columns);
+            },
+            token => AssertUnique(token, "ux_session_token", "token_hash"));
         var grants = tables["sys_agent_grant"];
         Assert.Contains(grants.Columns, column => column.Name == "refresh_hash");
         Assert.Collection(grants.Indexes!,

@@ -7,7 +7,6 @@ using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Schema;
 using Metarill.Runtime.Agent;
-using Metarill.Runtime.Security;
 using MySqlConnector;
 using static Metarill.Cli.YzpCutoverFileObjects;
 using static Metarill.Cli.YzpCutoverWriteCommand;
@@ -22,8 +21,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
-    private static readonly string[] WebSessionColumns =
-        ["account_id", ProjectAccountAccessProof.Column, "delete_no", "expires_at", "grant_id", "insert_time", "kind", "project_id", "token_hash"];
+    private const string SecurityCatalogResource = "Metarill.Cli.CutoverSecurityCatalog.json";
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
     [
         ("config_column.logical_type",
@@ -130,20 +128,15 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     /// <summary>以零行查询核对登录、会话及 Agent 基础表并持有元数据锁，不读取历史认证记录。</summary>
     private async Task<IReadOnlyList<string>> ReadUnavailableRuntimeTablesAsync(CancellationToken token)
     {
+        var expected = RuntimeFoundationSchema(plan.Project, connection.Database);
         var unavailable = new List<string>();
-        foreach (var table in YzpCutoverSchema.RuntimeFoundationTables.Append(YzpCutoverSchema.LoginAuditTable))
+        foreach (var table in expected.Tables.Select(item => item.Name).Append(YzpCutoverSchema.LoginAuditTable))
         {
             try
             {
                 await RequireWritableTableAsync(table, token);
-                IReadOnlyList<string>? columns = table switch
-                {
-                    YzpCutoverSchema.WebSessionTable => WebSessionColumns,
-                    YzpCutoverSchema.LoginAuditTable => YzpCutoverSchema.LoginAuditColumns,
-                    _ => null
-                };
-                if (columns is null) continue;
-                await using var probe = Command($"SELECT {Columns(columns)} FROM {Q(table)} LIMIT 0");
+                if (table != YzpCutoverSchema.LoginAuditTable) continue;
+                await using var probe = Command($"SELECT {Columns(YzpCutoverSchema.LoginAuditColumns)} FROM {Q(table)} LIMIT 0");
                 _ = await probe.ExecuteScalarAsync(token);
             }
             catch (MySqlException error) when (error.ErrorCode is MySqlErrorCode.BadFieldError or MySqlErrorCode.NoSuchTable)
@@ -152,16 +145,21 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             }
         }
         if (unavailable.Count == 0)
-        {
-            // Agent 授权码和任务幂等键必须具备发布模型定义的列与唯一索引。
-            await schemas.VerifyYzpCutoverFoundationsAsync(transaction, AgentFoundationSchema(plan.Project, connection.Database), token);
-        }
+            await schemas.VerifyYzpCutoverFoundationsAsync(transaction, expected, token);
         return unavailable;
     }
 
-    /// <summary>切换所需的 Agent 列和索引取自固定发布模型，现场项目目录不能改写它们。</summary>
-    internal static DatabaseSchema AgentFoundationSchema(string project, string database) =>
-        MySqlSchemaPlanner.Compile(AgentFoundationCatalog.ForApplication(new MetadataCatalog { YzProjectId = project }), database);
+    /// <summary>按随包发布模型核对会话令牌、Agent 授权码及任务幂等键，项目目录不能改写这些定义。</summary>
+    internal static DatabaseSchema RuntimeFoundationSchema(string project, string database)
+    {
+        using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(SecurityCatalogResource) ??
+            throw new InvalidOperationException("当前 CLI 缺少模板切换所需的安全发布模型。");
+        var security = JsonSerializer.Deserialize<MetadataCatalog>(stream, YzpCutoverDataCommand.Json) ??
+            throw new InvalidOperationException("当前 CLI 的安全发布模型为空。");
+        var webSession = MySqlSchemaPlanner.Compile(security, database).Tables.Single(table => table.Name == YzpCutoverSchema.WebSessionTable);
+        var agent = MySqlSchemaPlanner.Compile(AgentFoundationCatalog.ForApplication(new MetadataCatalog { YzProjectId = project }), database);
+        return agent with { Tables = [webSession, .. agent.Tables] };
+    }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
     internal static void RestorePageActionSnapshotProjection(Dictionary<string, object> snapshot, IReadOnlyList<Row> owners)

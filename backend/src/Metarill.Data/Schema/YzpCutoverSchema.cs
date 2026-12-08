@@ -8,9 +8,7 @@ namespace Metarill.Data.Schema;
 public static partial class YzpCutoverSchema
 {
     internal const string WebSessionTable = "sys_session";
-    internal static IReadOnlyList<string> RuntimeFoundationTables { get; } = Array.AsReadOnly<string>(
-        [WebSessionTable, "sys_agent_grant", "sys_agent_task"]);
-    private static readonly string[] FoundationTables = ["config_menu", .. RuntimeFoundationTables];
+    private static readonly string[] FoundationTables = ["config_menu", WebSessionTable, "sys_agent_grant", "sys_agent_task"];
     private static readonly string[] AuditNameColumns =
         ["insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name"];
     private static readonly (string Table, string Column) LegacyFileDisplayName = ("yz_file_library", "name");
