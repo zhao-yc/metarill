@@ -16,6 +16,36 @@ public sealed class FunctionTableGenerationTests : IDisposable
 {
     private readonly string output = Path.Combine(Path.GetTempPath(), "metarill-function-form", Guid.NewGuid().ToString("N"));
 
+    [Fact]
+    public void Whole_project_generation_retires_the_last_function_form_and_its_option_service()
+    {
+        Directory.CreateDirectory(output);
+        var baseline = Catalog();
+        var next = Catalog();
+        next.ConfigPages.RemoveAll(page => page.Id == "102");
+        next.ConfigPageColumns.RemoveAll(column => column.ConfigPageId == "102");
+        next.ConfigMenus.RemoveAll(menu => menu.ConfigPageId == "102");
+        next.ConfigButtons.RemoveAll(button => button.GetProperty("id").GetString() == "63");
+        var target = Path.Combine(output, "target");
+        var candidate = Path.Combine(output, "candidate");
+        var packager = new ApplicationPackager();
+        packager.Create(baseline, target, "Example.FunctionForm", SourceRoot());
+        packager.Create(next, candidate, "Example.FunctionForm", SourceRoot());
+        const string service = "backend/generated/Services/SummaryFormService.g.cs";
+        const string controller = "backend/generated/Controllers/SummaryFormPage102Controller.g.cs";
+        const string form = "frontend/pages/yzp/summary_form-detail-102.vue";
+        var oldFiles = new[] { service, controller, form }.ToDictionary(path => path, path => File.ReadAllBytes(Path.Combine(target, path)));
+        var updater = new LocalGenerationUpdater();
+        var plan = updater.Preview(target, candidate, ["generate-all-page", "generate-project-config", "sync-runtime"]);
+        Assert.True(plan.CanApply);
+        Assert.Equal("committed", updater.Apply(plan, plan.PlanSha256).Status);
+        foreach (var (path, bytes) in oldFiles) Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(target, path)));
+        var exclusions = File.ReadAllText(Path.Combine(target, "backend/generated/.metarill-retired-pages.targets"));
+        Assert.Contains("../generated/Services/SummaryFormService.g.cs", exclusions);
+        Assert.DoesNotContain("summary_form-detail-102", File.ReadAllText(Path.Combine(target, "frontend/pages.json")));
+        Assert.Equal("committed", updater.InspectApplicationStatus(target, plan, plan.PlanSha256).Status);
+    }
+
     /// <summary>从真实 Full 包验证原表单、候选权限、功能菜单与无持久化边界。</summary>
     [Theory]
     [InlineData(1, "physical")]

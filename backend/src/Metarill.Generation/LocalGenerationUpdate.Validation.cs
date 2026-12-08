@@ -13,12 +13,17 @@ public sealed partial class LocalGenerationUpdater
     private sealed record ManagementBinding(string ModuleId,string ModuleSha256,string ManagementAdminTypeId,string ApplicationMetadataSha256);
     private sealed record PackageManifest(int SchemaVersion, string RootNamespace, string PackageMode, bool FrontendIncluded, string[] Warnings, string MetadataSha256, UpdateEntry[] Files, string? AuthenticationProfile=null,string? SecurityCatalogSha256=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ManagementBinding? ManagementModule=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? RedactedPaths=null);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? RedactedPaths=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? RetiredPageFiles=null);
     private sealed record GeneratedManifest(int Version, string ProjectId, string RootNamespace, string MetadataSha256, UpdateEntry[] Files);
     private sealed record FrontendManifest(int SchemaVersion, string ProjectId, string Authentication, UpdateEntry[] Files,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? CustomFiles = null);
     private sealed record PackageSnapshot(string Root, PackageManifest Package, GeneratedManifest Generated, FrontendManifest Frontend, MetadataCatalog Metadata, Dictionary<string, UpdateEntry> Entries)
-    { public string ProjectId => Generated.ProjectId; public PreparedSecurityManagementSource? Management {get;init;} }
+    {
+        public string ProjectId => Generated.ProjectId;
+        public PreparedSecurityManagementSource? Management {get;init;}
+        public IReadOnlySet<string> RetiredPagePaths { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+    }
     private const string SystemMaintenanceFrontend = "frontend/" + FrontendPackager.SystemMaintenancePage;
     private const string SystemMaintenanceMainFrontend = "frontend/" + FrontendPackager.SystemMaintenanceMainPage;
     private static readonly HashSet<string> Protected = new(StringComparer.Ordinal)
@@ -106,7 +111,9 @@ public sealed partial class LocalGenerationUpdater
         MetadataValidation.Validate(metadata);
         if (metadata.YzProjectId != generated.ProjectId || CanonicalHash(metadata) != generated.MetadataSha256) throw new InvalidOperationException("应用元数据与生成清单摘要不一致。");
         if (package.Warnings is null || package.Warnings.Any(warning => warning is null)) throw new InvalidOperationException("包提示列表无效。");
-        var snapshot = new PackageSnapshot(root, package, generated, frontend, metadata, entries){Management=management};
+        var retiredPagePaths = ValidateRetiredPages(root, package, entries, generatedEntries, candidate);
+        var snapshot = new PackageSnapshot(root, package, generated, frontend, metadata, entries)
+        { Management = management, RetiredPagePaths = retiredPagePaths };
         // FullApplication的启动入口不能通过同时删文件和删归属来伪装成可选运行时删除。
         var bootstrap = new[] { GenerationMarker, FrontendMarker, "Directory.Build.props", "Directory.Packages.props", "global.json", "LICENSE",
             "backend/metadata/project.json", "backend/metadata/files.json", "backend/Application.Host/Program.cs", "backend/Application.Host/Application.Host.csproj", "backend/Application.Host/DevelopmentAuthentication.cs", "backend/Application.Host/DevelopmentNavigation.cs",
@@ -221,7 +228,8 @@ public sealed partial class LocalGenerationUpdater
     private static string Role(string path, PackageSnapshot package)
     {
         ValidateRelative(path);
-        if (path is PackageMarker or GenerationMarker or FrontendMarker || package.Management is not null&&path==PreparedSecurityManagementSource.SourceMarker) return "manifest";
+        if (path is PackageMarker or GenerationMarker or FrontendMarker or RetiredPageBuildPath || package.Management is not null&&path==PreparedSecurityManagementSource.SourceMarker) return "manifest";
+        if (package.RetiredPagePaths.Contains(path)) return Pages;
         if(package.Management is not null&&path==PreparedSecurityManagementSource.ApplicationPath)return Config;
         if (Protected.Contains(path)) return "preserve";
         if (Configuration.Contains(path)) return Config;

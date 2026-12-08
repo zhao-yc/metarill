@@ -58,6 +58,12 @@ public sealed partial class LocalGenerationUpdater
         var selectedFrontend = uniappPaths is null ? null : SelectFrontendFiles(before, after, uniappPaths);
         var files = new List<GenerationUpdateFile>(); var required = new HashSet<string>(StringComparer.Ordinal);
         string EffectiveScope(string role) => (configPageId is not null || tableFiles is not null) && role is Pages or Config ? SinglePage : role;
+        var retired = RetiredPages(before, after, version);
+        var retiredLocations = retired.SelectMany(RetiredPageLocations).ToHashSet(StringComparer.Ordinal);
+        if (retired.Length != 0) RequireRetiredPageImport(after.Root);
+        // 旧页退出编译与重新纳入均属生成动作，不能由单独确认项目配置或同步运行时触发。
+        if (!retired.SequenceEqual(before.Package.RetiredPageFiles ?? []) && !chosen.Contains(EffectiveScope(Pages)))
+            required.Add(EffectiveScope(Pages));
         var customSources=(after.Frontend.CustomFiles??[]).Select(path=>"frontend/"+path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in before.Entries.Keys.Concat(after.Entries.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
         {
@@ -65,6 +71,11 @@ public sealed partial class LocalGenerationUpdater
             var role = Role(path, oldEntry is not null ? before : after);
             if (role == "manifest") continue;
             var actual = ExistingHash(target, path);
+            if (retiredLocations.Contains(path))
+            {
+                files.Add(new(path, "preserve", "preserve", actual, actual));
+                continue;
+            }
             if (selectedFrontend is not null && !selectedFrontend.Contains(path) || tableFiles is not null && !tableFiles.Contains(path))
             {
                 if (actual is not null && role is ("preserve" or "handwritten"))
@@ -105,7 +116,7 @@ public sealed partial class LocalGenerationUpdater
             if (oldEntry is null && actual is not null) throw new InvalidOperationException("新增路径已有非归属文件：" + path);
             files.Add(new(path, newEntry is null ? "delete" : oldEntry is null ? "create" : "replace", scope, actual, newEntry?.Sha256));
         }
-        if (required.Count == 0) AddManifestChanges(before, after, files, selectedFrontend is not null, tableFiles is not null);
+        if (required.Count == 0) AddManifestChanges(before, after, files, selectedFrontend is not null, tableFiles is not null, retired);
         var plan = new GenerationUpdatePlan(version, target, candidate, before.ProjectId, before.Package.RootNamespace, chosen,
             required.Order(StringComparer.Ordinal).ToArray(), required.Count == 0, Fingerprint(before), Fingerprint(after), files.OrderBy(file => file.Action == "preserve" ? 1 : 0).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray(), "", runtimeParts, configPageId, uniappPaths, configTableId);
         return plan with { PlanSha256 = Hash(Encode(plan)) };
@@ -122,7 +133,8 @@ public sealed partial class LocalGenerationUpdater
         var current = Preview(target, candidate, plan.Actions, plan.RuntimeParts, plan.ConfigPageId, plan.UniappPaths, plan.ConfigTableId);
         if (current.PlanSha256 != plan.PlanSha256) throw new InvalidOperationException("预览后候选、目标或受保护文件发生变化，请重新预览。");
         var source = ReadPackage(candidate, true); var baseline = ReadPackage(target, false);
-        var payload = Payload(baseline, source, plan.Files, plan.UniappPaths is not null, plan.ConfigTableId is not null);
+        var retired = RetiredPages(baseline, source, plan.SchemaVersion);
+        var payload = Payload(baseline, source, plan.Files, plan.UniappPaths is not null, plan.ConfigTableId is not null, retired);
         return Commit(plan, payload);
     }
 
@@ -143,24 +155,18 @@ public sealed partial class LocalGenerationUpdater
     }
 
     /// <summary>按选定payload合并清单，范围外及保留项继续使用旧基线，不用新整包覆盖现有清单。</summary>
-    private static Dictionary<string, byte[]> Payload(PackageSnapshot before, PackageSnapshot after, IReadOnlyList<GenerationUpdateFile> files, bool targetedFrontend, bool preserveFrontend)
+    private static Dictionary<string, byte[]> Payload(PackageSnapshot before, PackageSnapshot after,
+        IReadOnlyList<GenerationUpdateFile> files, bool targetedFrontend, bool preserveFrontend, string[] retired)
     {
         // 定向同步只更新所选前端归属，项目配置、生成代码和管理来源仍以现有目标为准。
         var ownership = targetedFrontend ? before : after;
         var frontendOwnership = preserveFrontend ? before : ownership;
         var bytes = files.Where(file => file.Action is "create" or "replace" && file.Scope != "manifest").ToDictionary(file => file.Path, file => ReadBytes(after.Root, file.Path), StringComparer.OrdinalIgnoreCase);
         var package = before.Entries.ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
-        var generated = before.Generated.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
         var frontend = before.Frontend.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
         foreach (var file in files.Where(file => file.Action != "preserve" && file.Scope != "manifest"))
         {
             if (file.AfterSha256 is null) package.Remove(file.Path); else package[file.Path] = new(file.Path, file.AfterSha256);
-            if (file.Path.StartsWith("backend/generated/", StringComparison.Ordinal))
-            {
-                var relative = file.Path["backend/generated/".Length..];
-                if (after.Generated.Files.Any(entry => entry.Path == relative)) generated[relative] = new(relative, file.AfterSha256!);
-                else if (file.AfterSha256 is null) generated.Remove(relative);
-            }
             if (file.Path.StartsWith("frontend/", StringComparison.Ordinal))
             {
                 var relative = file.Path["frontend/".Length..];
@@ -176,9 +182,11 @@ public sealed partial class LocalGenerationUpdater
         }
         var custom= (ownership.Frontend.CustomFiles??[]).Concat(before.Frontend.CustomFiles??[])
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
-        if (!SameEntries(generated.Values, ownership.Generated.Files)) throw new InvalidOperationException("生成代码与配置依赖未完整选择，不能更新全局元数据摘要。");
+        // 已退役的旧页留在本机归属中，但只有实际与候选一致的活跃源码进入生成清单。
+        if (ownership.Generated.Files.Any(entry => package.GetValueOrDefault(GeneratedDirectory + entry.Path)?.Sha256 != entry.Sha256))
+            throw new InvalidOperationException("生成代码与配置依赖未完整选择，不能更新全局元数据摘要。");
         bytes[GenerationMarker] = targetedFrontend ? ReadBytes(before.Root, GenerationMarker) :
-            Encode(before.Generated with { MetadataSha256 = after.Generated.MetadataSha256, Files = generated.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray() });
+            Encode(before.Generated with { MetadataSha256 = after.Generated.MetadataSha256, Files = after.Generated.Files });
         bytes[FrontendMarker] = preserveFrontend ? ReadBytes(before.Root, FrontendMarker) :
             Encode(before.Frontend with { Authentication = ownership.Frontend.Authentication, Files = frontend.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray(),
             CustomFiles = custom.Length == 0 ? null : custom });
@@ -186,18 +194,27 @@ public sealed partial class LocalGenerationUpdater
         if (!targetedFrontend) AddManagementSource(before,after,package,bytes);
         else if (before.Management is not null)
             bytes[PreparedSecurityManagementSource.SourceMarker] = ReadBytes(before.Root, PreparedSecurityManagementSource.SourceMarker);
-        bytes[PackageMarker] = Encode(before.Package with { AuthenticationProfile = ownership.Package.AuthenticationProfile, SecurityCatalogSha256=ownership.Package.SecurityCatalogSha256, ManagementModule=ownership.Package.ManagementModule, RedactedPaths=ownership.Package.RedactedPaths, MetadataSha256 = ownership.Package.MetadataSha256, Warnings = ownership.Package.Warnings, Files = package.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray() });
+        if (retired.Length == 0) package.Remove(RetiredPageBuildPath);
+        else
+        {
+            bytes[RetiredPageBuildPath] = RetiredPageBuildContent(retired);
+            package[RetiredPageBuildPath] = new(RetiredPageBuildPath, Hash(bytes[RetiredPageBuildPath]));
+        }
+        bytes[PackageMarker] = Encode(before.Package with { AuthenticationProfile = ownership.Package.AuthenticationProfile, SecurityCatalogSha256=ownership.Package.SecurityCatalogSha256, ManagementModule=ownership.Package.ManagementModule, RedactedPaths=ownership.Package.RedactedPaths, MetadataSha256 = ownership.Package.MetadataSha256, Warnings = ownership.Package.Warnings, Files = package.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray(), RetiredPageFiles = retired.Length == 0 ? null : retired });
         return bytes;
     }
 
     /// <summary>清单最后写入且只有字节改变时才列入计划，重复预览或应用产生可验证的空操作。</summary>
-    private static void AddManifestChanges(PackageSnapshot before, PackageSnapshot after, List<GenerationUpdateFile> files, bool targetedFrontend, bool preserveFrontend)
+    private static void AddManifestChanges(PackageSnapshot before, PackageSnapshot after, List<GenerationUpdateFile> files,
+        bool targetedFrontend, bool preserveFrontend, string[] retired)
     {
-        var payload = Payload(before, after, files, targetedFrontend, preserveFrontend);
-        foreach (var marker in ManifestPaths(before))
+        var payload = Payload(before, after, files, targetedFrontend, preserveFrontend, retired);
+        foreach (var marker in ManifestPaths(before).Append(RetiredPageBuildPath))
         {
-            var oldHash = ExistingHash(before.Root, marker); var hash = Hash(payload[marker]);
-            if (oldHash != hash) files.Add(new(marker, "replace", "manifest", oldHash, hash));
+            var oldHash = ExistingHash(before.Root, marker);
+            var hash = payload.TryGetValue(marker, out var data) ? Hash(data) : null;
+            if (oldHash != hash)
+                files.Add(new(marker, oldHash is null ? "create" : hash is null ? "delete" : "replace", "manifest", oldHash, hash));
         }
     }
 

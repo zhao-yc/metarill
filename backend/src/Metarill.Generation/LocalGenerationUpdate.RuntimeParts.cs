@@ -67,7 +67,7 @@ public sealed partial class LocalGenerationUpdater
         =>path.StartsWith("frontend/",StringComparison.Ordinal)?parts.Frontend:parts.Backend;
 
     /// <summary>只有实际归属清单能作跨端记账，不能用manifest标签伪装另一端源码。</summary>
-    private static bool IsUpdateManifest(string path)=>path is PackageMarker or GenerationMarker or FrontendMarker||path==PreparedSecurityManagementSource.SourceMarker;
+    private static bool IsUpdateManifest(string path)=>path is PackageMarker or GenerationMarker or FrontendMarker or RetiredPageBuildPath||path==PreparedSecurityManagementSource.SourceMarker;
 
     /// <summary>应用、回执查询与恢复共用范围校验，不能重算摘要后借计划写入未选端或其他动作。</summary>
     private static void ValidateScopedPlan(GenerationUpdatePlan plan)
