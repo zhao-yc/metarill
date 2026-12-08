@@ -25,27 +25,30 @@ internal static partial class ConfigurationCascadeRules
             await RequireUnusedDictionaryPageAsync(store, project, pageId, token);
         var before = SqlRowStore.Text(original, "where_sql");
         var after = SqlRowStore.Text(current, "where_sql");
-        if (parent is null || before == after) return;
-        var checkList = wasDictionary && isDictionary && !string.IsNullOrWhiteSpace(before);
-        var beforeVariables = ConditionVariables(before);
-        var afterVariables = ConditionVariables(after);
+        var conditionChanged = before != after;
+        // 精确匹配字段也参与真实父范围的发布证明，单改该字段也须复核原功能表。
+        var checkFunctionParent = parent is true && HasParentScope(original) is true &&
+            (conditionChanged || SqlRowStore.Text(original, "exact_data_manage_match_field") !=
+                SqlRowStore.Text(current, "exact_data_manage_match_field"));
+        if (parent is null || !conditionChanged && !checkFunctionParent) return;
+        var checkList = conditionChanged && wasDictionary && isDictionary && !string.IsNullOrWhiteSpace(before);
+        var beforeVariables = conditionChanged ? ConditionVariables(before) : [];
+        var afterVariables = conditionChanged ? ConditionVariables(after) : [];
         const string projectVariable = "current_yz_project_id";
         // 字典或来源页改变项目范围时，现有名称副本仍须能从真实业务行确定归属。
         var changesProjectScope = beforeVariables.Contains(projectVariable, StringComparer.OrdinalIgnoreCase) !=
             afterVariables.Contains(projectVariable, StringComparer.OrdinalIgnoreCase);
         var checkCache = changesProjectScope || beforeVariables.Any(AccountConditionVariables.IsSupported) ||
             afterVariables.Any(AccountConditionVariables.IsSupported);
-        var checkDerivedCondition = isDictionary && !string.IsNullOrWhiteSpace(after);
-        // 父变量仍在时，改列也可能使源功能页失去唯一可读的父字段。
-        var checkFunctionParent = parent is true && HasParentScope(original) is true;
+        var checkDerivedCondition = conditionChanged && isDictionary && !string.IsNullOrWhiteSpace(after);
         if (checkList || checkCache || checkDerivedCondition || checkFunctionParent)
-            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkCache, checkDerivedCondition,
+            await RequirePublishedConditionsAsync(store, project, pageId, current, checkList, checkCache, checkDerivedCondition,
                 changesProjectScope, checkFunctionParent, token);
     }
 
     /// <summary>在配置写入前用同一锁读目录比较新旧发布证明。</summary>
     private static async Task RequirePublishedConditionsAsync(SqlRowStore store, long project, long pageId,
-        string condition, bool checkList, bool checkCache, bool checkDerivedCondition, bool changesProjectScope,
+        IReadOnlyDictionary<string, object?> current, bool checkList, bool checkCache, bool checkDerivedCondition, bool changesProjectScope,
         bool checkFunctionParent, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
@@ -59,17 +62,19 @@ internal static partial class ConfigurationCascadeRules
             .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToLookup(column => column.ConfigTableId, StringComparer.Ordinal);
         // 外层常量比较也可能启用内层账号筛选，先用当前表字段确认实际引用了派生条件。
         if (!checkCache && checkDerivedCondition)
-            checkCache = await UsesDerivedDictionaryConditionAsync(store, project, targetId, condition, token);
+            checkCache = await UsesDerivedDictionaryConditionAsync(store, project, targetId, SqlRowStore.Text(current, "where_sql"), token);
         if (lists.Count == 0 && !checkCache &&
             (!checkFunctionParent || (await store.ReadForUpdateAsync("config_table",
                 new Dictionary<string, object?>(scope) { ["is_function_table"] = 1 }, token)).Count == 0))
             return;
 
         var previous = await ReadConditionCatalogAsync(store, project, token);
-        var changedPage = MetadataRepository.DecodeRow<PageMetadata>(row);
+        // 用同一份归一后的提交快照核对父条件、精确匹配字段及同时保存的页面设置。
+        var candidate = new Dictionary<string, object?>(row);
+        foreach (var (key, value) in current) candidate[key] = value;
+        var changedPage = MetadataRepository.DecodeRow<PageMetadata>(candidate);
         var target = previous.ConfigTables.SingleOrDefault(table => table.Id == changedPage.ConfigTableId);
         if (target is null) return;
-        changedPage.WhereSql = condition;
         var updated = WithPages(previous, previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page));
         if (checkCache && CacheConflicts(previous, updated, changedPage).FirstOrDefault() is { } issue)
         {

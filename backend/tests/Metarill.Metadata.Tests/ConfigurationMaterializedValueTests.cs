@@ -3297,6 +3297,12 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("MultiCheckBoxDatabase", 2, "dictionary_parent", false, "text")]
     [InlineData("List", 0, "dictionary_other_parent", false, "bigint")]
     [InlineData("MultiCheckBoxDatabase", 2, "dictionary_other_parent", true, "bigint")]
+    [InlineData("List", 0, "dictionary_exact_range", true, "bigint")]
+    [InlineData("SelectPage", 1, "dictionary_exact_range", true, "bigint")]
+    [InlineData("MultiSelectPage", 2, "dictionary_exact_range", true, "bigint")]
+    [InlineData("MultiCheckBoxDatabase", 2, "dictionary_exact_range", true, "bigint")]
+    [InlineData("MultiCheckBoxDatabase", 2, "dictionary_condition_and_exact_range", true, "bigint")]
+    [InlineData("MultiCheckBoxDatabase", 2, "dictionary_exact_range", true, "int")]
     public async Task Function_details_preserve_a_unique_published_parent(string kind, int pageType, string edit,
         bool globalDictionary = true, string parentKey = "int", string bindingMode = "page")
     {
@@ -3394,6 +3400,26 @@ public sealed partial class ConfigurationMaterializedValueTests
         var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
         var mcp = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        if (edit is "dictionary_exact_range" or "dictionary_condition_and_exact_range")
+        {
+            // 普通字典与精确字典使用不同的发布证明，同次写入须校验最终配置。
+            var dictionaryPage = f.Get("config_page", 32);
+            dictionaryPage["exact_data_manage_match_field"] = "";
+            var where = (string)dictionaryPage["where_sql"]!;
+            var changedWhere = edit == "dictionary_exact_range" ? null : where + " AND name='启用'";
+            var originalSnapshot = f.Snapshot();
+            var conflict = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveDictionary(changedWhere, "missing_match"));
+            Assert.Contains("功能表页面 30", conflict.Message);
+            Assert.Contains("字典页 32", conflict.Message);
+            Assert.Equal(originalSnapshot, f.Snapshot());
+
+            await SaveDictionary(changedWhere, "id");
+            Assert.Equal(changedWhere ?? where, f.Get("config_page", 32)["where_sql"]);
+            Assert.Equal("id", f.Get("config_page", 32)["exact_data_manage_match_field"]);
+            await SaveDictionary(null, "");
+            Assert.Equal("", f.Get("config_page", 32)["exact_data_manage_match_field"]);
+            return;
+        }
         if (edit is "dictionary_parent" or "dictionary_other_parent")
         {
             f.Get("config_page", 32)["exact_data_manage_match_field"] = "";
@@ -3452,11 +3478,14 @@ public sealed partial class ConfigurationMaterializedValueTests
             new { id = "43", isInEdit = 0 }
         }), page.Revision);
 
-        Task SaveDictionary(string where) => f.Session.InTransactionAsync(async () =>
+        Task SaveDictionary(string? where, string? exactMatch = null) => f.Session.InTransactionAsync(async () =>
         {
             var original = f.Get("config_page", 32);
-            var patch = Row(("where_sql", where));
-            var updated = new Dictionary<string, object?>(original) { ["where_sql"] = where };
+            var patch = new Dictionary<string, object?>(StringComparer.Ordinal);
+            if (where is not null) patch["where_sql"] = where;
+            if (exactMatch is not null) patch["exact_data_manage_match_field"] = exactMatch;
+            var updated = new Dictionary<string, object?>(original);
+            foreach (var (key, value) in patch) updated[key] = value;
             var editor = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6191173858623488").Id;
             await guard.BeforeWriteAsync(new(editor, "config_page", RecordMutationOperation.Update, 32,
                 f.Authorization.RequireAdministrator(), original, updated, patch.Keys.ToHashSet(StringComparer.Ordinal),

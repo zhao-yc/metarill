@@ -231,6 +231,9 @@ internal static class ConfigurationFunctionFormRules
         try
         {
             var scope = page is null ? null : NonRedundantReads.CompileFunctionDictionaryPageParent(catalog, table, page, kind);
+            // 物理多值父键可以单独成立，仍须用生成阶段的规则校验全局字典的精确匹配字段。
+            if (scope is not null && page is not null && GlobalCrossTableTarget.DeclaresExactPage(table, page))
+                _ = GlobalCrossTableTarget.ExactPageParent(catalog, table, page);
             if (kind is ("List" or "MultiCheckBoxDatabase") &&
                 FixedConditionPlan.ReadVariableReferences(whereSql).Any(MultiTargetParentScope.IsParameter))
                 scope = ApplyControlParent(catalog, table, page, scope, kind, whereSql);
