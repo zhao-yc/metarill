@@ -31,7 +31,7 @@ internal static partial class ConfigurationCascadeRules
         table.IsRongyu == 1 && GlobalCrossTableTarget.Declared(table) &&
         CrossTableNames(declared).Contains(name, StringComparer.Ordinal);
 
-    /// <summary>锁读当前页及其父路径，借用下发使用的实际项目和 INT 父键证明。</summary>
+    /// <summary>锁读当前页，按真实项目、权限及实际 INT 或文本祖先路径核对显示资格。</summary>
     internal static async Task<bool> HasPublishedStoredGlobalDictionaryAsync(SqlRowStore store, long project, long pageId,
         TableMetadata target, CancellationToken token)
     {
@@ -40,13 +40,18 @@ internal static partial class ConfigurationCascadeRules
         var table = catalog.ConfigTables.SingleOrDefault(item => item.Id == target.Id);
         var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
         var page = catalog.ConfigPages.SingleOrDefault(item => item.Id == pageKey && item.ConfigTableId == target.Id);
-        return table is not null && page is not null && HasPublishedStoredGlobalDictionary(catalog, table, page);
+        return table is not null && page is not null && HasPublishedStoredGlobalDictionary(catalog, table, page, includeText: true);
     }
 
-    /// <summary>保存配置和对比计划共用实际下发的 INT 字典验证。</summary>
-    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page)
+    /// <summary>显示名可使用已发布的文本祖先，功能表原 INT 父参数保护继续使用原证明。</summary>
+    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page,
+        bool includeText = false)
     {
-        try { return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page) is not null; }
+        try
+        {
+            return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page) is not null ||
+                includeText && NonRedundantReads.HasPublishedStoredTextParent(catalog, table, page);
+        }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
             // 尚未发布的草稿沿用既有字段检查，生成时仍必须证明完整的父范围。

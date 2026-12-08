@@ -32,13 +32,17 @@ public static partial class MySqlNonRedundantReadCompiler
         return scope;
     }
 
-    /// <summary>全局精确单值候选使用发布页实际保存的文本业务父路径。</summary>
+    /// <summary>原单值读取入口只接受对应的已发布单值页。</summary>
     private static IReadOnlyList<RedundantSharedParentPlan> GlobalStoredTextSinglePaths(
-        MetadataCatalog catalog,TableMetadata target,PageMetadata page)
+        MetadataCatalog catalog, TableMetadata target, PageMetadata page) =>
+        GlobalCrossTableTarget.DeclaresExactSingle(target, page) ? GlobalStoredTextPaths(catalog, target, page) : [];
+
+    /// <summary>候选和配置使用同一套文本业务父路径，须由实际发布页及已保存祖先证明。</summary>
+    internal static IReadOnlyList<RedundantSharedParentPlan> GlobalStoredTextPaths(
+        MetadataCatalog catalog, TableMetadata target, PageMetadata page)
     {
-        if(!GlobalCrossTableTarget.DeclaresExactSingle(target,page)||
-            !GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page)||
-            GlobalCrossTableTarget.ExactSingleParent(catalog,target,page) is not {Logical:false,Global:false} parent)
+        if (!GlobalCrossTableTarget.HasExactStoredTextParent(catalog, target, page) ||
+            GlobalCrossTableTarget.ExactPageParent(catalog, target, page) is not { Logical: false, Global: false } parent)
             return [];
         var plans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
         var fields=parent.AdditionalTargets.Prepend(parent);

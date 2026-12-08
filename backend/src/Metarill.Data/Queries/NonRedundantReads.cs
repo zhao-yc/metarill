@@ -248,6 +248,10 @@ public static class NonRedundantReads
         ? MySqlNonRedundantReadCompiler.GlobalStoredInt32Parent(metadata, target, page, out _, allowExact: true)
         : MySqlNonRedundantReadCompiler.ProjectStoredInt32Parent(metadata, target, page, allowGlobalParent: true);
 
+    /// <summary>配置显示名只认可全局精确字典已经发布的实际文本祖先路径。</summary>
+    public static bool HasPublishedStoredTextParent(MetadataCatalog metadata, TableMetadata target, PageMetadata page) =>
+        MySqlNonRedundantReadCompiler.GlobalStoredTextPaths(metadata, target, page).Count > 0;
+
     /// <summary>从实际候选页复原功能表使用的父值合同，普通记录键和级联业务键分别沿既有发布规则验证。</summary>
     public static MultiTargetParentScope? CompileFunctionDictionaryPageParent(MetadataCatalog catalog, TableMetadata target,
         PageMetadata page, string controlKind, IEnumerable<string>? queryFields = null)
