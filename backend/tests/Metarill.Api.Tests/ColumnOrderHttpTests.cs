@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,8 @@ public sealed class ColumnOrderHttpTests
 {
     private const string Read = "/api/admin/custom/index/config_columns?configTableId=";
     private const string Save = "/api/admin/custom/index/save_config_columns";
+    private const string ReadPageFields = "/api/admin/custom/index/config_page_columns?configPageId=";
+    private const string SavePageFields = "/api/admin/custom/index/save_config_page_columns";
     private const string ResponseVersion = "X-Metarill-Metadata-Revision";
     private const long Table = 9007199254742011;
     private const long OtherTable = 9007199254742012;
@@ -91,6 +94,68 @@ public sealed class ColumnOrderHttpTests
             Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE ", StringComparison.Ordinal));
         });
 
+    /// <summary>实际工作台入口发生晚笔数据库错误时，保留原版本及整组配置供同一草稿重试。</summary>
+    [Theory]
+    [InlineData(false, "字段排序保存失败，请稍后重试")]
+    [InlineData(true, "列权限保存失败，请稍后重试")]
+    public Task Database_write_failure_returns_workbench_message_and_rolls_back(bool pageFields, string message) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var read = pageFields ? ReadPageFields + Page : Read + Table;
+            var save = pageFields ? SavePageFields : Save;
+            var (revision, _) = await Load(client, fixture.Token, read);
+            var body = pageFields
+                ? JsonSerializer.Serialize(new[]
+                {
+                    new { id = FirstMapping.ToString(), isImportant = 1 },
+                    new { id = SecondMapping.ToString(), isImportant = 1 }
+                })
+                : Batch((First, 1), (Second, 2));
+            var writes = 0;
+            var firstWasWritten = false;
+            fixture.Provider.BeforeWrite = sql =>
+            {
+                if (!sql.StartsWith("UPDATE `config_page_column`", StringComparison.Ordinal) || ++writes != 2) return;
+                firstWasWritten = pageFields
+                    ? Convert.ToInt32(fixture.Row("config_page_column", FirstMapping)["is_important"]) == 1
+                    : Convert.ToInt32(fixture.Row("config_page_column", FirstMapping)["config_column_sort_no"]) == 10;
+                throw new OfflineStorageException();
+            };
+
+            var failed = await Write(client, fixture.Token, revision, body, save);
+            Assert.Equal(2, writes);
+            Assert.True(firstWasWritten);
+            AssertSort(fixture, First, FirstMapping, 40);
+            AssertSort(fixture, Second, SecondMapping, 60);
+            foreach (var id in new[] { FirstMapping, SecondMapping })
+                Assert.False(fixture.Row("config_page_column", id).ContainsKey("is_important"));
+            Assert.Equal(revision, (await Load(client, fixture.Token, read)).Version);
+            AssertError(failed, message);
+            Assert.DoesNotContain(OfflineStorageException.InternalDetail, failed.GetRawText());
+
+            fixture.Provider.BeforeWrite = null;
+            var saved = await Write(client, fixture.Token, revision, body, save);
+            Assert.Equal(200, saved.GetProperty("code").GetInt32());
+            Assert.NotEqual(revision, saved.GetProperty("map").GetProperty("revision").GetString());
+            if (pageFields)
+            {
+                foreach (var id in new[] { FirstMapping, SecondMapping })
+                    Assert.Equal(1, fixture.Row("config_page_column", id)["is_important"]);
+            }
+            else
+            {
+                AssertSort(fixture, First, FirstMapping, 10);
+                AssertSort(fixture, Second, SecondMapping, 20);
+            }
+        });
+
+    private sealed class OfflineStorageException : DbException
+    {
+        internal const string InternalDetail = "用于离线探针的驱动异常明细";
+        internal OfflineStorageException() : base(InternalDetail) { }
+    }
+
     /// <summary>用两个同表字段及独立的跨表、跨项目、软删和缺表样本限定当前配置范围。</summary>
     private static void Seed(PrincipalRealmFixture fixture)
     {
@@ -128,17 +193,17 @@ public sealed class ColumnOrderHttpTests
         Assert.Equal(JsonValueKind.Null, response.GetProperty("data").ValueKind);
     }
 
-    private static async Task<(string Version, JsonElement Rows)> Load(HttpClient client, string token)
+    private static async Task<(string Version, JsonElement Rows)> Load(HttpClient client, string token, string? route = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, Read + Table);
+        using var request = new HttpRequestMessage(HttpMethod.Get, route ?? Read + Table);
         var response = await Send(client, request, token);
         Assert.Equal(200, response.GetProperty("code").GetInt32());
         return (response.GetProperty("map").GetProperty("revision").GetString()!, response.GetProperty("data"));
     }
 
-    private static async Task<JsonElement> Write(HttpClient client, string token, string revision, string body)
+    private static async Task<JsonElement> Write(HttpClient client, string token, string revision, string body, string route = Save)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, Save) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         request.Headers.Add(ResponseVersion, revision);
         return await Send(client, request, token);
     }

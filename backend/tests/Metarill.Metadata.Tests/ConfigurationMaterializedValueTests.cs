@@ -20,6 +20,7 @@ using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Metarill.Metadata.Tests;
@@ -7044,7 +7045,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         using var f = new Fixture();
         AddColumn(f, 22, 42);
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
-        var controller = new MetadataWorkbenchController(workbench);
+        var controller = new MetadataWorkbenchController(workbench, NullLogger<MetadataWorkbenchController>.Instance);
         var initial = await controller.PageFields("30", default);
         var revision = Assert.IsType<string>(initial.Map["revision"]);
         var before = f.Snapshot();

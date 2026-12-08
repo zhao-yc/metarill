@@ -10,7 +10,7 @@ namespace Metarill.Api.Controllers;
 
 /// <summary>保留现有配置工作台路由；所有身份、项目、白名单和事务校验由业务入口完成。</summary>
 [ApiController]
-public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness business) : ControllerBase
+public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness business, ILogger<MetadataWorkbenchController> logger) : ControllerBase
 {
     /// <summary>读取独立详情布局快照。</summary>
     [HttpPost("/api/admin/custom/page_detail_layout/snapshot")]
@@ -24,15 +24,23 @@ public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness busine
     public async Task<R<object>> PageFields([FromQuery] string configPageId, CancellationToken cancellationToken) => Rows(await business.PageFieldsAsync(configPageId, cancellationToken));
     /// <summary>数组只包含可写字段，版本由请求头传入而不混入每个元数据实体。</summary>
     [HttpPost("/api/admin/custom/index/save_config_page_columns")]
-    public async Task<R<object>> SavePageFields([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken)
-    { try { return Rows(await business.SavePageFieldsAsync(request, revision, cancellationToken)); } catch (MetadataRevisionConflictException exception) { return R<object>.Error(exception.Message, 409); } }
+    public Task<R<object>> SavePageFields([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken) =>
+        SaveRowsAsync(() => business.SavePageFieldsAsync(request, revision, cancellationToken), "列权限保存", cancellationToken);
     /// <summary>读取表字段排序，保持原数组外观。</summary>
     [HttpGet("/api/admin/custom/index/config_columns")]
     public async Task<R<object>> Columns([FromQuery] string configTableId, CancellationToken cancellationToken) => Rows(await business.ColumnOrderAsync(configTableId, cancellationToken));
     /// <summary>只修改当前表字段的明确顺序，未知属性由业务层拒绝。</summary>
     [HttpPost("/api/admin/custom/index/save_config_columns")]
-    public async Task<R<object>> SaveColumns([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken)
-    { try { return Rows(await business.SaveColumnOrderAsync(request, revision, cancellationToken)); } catch (MetadataRevisionConflictException exception) { return R<object>.Error(exception.Message, 409); } }
+    public Task<R<object>> SaveColumns([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken) =>
+        SaveRowsAsync(() => business.SaveColumnOrderAsync(request, revision, cancellationToken), "字段排序保存", cancellationToken);
+
+    /// <summary>配置事务结束后区分版本冲突和存储失败，保留原页面的业务响应。</summary>
+    private async Task<R<object>> SaveRowsAsync(Func<Task<MetadataRowsSnapshot>> save, string action, CancellationToken token)
+    {
+        try { return Rows(await save()); }
+        catch (MetadataRevisionConflictException error) { return R<object>.Error(error.Message, 409); }
+        catch (DbException error) when (!token.IsCancellationRequested) { return StorageFailure(error, action); }
+    }
     /// <summary>同时兼容原表单请求和Agent的JSON对象，不接受未知表单参数。</summary>
     private async Task<JsonElement> ReadConfigurationRequest(CancellationToken cancellationToken)
     {
@@ -85,17 +93,19 @@ public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness busine
     /// <summary>仅保存勾选配置，事务及完整候选校验由Business承担，不在HTTP边界改表。</summary>
     [HttpPost("/api/admin/custom/config_table/save_join_columns")]
     public async Task<R<object>> SaveJoinColumns(
-        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request,
-        [FromServices] ILogger<MetadataWorkbenchController> logger, CancellationToken token)
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request, CancellationToken token)
     {
         try { return R<object>.Success(await business.SaveJoinColumnsAsync(request.GetValueOrDefault(), token)); }
-        catch (DbException error) when (!token.IsCancellationRequested)
-        {
-            // 等元数据事务结束后再回执，驱动异常正文只留在服务端。
-            logger.LogError(error, "保存联接字段失败，追踪标识 {TraceId}", HttpContext.TraceIdentifier);
-            return R<object>.Error("保存联接字段失败，请稍后重试");
-        }
+        catch (DbException error) when (!token.IsCancellationRequested) { return StorageFailure(error, "保存联接字段"); }
     }
+
+    /// <summary>客户端只看到操作和重试提示，驱动异常及请求追踪标识留在日志。</summary>
+    private R<object> StorageFailure(DbException error, string action)
+    {
+        logger.LogError(error, "{Action}失败，追踪标识 {TraceId}", action, HttpContext.TraceIdentifier);
+        return R<object>.Error(action + "失败，请稍后重试");
+    }
+
     /// <summary>附加并发版本但不改变既有data数组。</summary>
     private static R<object> Rows(MetadataRowsSnapshot snapshot)
     { var response = R<object>.Success(snapshot.Rows); response.Map["revision"] = snapshot.Revision; return response; }
