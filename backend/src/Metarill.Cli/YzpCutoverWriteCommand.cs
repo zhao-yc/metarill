@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Core.Metadata;
 using Metarill.Data;
+using Metarill.Data.Schema;
 using MySqlConnector;
 using static Metarill.Cli.YzpCutoverFileObjects;
 using static Metarill.Cli.YzpCutoverWritePlan;
@@ -81,7 +82,8 @@ internal static class YzpCutoverWriteCommand
             var identity = await provider.ReadPhysicalDatabaseIdentityAsync(options, transaction, token);
             if (identity.ServerId != uuid.ToString("D"))
                 throw new InvalidOperationException("MySQL 服务器身份与调用方审查范围不符。");
-            var target = new YzpCutoverMySqlTarget(plan, connection, transaction, provider, args[3], lockRows: apply);
+            using var session = new DatabaseSession(options, null, provider);
+            var target = new YzpCutoverMySqlTarget(plan, connection, transaction, provider, new SchemaService(session), args[3], lockRows: apply);
             var review = apply
                 ? await ApplyAsync(plan, identity, target, args[13], token)
                 : await PreviewAsync(plan, identity, target, token);

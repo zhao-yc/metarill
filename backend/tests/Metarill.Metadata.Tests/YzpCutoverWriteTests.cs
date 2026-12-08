@@ -16,6 +16,30 @@ public sealed partial class YzpCutoverWriteTests
     private static readonly PhysicalDatabaseIdentity Database = new("mysql", "11111111-1111-1111-1111-111111111111", "yzp_cutover_example");
     private const string OldV8Version = "9007199254740993";
 
+    /// <summary>切换前检查固定发布的授权码和幂等请求键，按实际项目建立预期物理模型。</summary>
+    [Fact]
+    public void Template_activation_requires_the_fixed_agent_unique_indexes()
+    {
+        var schema = YzpCutoverMySqlTarget.AgentFoundationSchema("101", Database.Database);
+        Assert.Equal(Database.Database, schema.Database);
+        var tables = schema.Tables.ToDictionary(table => table.Name);
+        Assert.Equal(2, tables.Count);
+        var grants = tables["sys_agent_grant"];
+        Assert.Contains(grants.Columns, column => column.Name == "refresh_hash");
+        Assert.Collection(grants.Indexes!,
+            device => AssertUnique(device, "ux_grant_device", "device_code_hash"),
+            user => AssertUnique(user, "ux_grant_user", "user_code"));
+        var tasks = tables["sys_agent_task"];
+        AssertUnique(Assert.Single(tasks.Indexes!), "ux_task_request", "account_id", "project_id", "request_id");
+
+        static void AssertUnique(Metarill.Data.Schema.IndexSchema index, string name, params string[] columns)
+        {
+            Assert.Equal(name, index.Name);
+            Assert.True(index.Unique);
+            Assert.Equal(columns, index.Columns);
+        }
+    }
+
     [Fact]
     public void Template_activation_checks_the_current_projects_pending_metadata()
     {

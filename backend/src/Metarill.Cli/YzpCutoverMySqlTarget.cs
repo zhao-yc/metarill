@@ -6,6 +6,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Schema;
+using Metarill.Runtime.Agent;
 using Metarill.Runtime.Security;
 using MySqlConnector;
 using static Metarill.Cli.YzpCutoverFileObjects;
@@ -16,7 +17,7 @@ namespace Metarill.Cli;
 
 /// <summary>目标事务只写入已审查的配置、角色授权、旧元数据回填和显式选择的项目模板版本。</summary>
 internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
-    DbTransaction transaction, MySqlDatabaseProvider provider, string settingsPath, bool lockRows) : ITargetTransaction
+    DbTransaction transaction, MySqlDatabaseProvider provider, SchemaService schemas, string settingsPath, bool lockRows) : ITargetTransaction
 {
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
@@ -150,8 +151,17 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
                 unavailable.Add(table);
             }
         }
+        if (unavailable.Count == 0)
+        {
+            // Agent 授权码和任务幂等键必须具备发布模型定义的列与唯一索引。
+            await schemas.VerifyYzpCutoverFoundationsAsync(transaction, AgentFoundationSchema(plan.Project, connection.Database), token);
+        }
         return unavailable;
     }
+
+    /// <summary>切换所需的 Agent 列和索引取自固定发布模型，现场项目目录不能改写它们。</summary>
+    internal static DatabaseSchema AgentFoundationSchema(string project, string database) =>
+        MySqlSchemaPlanner.Compile(AgentFoundationCatalog.ForApplication(new MetadataCatalog { YzProjectId = project }), database);
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
     internal static void RestorePageActionSnapshotProjection(Dictionary<string, object> snapshot, IReadOnlyList<Row> owners)

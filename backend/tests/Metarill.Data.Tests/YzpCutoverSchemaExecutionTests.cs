@@ -29,6 +29,65 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, fixture.Provider.Locks);
     }
 
+    /// <summary>已有任务表仍需与发布模型一致，缺列或幂等键错误时在接管事务写入前拒绝。</summary>
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("missing-table")]
+    [InlineData("missing-column")]
+    [InlineData("wrong-type")]
+    [InlineData("missing-index")]
+    [InlineData("non-unique-index")]
+    [InlineData("different-index-order")]
+    public async Task Yzp_cutover_rejects_incomplete_agent_task_storage_even_when_the_primary_key_matches(string shape)
+    {
+        var provider = new RecordingProvider { PhysicalName = "sys_agent_task", TableExists = shape != "missing-table" };
+        string[] key = ["account_id", "project_id", "request_id"];
+        provider.RelatedColumns["account_id"] = shape == "wrong-type" ? "varchar(50)" : "bigint";
+        provider.RelatedColumns["project_id"] = "bigint";
+        if (shape != "missing-column") provider.RelatedColumns["request_id"] = "varchar(120)";
+        provider.ReadSchema = (sql, _) =>
+        {
+            if (!sql.StartsWith("SHOW INDEX FROM ", StringComparison.Ordinal)) return null;
+            Assert.Contains(provider.PhysicalName, sql, StringComparison.Ordinal);
+            var result = new DataTable();
+            foreach (var name in new[] { "Key_name", "Non_unique", "Seq_in_index", "Column_name", "Collation", "Sub_part", "Index_type", "Visible" })
+                result.Columns.Add(name, typeof(object));
+            result.Rows.Add("PRIMARY", 0, 1, "id", "A", DBNull.Value, "BTREE", "YES");
+            if (shape != "missing-index" && shape != "missing-column")
+            {
+                var columns = shape == "different-index-order" ? key.Reverse().ToArray() : key;
+                for (var index = 0; index < columns.Length; index++)
+                    result.Rows.Add("ux_task_request", shape == "non-unique-index" ? 1 : 0,
+                        index + 1, columns[index], "A", DBNull.Value, "BTREE", "YES");
+            }
+            return result.CreateDataReader();
+        };
+        DatabaseSchema published = new("direction_offline",
+        [
+            new("sys_agent_task", [new("id", "bigint", false, true), new("account_id", "bigint", true),
+                new("project_id", "bigint", true), new("request_id", "varchar(120)", true)],
+                Indexes: [new("ux_task_request", true, key)])
+        ]);
+
+        using var session = Session(provider);
+        await using var connection = provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        var service = new SchemaService(session);
+        if (shape == "ready")
+            await service.VerifyYzpCutoverFoundationsAsync(transaction, published, default);
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => service.VerifyYzpCutoverFoundationsAsync(transaction, published, default));
+            Assert.Contains("sys_agent_task", error.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(1, provider.Begins);
+        Assert.Equal(0, provider.Ddl);
+        Assert.Equal(0, provider.Commits);
+    }
+
     /// <summary>旧元数据和文件库写入较长的审计姓名前，扩宽受管列并保留原定义。</summary>
     [Fact]
     public async Task Yzp_cutover_widens_legacy_audit_names_without_narrowing_or_rewriting_other_columns()

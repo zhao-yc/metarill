@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -76,6 +77,21 @@ public sealed partial class SchemaService
 
         YzpCutoverDirectoryReview? ValuesFor(YzpCutoverSchema.LegacyReference column) =>
             references.SingleOrDefault(review => review.Table == column.Table && review.Column == column.Column)?.Values;
+    }
+
+    /// <summary>借用模板切换已持有表元数据锁的目标事务，只读核对发布结构并拒绝任何待补的基础表。</summary>
+    internal async Task VerifyYzpCutoverFoundationsAsync(DbTransaction transaction, DatabaseSchema expected, CancellationToken token)
+    {
+        EnsureMySql();
+        var connection = transaction.Connection ?? throw new InvalidOperationException("缺少模板切换的目标事务连接。");
+        var current = await ReadSchemaAsync(connection, expected.Tables.Select(table => table.Name).ToArray(), token,
+            transaction, requireExactNames: true);
+        foreach (var table in expected.Tables)
+        {
+            var actual = current.Tables.SingleOrDefault(found => found.Name == table.Name) ??
+                throw new InvalidOperationException($"缺少基础表 {table.Name}，请先完成结构接管。");
+            _ = YzpCutoverSchema.CompareFoundation(current, table, actual);
+        }
     }
 
     /// <summary>专用计划只接受同一现场重编译后的审查摘要，执行沿用既有结构锁、漂移检查与回执。</summary>

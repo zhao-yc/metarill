@@ -83,6 +83,21 @@ public static partial class YzpCutoverSchema
         return new(snapshot.Schema.Database, snapshot.Fingerprint, plan.PlatformSchemaFingerprint, plan.Changes);
     }
 
+    /// <summary>结构计划和模板切换共用基础表的发布模型。只允许规划建表，已有表的差异需显式处理。</summary>
+    internal static IReadOnlyList<SchemaChange> CompareFoundation(DatabaseSchema current, TableSchema expected, TableSchema? actual)
+    {
+        var table = expected.Name;
+        if (actual is not null && actual.Name != table)
+            throw new InvalidOperationException($"物理表 {actual.Name} 与目标表 {table} 存在大小写冲突。");
+        if (actual?.Columns.Any(column => !column.Nullable && !column.Generated && column.DefaultSql is null &&
+            !expected.Columns.Any(known => known.Name.Equals(column.Name, StringComparison.OrdinalIgnoreCase))) == true)
+            throw new InvalidOperationException($"已有基础表 {table} 含发布模型之外的必填列，需先核对该表的结构。");
+        var difference = MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));
+        if (difference.Count != 0 && (actual is not null || difference.Count != 1 || difference[0].Kind != "createTable"))
+            throw new InvalidOperationException($"已有基础表 {table} 与发布模型有差异，需先核对该表的结构。");
+        return difference;
+    }
+
     /// <summary>已存在的基础表只能核验。旧表仅新增或改型已明确列出的字段。</summary>
     internal static Plan Build(DatabaseSchema current, MetadataCatalog published)
     {
@@ -103,14 +118,7 @@ public static partial class YzpCutoverSchema
         foreach (var table in FoundationTables)
         {
             var expected = models[table];
-            if (actualTables.TryGetValue(table, out var actual) && actual.Name != table)
-                throw new InvalidOperationException($"物理表 {actual.Name} 与目标表 {table} 存在大小写冲突。");
-            if (actual?.Columns.Any(column => !column.Nullable && !column.Generated && column.DefaultSql is null &&
-                !expected.Columns.Any(known => known.Name.Equals(column.Name, StringComparison.OrdinalIgnoreCase))) == true)
-                throw new InvalidOperationException($"已有基础表 {table} 含发布模型之外的必填列，需先核对该表的结构。");
-            var difference = Compare(expected);
-            if (difference.Count != 0 && (actual is not null || difference.Count != 1 || difference[0].Kind != "createTable"))
-                throw new InvalidOperationException($"已有基础表 {table} 与发布模型有差异，需先核对该表的结构。");
+            var difference = CompareFoundation(current, expected, actualTables.GetValueOrDefault(table));
             if (difference.Count != 0) changes.Add(new("createTable", table, null, null, null));
             desired.Add(expected);
             statements.AddRange(difference);
