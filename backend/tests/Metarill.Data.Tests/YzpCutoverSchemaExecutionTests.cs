@@ -691,7 +691,7 @@ public sealed partial class DescendingIndexSchemaTests
 
             foreach (var table in Foundations.Concat(["config_page", "config_child", "config_button", "config_table", "config_custom_page", "yz_role_permission", "yz_manager", "yz_role",
                 "config_column", "config_page_column", "config_index", "config_index_column", "yz_admin_type",
-                "yz_manager_devices", "yz_manager_devices_project"]))
+                "yz_manager_devices", "yz_manager_devices_project", "yz_project"]))
             {
                 Published.ConfigTables.Add(new() { Id = table, TableName = table });
                 Field(table, "id", "int64", required: true);

@@ -65,6 +65,7 @@ public static partial class YzpCutoverSchema
         ("yz_manager", ["yz_project_id", "appearance_theme_key", "ding_userid", "ding_unionid"]),
         ("yz_manager_devices", ["yz_manager_id"]),
         ("yz_manager_devices_project", ["yz_manager_id", "yz_manager_devices_id", "yz_project_id"]),
+        ("yz_project", ["yz_yzp_version_id"]),
     ];
 
     public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(

@@ -67,6 +67,7 @@ public static partial class YzpCutoverSchema
         PlatformReference("config_index_column", "config_column_id"),
         PlatformReference("config_index_column", "yz_project_id", nullable: false),
         PlatformReference("yz_admin_type", "yz_project_id"),
+        PlatformReference("yz_project", "yz_yzp_version_id"),
     ]);
 
     private static LegacyReference PlatformReference(string table, string column, bool nullable = true) =>

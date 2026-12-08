@@ -29,6 +29,26 @@ public sealed class YzpCutoverSchemaTests
         Assert.Equal(MySqlSchemaPlanner.Fingerprint(source), MySqlSchemaPlanner.Fingerprint(published));
     }
 
+    /// <summary>项目版本保留原有长标识，旧文本需要在模板切换前纳入结构接管。</summary>
+    [Fact]
+    public void Legacy_project_template_reference_is_included_in_the_structure_plan()
+    {
+        const string field = "yz_yzp_version_id";
+        var legacy = Legacy();
+        var tables = legacy.Schema.Tables.Where(table => table.Name != "yz_project").ToArray();
+        var project = RowTable("yz_project", new ColumnSchema(field, "varchar(50)", true)) with
+        {
+            SnapshotDefinition = "CREATE TABLE `yz_project` (`id` bigint NOT NULL, `yz_yzp_version_id` varchar(50) DEFAULT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB",
+        };
+        var preview = YzpCutoverSchemaCommand.Build(Snapshot([.. tables, project]), PlatformModel());
+        Assert.Contains(new("convertPlatformReferenceId", "yz_project", field, "varchar(50)", "bigint"), preview.Changes);
+        Assert.Contains("yz_project", YzpCutoverSchema.TableNames);
+        Assert.DoesNotContain(YzpCutoverSchemaCommand.Build(legacy, PlatformModel()).Changes, change => change.Table == "yz_project");
+        var missing = Snapshot([.. tables, RowTable("yz_project")]);
+        Assert.Contains($"yz_project.{field}", Assert.Throws<InvalidOperationException>(
+            () => YzpCutoverSchemaCommand.Build(missing, PlatformModel())).Message);
+    }
+
     /// <summary>用实际发布模型编译差异。旧表及其额外业务字段不进入变更清单。</summary>
     [Fact]
     public void Legacy_snapshot_reports_only_the_known_foundation_gaps()
@@ -510,6 +530,7 @@ public sealed class YzpCutoverSchemaTests
         RowTable("yz_manager_devices", new ColumnSchema("yz_manager_id", "bigint", true), new("token", "varchar(500)", true)),
         RowTable("yz_manager_devices_project", new ColumnSchema("yz_manager_id", "bigint", true),
             new("yz_manager_devices_id", "bigint", true), new("yz_project_id", "bigint", true)),
+        RowTable("yz_project", new ColumnSchema("yz_yzp_version_id", "bigint", true)),
         .. PublishedFileTables.Value,
     ]);
 

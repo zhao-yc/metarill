@@ -9,8 +9,10 @@ namespace Metarill.Data.Tests;
 public sealed partial class DescendingIndexSchemaTests
 {
     /// <summary>已安装基础表时，仍要挡住剩余的旧长关联列，直到原结构计划执行完成。</summary>
-    [Fact]
-    public async Task Yzp_template_switch_requires_the_entire_structure_plan_to_be_finished()
+    [Theory]
+    [InlineData("config_page", "config_table_id")]
+    [InlineData("yz_project", "yz_yzp_version_id")]
+    public async Task Yzp_template_switch_requires_the_entire_structure_plan_to_be_finished(string table, string column)
     {
         var fixture = new CutoverFixture(textPlatformReferences: true);
         using var session = Session(fixture.Provider);
@@ -18,22 +20,22 @@ public sealed partial class DescendingIndexSchemaTests
         var initial = await service.PreviewYzpCutoverAsync(fixture.Published);
         Assert.True((await service.ApplyYzpCutoverAsync(initial.Plan, initial.Confirmation)).Succeeded);
         var menu = MySqlSchemaPlanner.Compile(fixture.Published, session.Options.ExpectedDatabase).Tables
-            .Single(table => table.Name == "config_menu");
+            .Single(candidate => candidate.Name == "config_menu");
         DatabaseSchema foundations = new(session.Options.ExpectedDatabase, [menu]);
         await VerifyAsync(switching: true);
 
-        fixture.SetExistingColumnType("config_page", "config_table_id", "varchar(50)");
+        fixture.SetExistingColumnType(table, column, "varchar(50)");
         await VerifyAsync(switching: false);
         var writes = fixture.Provider.Ddl;
         var commits = fixture.Provider.Commits;
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyAsync(switching: true));
-        Assert.Contains("config_page.config_table_id", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"{table}.{column}", failure.Message, StringComparison.Ordinal);
         Assert.Equal(writes, fixture.Provider.Ddl);
         Assert.Equal(commits, fixture.Provider.Commits);
 
         var remainder = await service.PreviewYzpCutoverAsync(fixture.Published);
         var conversion = Assert.Single(remainder.Plan.Changes, change => change.Kind == "convertPlatformReferenceId");
-        Assert.Equal("config_table_id", conversion.Column);
+        Assert.Equal((table, column), (conversion.Table, conversion.Column));
         Assert.True((await service.ApplyYzpCutoverAsync(remainder.Plan, remainder.Confirmation)).Succeeded);
         await VerifyAsync(switching: true);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
@@ -59,13 +61,16 @@ public sealed partial class DescendingIndexSchemaTests
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
         var references = Assert.IsAssignableFrom<IReadOnlyList<YzpCutoverReferenceReview>>(review.PlatformReferenceIds);
-        Assert.Equal(20, references.Count);
+        Assert.Equal(21, references.Count);
+        var version = Assert.Single(references, reference => reference.Table == "yz_project");
+        Assert.Equal("yz_yzp_version_id", version.Column);
+        Assert.Equal((3, 0, 1, 2), (version.Values.RowCount, version.Values.NullCount, version.Values.EmptyCount, version.Values.IdCount));
         var child = Assert.Single(references, reference => reference.Table == "config_child");
         Assert.Equal("child_config_page_id", child.Column);
         Assert.Equal((7, 4, 1, 2), (child.Values.RowCount, child.Values.NullCount, child.Values.EmptyCount, child.Values.IdCount));
         var sort = Assert.IsType<YzpCutoverChildSortReview>(review.ChildSortOrder);
         Assert.Equal((7, 1, 1, 5), (sort.RowCount, sort.NullCount, sort.EmptyCount, sort.NumberCount));
-        Assert.Equal(16, review.Plan.Changes.Count(change => change.Kind == "normalizeEmptyPlatformReferenceIds"));
+        Assert.Equal(17, review.Plan.Changes.Count(change => change.Kind == "normalizeEmptyPlatformReferenceIds"));
         Assert.Equal(4, review.Plan.Changes.Count(change => change.Kind == "convertPlatformReferenceId" &&
             change.Sql.Contains("bigint NOT NULL", StringComparison.Ordinal)));
         Assert.All(references, reference => Assert.Equal(2, reference.Values.IdCount));
@@ -74,7 +79,8 @@ public sealed partial class DescendingIndexSchemaTests
 
         var applied = await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
         Assert.True(applied.Succeeded);
-        Assert.Equal(59, applied.AppliedStatements);
+        Assert.Equal(61, applied.AppliedStatements);
+        Assert.Contains("`yz_yzp_version_id` bigint COMMENT '原配置引用'", fixture.Definition("yz_project"));
         Assert.Contains("`config_index_id` bigint NOT NULL COMMENT '原配置引用'", fixture.Definition("config_index_column"));
         Assert.Contains("`insert_user_name` varchar(100)", fixture.Definition("yz_admin_type"));
         Assert.Contains("`update_user_name` varchar(100)", fixture.Definition("yz_admin_type"));
