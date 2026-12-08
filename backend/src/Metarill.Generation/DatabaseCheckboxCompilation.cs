@@ -341,7 +341,7 @@ internal static class DatabaseCheckboxCompilation
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
-                    allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
+                    allowStoredTarget:true,allowGlobalTarget:true,allowCompoundSource:true);
             // 两个实际发布页分别证明与来源共用的父路径，表级页继续负责缓存和传播。
             if(cachedGlobalPageOverride&&(exactTarget is null||defaultGlobalPage is null||namePage is null||
                 !MultiSelectCompilation.EquivalentCacheDictionary(model,target,defaultGlobalPage,namePage,name,
@@ -364,12 +364,11 @@ internal static class DatabaseCheckboxCompilation
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余复选字典必须与来源共用实际发布的 INT 父键和物理候选范围。");
             // 文本父键沿已证明祖先比较，非冗余字典的名称联接沿同一发布页独立验证。
-            var liveSparseTextDictionary=sharedTextParent is not null&&!functionForm&&!table.IsGlobal&&
-                table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&
-                (!target.IsGlobal||exactTarget is not null&&
+            var liveTextDictionary=sharedTextParent is not null&&!functionForm&&!table.IsGlobal&&table.Source.IsRongyu==0&&
+                (!target.IsGlobal&&target.Source.IsRongyu==0||exactTarget is not null&&
                     GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,namePage!.Source));
             if(sharedTextParent is not null&&(name.Type!="string?"&&!scalarLabel||
-                explicitPage!=fixedPage&&!cachedGlobalPageOverride&&!liveSparseTextDictionary||
+                explicitPage!=fixedPage&&!cachedGlobalPageOverride&&!liveTextDictionary||
                 target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
                     exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))))
                 return Gap("共用文本父键的复选需要表级发布的标量名称和已证明的页面条件。");

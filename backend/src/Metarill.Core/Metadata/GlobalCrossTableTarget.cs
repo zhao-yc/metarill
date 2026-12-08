@@ -45,6 +45,10 @@ public static class GlobalCrossTableTarget
     public static bool HasExactPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         DeclaresExactPage(table,page)&&HasExplicitPageProjectScope(catalog,table,page);
 
+    /// <summary>精确发布的冗余字典可接收已证明的逻辑文本父键，完整祖先路径仍由调用方核对。</summary>
+    public static bool HasExactStoredTextParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        HasExactPageProjectScope(catalog,table,page)&&CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page);
+
     /// <summary>仅实际物理项目列与认证项目的等值可作为共享的行项目证明。</summary>
     public static bool HasExplicitPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {

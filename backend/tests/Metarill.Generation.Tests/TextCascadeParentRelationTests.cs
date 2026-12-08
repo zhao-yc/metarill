@@ -903,12 +903,15 @@ public sealed class TextCascadeParentRelationTests
 
     /// <summary>项目内业务记录借全局精确字典选择多值时，两页必须各自证明同一个跨表文本父键。</summary>
     [Theory]
-    [InlineData("OnlyNew", "list", false)]
-    [InlineData("OnlyNew", "list", true)]
-    [InlineData("OverWriteByFirstColumn", "edit", true)]
-    public async Task Project_sparse_multi_keeps_cross_parent_with_global_exact_dictionary(string import,string export,bool alternate)
+    [InlineData("OnlyNew", "list", false, 0)]
+    [InlineData("OnlyNew", "list", true, 0)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 0)]
+    [InlineData("OnlyNew", "list", false, 1)]
+    [InlineData("OnlyNew", "list", true, 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 1)]
+    public async Task Project_sparse_multi_keeps_cross_parent_with_global_exact_dictionary(string import,string export,bool alternate,int targetStorage)
     {
-        var catalog=AlternateCrossMultiCatalog(0,false,import,export,0);
+        var catalog=AlternateCrossMultiCatalog(0,false,import,export,targetStorage);
         ConfigureProjectGlobalExactMultiDictionary(catalog);
         if(!alternate)
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704").Extra.Remove("controlDetail");
@@ -935,7 +938,13 @@ public sealed class TextCascadeParentRelationTests
             var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
             Assert.Contains("textrel_multiitem-list-831.vue",detail);
             var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
-            Assert.Contains("CompileExactMultiLabel(\"83\",\"831\",\"name\"",service);
+            if(targetStorage==0)
+                Assert.Contains("CompileExactMultiLabel(\"83\",\"831\",\"name\"",service);
+            else
+            {
+                Assert.Contains("ApplyTextParent(query,session,\"country_id\",targetParentId!,businessKey:true)",service);
+                Assert.Contains("query = query.Where(row => row.YzProjectId ==",service);
+            }
             Assert.Contains("multiExactAuthorization.ResolveExactDataManage(\"831\", \"list\", \"real_name\")",service);
             Assert.Contains("multiImportExactAuthorization.ResolveExactDataManage(\"831\", \"list\", \"real_name\")",service);
             Assert.Contains("targetParentId=LogicalParentId201(parentId)",service);
@@ -1065,15 +1074,18 @@ public sealed class TextCascadeParentRelationTests
 
     /// <summary>非冗余原复选的备用字典沿用文本业务父键，并使用自己发布的固定条件。</summary>
     [Theory]
-    [InlineData(false,"OnlyNew","list",false)]
-    [InlineData(false,"OnlyNew","list",true)]
-    [InlineData(false,"OverWriteByFirstColumn","edit",true)]
-    [InlineData(true,"OnlyNew","list",false)]
-    [InlineData(true,"OnlyNew","list",true)]
-    [InlineData(true,"OverWriteByFirstColumn","edit",true)]
-    public async Task Project_sparse_checkbox_uses_the_actual_cross_parent_dictionary(bool globalDictionary,string import,string export,bool alternate)
+    [InlineData(false,"OnlyNew","list",false,0)]
+    [InlineData(false,"OnlyNew","list",true,0)]
+    [InlineData(false,"OverWriteByFirstColumn","edit",true,0)]
+    [InlineData(true,"OnlyNew","list",false,0)]
+    [InlineData(true,"OnlyNew","list",true,0)]
+    [InlineData(true,"OverWriteByFirstColumn","edit",true,0)]
+    [InlineData(true,"OnlyNew","list",false,1)]
+    [InlineData(true,"OnlyNew","list",true,1)]
+    [InlineData(true,"OverWriteByFirstColumn","edit",true,1)]
+    public async Task Project_sparse_checkbox_uses_the_actual_cross_parent_dictionary(bool globalDictionary,string import,string export,bool alternate,int targetStorage)
     {
-        var catalog=AlternateCrossMultiCatalog(0,false,import,export,0,checkbox:true);
+        var catalog=AlternateCrossMultiCatalog(0,false,import,export,targetStorage,checkbox:true);
         catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="707")
             .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         if(globalDictionary)ConfigureProjectGlobalExactMultiDictionary(catalog,"84");
@@ -1101,14 +1113,21 @@ public sealed class TextCascadeParentRelationTests
             new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
             Assert.Equal(expected,NamePredicate(await PublishedReadCatalog(directory)));
             var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
-            Assert.Contains("DerivedCheckboxRows201_706Async(logicalRelationParentId",service);
+            if(targetStorage==0)
+                Assert.Contains("DerivedCheckboxRows201_706Async(logicalRelationParentId",service);
+            else
+            {
+                Assert.Contains("CheckboxScope201_706Async(logicalRelationParentId",service);
+                Assert.Contains("ApplyTextParent(query,session,\"country_id\",parentId!,businessKey:true)",service);
+                Assert.Contains("query=query.Where(row=>row.YzProjectId==",service);
+            }
             Assert.Contains("ImportCheckbox201_706Async",service);
             Assert.Contains("ExportCheckbox201_706Async(entities,actor,request.ParentId",service);
             Assert.Contains("\"checkitem_names\",FixedReadComparison.JsonArrayAnyContains",service);
             if(import=="OverWriteByFirstColumn")Assert.Contains("ImportMatchesAsync(",service);
             if(globalDictionary)
             {
-                Assert.Contains("CompileGlobalExactSingleCandidate(\"84\",\"841\"",service);
+                if(targetStorage==0)Assert.Contains("CompileGlobalExactSingleCandidate(\"84\",\"841\"",service);
                 Assert.Contains("checkboxExactAuthorization.ResolveExactDataManage(\"841\", \"list\", \"real_name\")",service);
             }
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);

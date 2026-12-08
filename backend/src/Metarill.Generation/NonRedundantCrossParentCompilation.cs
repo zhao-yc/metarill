@@ -65,14 +65,15 @@ internal static class NonRedundantCrossParentCompilation
 
     /// <summary>验证稀疏来源与目标共用同一发布祖先路径及文本键，目标可以物理保存父键。</summary>
     internal static ColumnModel? CommonTextParent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage,bool allowStoredTarget=false,bool allowGlobalSparseTarget=false,
+        TableModel target,PageModel targetPage,bool allowStoredTarget=false,bool allowGlobalTarget=false,
         bool allowCompoundSource=false)
     {
-        // 全局复选也可引用精确业务页，实际发布页须证明物理项目范围。
+        // 全局冗余精确字典可与稀疏来源共用文本业务键，项目范围由实际发布页证明。
+        var globalScope=allowGlobalTarget&&(target.Source.IsRongyu==0
+            ?SelectionPageRenderer.Enabled(targetPage)||GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source)
+            :GlobalCrossTableTarget.HasExactStoredTextParent(model.Catalog,target.Source,targetPage.Source));
         if(source.Source.IsRongyu!=0||target.Source.IsRongyu!=0&&(!allowStoredTarget||target.Source.IsRongyu!=1)||source.IsGlobal||
-            target.IsGlobal&&(!allowGlobalSparseTarget||target.Source.IsRongyu!=0||
-                !SelectionPageRenderer.Enabled(targetPage)&&
-                !GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source))||
+            target.IsGlobal&&!globalScope||
             source.Source.YzProjectId!=model.Catalog.YzProjectId||target.Source.YzProjectId!=model.Catalog.YzProjectId||
             sourcePage.Source.YzProjectId!=model.Catalog.YzProjectId||targetPage.Source.YzProjectId!=model.Catalog.YzProjectId)
             return null;

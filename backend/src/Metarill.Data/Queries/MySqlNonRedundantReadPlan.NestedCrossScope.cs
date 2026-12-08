@@ -2062,8 +2062,7 @@ public static partial class MySqlNonRedundantReadCompiler
             TableMetadata target,PageMetadata page,MultiTargetParentScope parent,bool allowInt32=false)
         {
             // 仅精确且按项目发布的全局字典可用同一物理跨表文本父键，完整层位仍由下方重新证明。
-            var globalTextDictionary=GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page)&&
-                CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page);
+            var globalTextDictionary=GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page);
             if(source.IsRongyu!=1||target.IsRongyu!=1||parent.Logical||parent.Global||
                 GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)&&!globalTextDictionary)return null;
             var sourceFields=binding.AdditionalColumns.Prepend(binding.Column).ToArray();

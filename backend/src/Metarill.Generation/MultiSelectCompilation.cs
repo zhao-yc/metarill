@@ -140,7 +140,7 @@ internal static class MultiSelectCompilation
             var sharedTextParent=SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                 allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
-                    allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
+                    allowStoredTarget:true,allowGlobalTarget:true,allowCompoundSource:true);
             var storedInt32Parent = functionForm
                 ? Metarill.Data.Queries.NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, targetPage.Source)
                 : target.Source.IsRongyu == 1 && !table.IsGlobal
@@ -213,10 +213,10 @@ internal static class MultiSelectCompilation
             if(sharedTextParent is not null&&unsupportedParentOverride)
             {
                 // 非冗余备用页可绑定已经证明的同一文本父键。全局字典还须保留实际精确权限及物理项目范围。
-                var liveSparseCrossParentDictionary=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!table.IsGlobal&&
-                    (!target.IsGlobal||exactTarget is not null&&
+                var liveCrossParentDictionary=!functionForm&&table.Source.IsRongyu==0&&!table.IsGlobal&&
+                    (!target.IsGlobal&&target.Source.IsRongyu==0||exactTarget is not null&&
                         GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source));
-                if(!liveSparseCrossParentDictionary)return Gap("共用文本父键的多选需沿用表级候选页。");
+                if(!liveCrossParentDictionary)return Gap("共用文本父键的多选需沿用表级候选页。");
             }
             if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
@@ -225,7 +225,8 @@ internal static class MultiSelectCompilation
             var projectOnlyOverride=pageOverride&&table.Source.IsRongyu==0&&!table.IsGlobal&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectOnlyStoredMultiSelectPage(model.Catalog,target.Source,targetPage.Source);
             // 非冗余来源的备用全局字典页使用自己的查询和范围，持久名称副本仍使用表级页。
-            var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null);
+            var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null||
+                target.Source.IsRongyu==1&&sharedTextParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
                 (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||liveProjectStoredDictionary);
             if(!functionForm&&pageOverride&&!pageRead&&!cachedDictionaryOverride&&
