@@ -133,25 +133,42 @@ export default {
 			if (item.type === 'pageAction') this._workbench.change('page', item.id, (this.state.grants.pagePermissions[item.id] || []).filter(action => action !== item.action))
 			else this._workbench.change(item.type, item.id, item.type === 'page' ? [] : false)
 		},
+		/** 确认只作用于打开弹窗时的工作台和身份，多次回调只处理第一次。 */
+		confirmPermissionChange(options, confirm) {
+			const state = this.state, currentContext = () => permissionContext(key => uni.getStorageSync(key))
+			const context = currentContext()
+			return new Promise((resolve, reject) => {
+				let settled = false
+				const finish = accepted => {
+					if (settled) return
+					settled = true
+					if (!accepted || this._released || this.state !== state || currentContext() !== context) { resolve(false); return }
+					try { resolve(confirm()) } catch (error) { reject(error) }
+				}
+				uni.showModal({ ...options, success: result => finish(result.confirm), fail: () => finish(false) })
+			})
+		},
 		/** 宿主返回和角色切换共用未保存确认，不持久化敏感授权草稿。 */
 		async canLeave() {
-			if (this.state.busy) return false
+			if (this.state.busy || this._released) return false
 			if (!this.dirty) return true
-			return new Promise(resolve => uni.showModal({ title: '有未保存的权限修改', content: '离开将放弃当前角色的修改。', confirmText: '放弃修改', cancelText: '继续编辑',
-				success: result => { if (result.confirm) this._workbench.discard(); resolve(!!result.confirm) }, fail: () => resolve(false) }))
+			return this.confirmPermissionChange({ title: '有未保存的权限修改', content: '离开将放弃当前角色的修改。', confirmText: '放弃修改', cancelText: '继续编辑' }, () => {
+				this._workbench.discard(); return true
+			})
 		},
 		/** 取消角色切换时恢复下拉显示，保持编辑上下文一致。 */
 		async changeRole(role) { if (!role || role.id === this.state.roleId) return; if (!(await this.canLeave())) { this.selectorVersion++; return }; this.search = ''; await this._workbench.loadRole(role.id) },
 		/** 冲突只提示重新读取，绝不自动用新版本号覆盖旧草稿。 */
 		async refresh() { if (await this.canLeave()) await this._workbench.loadRoles(this.state.roleId || this.initialRoleId) },
 		/** 放弃恢复最近一次确认的服务端授权。 */
-		async discard() { if (await this.canLeave()) this._workbench.discard() },
+		discard() { return this.canLeave() },
 		/** 显式确认后激活服务端预览，不在浏览器内重算授权迁移。 */
-		activate() {
+		async activate() {
 			if (this.state.busy || this.issues.length || !this.legacy) return
 			const role = this.state.roles.find(item => item.id === this.state.roleId)
-			uni.showModal({ title: '启用独立授权', content: '确认以当前预览结果启用“' + (role && role.name || '') + '”的独立授权？后台首次启用后会统一校验页面、按钮和真实父子关系；其他角色仍读取旧授权数据，但不再沿用旧子表直接放行。', confirmText: '确认启用',
-				success: async result => { if (result.confirm && await this._workbench.activate()) uni.showToast({ title: '已启用独立授权', icon: 'success' }) } })
+			if (await this.confirmPermissionChange({ title: '启用独立授权', content: '确认以当前预览结果启用“' + (role && role.name || '') + '”的独立授权？后台首次启用后会统一校验页面、按钮和真实父子关系；其他角色仍读取旧授权数据，但不再沿用旧子表直接放行。', confirmText: '确认启用' }, () => this._workbench.activate())) {
+				uni.showToast({ title: '已启用独立授权', icon: 'success' })
+			}
 		},
 		/** 保存成功使用回读结果，失败及冲突保留当前修改。 */
 		async save() { if (await this._workbench.save()) uni.showToast({ title: '权限已保存', icon: 'success' }) },

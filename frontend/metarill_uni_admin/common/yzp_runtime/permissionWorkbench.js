@@ -143,15 +143,18 @@ export function createPermissionWorkbench({ request, getContext, onChange = () =
 	const clear = () => { generation++; lane.cancel(); publish({ ...empty(), status: 'error', error: '登录状态或项目上下文已变化，请重新读取授权配置' }) }
 	const lane = createPermissionRequestLane(request, getContext, clear)
 	const currentIdentity = () => { if (getContext() === identity) return true; clear(); return false }
-	const accept = value => {
+	// 响应回调与 await 之后的状态更新之间也可能换身份，写入前要复核一次。
+	const owns = version => version === generation && currentIdentity()
+	const accept = (value, roleId) => {
 		if (!value.supported) { publish({ ...empty(), status: 'unsupported' }); return }
+		if (String(value.roleId ?? '') !== roleId) throw new Error('授权回执与当前角色不一致，请重新读取或重试')
 		const grantsValid = value.grants && typeof value.grants === 'object' && !Array.isArray(value.grants)
 			&& Array.isArray(value.grants.menuIds) && Array.isArray(value.grants.buttonIds)
 			&& value.grants.pagePermissions && typeof value.grants.pagePermissions === 'object' && !Array.isArray(value.grants.pagePermissions)
 			&& Object.values(value.grants.pagePermissions).every(Array.isArray)
-		if (!value.catalog || !grantsValid || !['LEGACY', 'RESOURCE'].includes(value.mode) || !value.revision) throw new Error('授权配置不完整，请更新后端后重试')
+		if (!value.catalog || !grantsValid || !['LEGACY', 'RESOURCE'].includes(value.mode) || typeof value.revision !== 'string' || !value.revision.trim()) throw new Error('授权配置不完整，请更新后端后重试')
 		const grants = copyPermissionGrants(value.grants)
-		publish({ status: 'ready', snapshot: value, roleId: String(value.roleId), grants, baseline: permissionFingerprint(grants), mutationError: '' })
+		publish({ status: 'ready', snapshot: value, roleId, grants, baseline: permissionFingerprint(grants), mutationError: '' })
 	}
 	const loadRole = async roleId => {
 		if (!currentIdentity()) return
@@ -165,8 +168,8 @@ export function createPermissionWorkbench({ request, getContext, onChange = () =
 			return
 		}
 		publish({ ...selected, status: 'loading', busy: true })
-		try { const result = await lane.run('snapshot', { roleId }); if (result.current && version === generation) accept(result.data) }
-		catch (error) { if (version === generation) publish({ status: 'error', error: error.message }) }
+		try { const result = await lane.run('snapshot', { roleId }); if (result.current && owns(version)) accept(result.data, roleId) }
+		catch (error) { if (owns(version)) publish({ status: 'error', error: error.message }) }
 		finally { if (version === generation) publish({ busy: false }) }
 	}
 	/** 激活发送预览版本，不提交可变草稿；保存只接受已经激活的角色。 */
@@ -180,9 +183,10 @@ export function createPermissionWorkbench({ request, getContext, onChange = () =
 		publish({ busy: true, mutationError: '' })
 		try {
 			const result = await lane.run(operation, body)
-			if (!result.current || version !== generation) return false
-			accept(result.data); onSaved(result.data); return true
-		} catch (error) { if (version === generation) publish({ mutationError: error.message }); return false }
+			if (!result.current || !owns(version)) return false
+			if (!result.data.supported || result.data.mode !== 'RESOURCE') throw new Error('未取得有效的权限变更回执，请重新读取或重试')
+			accept(result.data, body.roleId); onSaved(result.data); return true
+		} catch (error) { if (owns(version)) publish({ mutationError: error.message }); return false }
 		finally { if (version === generation) publish({ busy: false }) }
 	}
 	return {
@@ -193,13 +197,13 @@ export function createPermissionWorkbench({ request, getContext, onChange = () =
 			publish({ ...empty(), status: 'loading', busy: true })
 			try {
 				const result = await lane.run('roles', undefined, 'GET')
-				if (!result.current || version !== generation) return
+				if (!result.current || !owns(version)) return
 				if (!result.data.supported) { publish({ status: 'unsupported', busy: false }); return }
 				const roles = (result.data.roles || []).map(role => ({ ...role, id: String(role.id) }))
 				publish({ roles, status: 'ready', busy: false })
 				const selected = roles.find(role => role.id === String(preferredRoleId)) || roles.find(role => !isSuperRole(role))
 				if (selected) await loadRole(selected.id)
-			} catch (error) { if (version === generation) publish({ status: 'error', error: error.message, busy: false }) }
+			} catch (error) { if (owns(version)) publish({ status: 'error', error: error.message, busy: false }) }
 		},
 		/** 独立授权启用后才接受修改，切换菜单不会自动添加页面或按钮权限。 */
 		change(type, id, value) { if (currentIdentity() && !state.busy && state.snapshot && state.snapshot.mode === 'RESOURCE') publish({ grants: changePermissionGrant(state.grants, type, id, value) }) },

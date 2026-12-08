@@ -133,6 +133,47 @@ test('保存版本冲突保留草稿和原 revision，不自动覆盖其他人�
 	assert.equal(f.workbench.getState().snapshot.revision, '版本一'); assert.match(f.workbench.getState().mutationError, /其他人/)
 })
 
+test('保存回执只接受提交的角色和有效版本，错误回执保留草稿且可重试', async () => {
+	for (const wrong of [{ roleId: '角色丙' }, { revision: 12 }, { supported: false }]) {
+		const f = fixture(); await f.start(snapshot('RESOURCE'))
+		f.workbench.change('page', '页面乙', ['is_query'])
+		const pending = f.workbench.save()
+		f.succeed(2, { ...snapshot('RESOURCE'), revision: '版本二', ...wrong })
+		assert.equal(await pending, false)
+		assert.equal(f.saved.length, 0)
+		assert.equal(f.workbench.getState().roleId, '角色乙')
+		assert.equal(f.workbench.getState().snapshot.revision, '版本一')
+		assert.deepEqual(f.workbench.getState().grants.pagePermissions.页面乙, ['is_query'])
+		const retry = f.workbench.save()
+		assert.deepEqual(f.calls[3].options.data, f.calls[2].options.data)
+		f.succeed(3, { ...snapshot('RESOURCE'), grants: f.calls[3].options.data.grants, revision: '版本二' })
+		assert.equal(await retry, true)
+		assert.equal(f.saved.length, 1)
+	}
+})
+
+test('保存回调与继续处理之间切换身份时不回写旧角色或广播成功', async () => {
+	const f = fixture(); await f.start(snapshot('RESOURCE'))
+	f.workbench.change('page', '页面乙', ['is_query'])
+	const pending = f.workbench.save()
+	f.succeed(2, { ...snapshot('RESOURCE'), revision: '版本二' })
+	f.context('身份乙')
+	assert.equal(await pending, false)
+	assert.equal(f.saved.length, 0)
+	assert.equal(f.workbench.getState().snapshot, null)
+})
+
+test('角色快照错误回传另一角色时不开放任何编辑动作', async () => {
+	const f = fixture(); await f.start(snapshot('RESOURCE'))
+	const pending = f.workbench.loadRole('角色丙')
+	f.succeed(2, snapshot('RESOURCE'))
+	await pending
+	assert.equal(f.workbench.getState().roleId, '角色丙')
+	assert.equal(f.workbench.getState().snapshot, null)
+	assert.equal(f.workbench.getState().status, 'error')
+	assert.equal(await f.workbench.save(), false)
+})
+
 test('只在 supported:false 降级，404/空响应/错误内容均保持不可用', async () => {
 	const f = fixture(), unsupported = f.workbench.loadRoles()
 	f.succeed(0, { supported: false, roles: [] }); await unsupported
@@ -235,4 +276,41 @@ test('一级菜单默认展开，搜索命中展开且清空恢复先前折叠',
 	assert.equal(permissionMenuGroups(catalog, '', collapsed)[0].open, false)
 	assert.deepEqual(collapsed, { 分组: true })
 	assert.equal(JSON.stringify(catalog), before)
+})
+
+// 用原组件脚本验证确认回调，只替换网络和 uni 传输。
+const viewSource = (await readFile(new URL('../components/yzp-permission-workbench/yzp-permission-workbench.vue', import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
+const viewScript = viewSource.match(/<script>([\s\S]*?)<\/script>/)[1]
+	.replace(/import yzp[^\n]*\n/, 'const yzp = {}\n')
+	.replace(/import \{[\s\S]*?from '@\/common\/yzp_runtime\/permissionWorkbench'\n/, '')
+const { default: component } = await import('data:text/javascript;base64,' + Buffer.from(source + '\n' + viewScript).toString('base64'))
+
+test('旧弹窗的放弃或启用确认不能影响当前工作台，同次确认只执行一次', async t => {
+	let modal, context = '身份甲', discarded = 0, activations = 0, toasts = 0
+	const former = globalThis.uni
+	t.after(() => { globalThis.uni = former })
+	globalThis.uni = { showModal: value => { modal = value }, getStorageSync: key => key === 'loginStateId' ? context : '', showToast() { toasts++ } }
+	const view = { ...component.data(), dirty: true, legacy: true, issues: [],
+		_workbench: { discard() { discarded++ }, async activate() { activations++; return true } } }
+	for (const [key, method] of Object.entries(component.methods)) view[key] = method.bind(view)
+	for (const change of [() => { view.state = { ...view.state, roleId: '角色丙' } },
+		() => { context = '身份乙' }, () => { view._released = true }]) {
+		const pending = view.canLeave()
+		change(); modal.success({ confirm: true })
+		assert.equal(await pending, false)
+		assert.equal(discarded, 0)
+	}
+	view._released = false
+	const accepted = view.discard()
+	modal.success({ confirm: true }); modal.success({ confirm: true })
+	assert.equal(await accepted, true)
+	assert.equal(discarded, 1)
+
+	const staleActivation = view.activate()
+	view.state = { ...view.state, roleId: '角色乙' }
+	modal.success({ confirm: true }); await staleActivation
+	assert.equal(activations, 0); assert.equal(toasts, 0)
+	const currentActivation = view.activate()
+	modal.success({ confirm: true }); modal.success({ confirm: true }); await currentActivation
+	assert.equal(activations, 1); assert.equal(toasts, 1)
 })
