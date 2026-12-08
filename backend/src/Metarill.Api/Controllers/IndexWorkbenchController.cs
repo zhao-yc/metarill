@@ -16,14 +16,19 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business) : 
 {
     /// <summary>快照同时在detail和map携带版本，不改变原有索引编辑交互。</summary>
     [HttpPost("index_config")]
-    public async Task<R<IndexWorkbenchSnapshot>> Snapshot([FromBody] JsonElement request, CancellationToken cancellationToken) => Envelope(await business.SnapshotAsync(request, cancellationToken));
+    public async Task<R<IndexWorkbenchSnapshot>> Snapshot(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request,
+        CancellationToken cancellationToken) => Envelope(await business.SnapshotAsync(request.GetValueOrDefault(), cancellationToken));
     /// <summary>请求头或payload必须携带读取版本，冲突保留旧草稿并要求刷新。</summary>
     [HttpPost("save_indexes")]
-    public async Task<R<IndexWorkbenchSnapshot>> Save([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken)
+    public async Task<R<IndexWorkbenchSnapshot>> Save(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request,
+        [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision,
+        CancellationToken cancellationToken)
     {
         try
         {
-            return Envelope(await business.SaveAsync(request, revision, cancellationToken));
+            return Envelope(await business.SaveAsync(request.GetValueOrDefault(), revision, cancellationToken));
         }
         catch (MetadataRevisionConflictException exception)
         {
@@ -40,9 +45,7 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business) : 
     public async Task<R<object?>> Delete([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] IndexDeleteRequest? request,
         CancellationToken cancellationToken)
     {
-        var indexId = request?.IndexId is { ValueKind: JsonValueKind.String or JsonValueKind.Number } value
-            ? value.ToString()
-            : null;
+        var indexId = request?.IndexId.ToString();
         await business.DeleteIndexAsync(indexId, cancellationToken);
         return R<object?>.Success();
     }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Metarill.Core.Contracts;
 
 namespace Metarill.Runtime.Metadata;
 
@@ -14,11 +15,21 @@ internal static partial class IndexWorkbenchRules
     internal static bool Managed(string name) => ManagedName().IsMatch(name);
     internal static bool SystemColumn(string name) => name is "id" or "import_no" or "delete_no" or "yz_project_id" or "insert_time" or "update_time" or "insert_manager_id" or "update_manager_id" or "insert_manager_real_name" or "update_manager_real_name" or "insert_user_name" or "update_user_name";
 
+    /// <summary>原索引工作台的读取和保存共用空表 ID 提示，正常请求继续校验各自的字段白名单。</summary>
+    internal static long TableId(JsonElement request, params string[] allowed)
+    {
+        if (request.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            MetadataWorkbenchRules.Object(request, allowed);
+            if (!MetadataWorkbenchRules.MissingId(request, "configTableId")) return MetadataWorkbenchRules.Id(request, "configTableId");
+        }
+        throw new BusinessRuleException("配置表ID不能为空");
+    }
+
     /// <summary>完整列表必须显式存在，空数组才代表清空；字段ID可省略由已声明列名反查。</summary>
     internal static Save Parse(JsonElement request, string? suppliedRevision)
     {
-        MetadataWorkbenchRules.Object(request, "configTableId", "indexes", "revision");
-        var tableId = MetadataWorkbenchRules.Id(request, "configTableId");
+        var tableId = TableId(request, "configTableId", "indexes", "revision");
         var revision = request.TryGetProperty("revision", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         if (suppliedRevision is not null && revision is not null && suppliedRevision != revision) throw new InvalidOperationException("请求体与请求头版本不一致。");
         revision ??= suppliedRevision; MetadataWorkbenchRules.Revision(revision);

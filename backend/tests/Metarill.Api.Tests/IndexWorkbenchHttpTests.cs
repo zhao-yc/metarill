@@ -10,6 +10,7 @@ public sealed class IndexWorkbenchHttpTests
 {
     private const string SnapshotRoute = "/api/admin/custom/config_table/index_config";
     private const string SaveRoute = "/api/admin/custom/config_table/save_indexes";
+    private const string DeleteRoute = "/api/admin/custom/config_table/delete_index";
     private const long Table = 9007199254744100;
     private const long Index = 9007199254744101;
     private const long FirstField = 9007199254744102;
@@ -17,6 +18,31 @@ public sealed class IndexWorkbenchHttpTests
     private const long FirstColumn = 9007199254744104;
     private const long SecondColumn = 9007199254744105;
     private static readonly DateTime OldAudit = new(2020, 1, 2);
+
+    /// <summary>原索引工作台三个动作均把无正文或空标识作为页面业务错误。</summary>
+    [Theory]
+    [InlineData(SnapshotRoute, "configTableId", "配置表ID不能为空")]
+    [InlineData(SaveRoute, "configTableId", "配置表ID不能为空")]
+    [InlineData(DeleteRoute, "indexId", "索引配置ID不能为空")]
+    public Task Missing_id_returns_original_message(string route, string field, string message) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            var invalid = new object?[]
+            {
+                null,
+                new { },
+                new Dictionary<string, object?> { [field] = null },
+                new Dictionary<string, object?> { [field] = " " }
+            };
+            foreach (var body in invalid)
+            {
+                var response = await Post(client, fixture.Token, route, body);
+                Assert.Equal(500, response.GetProperty("code").GetInt32());
+                Assert.Equal(message, response.GetProperty("msg").GetString());
+                Assert.Equal(JsonValueKind.Null, response.GetProperty("data").ValueKind);
+            }
+            Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE `config_index", StringComparison.Ordinal));
+        });
 
     /// <summary>索引定义或末笔字段写入未命中时，Web 回报失败，先前写入、审计及版本一并恢复。</summary>
     [Theory]
@@ -124,9 +150,10 @@ public sealed class IndexWorkbenchHttpTests
         return response.GetProperty("data");
     }
 
-    private static async Task<JsonElement> Post(HttpClient client, string token, string route, object body)
+    private static async Task<JsonElement> Post(HttpClient client, string token, string route, object? body)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = JsonContent.Create(body) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, route);
+        if (body is not null) request.Content = JsonContent.Create(body);
         request.Headers.Add("loginStateId", token);
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

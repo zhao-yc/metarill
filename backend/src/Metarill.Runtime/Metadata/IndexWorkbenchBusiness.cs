@@ -28,7 +28,7 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
     /// <summary>读取也使用项目到表的固定聚合锁，版本和完整列表来自同一代记录。</summary>
     public Task<IndexWorkbenchSnapshot> SnapshotAsync(JsonElement request, CancellationToken cancellationToken = default)
     {
-        MetadataWorkbenchRules.Object(request, "configTableId"); var tableId = MetadataWorkbenchRules.Id(request, "configTableId");
+        var tableId = IndexWorkbenchRules.TableId(request, "configTableId");
         RequireAdministrator();
         return store.Session.InTransactionAsync(async () => Snapshot(await ReadScopeAsync(tableId, cancellationToken)), cancellationToken);
     }
@@ -52,6 +52,7 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
     public Task<long> DeleteIndexAsync(string? indexId, CancellationToken token)
     {
         var actor = RequireAdministrator();
+        if (string.IsNullOrWhiteSpace(indexId)) throw new ArgumentException("索引配置ID不能为空");
         var id = MetadataWorkbenchRules.ParseToolId(indexId);
         return store.Session.InTransactionAsync(async () =>
         {
