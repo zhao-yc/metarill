@@ -64,6 +64,7 @@ internal sealed class RealmMemoryProvider : IDatabaseProvider
     internal Dictionary<string,List<Dictionary<string,object?>>> Rows {get;set;}=new(StringComparer.Ordinal);
     internal List<string> Commands {get;}=[]; internal IFreeSql Orm {get;}=DispatchProxy.Create<IFreeSql,ForbiddenRealmOrm>();
     internal PhysicalDatabaseIdentity PhysicalIdentity {get;set;}=new("offline",Guid.NewGuid().ToString("N"),"offline");
+    internal Action<string>? BeforeRead {get;set;}
     internal Action<string>? BeforeWrite {get;set;}
     internal Func<string,bool>? ReturnsZeroWithoutWriting {get;set;}
     internal Action? BeforeCommit {get;set;}
@@ -89,7 +90,7 @@ internal sealed class RealmMemoryProvider : IDatabaseProvider
     public string BuildSelectForUpdate(string sql)=>new MySqlDatabaseProvider().BuildSelectForUpdate(sql);
     internal DbDataReader Read(string sql,DbParameterCollection parameters)
     {
-        Commands.Add(sql); var match=Regex.Match(sql,@"^SELECT (.+) FROM \x60([^\x60]+)\x60(?: WHERE (.*?))?(?: FOR UPDATE)?$"); if(!match.Success)throw new NotSupportedException("离线夹具拒绝未知查询。");
+        Commands.Add(sql); BeforeRead?.Invoke(sql); var match=Regex.Match(sql,@"^SELECT (.+) FROM \x60([^\x60]+)\x60(?: WHERE (.*?))?(?: FOR UPDATE)?$"); if(!match.Success)throw new NotSupportedException("离线夹具拒绝未知查询。");
         var names=match.Groups[1].Value.Split(',').Select(value=>value.Trim((char)96)).ToArray();var data=new DataTable();foreach(var name in names)data.Columns.Add(name,typeof(object));
         foreach(var row in Rows.GetValueOrDefault(match.Groups[2].Value)??[])
         {

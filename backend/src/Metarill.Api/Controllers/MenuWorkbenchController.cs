@@ -5,12 +5,14 @@ using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using System.Data.Common;
 using System.Text.Json;
 
 namespace Metarill.Api.Controllers;
 public sealed record MenuScopeRequest(string ProjectId,string? AdminTypeId);
 [ApiController,Route("api/admin/custom/menu_workbench")]
-public sealed class MenuWorkbenchController(MenuWorkbenchBusiness business,SqlRowStore store,HttpRuntimeAuthorization authorization):ControllerBase
+public sealed class MenuWorkbenchController(MenuWorkbenchBusiness business,SqlRowStore store,
+    HttpRuntimeAuthorization authorization,ILogger<MenuWorkbenchController> logger):ControllerBase
 {
     [HttpPost("projects")]public async Task<R<object>> Projects(CancellationToken cancellationToken)
     {authorization.RequireAdministrator();return R<object>.Success((await store.ReadAsync("yz_project",cancellationToken:cancellationToken)).Select(p=>new{id=SqlRowStore.Text(p,"id"),name=SqlRowStore.Text(p,"name"),isV8=true}));}
@@ -25,17 +27,30 @@ public sealed class MenuWorkbenchController(MenuWorkbenchBusiness business,SqlRo
         [FromQuery] string? adminTypeId, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? body,
         CancellationToken token)
     {
+        // 只有已登录的网页账号使用原排序权限提示，Agent 和失效会话沿宿主原认证路径。
+        var identity = authorization.RequireIdentity();
+        if (identity.GrantId is null && !identity.Actor.IsAdministrator)
+            return R<object>.Error("没有菜单排序权限");
         authorization.RequireAdministrator();
-        object data = action switch
+        try
         {
-            null => await business.OpenMenuSortAsync(id, projectId, adminTypeId, token),
-            "list" => await business.ListMenuSortAsync(id, projectId, adminTypeId, token),
-            "save" when body is { ValueKind: JsonValueKind.Array } changes => await business.SaveMenuSortAsync(id, projectId,
-                adminTypeId, changes.Deserialize<List<MenuSortChange?>>(JsonDefaults.Options)!, token),
-            "save" => throw new BusinessRuleException("请提交菜单排序变更数组。"),
-            _ => throw new BusinessRuleException("菜单排序操作无效。")
-        };
-        // 原按钮保存成功返回空数据，现工作台携带显式范围时需要通知对应的导航。
-        return R<object>.Success(action == "save" && projectId is null ? null : data);
+            object data = action switch
+            {
+                null => await business.OpenMenuSortAsync(id, projectId, adminTypeId, token),
+                "list" => await business.ListMenuSortAsync(id, projectId, adminTypeId, token),
+                "save" when body is { ValueKind: JsonValueKind.Array } changes => await business.SaveMenuSortAsync(id, projectId,
+                    adminTypeId, changes.Deserialize<List<MenuSortChange?>>(JsonDefaults.Options)!, token),
+                "save" => throw new BusinessRuleException("请提交菜单排序变更数组。"),
+                _ => throw new BusinessRuleException("菜单排序操作无效。")
+            };
+            // 原按钮保存成功返回空数据，现工作台携带显式范围时需要通知对应的导航。
+            return R<object>.Success(action == "save" && projectId is null ? null : data);
+        }
+        catch (DbException error)
+        {
+            // 等业务事务处理完异常后再返回原重试提示，连接和命令诊断只写服务端日志。
+            logger.LogError(error, "菜单排序读写失败，追踪标识 {TraceId}", HttpContext.TraceIdentifier);
+            return R<object>.Error("菜单排序读写失败，请稍后重试");
+        }
     }
 }

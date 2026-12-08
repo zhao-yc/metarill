@@ -44,12 +44,12 @@ public sealed partial class MenuWorkbenchBusiness
         var edits = new Dictionary<string, (int? Previous, int Next)>(StringComparer.Ordinal);
         foreach (var change in changes)
         {
-            if (change?.Id is null) throw new BusinessRuleException("提交的菜单标识缺失或重复。");
+            if (string.IsNullOrWhiteSpace(change?.Id)) throw new BusinessRuleException("提交的菜单标识缺失或重复");
             var key = FormatId(ParseMenuId(change.Id));
             if (!int.TryParse(change.SortNo, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var sort))
-                throw new BusinessRuleException("排序号须为有效整数。");
+                throw new BusinessRuleException("排序号须为有效整数");
             if (!edits.TryAdd(key, (change.PreviousSortNo, sort)))
-                throw new BusinessRuleException("提交的菜单标识缺失或重复。");
+                throw new BusinessRuleException("提交的菜单标识缺失或重复");
         }
 
         return WithMenuProjectGateAsync(FormatId(project), () => store.Session.InTransactionAsync(async () =>
@@ -59,13 +59,13 @@ public sealed partial class MenuWorkbenchBusiness
             var current = branch.Rows.ToDictionary(row => row.Id, StringComparer.Ordinal);
             foreach (var (key, edit) in edits)
                 if (!current.TryGetValue(key, out var row) || row.SortNo != edit.Previous)
-                    throw new BusinessRuleException("菜单或排序号已变化，请重新打开菜单排序。");
+                    throw new BusinessRuleException("菜单或排序号已变化，请重新打开菜单排序");
 
             var now = BusinessCalendar.Now;
             foreach (var (key, edit) in edits.Where(pair => pair.Value.Previous != pair.Value.Next))
                 if (await store.UpdateAsync("config_menu", ParseMenuId(key), new Dictionary<string, object?>
                     { ["sort_no"] = edit.Next, ["update_time"] = now, ["update_manager_id"] = account }, token) != 1)
-                    throw new BusinessRuleException("保存菜单排序失败，请重试。");
+                    throw new BusinessRuleException("保存菜单排序失败，请重试");
             return new MenuSortResult(FormatId(project), FormatId(branch.AdminTypeId));
         }, token), token);
     }
@@ -89,11 +89,11 @@ public sealed partial class MenuWorkbenchBusiness
             ? await store.ReadProjectedForUpdateAsync("config_menu", SortColumns, scope, token)
             : await store.ReadProjectedAsync("config_menu", SortColumns, scope, token);
         var parent = rows.SingleOrDefault(row => SqlRowStore.Id(row) == root && SqlRowStore.Id(row, "parent_menu_id") == 0 && SqlRowStore.Text(row, "kind") == "DIRECTORY")
-            ?? throw new BusinessRuleException("当前项目下未找到该一级菜单。");
+            ?? throw new BusinessRuleException("当前项目下未找到该一级菜单");
         var adminId = SqlRowStore.Id(parent, "yz_admin_type_id");
         var admins = await store.ReadProjectedAsync("yz_admin_type", ["id"], new Dictionary<string, object?>
             { ["id"] = adminId, ["yz_project_id"] = project }, token);
-        if (admins.Count != 1) throw new BusinessRuleException("一级菜单归属已变化，请重新打开菜单排序。");
+        if (admins.Count != 1) throw new BusinessRuleException("一级菜单归属已变化，请重新打开菜单排序");
 
         var byParent = rows.Where(row => SqlRowStore.Id(row, "yz_admin_type_id") == adminId)
             .ToLookup(row => SqlRowStore.Id(row, "parent_menu_id"));
