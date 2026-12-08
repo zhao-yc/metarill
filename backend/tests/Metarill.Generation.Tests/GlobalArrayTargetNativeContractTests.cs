@@ -14,7 +14,19 @@ public sealed class GlobalArrayTargetNativeContractTests
         Assert.Equal(8,GlobalArrayTargetNativeModel.All.Count);Assert.Equal(8,GlobalArrayTargetNativeModel.All.Select(model=>model.Suffix).Distinct().Count());Assert.Equal(8,GlobalArrayTargetNativeModel.All.Select(model=>model.Worker).Distinct().Count());
         foreach(var item in GlobalArrayTargetNativeModel.All)
         {
-            var c=item.Catalog();var before=JsonSerializer.Serialize(c);var model=GenerationModel.Create(c,GlobalArrayTargetNativePreparation.RootNamespace);Assert.Empty(GenerationCapabilityAudit.Collect(model));var table=model.Tables.Single(t=>t.Source.Id=="3");var page=table.Pages.Single(p=>p.Source.Id=="30");var multi=Assert.Single(MultiSelectCompilation.ForPage(model,table,page));var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page));Assert.Equal("10",multi.TargetPage.Source.Id);Assert.True(checkbox.Conditions is not null);Assert.Equal(item.TargetMode==0,checkbox.DerivedName);Assert.Equal(item.InnerType,c.ConfigColumns.Single(field=>field.Id=="13").LogicalType);
+            var c=item.Catalog();var before=JsonSerializer.Serialize(c);var model=GenerationModel.Create(c,GlobalArrayTargetNativePreparation.RootNamespace);Assert.Empty(GenerationCapabilityAudit.Collect(model));var table=model.Tables.Single(t=>t.Source.Id=="3");var page=table.Pages.Single(p=>p.Source.Id=="30");var multi=Assert.Single(MultiSelectCompilation.ForPage(model,table,page));var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page));Assert.Equal("10",multi.TargetPage.Source.Id);
+            // 同一个 status=1 已由发布页执行时，冗余副本可复用该条件，无需重复下发控件条件。
+            var condition = checkbox.Conditions?.Syntax;
+            if (condition is null)
+            {
+                var dictionary = Assert.IsType<PageModel>(checkbox.PhysicalTargetPage ?? checkbox.GlobalPage);
+                Assert.Equal("10", dictionary.Source.Id);
+                Assert.NotNull(dictionary.Condition);
+                condition = dictionary.Condition.Syntax;
+            }
+            var status = Assert.Single(condition.Terms, term => term.Field == "status");
+            Assert.Equal("status=1", status.ToDefinition());
+            Assert.Equal(item.TargetMode==0,checkbox.DerivedName);Assert.Equal(item.InnerType,c.ConfigColumns.Single(field=>field.Id=="13").LogicalType);
             var maintenance=MixedRelationPropagationCompilation.ForModel(model);Assert.Equal(item.TargetMode==1,maintenance.MixedSourceColumns.ContainsKey("global_source"));if(item.SourceMode==1){Assert.True(RelationPropagationCompilation.Supports(model,table,multi.Source));Assert.True(RelationPropagationCompilation.Supports(model,table,checkbox.Source));}Assert.Equal(before,JsonSerializer.Serialize(c));
         }
     }

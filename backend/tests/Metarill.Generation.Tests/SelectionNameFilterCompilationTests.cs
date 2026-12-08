@@ -1667,7 +1667,13 @@ public sealed class SelectionNameFilterCompilationTests
             if(reverse)
             {
                 Assert.NotNull(query.Invoke(instance,[request,actor]));
-                if(!multi){request.Filters[key]=JsonSerializer.SerializeToElement("非法ID文本");Assert.IsType<FormatException>(Assert.Throws<TargetInvocationException>(()=>query.Invoke(instance,[request,actor])).InnerException);}
+                if (!multi)
+                {
+                    request.Filters[key] = JsonSerializer.SerializeToElement("非法ID文本");
+                    var failure = Assert.Throws<TargetInvocationException>(() => query.Invoke(instance, [request, actor]));
+                    var invalidId = Assert.IsType<JsonException>(failure.InnerException);
+                    Assert.Contains("记录标识必须为 int64 整数", invalidId.Message, StringComparison.Ordinal);
+                }
             }
             else Assert.Contains("页级controlKind",Assert.IsType<ArgumentException>(Assert.Throws<TargetInvocationException>(()=>query.Invoke(instance,[request,actor])).InnerException).Message);
             await RunProbe(output,(multi?"multi":"scalar")+(reverse?"-id":""));

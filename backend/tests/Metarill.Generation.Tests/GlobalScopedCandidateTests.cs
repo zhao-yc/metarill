@@ -260,9 +260,36 @@ public sealed partial class GlobalScopedCandidateTests
                 Assert.Contains("DerivedOptionsRows30_" + id + "Async", source);
             }
             Assert.Contains("FixedReadComparison.IntegerLabelContains", source);
-            Assert.Contains(rowProject ? "CompileGlobalCandidate" : "CompileRelation", source);
             if (sourceStorage == 1) Assert.Contains("StringNameQuery.ApplyIntegerLike", source);
-            await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(ApplicationNamespace + ".Generated.Services.CachedConsumerService", true)!;
+            // 分别执行两个实际生成字段的固定计划初始化，避免把旧编译器函数名当成查询范围。
+            foreach (var id in new[] { "34", "38" })
+            {
+                var field = service.GetField("DerivedOptionsPlan30_" + id,
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                Assert.NotNull(field);
+                var candidate = Assert.IsType<NonRedundantReadPlan>(field.GetValue(null));
+                Assert.Equal(logicalType, candidate.OutputTypes["global_target_name"]);
+                var scope = CandidateScope(candidate);
+                Assert.Contains("b.`delete_no` IS NULL", scope, StringComparison.Ordinal);
+                Assert.DoesNotContain("b.`yz_project_id`", scope, StringComparison.Ordinal);
+                if (scope.Contains("b.`status`", StringComparison.Ordinal)) continue;
+
+                // 部分全局字典保留独立的发布页条件，调用候选读计划时一起绑定。
+                var member = "OptionsPageCondition30_" + id;
+                Assert.Contains($"FixedConditionSqlPlan? condition={member};", source, StringComparison.Ordinal);
+                var condition = Assert.IsType<FixedConditionSqlPlan>(service.GetField(member,
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null));
+                using var session = new Metarill.Data.DatabaseSession(new()
+                {
+                    Provider = "mysql", ExpectedDatabase = "offline",
+                    ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;Connection Timeout=1"
+                });
+                using var command = new MySqlConnector.MySqlCommand();
+                Assert.Contains("`status`=", condition.BindConstants(command, session, "candidate_test"), StringComparison.Ordinal);
+                Assert.Equal(1, Assert.IsType<MySqlConnector.MySqlParameter>(Assert.Single(command.Parameters)).Value);
+            }
         }
         finally
         {
@@ -637,16 +664,32 @@ public sealed partial class GlobalScopedCandidateTests
         Assert.Throws<NotSupportedException>(() => NonRedundantReads.CompileGlobalCandidate(catalog, "1", "10", ["id", "code"]));
     }
 
+    /// <summary>原下拉业务字典页和单选页都可发布明确项目约束，错表及未声明的上下文仍拒绝。</summary>
     [Fact]
-    public void Candidate_plan_rejects_unpublished_or_context_dependent_target_pages()
+    public void Candidate_plan_binds_published_project_condition_and_rejects_unpublished_scope()
     {
         var catalog=Catalog(false,0,"int64");
-        Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalCandidate(catalog,"1","19",["id"]));
+        var listDictionary = NonRedundantReads.CompileGlobalCandidate(catalog, "1", "19", ["id"]);
+        Assert.Contains("b.`yz_project_id`=@project_scope_number", CandidateScope(listDictionary), StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(()=>NonRedundantReads.CompileGlobalCandidate(catalog,"1","30",["id"]));
         Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalCandidate(catalog,"3","30",["id"]));
-        var page=catalog.ConfigPages.Single(page=>page.Id=="10");
-        page.WhereSql="yz_project_id=@current_yz_project_id";
-        Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalCandidate(catalog,"1","10",["id"]));
+        var page = catalog.ConfigPages.Single(page => page.Id == "10");
+        page.WhereSql += " AND yz_project_id=@current_yz_project_id";
+        var selection = NonRedundantReads.CompileGlobalCandidate(catalog, "1", "10", ["id"]);
+        var scope = CandidateScope(selection);
+        Assert.Contains("b.`yz_project_id`=@project_scope_number", scope, StringComparison.Ordinal);
+        Assert.Contains("b.`status`", scope, StringComparison.Ordinal);
+        page.WhereSql = "id=@current_yz_project_id";
+        Assert.Throws<NotSupportedException>(() => NonRedundantReads.CompileGlobalCandidate(catalog, "1", "10", ["id"]));
+    }
+
+    /// <summary>离线读取实际 MySQL 计划的根范围，既不创建连接也不执行 SQL。</summary>
+    private static string CandidateScope(NonRedundantReadPlan candidate)
+    {
+        const System.Reflection.BindingFlags member = System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance;
+        var plan = typeof(NonRedundantReadPlan).GetProperty("MySql", member)!.GetValue(candidate)!;
+        return Assert.IsType<string>(plan.GetType().GetProperty("Scope", member)!.GetValue(plan));
     }
 
     /// <summary>同一目标的候选页和普通业务页使用不同固定范围，所有元数据来自真实生成模型。</summary>
