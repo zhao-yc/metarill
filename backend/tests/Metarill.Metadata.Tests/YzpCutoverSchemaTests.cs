@@ -74,6 +74,22 @@ public sealed class YzpCutoverSchemaTests
         Assert.Empty(YzpCutoverSchemaCommand.Build(source, physical).Changes);
     }
 
+    /// <summary>用随包元数据核对旧文本列的扩容，缺少生成代码读取的旧列时报告具体位置。</summary>
+    [Fact]
+    public void Configuration_text_preview_uses_the_published_capacity_and_reports_missing_fields()
+    {
+        var physical = PlatformModel();
+        var snapshot = Legacy();
+        var narrow = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == "config_page"
+            ? table with { Columns = table.Columns.Select(column => column.Name == "where_sql" ? column with { StoreType = "text" } : column).ToArray() }
+            : table).ToArray());
+        Assert.Contains(new("widenColumn", "config_page", "where_sql", "text", "longtext"), YzpCutoverSchemaCommand.Build(narrow, physical).Changes);
+
+        var missing = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == "config_page"
+            ? table with { Columns = table.Columns.Where(column => column.Name != "where_sql").ToArray() } : table).ToArray());
+        Assert.Contains("config_page.where_sql", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, physical)).Message);
+    }
+
     /// <summary>拒绝绑定不一致的快照、旧库来源缺失和现有基础表差异。</summary>
     [Fact]
     public void Drift_and_conflicts_do_not_produce_an_upgrade_preview()
@@ -376,7 +392,9 @@ public sealed class YzpCutoverSchemaTests
 
     private static SchemaInspectionSnapshot Legacy() => Snapshot([
         RowTable("config_first_menu"), RowTable("config_second_menu", new ColumnSchema("config_first_menu_id", "varchar(50)", true)),
-        RowTable("config_table"), RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true),
+        RowTable("config_table", [.. new[] { "after_import_sql", "after_save_sql", "before_delete_sql", "document_ready", "group_by",
+            "oracle_sql", "order_by", "sql", "sql_grid", "sql_more", "where_sql" }.Select(name => new ColumnSchema(name, "longtext", true))]),
+        RowTable("config_page", new ColumnSchema("config_first_menu_id", "varchar(50)", true), new("where_sql", "longtext", true),
             new("config_table_id", "bigint", true), new("parent_config_table_id", "bigint", true),
             new("parent_config_page_id", "bigint", true), new("yz_project_id", "bigint", true)),
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),

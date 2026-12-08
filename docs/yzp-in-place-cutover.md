@@ -99,6 +99,14 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 2026-12-08，141 项数据层及 135 项接管元数据和 CLI 回归通过。固定清单采集同时验证了未绑定实例、错误实例和通用反查超限时的拒绝结果。
 
+#### 配置条件和脚本文本扩容
+
+原 YZP V8 `66ce0752` 建表脚本的 `config_page.where_sql` 与 `config_table` 的 `after_import_sql`、`after_save_sql`、`before_delete_sql`、`document_ready`、`group_by`、`oracle_sql`、`order_by`、`sql`、`sql_grid`、`sql_more`、`where_sql` 使用 `TEXT`。当前发布模型为这 12 列声明 `LONGTEXT`。旧库接管预览按实际类型扩大这些列的可用容量。已经达到发布容量的列无需执行 DDL。
+
+扩容保留列的可空性、原默认值、字符集、排序规则、注释和已有索引。离线复现中旧计划漏掉 12 项扩容，修复后的计划生成全部 12 项。模拟第二项扩容失败后，重新预览只列出尚未执行的语句，续跑后再次预览为零。旧 `config_button.sql` 在回归中保留 `TEXT`。实际存量库执行仍按 A58 跟踪。
+
+2026-12-08，145 项数据层与 136 项接管元数据和 CLI 回归通过。随包模型核对了 `config_page.where_sql` 的目标容量，源结构缺少生成服务读取的列时，预览会报告具体表和列。
+
 #### 自定义页面目录 ID 改型
 
 现场预览按主键读取旧 `config_custom_page.config_first_menu_id`，给出总行数、NULL 数、空串数、有效 ID 数和原值及预期值摘要。只在存在精确空字符串时生成清理语句，将这些值置为 NULL。支持原生正整数的完整十进制表示，发现空白文本、前导零、小数、零、负数或越界值时停止。已有目录 ID、普通索引、注释和其它列继续保留。字符串列的字符集和排序规则随数字改型移除。

@@ -9,6 +9,15 @@ public static partial class YzpCutoverSchema
     private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
     private static readonly string[] AuditNameColumns =
         ["insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name"];
+    // 旧 V8 建表中的条件及脚本列已在当前发布模型声明为 LONGTEXT。
+    private static readonly HashSet<(string Table, string Column)> ConfigurationTextColumns =
+    [
+        ("config_page", "where_sql"),
+        ("config_table", "after_import_sql"), ("config_table", "after_save_sql"),
+        ("config_table", "before_delete_sql"), ("config_table", "document_ready"),
+        ("config_table", "group_by"), ("config_table", "oracle_sql"), ("config_table", "order_by"),
+        ("config_table", "sql"), ("config_table", "sql_grid"), ("config_table", "sql_more"), ("config_table", "where_sql"),
+    ];
     private static readonly (string Table, string[] Columns)[] FileColumns =
     [
         ("yz_file_library", ["name", "content_type", "size", "storage_key", "owner_id", "sha256", "upload_expires_at", "insert_user_name", "update_user_name"]),
@@ -187,17 +196,20 @@ public static partial class YzpCutoverSchema
         var managerPlan = desired.FindIndex(table => table.Name == manager.Name);
         desired[managerPlan] = desired[managerPlan] with { Columns = [.. desired[managerPlan].Columns, desiredPassword] };
 
-        // 审计写入使用发布字段的长度。就地接管先扩宽旧短列，长列及其它旧字段保持原定义。
+        // 审计与配置写入使用发布模型的容量，按同表核对受管旧列的扩宽。
         for (var i = 0; i < desired.Count; i++)
         {
             var target = desired[i];
             if (FoundationTables.Contains(target.Name) || !actualTables.TryGetValue(target.Name, out var existing)) continue;
-            var auditNames = models[target.Name].Columns.Where(column => AuditNameColumns.Contains(column.Name))
+            var model = models[target.Name];
+            var auditNames = model.Columns.Where(column => AuditNameColumns.Contains(column.Name))
                 .Select(column => ExpandAuditName(existing, column)).OfType<ColumnSchema>();
-            var widths = existing.Name == manager.Name && currentLength < targetLength
-                ? auditNames.Append(desiredPassword).ToArray() : auditNames.ToArray();
-            if (widths.Length == 0) continue;
-            AddVarcharWidenings(existing, widths);
+            var configurationText = model.Columns.Where(column => ConfigurationTextColumns.Contains((target.Name, column.Name)))
+                .Select(column => ExpandConfigurationText(existing, column)).OfType<ColumnSchema>();
+            List<ColumnSchema> widths = [.. auditNames, .. configurationText];
+            if (existing.Name == manager.Name && currentLength < targetLength) widths.Add(desiredPassword);
+            if (widths.Count == 0) continue;
+            AddColumnWidenings(existing, widths);
             desired[i] = target with
             {
                 Columns = [.. target.Columns.Where(column => !widths.Any(widened => widened.Name == column.Name)), .. widths]
@@ -209,7 +221,7 @@ public static partial class YzpCutoverSchema
         IReadOnlyList<SchemaChange> Compare(TableSchema expected) =>
             MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));
 
-        void AddVarcharWidenings(TableSchema existing, IReadOnlyList<ColumnSchema> targets)
+        void AddColumnWidenings(TableSchema existing, IReadOnlyList<ColumnSchema> targets)
         {
             // 同表多列进入同一次比较，让索引长度检查使用扩宽后的整组列。
             var target = new TableSchema(existing.Name, targets);
@@ -224,7 +236,7 @@ public static partial class YzpCutoverSchema
                 var statement = edit;
                 if (existing.SnapshotDefinition is { } definition)
                 {
-                    var suffix = VarcharSuffix(definition, original.Name, original.StoreType, current.NoBackslashEscapes);
+                    var suffix = ReadColumnDefinitionOptions(definition, original.Name, original.StoreType, current.NoBackslashEscapes);
                     statement = edit with { Sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(existing.Name)} MODIFY COLUMN " +
                         $"{MySqlSchemaPlanner.Quote(original.Name)} {widened.StoreType}{suffix}" };
                 }
@@ -243,6 +255,16 @@ public static partial class YzpCutoverSchema
             !TryVarcharLength(published.StoreType, out var targetLength))
             throw new InvalidOperationException($"旧审计列 {existing.Name}.{stored.Name} 不是可安全扩宽的 VARCHAR。");
         return oldLength < targetLength ? stored with { StoreType = published.StoreType } : null;
+    }
+
+    /// <summary>按 MySQL 文本字节容量扩宽条件和脚本列，保留旧列的物理属性。</summary>
+    private static ColumnSchema? ExpandConfigurationText(TableSchema existing, ColumnSchema published)
+    {
+        var stored = RequiredColumn(existing, published.Name);
+        if (stored.Generated || stored.PrimaryKey || StringColumnShape.TextCapacity(stored.StoreType) is not long oldBytes ||
+            StringColumnShape.TextCapacity(published.StoreType) is not long targetBytes)
+            throw new InvalidOperationException($"旧配置列 {existing.Name}.{stored.Name} 不是可安全扩宽的 TEXT 类型。");
+        return oldBytes < targetBytes ? stored with { StoreType = published.StoreType } : null;
     }
 
     private static ColumnSchema RequiredColumn(TableSchema table, string column) =>
@@ -276,8 +298,8 @@ public static partial class YzpCutoverSchema
                 var name = widened.Column!;
                 var originalColumn = RequiredColumn(old, name);
                 var newColumn = RequiredColumn(actual, name);
-                var oldSuffix = VarcharSuffix(oldDefinition, name, originalColumn.StoreType, before.NoBackslashEscapes);
-                var newSuffix = VarcharSuffix(newDefinition, name, newColumn.StoreType, after.NoBackslashEscapes);
+                var oldSuffix = ReadColumnDefinitionOptions(oldDefinition, name, originalColumn.StoreType, before.NoBackslashEscapes);
+                var newSuffix = ReadColumnDefinitionOptions(newDefinition, name, newColumn.StoreType, after.NoBackslashEscapes);
                 if (oldSuffix != newSuffix)
                     throw new InvalidOperationException($"扩宽后字段 {old.Name}.{name} 的原物理属性发生变化。");
                 ignoredOld.Add(name);
@@ -296,11 +318,12 @@ public static partial class YzpCutoverSchema
         }
     }
 
-    private static string VarcharSuffix(string definition, string column, string type, bool noBackslashEscapes)
+    private static string ReadColumnDefinitionOptions(string definition, string column, string type, bool noBackslashEscapes)
     {
         var raw = MySqlTableDefinition.ColumnDefinition(definition, column, noBackslashEscapes ? "NO_BACKSLASH_ESCAPES" : null);
-        if (raw is null || !raw.StartsWith(type, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"无法核验字段 {column} 在 CREATE 定义中的原长度。");
+        if (raw is null || !raw.StartsWith(type, StringComparison.OrdinalIgnoreCase) ||
+            raw.Length > type.Length && !char.IsWhiteSpace(raw[type.Length]))
+            throw new InvalidOperationException($"无法核验字段 {column} 在 CREATE 定义中的原类型。");
         return raw[type.Length..];
     }
 }

@@ -88,6 +88,34 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, fixture.Provider.Ddl);
     }
 
+    /// <summary>旧配置条件和脚本沿用旧列属性，按发布模型扩到 LONGTEXT，续跑时只剩未完成列。</summary>
+    [Fact]
+    public async Task Yzp_cutover_widens_legacy_configuration_text_and_resumes_partial_ddl()
+    {
+        var fixture = new CutoverFixture();
+        fixture.AddLegacyLongTextColumns();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var updates = review.Plan.Changes.Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
+        Assert.Equal(12, updates.Length);
+        Assert.All(updates, change => Assert.Contains("longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", change.Sql));
+        Assert.Contains(updates, change => change.Table == "config_page" && change.Column == "where_sql" &&
+            change.Sql.EndsWith("COMMENT '原条件'", StringComparison.Ordinal));
+        Assert.DoesNotContain(updates, change => change.Table == "config_button");
+
+        var failedStep = review.Plan.Changes.ToList().IndexOf(updates[1]);
+        fixture.FailAttempt = failedStep + 1;
+        await Assert.ThrowsAsync<SchemaApplyException>(() => service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation));
+        fixture.FailAttempt = null;
+
+        var remaining = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.Equal(review.Plan.Changes.Skip(failedStep).Select(change => change.Sql), remaining.Plan.Changes.Select(change => change.Sql));
+        Assert.True((await service.ApplyYzpCutoverAsync(remaining.Plan, remaining.Confirmation)).Succeeded);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+        Assert.Contains("`sql` text", fixture.Definition("config_button"));
+    }
+
     /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
     [Fact]
     public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
@@ -235,6 +263,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? FailAttempt { get; set; }
         internal int? ChangeOtherTableAt { get; set; }
         internal bool AuditSmallPageIndex { get; set; }
+        private readonly HashSet<(string Table, string Column)> legacyLongTextColumns = [];
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
             bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false,
@@ -344,6 +373,24 @@ public sealed partial class DescendingIndexSchemaTests
             adminColumns[adminAudit] = adminColumns[adminAudit] with { Type = "varchar(50)" };
         }
 
+        /// <summary>复刻原建表中的配置 SQL 和脚本字段，另保留一项发布模型较窄的按钮 SQL。</summary>
+        internal void AddLegacyLongTextColumns()
+        {
+            foreach (var column in new[] { "after_import_sql", "after_save_sql", "before_delete_sql", "document_ready", "group_by",
+                "oracle_sql", "order_by", "sql", "sql_grid", "sql_more", "where_sql" })
+                Add("config_table", column);
+            Add("config_page", "where_sql");
+            Field("config_button", "sql", "string", length: "500");
+            tables["config_button"].Add(new("sql", "text"));
+
+            void Add(string table, string column)
+            {
+                Field(table, column, "string", length: "longtext");
+                tables[table].Add(new(column, "text", Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "原条件"));
+                legacyLongTextColumns.Add((table, column));
+            }
+        }
+
         private void Apply(string sql)
         {
             if (Provider.Ddl == FailAttempt) throw new InvalidOperationException("合成DDL中途失败。");
@@ -373,7 +420,7 @@ public sealed partial class DescendingIndexSchemaTests
             else if (table == "config_column" && OptionRows.ContainsKey(names[3]))
                 ApplyColumnOption(sql, names[3]);
             else if ((table, names[3]) is ("config_column", "insert_user_name" or "update_manager_real_name")
-                or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name"))
+                or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyLongTextColumns.Contains((table, names[3])))
             {
                 var index = tables[table].FindIndex(column => column.Name == names[3]);
                 tables[table][index] = tables[table][index] with { Type = names[4].Trim().Split(' ')[0] };
