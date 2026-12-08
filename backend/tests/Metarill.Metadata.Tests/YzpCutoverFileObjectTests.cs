@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Metarill.Cli;
+using Metarill.Core.Contracts;
 using Metarill.Data;
 using Metarill.Runtime.Files;
 using Xunit;
@@ -46,6 +47,44 @@ public sealed class YzpCutoverFileObjectTests
         await stream.CopyToAsync(output);
         Assert.Equal(Body, output.ToArray());
         Assert.Equal(Body, File.ReadAllBytes(original.SourcePath));
+    }
+
+    /// <summary>原 V8 允许的显示标点保留在元数据中，接管对象仍通过独立键定位。</summary>
+    [Theory]
+    [InlineData("账单:续签?.png")]
+    [InlineData("合同<附件>*|.png")]
+    public async Task Legacy_display_punctuation_is_preserved_without_changing_the_object_key(string name)
+    {
+        using var fixture = new Files();
+        var row = Row("local", "PUBLIC", "PUBLIC");
+        fixture.WriteLocal("PUBLIC", Body);
+        var original = await PrepareAsync(Identity, row, fixture.Roots, default);
+        var renamed = await PrepareAsync(Identity, row with { Name = name }, fixture.Roots, default);
+
+        Assert.Equal(name, renamed.Target.Name);
+        Assert.Equal(original.SourcePath, renamed.SourcePath);
+        Assert.Equal(original.Evidence.StorageKey, renamed.Evidence.StorageKey);
+        Assert.NotEqual(original.Evidence.RowSha256, renamed.Evidence.RowSha256);
+        await CopyAsync(renamed, fixture.Roots.Target, default);
+        Assert.Equal(Body, File.ReadAllBytes(FileValidation.StoragePath(fixture.Roots.Target, renamed.Evidence.StorageKey)));
+        Assert.Throws<BusinessRuleException>(() => FileValidation.RequireName(name));
+    }
+
+    /// <summary>路径分隔符及控制字符不得作为旧文件显示名，错误定位到安全的文件 ID。</summary>
+    [Theory]
+    [InlineData("目录/文件.png")]
+    [InlineData("目录\\文件.png")]
+    [InlineData("文件\r\n.png")]
+    public async Task Invalid_legacy_display_names_are_rejected_with_the_file_identity(string name)
+    {
+        using var fixture = new Files();
+        var row = Row("local", "PUBLIC", "PUBLIC") with { Name = name };
+        fixture.WriteLocal("PUBLIC", Body);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => PrepareAsync(Identity, row, fixture.Roots, default));
+
+        Assert.Contains(FileId, error.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(fixture.Roots.Target));
     }
 
     /// <summary>旧 S3 和 OSS 走同一份已导出字节，凭据必须绑定原供应商、完整位置及实际摘要。</summary>

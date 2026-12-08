@@ -32,8 +32,8 @@ internal static partial class YzpCutoverFileObjects
             row.Size is < 0 or > 100L * 1024 * 1024 || row.OwnerId < 0)
             throw Invalid(row, "旧文件状态、访问模式、大小或拥有者不兼容");
         RequireLocator(row);
+        var name = RequireLegacyDisplayName(row);
         var (source, proofHash) = Source(row, roots);
-        var name = FileValidation.RequireName(row.Name);
         await using var input = OpenSource(source);
         var digest = await MeasureAsync(input, null, row.Size, token);
         var oldHash = row.Hash is { Length: 64 } && row.Hash.All(Uri.IsHexDigit) ? FileValidation.Digest(row.Hash) : null;
@@ -80,6 +80,16 @@ internal static partial class YzpCutoverFileObjects
         {
             if (created) File.Delete(temporary);
         }
+    }
+
+    /// <summary>兼容原 V8 允许的显示标点。源路径和目标键均由独立字段决定，显示名只保存到元数据。</summary>
+    private static string RequireLegacyDisplayName(LegacyFile row)
+    {
+        var name = row.Name;
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name is "." or ".." ||
+            name.IndexOfAny(['/', '\\']) >= 0 || name.Any(char.IsControl))
+            throw Invalid(row, "旧文件显示名称无效");
+        return name;
     }
 
     private static (string Path, string? Sha256) Source(LegacyFile row, Roots roots)
