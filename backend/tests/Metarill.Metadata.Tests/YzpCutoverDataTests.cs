@@ -84,6 +84,8 @@ public sealed class YzpCutoverDataTests
         Assert.Contains("where_sql", pages.Fields);
         Assert.Contains("order_by", pages.Fields);
         Assert.Contains("exact_data_manage_match_field", pages.Fields);
+        Assert.Contains("read_only_condition", pages.Fields);
+        Assert.Contains("is_auto_back_on_mobile_save", pages.Fields);
         Assert.Contains("exact_data_manage_match_field", queries.Single(query => query.Property == "yzAdminTypes").Fields);
         Assert.Contains("config_first_menu_id", queries.Single(query => query.Property == "configTables").Fields);
         var children = queries.Single(query => query.Property == "configChildren");
@@ -146,7 +148,7 @@ public sealed class YzpCutoverDataTests
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
         table.Rows.Add(9007199254740993L, "9007199254740994", 9007199254740995L,
             DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite", DBNull.Value, (byte)1, (byte)1, "Tab",
-            "visible_name='甲 乙'", "number_no asc", "store_id");
+            "visible_name='甲 乙'", "number_no asc", "store_id", " status == '已 归档' ", (byte)1);
         await using var reader = table.CreateDataReader();
         using var result = JsonDocument.Parse(JsonSerializer.Serialize(await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default)));
         var row = Assert.Single(result.RootElement.EnumerateArray());
@@ -165,5 +167,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal("visible_name='甲 乙'", row.GetProperty("whereSql").GetString());
         Assert.Equal("number_no asc", row.GetProperty("orderBy").GetString());
         Assert.Equal("store_id", row.GetProperty("exactDataManageMatchField").GetString());
+        Assert.Equal(" status == '已 归档' ", row.GetProperty("readOnlyCondition").GetString());
+        Assert.Equal(1, row.GetProperty("isAutoBackOnMobileSave").GetInt32());
     }
 }

@@ -147,7 +147,7 @@ internal sealed partial class YzpCutoverWritePlan
             }
         }
 
-        ComparePageQueries();
+        CompareRetainedPageSettings();
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal)
                 .ThenBy(issue => issue.RoleId, StringComparer.Ordinal).ThenBy(issue => issue.Reason, StringComparer.Ordinal)
@@ -205,8 +205,8 @@ internal sealed partial class YzpCutoverWritePlan
                     issues.Add(new("child-page-link", id, "legacy-child-link-added", parent, child));
         }
 
-        // 单选和多选页可能只有字段引用。已发布且保留原归属的页面都须比对查询合同。
-        void ComparePageQueries()
+        // 单选和多选页可能只有字段引用。保留原归属的发布页必须核对查询和详情规则。
+        void CompareRetainedPageSettings()
         {
             var oldAdmins = Index(source, "yzAdminTypes");
             var checkedAdmins = new HashSet<string>(StringComparer.Ordinal);
@@ -220,6 +220,15 @@ internal sealed partial class YzpCutoverWritePlan
                     Changed("where_sql");
                 if (old.TryGetProperty("orderBy", out _) && PageOrder(Text(old, "orderBy")) != PageOrder(page.OrderBy))
                     Changed("order_by");
+                if (old.TryGetProperty("readOnlyCondition", out _) && !SameReadOnlyCondition(old, page))
+                    Changed("read_only_condition", "legacy-page-detail-changed");
+                if (old.TryGetProperty("isAutoBackOnMobileSave", out _) && MetadataFormDefault.EmitsDetail(page) &&
+                    (!old.TryGetProperty("isNotGenerateDetailPage", out _) || LegacyPageActionValue(old, "isNotGenerateDetailPage") != 1))
+                {
+                    var autoBack = page.Extra.GetValueOrDefault("isAutoBackOnMobileSave");
+                    if ((LegacyPageActionValue(old, "isAutoBackOnMobileSave") == 1) != (autoBack.ValueKind == JsonValueKind.True || autoBack.ToString() == "1"))
+                        Changed("is_auto_back_on_mobile_save", "legacy-page-detail-changed");
+                }
                 if (!old.TryGetProperty("exactDataManageMatchField", out _)) continue;
                 var originalMatch = ExactDataManageValues.Field(Text(old, "exactDataManageMatchField"));
                 if (originalMatch != ExactDataManageValues.Field(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()))
@@ -231,8 +240,8 @@ internal sealed partial class YzpCutoverWritePlan
                          ExactDataManageValues.Field(admin.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()))
                     issues.Add(new("admin-type", admin.Id, "legacy-page-query-changed", Action: "exact_data_manage_match_field"));
 
-                // 报告字段和归属，避免在 CLI 差异中输出原查询或授权值。
-                void Changed(string field) => issues.Add(new("page", page.Id, "legacy-page-query-changed",
+                // 报告字段和归属，避免在 CLI 差异中输出原业务规则或授权值。
+                void Changed(string field, string reason = "legacy-page-query-changed") => issues.Add(new("page", page.Id, reason,
                     OriginalTargetId: page.ConfigTableId, Action: field));
             }
         }
@@ -365,6 +374,15 @@ internal sealed partial class YzpCutoverWritePlan
             int.TryParse(value.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
             return number;
         throw new InvalidOperationException("子页关系的排序或打开方式无法按整数核对。");
+    }
+
+    /// <summary>空条件与未设置等价，非空条件保留内部字符并按生成器要求核对发布类型。</summary>
+    private static bool SameReadOnlyCondition(JsonElement legacyPage, PageMetadata publishedPage)
+    {
+        var published = publishedPage.Extra.GetValueOrDefault("readOnlyCondition");
+        return published.ValueKind is (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String) &&
+            (Text(legacyPage, "readOnlyCondition")?.Trim() ?? "") ==
+            (published.ValueKind == JsonValueKind.String ? published.GetString()!.Trim() : "");
     }
 
     private static string? Text(JsonElement row, string field) =>

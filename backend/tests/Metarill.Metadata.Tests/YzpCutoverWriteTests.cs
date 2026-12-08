@@ -270,6 +270,69 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>接管核对详情只读原文，报告只包含页面及字段。</summary>
+    [Theory]
+    [InlineData("\"status == '已 归档'\"", "\" status == '已 归档' \"", false)]
+    [InlineData("\"status == '已 归档'\"", "\"status == '已归档'\"", true)]
+    [InlineData("\"status == '已 归档'\"", null, true)]
+    [InlineData("null", "\"status == '已 归档'\"", true)]
+    [InlineData("\" \"", "null", false)]
+    [InlineData("null", null, false)]
+    [InlineData("\"locked\"", "true", true)]
+    public void Publication_preserves_detail_read_only_condition(string original, string? published, bool changed)
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["configPages"]![1]!["readOnlyCondition"] = JsonNode.Parse(original);
+        var released = JsonNode.Parse(Published)!;
+        if (published is not null)
+            released["configPages"]![1]!["readOnlyCondition"] = JsonNode.Parse(published);
+        CheckDetailPublication(source, released, "read_only_condition", changed);
+    }
+
+    /// <summary>保留原移动端保存后的返回规则。没有详情产物的选择页不消费该开关。</summary>
+    [Theory]
+    [InlineData(1, "true", false, false)]
+    [InlineData(1, "\"1\"", false, false)]
+    [InlineData(1, null, false, true)]
+    [InlineData(null, "1", false, true)]
+    [InlineData(0, "false", false, false)]
+    [InlineData(1, "0", true, false)]
+    public void Publication_preserves_mobile_detail_save_navigation(int? original, string? published, bool withoutDetail, bool changed)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var released = JsonNode.Parse(Published)!;
+        var originalPage = source["configPages"]![1]!;
+        var publishedPage = released["configPages"]![1]!;
+        originalPage["isAutoBackOnMobileSave"] = original;
+        if (published is not null) publishedPage["isAutoBackOnMobileSave"] = JsonNode.Parse(published);
+        if (withoutDetail)
+        {
+            originalPage["isNotGenerateDetailPage"] = 1;
+            publishedPage["isNotGenerateDetailPage"] = 1;
+        }
+        CheckDetailPublication(source, released, "is_auto_back_on_mobile_save", changed);
+    }
+
+    /// <summary>核对只读报告与实际数据接管入口使用同一份发布校验。</summary>
+    private static void CheckDetailPublication(JsonNode source, JsonNode released, string field, bool changed)
+    {
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (!changed)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata, switchTemplateVersion: true);
+            return;
+        }
+        Assert.False(review.PublicationAligned);
+        Assert.Equal(new PublicationIssue("page", "105", "legacy-page-detail-changed", OriginalTargetId: "103", Action: field),
+            Assert.Single(review.Issues));
+        Assert.DoesNotContain("归档", JsonSerializer.Serialize(review.Issues, YzpCutoverDataCommand.Json));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>独立选择页可以被表单引用，即使没有菜单或角色直接授权也须保持查询范围。</summary>
     [Fact]
     public void Publication_compares_query_for_a_retained_page_without_direct_grants()
