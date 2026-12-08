@@ -37,6 +37,7 @@ export function createMetadataWorkbenchRequests(request, readIdentity) {
      ...options,
      isCurrent: current,
      success: response => { if (current()) options.success?.(response); },
+     ...(typeof options.fail === 'function' && { fail: error => { if (current()) options.fail(error); } }),
      complete: finish
     });
    } finally {

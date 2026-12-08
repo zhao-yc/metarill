@@ -6,6 +6,12 @@ import vm from 'node:vm';
 const helperSource = await readFile(new URL('../common/pageDetailLayoutWorkbench.js', import.meta.url), 'utf8');
 const pageSource = await readFile(new URL('../pages/custom/page_detail_layout.vue', import.meta.url), 'utf8');
 const helper = await import('data:text/javascript;base64,' + Buffer.from(helperSource).toString('base64'));
+async function readHelper(path) {
+	const source = await readFile(new URL(path, import.meta.url), 'utf8');
+	return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+}
+const requests = await readHelper('../common/metadataWorkbenchPayload.js');
+const menus = await readHelper('../common/menuWorkbench.js');
 
 /** 快照故意交错归属及隐藏字段，用于验证分组不会改变字段顺序。 */
 function snapshot(revision = '版本一') {
@@ -22,16 +28,21 @@ function snapshot(revision = '版本一') {
 /** 用真实页面方法和计算属性模拟网络回调，只替换宿主组件与请求。 */
 function fixture() {
 	const calls = [], dialogs = [];
+	const storage = { loginStateId: '会话甲', userInfo: { id: '账号甲' }, sysParams: { yzProjectId: '项目甲', deviceId: '设备甲' } };
 	let backed = 0;
-	const context = vm.createContext({ uni: { showModal: options => dialogs.push(options) },
-		yzp: { request: options => { calls.push(options); return { abort() {} }; }, back: () => backed++ } });
+	const context = vm.createContext({ ...requests, ...menus, uni: { showModal: options => dialogs.push(options), getStorageSync: key => storage[key] },
+		yzp: { request: options => {
+			const task = { aborted: false, abort() { this.aborted = true; options.complete(); } };
+			calls.push({ ...options, task });
+			return task;
+		}, back: () => backed++ } });
 	vm.runInContext(helperSource.replace(/export /g, ''), context);
 	vm.runInContext(pageSource.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '').replace('export default', 'globalThis.definition ='), context);
 	const definition = context.definition, page = definition.data();
 	Object.entries(definition.methods).forEach(([name, method]) => { page[name] = method.bind(page); });
 	Object.entries(definition.computed).forEach(([name, getter]) => { Object.defineProperty(page, name, { get: getter.bind(page) }); });
 	const respond = (index, response) => { if (calls[index].isCurrent()) calls[index].success(response); calls[index].complete(); };
-	return { page, calls, dialogs, respond, load: options => definition.onLoad.call(page, options), unload: () => definition.onUnload.call(page), backed: () => backed };
+	return { page, calls, dialogs, storage, respond, load: options => definition.onLoad.call(page, options), unload: () => definition.onUnload.call(page), backed: () => backed };
 }
 
 test('新增或未知归属默认常显，预览过滤不展示字段并保持原有顺序', () => {
@@ -115,4 +126,110 @@ test('网络结果不明需刷新核对，卸载后的迟到回调不写入页�
 	f.page.confirmRefresh(); f.dialogs[0].success({ confirm: true }); f.unload();
 	f.respond(2, { code: 200, data: snapshot('迟到版本') });
 	assert.equal(f.page.revision, '版本一'); assert.equal(f.page.draft.detailLayout.groups[0].name, '新名称');
+});
+
+test('项目已切换的初始读取不会载入旧布局，重新打开只载入本次页面', () => {
+	const f = fixture();
+	f.load({ pageId: '页面甲' });
+	f.storage.sysParams.yzProjectId = '项目乙';
+	assert.equal(f.calls[0].isCurrent(), false);
+	f.calls[0].success({ code: 200, data: snapshot() });
+	f.calls[0].complete();
+	assert.equal(f.page.ready, false);
+	assert.equal(f.page.revision, '');
+	assert.equal(f.page.loading, false);
+	f.load({ pageId: '页面乙' });
+	f.respond(1, { code: 200, data: { ...snapshot('版本乙'), pageId: '页面乙' } });
+	assert.equal(f.page.revision, '版本乙');
+});
+
+test('旧账号草稿在切换后禁止提交，即使服务端快照版本未改变', () => {
+	const f = fixture();
+	f.load({ pageId: '页面甲' }); f.respond(0, { code: 200, data: snapshot() });
+	f.page.draft.detailLayout.groups[0].name = '旧账号草稿';
+	f.storage.loginStateId = '会话乙';
+	f.page.save();
+	assert.equal(f.calls.length, 1);
+	assert.match(f.page.error, /项目上下文已变化/);
+	assert.equal(f.page.dirty, true);
+});
+
+for (const phase of ['success', 'fail']) {
+	test('切换设备后忽略旧保存的' + (phase === 'success' ? '成功' : '失败') + '回执', () => {
+		const f = fixture();
+		f.load({ pageId: '页面甲' }); f.respond(0, { code: 200, data: snapshot() });
+		f.page.draft.detailLayout.groups[0].name = '保留草稿';
+		f.page.save();
+		f.storage.sysParams.deviceId = '设备乙';
+		assert.equal(f.calls[1].isCurrent(), false);
+		f.calls[1][phase]({ code: 200, data: snapshot('迟到的版本') });
+		f.calls[1].complete();
+		assert.equal(f.page.saving, false);
+		assert.equal(f.page.revision, '版本一');
+		assert.equal(f.page.draft.detailLayout.groups[0].name, '保留草稿');
+		assert.equal(f.page.savedMessage, '');
+		assert.equal(f.page.conflicted, false);
+	});
+}
+
+test('切换登录后旧刷新、删除和返回确认关闭，用户可重新确认离开', () => {
+	const f = fixture();
+	f.load({ pageId: '页面甲' }); f.respond(0, { code: 200, data: snapshot() });
+	const group = f.page.draft.detailLayout.groups[0];
+	group.name = '原草稿标签';
+	f.page.confirmRefresh();
+	f.page.confirmRemove(group);
+	f.page.back();
+	assert.equal(f.dialogs.length, 3);
+	f.storage.userInfo.id = '账号乙';
+	f.dialogs.slice().forEach(dialog => dialog.success({ confirm: true }));
+	assert.equal(f.calls.length, 1);
+	assert.equal(f.page.draft.detailLayout.groups.length, 2);
+	assert.equal(f.backed(), 0);
+	f.page.back();
+	f.dialogs[3].success({ confirm: true });
+	assert.equal(f.backed(), 1);
+});
+
+test('已刷新草稿不会响应旧删除确认中的同名标签', () => {
+	const f = fixture();
+	f.load({ pageId: '页面甲' }); f.respond(0, { code: 200, data: snapshot() });
+	f.page.confirmRemove(f.page.draft.detailLayout.groups[0]);
+	f.page.loadSnapshot();
+	f.respond(1, { code: 200, data: snapshot('版本二') });
+	f.dialogs[0].success({ confirm: true });
+	assert.equal(f.page.draft.detailLayout.groups.length, 2);
+	assert.equal(f.page.revision, '版本二');
+	assert.equal(f.page.dirty, false);
+});
+
+test('回执的页面标识不匹配时，不替换当前页草稿或显示保存成功', () => {
+	const f = fixture(), foreign = { ...snapshot('别页版本'), pageId: '其他页面' };
+	f.load({ pageId: '页面甲' });
+	f.respond(0, { code: 200, data: foreign });
+	assert.equal(f.page.ready, false);
+	assert.match(f.page.error, /返回页面与当前页面不一致/);
+	f.page.loadSnapshot();
+	f.respond(1, { code: 200, data: snapshot() });
+	f.page.draft.detailLayout.groups[0].name = '当前页草稿';
+	f.page.save();
+	f.respond(2, { code: 200, data: foreign });
+	assert.equal(f.page.draft.detailLayout.groups[0].name, '当前页草稿');
+	assert.equal(f.page.revision, '版本一');
+	assert.equal(f.page.conflicted, true);
+	assert.equal(f.page.savedMessage, '');
+	assert.match(f.page.error, /返回页面与当前页面不一致/);
+});
+
+test('新快照无法形成保存草稿时，当前版本和编辑内容原子保留', () => {
+	const f = fixture();
+	f.load({ pageId: '页面甲' }); f.respond(0, { code: 200, data: snapshot() });
+	f.page.draft.detailLayout.groups[0].name = '当前页草稿';
+	f.page.loadSnapshot();
+	const invalid = snapshot('无效版本');
+	invalid.detailLayout.groups[0].name = null;
+	f.respond(1, { code: 200, data: invalid });
+	assert.equal(f.page.revision, '版本一');
+	assert.equal(f.page.draft.detailLayout.groups[0].name, '当前页草稿');
+	assert.equal(f.page.dirty, true);
 });

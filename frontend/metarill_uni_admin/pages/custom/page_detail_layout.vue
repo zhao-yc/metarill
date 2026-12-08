@@ -45,9 +45,20 @@
 <script>
 import yzp from '@/common/yzp_runtime/yzp-runtime';
 import { detailLayoutDraft, detailLayoutPayload, detailLayoutIssue, createDetailGroupKey, removeDetailGroup, assignDetailFields, detailLayoutPreview } from '@/common/pageDetailLayoutWorkbench';
+import { createMetadataWorkbenchRequests } from '@/common/metadataWorkbenchPayload';
+import { readWorkbenchIdentity } from '@/common/menuWorkbench';
+
+const readLayoutIdentity = () => readWorkbenchIdentity(key => uni.getStorageSync(key));
+
+function initialLayoutState() {
+	return {
+		pageId: '', pageName: '', revision: '', draft: detailLayoutDraft({}), ready: false, loading: false, saving: false,
+		error: '', savedMessage: '', baseline: '', conflicted: false, selectedIds: [], targetKey: '', activePreviewKey: ''
+	};
+}
 
 export default {
-	data() { return { pageId: '', pageName: '', revision: '', draft: { detailLayout: { version: 1, mode: 'none', groups: [] }, fields: [] }, ready: false, loading: false, saving: false, error: '', savedMessage: '', baseline: '', conflicted: false, selectedIds: [], targetKey: '', activePreviewKey: '', disposed: false, requestVersion: 0, requestTask: null }; },
+	data: initialLayoutState,
 	computed: {
 		busy() { return this.loading || this.saving; },
 		dirty() { return this.ready && this.fingerprint() !== this.baseline; },
@@ -59,42 +70,69 @@ export default {
 		activePreviewGroup() { return this.preview.groups.find(group => group.key === this.activePreviewKey) || this.preview.groups[0]; }
 	},
 	onLoad(options) {
+		this._layoutRequests?.close();
+		this._layoutRequests = null;
+		Object.assign(this, initialLayoutState());
 		// URL 只接受页面标识，权限和项目归属始终由服务端校验。
 		this.pageId = options && options.pageId ? String(options.pageId) : '';
 		if (!this.pageId) { this.error = '缺少页面标识，请从页面配置入口打开详情布局'; return; }
+		this._layoutRequests = createMetadataWorkbenchRequests(request => yzp.request(request), readLayoutIdentity);
 		this.loadSnapshot();
 	},
 	onUnload() {
-		// 卸载后忽略迟到响应，避免请求完成后继续修改页面状态。
-		this.disposed = true;
-		this.requestVersion++;
-		if (this.requestTask && this.requestTask.abort) this.requestTask.abort();
+		this._layoutRequests?.close();
+		this._layoutRequests = null;
 	},
 	methods: {
 		/** 草稿指纹只比较实际提交的布局与归属，勾选和预览不算修改。 */
-		fingerprint() { return JSON.stringify(detailLayoutPayload(this.pageId, '', this.draft)); },
+		fingerprint(draft = this.draft) { return JSON.stringify(detailLayoutPayload(this.pageId, '', draft)); },
 		/** 原子接收快照，解析失败时保留原有草稿。 */
 		applySnapshot(snapshot) {
+			if (snapshot.pageId !== this.pageId) throw new Error('返回页面与当前页面不一致，请刷新后重试');
 			const next = detailLayoutDraft(snapshot);
 			if (!snapshot.revision) throw new Error('服务端未返回布局版本，请刷新后重试');
+			if (next.detailLayout.groups.some(group => typeof group.name !== 'string' || typeof group.key !== 'string'))
+				throw new Error('服务端返回的布局标签无效，请刷新后重试');
+			const baseline = this.fingerprint(next);
 			this.draft = next; this.revision = snapshot.revision; this.pageName = snapshot.pageName || '';
 			this.selectedIds = []; this.targetKey = ''; this.activePreviewKey = next.detailLayout.groups[0]?.key || '';
-			this.ready = true; this.conflicted = false; this.baseline = this.fingerprint();
+			this.ready = true; this.conflicted = false; this.baseline = baseline;
+		},
+		/** 切换登录、设备或项目后须重新打开，旧工作台不能读取或保存该草稿。 */
+		requireLayoutContext() {
+			if (this._layoutRequests?.isCurrent()) return true;
+			this.error = '登录状态或项目上下文已变化，请重新打开详情布局。';
+			return false;
+		},
+		/** 确认仅属于当时打开的页面与草稿，刷新后的同名标签不能被旧确认改动。 */
+		confirmLayoutAction(options, onConfirm) {
+			const requests = this._layoutRequests;
+			if (!requests) return;
+			const identity = readLayoutIdentity();
+			const draft = this.draft;
+			const fingerprint = this.fingerprint();
+			uni.showModal({ ...options, success: result => {
+				if (result.confirm && requests === this._layoutRequests && identity === readLayoutIdentity() &&
+					draft === this.draft && fingerprint === this.fingerprint() && !this.busy) onConfirm();
+			} });
 		},
 		/** 独立读取快照；失败不会清空已有草稿。 */
 		loadSnapshot() {
-			if (this.busy || !this.pageId) return;
-			const version = ++this.requestVersion;
+			if (this.busy || !this.pageId || !this.requireLayoutContext()) return;
 			this.loading = true; this.error = ''; this.savedMessage = '';
-			this.requestTask = yzp.request({ url: '/admin/custom/page_detail_layout/snapshot', method: 'POST', data: { pageId: this.pageId }, sendSessionId: true, showError: false,
-				isCurrent: () => !this.disposed && version === this.requestVersion,
+			this._layoutRequests.run({ url: '/admin/custom/page_detail_layout/snapshot', method: 'POST', data: { pageId: this.pageId }, sendSessionId: true, showError: false,
 				success: res => { if (res.code == 200 && res.data) { try { this.applySnapshot(res.data); } catch (error) { this.error = error.message; } } else this.error = res.msg || '无法读取详情布局，请刷新重试'; },
 				fail: () => { this.error = '无法读取详情布局，请检查网络后刷新；已有草稿仍保留'; },
-				complete: () => { if (!this.disposed && version === this.requestVersion) this.loading = false; }
+				complete: () => { this.loading = false; }
 			});
 		},
 		/** 刷新会替换草稿，存在修改时先明确确认。 */
-		confirmRefresh() { if (this.busy) return; if (!this.dirty) { this.loadSnapshot(); return; } uni.showModal({ title: '刷新详情布局', content: '刷新成功后将替换当前未保存的修改，是否继续？', success: result => { if (result.confirm && !this.disposed) this.loadSnapshot(); } }); },
+		confirmRefresh() {
+			if (this.busy || !this.requireLayoutContext()) return;
+			if (!this.dirty) { this.loadSnapshot(); return; }
+			this.confirmLayoutAction({ title: '刷新详情布局', content: '刷新成功后将替换当前未保存的修改，是否继续？' },
+				() => this.loadSnapshot());
+		},
 		/** 启停只切换模式，完整保留分组及字段归属。 */
 		changeMode(event) { if (!this.busy) this.draft.detailLayout.mode = event.detail.value ? 'tabs' : 'none'; },
 		/** 新标签使用自动标识，用户只需填写展示名称。 */
@@ -102,7 +140,14 @@ export default {
 		/** 标签顺序与字段顺序独立，只移动指定标签。 */
 		moveGroup(index, delta) { if (this.busy) return; const groups = this.draft.detailLayout.groups; const next = index + delta; if (next < 0 || next >= groups.length) return; const group = groups.splice(index, 1)[0]; groups.splice(next, 0, group); },
 		/** 删除前告知字段回到常显区，确认后只修改当前草稿。 */
-		confirmRemove(group) { if (this.busy) return; uni.showModal({ title: '删除标签', content: '删除“' + (group.name || '未命名标签') + '”后，其字段将回到顶部常显区。', success: result => { if (result.confirm && !this.disposed && !this.busy) { removeDetailGroup(this.draft, group.key); if (this.targetKey === group.key) this.targetKey = ''; if (this.activePreviewKey === group.key) this.activePreviewKey = this.draft.detailLayout.groups[0]?.key || ''; } } }); },
+		confirmRemove(group) {
+			if (this.busy || !this.requireLayoutContext()) return;
+			this.confirmLayoutAction({ title: '删除标签', content: '删除“' + (group.name || '未命名标签') + '”后，其字段将回到顶部常显区。' }, () => {
+				removeDetailGroup(this.draft, group.key);
+				if (this.targetKey === group.key) this.targetKey = '';
+				if (this.activePreviewKey === group.key) this.activePreviewKey = this.draft.detailLayout.groups[0]?.key || '';
+			});
+		},
 		/** 勾选仅用于批量操作，不直接改变字段归属。 */
 		selectFields(event) { if (!this.busy) this.selectedIds = event.detail.value.map(String); },
 		/** 全选覆盖页面全部字段，含当前未参与展示的字段。 */
@@ -115,16 +160,26 @@ export default {
 		groupName(key) { return this.draft.detailLayout.groups.find(group => group.key === key)?.name || (key ? '未命名标签' : '顶部常显区'); },
 		/** 保存采用当前快照版本；冲突后禁止再次提交，必须显式刷新。 */
 		save() {
-			if (!this.ready || this.busy || this.conflicted || !this.dirty) return;
+			if (!this.ready || this.busy || this.conflicted || !this.dirty || !this.requireLayoutContext()) return;
 			const issue = detailLayoutIssue(this.draft);
 			if (issue) { this.error = issue; return; }
-			const version = ++this.requestVersion;
 			this.saving = true; this.error = ''; this.savedMessage = '';
-			this.requestTask = yzp.request({ url: '/admin/custom/page_detail_layout/save', method: 'POST', data: detailLayoutPayload(this.pageId, this.revision, this.draft), sendSessionId: true, showError: false,
-				isCurrent: () => !this.disposed && version === this.requestVersion,
+			this._layoutRequests.run({ url: '/admin/custom/page_detail_layout/save', method: 'POST', data: detailLayoutPayload(this.pageId, this.revision, this.draft), sendSessionId: true, showError: false,
 				success: res => {
 					if (res.code == 200) {
-						if (res.data && Array.isArray(res.data.fields)) { try { this.applySnapshot(res.data); } catch (error) { this.error = '布局已保存，但读取新版本失败，请刷新后继续编辑'; this.conflicted = true; } }
+						if (res.data?.pageId !== undefined && res.data.pageId !== this.pageId) {
+							this.conflicted = true;
+							this.error = '返回页面与当前页面不一致，请刷新核对保存结果';
+							return;
+						}
+						if (res.data && Array.isArray(res.data.fields)) {
+							try { this.applySnapshot(res.data); }
+							catch (error) {
+								this.error = '布局已保存，但读取新版本失败，请刷新后继续编辑';
+								this.conflicted = true;
+								return;
+							}
+						}
 						else if (res.data && res.data.revision) { this.revision = res.data.revision; this.baseline = this.fingerprint(); }
 						else { this.conflicted = true; this.error = '布局已保存，请刷新取得新版本后再继续编辑'; }
 						this.savedMessage = '布局已保存，请重新生成对应页面后查看效果。';
@@ -135,11 +190,15 @@ export default {
 					}
 				},
 				fail: () => { this.error = '保存结果未确认，当前草稿已保留。请刷新核对服务端状态后再保存'; this.conflicted = true; },
-				complete: () => { if (!this.disposed && version === this.requestVersion) this.saving = false; }
+				complete: () => { this.saving = false; }
 			});
 		},
 		/** 有未保存修改时提示返回将丢弃草稿。 */
-		back() { if (this.busy) return; if (!this.dirty) { yzp.back(); return; } uni.showModal({ title: '离开布局配置', content: '当前修改尚未保存，是否离开？', success: result => { if (result.confirm && !this.disposed) yzp.back(); } }); }
+		back() {
+			if (this.busy) return;
+			if (!this.dirty) { yzp.back(); return; }
+			this.confirmLayoutAction({ title: '离开布局配置', content: '当前修改尚未保存，是否离开？' }, () => yzp.back());
+		}
 	}
 };
 </script>
