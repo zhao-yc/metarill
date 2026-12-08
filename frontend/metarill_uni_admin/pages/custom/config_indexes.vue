@@ -112,6 +112,38 @@
 		return { configTableName: "", tableName: "", columnOptions: [], indexes: [] };
 	}
 
+	// 保存回执按实际提交的索引名称和字段位置核对，同一批次才能回填服务端分配的 ID。
+	function savedIndexIds(snapshot, submitted) {
+		const indexes = new Map(snapshot.indexes.map(index => [index?.indexName, index]));
+		if (snapshot.indexes.length !== submitted.indexes.length || indexes.size !== snapshot.indexes.length) return null;
+		const matched = [];
+		const indexIds = new Set();
+		const columnIds = new Set();
+		for (const index of submitted.indexes) {
+			const saved = indexes.get(index.indexName);
+			if (typeof saved?.id !== "string" || !saved.id || indexIds.has(saved.id) ||
+				(index.id && saved.id !== index.id) || saved.indexType !== index.indexType ||
+				saved.isEnabled !== index.isEnabled || !Array.isArray(saved.columns) ||
+				saved.columns.length !== index.columns.length) return null;
+			indexIds.add(saved.id);
+			const columns = new Map(saved.columns.map(column => [column?.sortNo, column]));
+			const fieldIds = [];
+			for (const field of index.columns) {
+				const current = columns.get(field.sortNo);
+				if (typeof current?.id !== "string" || !current.id || columnIds.has(current.id) ||
+					(field.id && current.id !== field.id) ||
+					(field.configColumnId && current.configColumnId !== field.configColumnId) ||
+					typeof current.columnName !== "string" ||
+					current.columnName.toLowerCase() !== field.columnName.toLowerCase() ||
+					current.sortDirection !== field.sortDirection) return null;
+				columnIds.add(current.id);
+				fieldIds.push(current.id);
+			}
+			matched.push({ indexId: saved.id, fieldIds });
+		}
+		return matched;
+	}
+
 	export default {
 		data() {
 			return {
@@ -164,11 +196,30 @@
 				return false;
 			},
 			// 完整列表保存依赖当前表快照，错误回执不能覆盖正在编辑的草稿。
-			applyIndexSnapshot: function(snapshot) {
+			applyIndexSnapshot: function(snapshot, submission) {
 				if (snapshot?.configTableId !== this.config_table_id || !snapshot.revision ||
 					!Array.isArray(snapshot.indexes) || !Array.isArray(snapshot.columnOptions)) {
 					yzp.showErrorModal("返回的索引配置与当前表不一致或缺少版本，请重新加载。");
 					return false;
+				}
+				if (submission) {
+					const { payload, rows } = submission;
+					const saved = savedIndexIds(snapshot, payload);
+					if (!saved) {
+						yzp.showErrorModal("保存回执与提交内容不一致，请重新加载索引配置。");
+						return false;
+					}
+					if (JSON.stringify(this.buildPayload().indexes) !== JSON.stringify(payload.indexes)) {
+						// 本次保存只确认发出时的内容。后续编辑仍留在原草稿，使用最新版本提交。
+						rows.forEach(({ item, columns }, position) => {
+							item.id = saved[position].indexId;
+							columns.forEach((column, fieldPosition) => {
+								column.id = saved[position].fieldIds[fieldPosition];
+							});
+						});
+						this.detail = snapshot;
+						return true;
+					}
 				}
 				this.indexes = snapshot.indexes.map(this.normalizeIndex);
 				this.detail = snapshot;
@@ -407,15 +458,17 @@
 					return;
 				}
 				var that = this;
+				const payload = this.buildPayload();
+				const rows = this.indexes.map(item => ({ item, columns: item.columns.slice() }));
 				this.saving = true;
 				this._indexRequests.run({
 					url: "/admin/custom/config_table/save_indexes",
 					sendSessionId: true,
 					method: "POST",
-					data: this.buildPayload(),
+					data: payload,
 					success: function(res) {
 						if (res.code == 200) {
-							if (that.applyIndexSnapshot(res.data)) yzp.showSuccessToast();
+							if (that.applyIndexSnapshot(res.data, { payload, rows })) yzp.showSuccessToast();
 						} else {
 							yzp.showErrorModal(res.msg);
 						}

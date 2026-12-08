@@ -166,3 +166,97 @@ test('只发送一次索引保存，离开时保留已发写入而忽略迟到�
  assert.equal(instance.indexes[0].id, 'new');
  assert.equal(toasts.length, 0);
 });
+
+test('保存回执合并新 ID 和版本，保留在途改名、移除字段和新增索引', async () => {
+ const {instance, requests, toasts} = await fixture();
+ const initial = snapshot();
+ initial.columnOptions.push({configColumnId: '52', columnName: 'title', label: '名称'});
+ respond(requests[0], {code: 200, data: initial});
+ instance.addIndex();
+ const submitted = instance.indexes[0];
+ submitted.nameSuffix = 'z_draft';
+ instance.addColumn(submitted);
+ instance.addColumn(submitted);
+ const removed = submitted.columns[0];
+ const remaining = submitted.columns[1];
+ const stableKey = remaining.clientKey;
+ instance.addIndex();
+ const first = instance.indexes[1];
+ first.nameSuffix = 'a_saved';
+ instance.addColumn(first);
+ instance.save();
+
+ submitted.nameSuffix = 'changed';
+ remaining.sortDirection = 'DESC';
+ instance.removeColumn(submitted, 0);
+ instance.addColumn(submitted);
+ instance.addIndex();
+ instance.indexes[2].nameSuffix = 'new_unsaved';
+ instance.addColumn(instance.indexes[2]);
+ const [savedDraft, savedFirst] = requests[1].data.indexes;
+ const saved = {
+  ...initial, revision: 'b'.repeat(64), indexes: [
+   {...savedFirst, id: '9007199254745010', columns: [{...savedFirst.columns[0], id: '9007199254745011'}]},
+   {...savedDraft, id: '9007199254745020', columns: savedDraft.columns.map((column, position) => ({
+    ...column, id: position === 0 ? '9007199254745030' : '9007199254745031'
+   }))}
+  ]
+ };
+ respond(requests[1], {code: 200, data: saved});
+
+ assert.equal(instance.indexes.length, 3);
+ assert.equal(instance.indexes[0], submitted);
+ assert.equal(submitted.nameSuffix, 'changed');
+ assert.equal(submitted.id, '9007199254745020');
+ assert.equal(submitted.columns[0], remaining);
+ assert.equal(remaining.id, '9007199254745031');
+ assert.equal(remaining.clientKey, stableKey);
+ assert.equal(remaining.sortDirection, 'DESC');
+ assert.equal(submitted.columns.includes(removed), false);
+ assert.equal(submitted.columns[1].id, '');
+ assert.equal(instance.indexes[1].id, '9007199254745010');
+ assert.equal(instance.indexes[2].id, '');
+ assert.equal(instance.detail.revision, saved.revision);
+ assert.equal(toasts.length, 1);
+
+ instance.save();
+ const next = requests[2].data;
+ assert.equal(next.revision, saved.revision);
+ assert.equal(next.indexes[0].id, '9007199254745020');
+ assert.equal(next.indexes[0].indexName, 'yzp_idx_changed');
+ assert.equal(next.indexes[0].columns[0].id, '9007199254745031');
+ assert.equal(next.indexes[0].columns[0].sortDirection, 'DESC');
+ assert.equal(next.indexes[0].columns[1].id, '');
+ assert.equal(next.indexes[2].id, '');
+});
+
+test('不能对应已提交字段的回执保留草稿和版本，完整保存仍采用服务端回显', async () => {
+ const {instance, requests, errors, toasts} = await fixture();
+ const initial = snapshot();
+ respond(requests[0], {code: 200, data: initial});
+ instance.addIndex();
+ const draft = instance.indexes[0];
+ draft.nameSuffix = 'draft';
+ instance.addColumn(draft);
+ instance.save();
+ const [sent] = requests[1].data.indexes;
+ const committed = {
+  ...sent, id: '9007199254745040',
+  columns: [{...sent.columns[0], id: '9007199254745041'}]
+ };
+ const received = {...initial, revision: 'b'.repeat(64), indexes: [committed]};
+ const wrong = {...committed, columns: [{...committed.columns[0], configColumnId: '53', columnName: 'other'}]};
+ respond(requests[1], {code: 200, data: {...received, indexes: [wrong]}});
+ assert.equal(instance.indexes[0], draft);
+ assert.equal(draft.id, '');
+ assert.equal(instance.detail.revision, initial.revision);
+ assert.match(errors.at(-1), /与提交内容不一致/);
+ assert.equal(toasts.length, 0);
+
+ instance.save();
+ respond(requests[2], {code: 200, data: received});
+ assert.equal(instance.indexes[0].id, committed.id);
+ assert.equal(instance.indexes[0].columns[0].id, committed.columns[0].id);
+ assert.equal(instance.detail.revision, received.revision);
+ assert.equal(toasts.length, 1);
+});
