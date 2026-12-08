@@ -53,11 +53,12 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var staticCondition=storedStatic?FixedConditionPlan.Compile(page.WhereSql,fields):null;
         // 维护沿同一发布字典核对范围，比较类型使用该目标列的元数据。
         IReadOnlyDictionary<string,string>? conditionTypes=null;
+        IReadOnlyDictionary<string,string> ConditionTypes()=>conditionTypes??=
+            RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
+                .Where(column=>fields.Contains(column.ColumnName,StringComparer.OrdinalIgnoreCase))
+                .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.OrdinalIgnoreCase);
         bool SameConditions(string? first,string? second)=>
-            first==second||FixedConditionSqlPlan.HaveEquivalentConditions(first,second,
-                conditionTypes??=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
-                    .Where(column=>fields.Contains(column.ColumnName,StringComparer.OrdinalIgnoreCase))
-                    .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.OrdinalIgnoreCase),page.WhereSql);
+            first==second||FixedConditionSqlPlan.HaveEquivalentConditions(first,second,ConditionTypes(),page.WhereSql);
         bool CoveredByPublished(DatabaseCheckboxDefinition definition)=>
             staticCondition is not null&&(definition.IsCoveredByStaticPage(staticCondition,fields)||
                 SameConditions(definition.WhereSql,null));
@@ -101,11 +102,27 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         }
         if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!ProjectScalarLabel(value)&&!globalScalarNames)return page;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&page.YzProjectId==catalog.YzProjectId)
-            .Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
-        var overrides=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==relation.Id&&sourcePages.Contains(field.ConfigPageId)&&
+            .ToDictionary(page=>page.Id,StringComparer.Ordinal);
+        var overrides=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==relation.Id&&sourcePages.ContainsKey(field.ConfigPageId)&&
                 field.Extra.GetValueOrDefault("controlKind").ToString() is "" or "MultiCheckBoxDatabase")
-            .Select(field=>baseline.WithPageOverride(field.Extra.GetValueOrDefault("controlDetail").ToString())).ToArray();
-        bool SameRange(DatabaseCheckboxDefinition definition)=>
+            .Select(field=>(SourcePage:sourcePages[field.ConfigPageId],
+                Definition:baseline.WithPageOverride(field.Extra.GetValueOrDefault("controlDetail").ToString()))).ToArray();
+
+        // 全局精确自树的备用页只承担请求权限，维护用表级页重证同父范围和同一物理名称。
+        bool SharesGlobalTreePage(PageMetadata sourcePage)
+        {
+            if(!exactNonRedundant||GlobalCrossTableTarget.Declared(source)||value.Id!=original.Id||!storage.IsPhysical(value)||
+                MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,target,page,checkbox:true,allowExact:true) is null)
+                return false;
+            var alternate=GlobalMultipleRelationTarget.RequireCachedSelectionPage(catalog,source,relation,target,sourcePage);
+            return alternate.Name.Id==original.Id&&alternate.Page.YzAdminTypeId==page.YzAdminTypeId&&
+                alternate.Page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()==
+                    page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()&&
+                FixedConditionSqlPlan.HaveEquivalentConditions(page.WhereSql,alternate.Page.WhereSql,ConditionTypes(),null)&&
+                MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,target,alternate.Page,checkbox:true,allowExact:true) is not null;
+        }
+
+        bool SameRange(PageMetadata sourcePage,DatabaseCheckboxDefinition definition)=>
             (globalConditions is not null?SameConditions(globalConditions,definition.AdditionalStoredGlobalConditions(catalog,target,page)):
                 storedAccount?SameConditions(baseline.WhereSql,definition.WhereSql):
                 staticCondition is not null?CoveredByPublished(definition):
@@ -114,14 +131,15 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
                 string.IsNullOrWhiteSpace(definition.WhereSql))&&
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
-            (definition.PageId.Length==0||definition.PageId==pageId);
+            (definition.PageId.Length==0||definition.PageId==pageId||SharesGlobalTreePage(sourcePage));
         if((ordinaryForm is not null||globalConditions is not null||projectJoinedScope||globalScalarNames||
                 ProjectScalarLabel(original)||ProjectScalarLabel(value))&&
-            overrides.Any(definition=>!SameRange(definition)))
+            overrides.Any(item=>!SameRange(item.SourcePage,item.Definition)))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
         if((!CheckboxLabelPublished(catalog,pageId,value.Id)&&!PublishedCrossName(value))||
-            !overrides.Any(definition=>definition.NameField.Equals(value.ColumnName,StringComparison.OrdinalIgnoreCase)&&SameRange(definition)))
+            !overrides.Any(item=>item.Definition.NameField.Equals(value.ColumnName,StringComparison.OrdinalIgnoreCase)&&
+                SameRange(item.SourcePage,item.Definition)))
             throw new InvalidOperationException("复选名称副本缺少已发布的来源覆盖或目标显示字段。");
         return page;
     }

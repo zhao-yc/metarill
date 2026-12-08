@@ -16,6 +16,8 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool GlobalPageOverride { get; init; }
     // 没有逻辑候选条件的显式目标页仍决定名称路径内每个关系角色。
     internal PageModel? NameTargetPage { get; init; }
+    // 同范围全局自树备用页只用于请求，持久名称仍以表级发布页为准。
+    internal PageModel? FixedCacheTargetPage { get; init; }
     // 普通目标页的物理条件参与原候选、保存和 Excel。
     internal PageModel? PhysicalTargetPage { get; init; }
     internal bool UsesPageRead { get; init; }
@@ -325,9 +327,9 @@ internal static class DatabaseCheckboxCompilation
             var sourceBindings=sourceScopeColumns.Select(column=>(Column:column,
                 Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
                 Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
-            // 非冗余备用页也须和来源绑定同一发布树的节点键及祖先路径。
+            // 实际字典页须和来源绑定同一发布树的节点键及祖先路径。
             var sourceTree=!functionForm&&namePage is not null&&
-                (explicitPage==fixedPage||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
+                (explicitPage==fixedPage||cachedGlobalPageOverride||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage,checkbox:true):null;
             var sharedSelfTreeParent=sourceTree is not null;
@@ -338,12 +340,14 @@ internal static class DatabaseCheckboxCompilation
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            // 备用页负责当前请求；原缓存和传播仍能从表级页重建同一字典范围。
-            if(cachedGlobalPageOverride&&(sharedTextParent is null||exactTarget is null||defaultGlobalPage is null||namePage is null||
+            // 两个实际发布页分别证明与来源共用的父路径，表级页继续负责缓存和传播。
+            if(cachedGlobalPageOverride&&(exactTarget is null||defaultGlobalPage is null||namePage is null||
                 !MultiSelectCompilation.EquivalentCacheDictionary(model,target,defaultGlobalPage,namePage,name,
                     baseline.WhereSql,definition.WhereSql,exactTarget)||
-                SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
-                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)!=sharedTextParent))
+                (sharedSelfTreeParent
+                    ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,defaultGlobalPage,checkbox:true) is null
+                    :sharedTextParent is null||SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
+                        allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)!=sharedTextParent)))
                 return Gap("冗余复选要求备用字典发布同一名称、同一父键及相同范围。");
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
@@ -804,6 +808,7 @@ internal static class DatabaseCheckboxCompilation
                 LogicalTargetPage=logicalPage,
                 CompoundTargetParents=compoundTargetParents,
                 NameTargetPage=namePage,
+                FixedCacheTargetPage=cachedGlobalPageOverride&&sharedSelfTreeParent?defaultGlobalPage:null,
                 PhysicalTargetPage=physicalPage,
                 // 普通目标页的物理范围也要进入业务行的回显和名称筛选。
                 UsesPageRead=pageRead||realtimeRead&&(physicalPage is not null||
@@ -927,7 +932,7 @@ internal static class DatabaseCheckboxCompilation
     /// <summary>全局固定目录及含物理条件的普通发布页随名称缓存下发。</summary>
     private static string? FixedCachePage(DatabaseCheckboxModel definition) => definition.Target.IsGlobal||
         definition.SharedLogicalParentScope||definition.SharedDerivedPageScope||definition.HasProjectJoinedScope||definition.HasProjectStoredScalarLabel
-        ? definition.NameTargetPage?.Source.Id
+        ? (definition.FixedCacheTargetPage??definition.NameTargetPage)?.Source.Id
         : definition.PhysicalTargetPage is {} page&&(page.Condition is not null||definition.ProjectFormScope||FixedCacheParent(definition) is not null)?page.Source.Id:null;
 
     /// <summary>所有写入口以同一事务写齐各页和表级的名称副本。</summary>

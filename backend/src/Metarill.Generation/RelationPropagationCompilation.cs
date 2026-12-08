@@ -403,6 +403,20 @@ internal static class RelationPropagationCompilation
                     checkboxNamePages.Add(dictionary.Id);
                     checkboxNamePages.UnionWith(NonRedundantReads.PublishedCheckboxNamePages(model.Catalog,target.Source.Id,dictionary.Id,name));
                 }
+                if(target.IsGlobal)
+                {
+                    // 重启重建缓存时仍要核对备用页的精确字段、来源路由和共同的树父范围。
+                    var source=model.Tables.Single(table=>table.Source.Id==binding.SourceTableId);
+                    var field=source.Columns.Single(column=>column.Source.Id==binding.ForeignColumnId);
+                    foreach(var sourcePage in source.Pages)
+                    {
+                        var compiled=DatabaseCheckboxCompilation.Resolve(model,source,sourcePage,field,forService:true).Definition;
+                        if(compiled?.FixedCacheTargetPage?.Source.Id!=checkboxPage||compiled.NameTargetPage is null||
+                            compiled.SharedSelfTreeParent is null)continue;
+                        checkboxNamePages.UnionWith([dictionary.Id,sourcePage.Source.Id,compiled.NameTargetPage.Source.Id,
+                            compiled.SharedSelfTreeParent.TargetPage.Source.Id]);
+                    }
+                }
             }
             var relation=model.Catalog.ConfigColumns.Single(column=>column.Id==binding.ForeignColumnId);
             if(binding.ScopedSinglePageId is {} singlePage&&target.Pages.Single(page=>page.Source.Id==singlePage) is {} single&&
