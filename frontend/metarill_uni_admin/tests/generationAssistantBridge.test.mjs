@@ -73,7 +73,7 @@ test('确认未入队的配置错误只提示一次，普通失败仍保留原�
  }
 })
 
-/** 原按钮、搜索区保留既有冻结字节，补回的区块分别对照 YZP V8 66ce0752。 */
+/** 原按钮和搜索区保留既有模板字节，搜索栏等高样式与待回款区块分别核对。 */
 test('在线接线保留原首页按钮和搜索，待回款区块与原版样式一致',async()=>{
  const source=await readFile(new URL('../pages/main/main.vue',import.meta.url),'utf8'); const digest=text=>createHash('sha256').update(text).digest('hex');
  const template=source.slice(source.indexOf('<template>'),source.indexOf('\n</template>')+'\n</template>'.length);
@@ -85,7 +85,12 @@ test('在线接线保留原首页按钮和搜索，待回款区块与原版样�
  const styleStart=style.indexOf('\n/* 待回款沿用后台表格与主题色');
  const styleEnd=style.indexOf('</style>',styleStart);
  assert.equal(digest(style.slice(styleStart+1,styleEnd)),'ffa0a2c86809518be0499020fa8ddc2b9572ee21dba2ae4e73dc2a23a27fb04d');
- assert.equal(digest(style.slice(0,styleStart)+style.slice(styleEnd)),'37c10b5c6ecdca8436199becfe769590384a71153d059a8a91c8dc3ee07ef7b5');
+ const shellStyle=style.slice(0,styleStart)+style.slice(styleEnd);
+ // 仅取本次 H5 搜索框等高样式，其余样式仍与原冻结版本逐字节比较。
+ const searchStyle=shellStyle.match(/\/\* #ifdef H5 \*\/\n\.main-home-page \.search-input-wrapper \{[\s\S]*?\n\/\* #endif \*\/\n\n/)?.[0];
+ assert.ok(searchStyle,'首页缺少 H5 搜索栏等高样式');
+ assert.equal(digest(searchStyle),'eff2e907ff9a852ed029c4ed3ffcd40974899ecc5d497eb3af97584c43ba4378');
+ assert.equal(digest(shellStyle.replace(searchStyle,'')),'37c10b5c6ecdca8436199becfe769590384a71153d059a8a91c8dc3ee07ef7b5');
 });
 
 /** HBuilderX按uni.方法按需导入；对象简写uni不会被转换，须验证桥接不依赖空全局对象。 */
