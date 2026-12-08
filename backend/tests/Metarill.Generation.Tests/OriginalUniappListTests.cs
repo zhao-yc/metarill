@@ -21,11 +21,13 @@ public sealed class OriginalUniappListTests
         {
             var catalog=Catalog(layout); new CSharpGenerator().Generate(catalog,output,"Example.OriginalList");
             var text=File.ReadAllText(Path.Combine(output,"frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("<uni-table class=\"list-page-pc-body-table\" border emptyText=\"暂无更多数据\">", text);
             Assert.Contains("class='list-page main-page'",text);Assert.Contains("class='list-page-pc'",text);Assert.Contains("class='list-page-mobile'",text);
             Assert.Contains("class=\"pc-filters\"",text);Assert.Contains("@change=\"paginationChange\"",text);Assert.Contains("@clickLoadMore='loadNextPage()'",text);Assert.Contains(mobile,text);
             Assert.Contains("@sort-change=\"nameSortChange\"",text);Assert.Contains("v-model='filters.name'",text);Assert.Contains("list-action-link",text);
             Assert.DoesNotContain("draftFilters",text);Assert.DoesNotContain("上一页</button>",text);Assert.DoesNotContain("下一页</button>",text);
             var selected=File.ReadAllText(Path.Combine(output,"frontend/pages/yzp/customer-list-102.vue"));
+            Assert.Contains("<uni-table class=\"list-page-pc-body-table\" border emptyText=\"暂无更多数据\">", selected);
             Assert.Contains("选好了（{{ selectedList.length }}）",selected);Assert.Contains("@click=\"chkChange(index)\"",selected);Assert.DoesNotContain("yzp-relation-select",selected);
             await Probe(output);
         }

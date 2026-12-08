@@ -107,7 +107,7 @@ internal static partial class OriginalUniappListRenderer
     private static (string Desktop, string Mobile) Rows(GenerationModel model, TableModel table, PageModel page, IReadOnlyList<ColumnModel> fields, int layout, int kind, string action, string queryVisible, ListButtons buttons, string detail, bool listEdit, bool emitsDetail)
     {
         if (listEdit) return ((kind == 0 ? ListSkeletonCards + "\n" : "") + $"<template v-for=\"item in list\" :key=\"item.id\"><{detail} :is_props='true' :parentReadOnlyCondition='readOnlyCondition' :props_id='item.id' :props_parent_id='parent_id' :props_parent_page_sn='parent_page_sn' ref='{detail}'></{detail}></template>", MobileCells(model, table, page, fields, layout));
-        var result = new StringBuilder("<uni-table class=\"list-page-pc-body-table\" border  stripe emptyText=\"暂无更多数据\"><uni-tr>\n<!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 -->");
+        var result = new StringBuilder("<uni-table class=\"list-page-pc-body-table\" border emptyText=\"暂无更多数据\"><uni-tr>\n<!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 -->");
         result.Append("<uni-th align=\"center\" v-if=\"").Append(action).Append("\" width=\"").Append(buttons.HasGrid ? "" : "90").Append("\">");
         if (kind != 2) result.Append("操作");
         if (buttons.Batch) result.Append("<checkbox " + (kind != 2 ? "style='margin-left:10px;' " : "") + ":checked=\"isSelectAll\" @click=\"selectAll\" />");

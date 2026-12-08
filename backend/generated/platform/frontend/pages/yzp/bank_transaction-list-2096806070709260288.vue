@@ -28,7 +28,7 @@
             <button size="mini" type='primary' @click="toDetail('')" v-if="!readOnlyCondition && page_is_new">新增</button>
             
           </view>
-          <uni-table class="list-page-pc-body-table" border  stripe emptyText="暂无更多数据"><uni-tr>
+          <uni-table class="list-page-pc-body-table" border emptyText="暂无更多数据"><uni-tr>
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="page_is_edit" width="90">操作</uni-th>
 <uni-th >银行账户</uni-th>
 <uni-th >交易时间</uni-th>
