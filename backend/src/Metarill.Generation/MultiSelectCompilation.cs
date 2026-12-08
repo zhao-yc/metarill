@@ -160,9 +160,12 @@ internal static class MultiSelectCompilation
             var projectCrossDictionary = cachePageOverride && !table.IsGlobal && !target.IsGlobal &&
                 (target.Source.IsRongyu == 0 || target.Source.IsRongyu == 1 && !derived);
             var globalExactOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&exactTarget is not null;
+            var globalSparseInt32=!functionForm&&!table.IsGlobal&&exactTarget is not null&&
+                NonRedundantCrossParentCompilation.IsGlobalSparseInt32Dictionary(model,target,targetPage);
             var int32CrossDictionary = projectCrossDictionary && (storedInt32Parent is not null ||
                 target.Source.IsRongyu == 0 && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage)) ||
-                globalExactOverride&&storedInt32Parent is not null&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!);
+                globalExactOverride&&(storedInt32Parent is not null||globalSparseInt32)&&
+                    ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!);
             var primary = cachePageOverride ? target.Pages.SingleOrDefault(candidate => candidate.Source.Id == fixedPage) : null;
             var storedCrossName = projectCrossDictionary &&
                 (CrossTableStorageColumns.PublishesProjectMultiCrossName(model.Catalog,target.Source,targetPage.Source,name.Source.ColumnName)||
@@ -229,7 +232,7 @@ internal static class MultiSelectCompilation
                 Metarill.Data.Queries.NonRedundantReads.IsProjectOnlyStoredMultiSelectPage(model.Catalog,target.Source,targetPage.Source);
             // 非冗余来源的备用全局字典页使用自己的查询和范围，持久名称副本仍使用表级页。
             var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null||
-                liveGlobalStoredInt32||target.Source.IsRongyu==1&&sharedTextParent is not null);
+                liveGlobalStoredInt32||globalSparseInt32||target.Source.IsRongyu==1&&sharedTextParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
                 (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||liveProjectStoredDictionary);
             if(!functionForm&&pageOverride&&!pageRead&&!cachedDictionaryOverride&&
@@ -294,7 +297,9 @@ internal static class MultiSelectCompilation
                 ?targetParents.Single().Columns.Single(column=>column.Source.Id==key.Id):null;
             var same = targetParents.Length > 0 && sourceParents.SequenceEqual(targetParents.Select(parent => parent.Source.Id).Order());
             // 无记录的功能表可直接传入目标发布键，只有业务记录页需要证明两端共用祖先。
-            var sharedInt32CrossParent=!functionForm&&(storedInt32Parent is not null||
+            var globalInt32Source=!functionForm&&same&&!table.IsGlobal&&target.IsGlobal&&target.Source.IsRongyu==0&&
+                NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page);
+            var sharedInt32CrossParent=!functionForm&&(storedInt32Parent is not null||globalSparseInt32||globalInt32Source||
                 same&&!table.IsGlobal&&!target.IsGlobal&&
                 (NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page)||
                     target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage)));

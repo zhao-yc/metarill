@@ -344,13 +344,15 @@ internal static class DatabaseCheckboxCompilation
                     allowStoredTarget:true,allowGlobalTarget:true,allowCompoundSource:true);
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?NonRedundantCrossParentCompilation.StoredInt32Dictionary(model,target,namePage):null;
+            var globalSparseInt32=!functionForm&&!table.IsGlobal&&exactTarget is not null&&namePage is not null&&
+                NonRedundantCrossParentCompilation.IsGlobalSparseInt32Dictionary(model,target,namePage);
             // 两个实际发布页分别证明与来源共用的父路径，表级页继续负责缓存和传播。
             if(cachedGlobalPageOverride&&(exactTarget is null||defaultGlobalPage is null||namePage is null||
                 !MultiSelectCompilation.EquivalentCacheDictionary(model,target,defaultGlobalPage,namePage,name,
                     baseline.WhereSql,definition.WhereSql,exactTarget)||
                 (sharedSelfTreeParent
                     ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,defaultGlobalPage,checkbox:true) is null
-                    :storedInt32Parent is not null
+                    :storedInt32Parent is not null||globalSparseInt32
                         ?!NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,defaultGlobalPage)
                         :sharedTextParent is null||SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
                             allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)!=sharedTextParent)))
@@ -362,6 +364,10 @@ internal static class DatabaseCheckboxCompilation
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
                 NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
             var liveGlobalStoredInt32=table.Source.IsRongyu==0&&target.IsGlobal&&storedInt32Parent is not null;
+            if((globalSparseInt32||!functionForm&&!table.IsGlobal&&target.IsGlobal&&target.Source.IsRongyu==0&&
+                namePage?.Scopes.Any(scope=>scope.Source=="parent")==true&&
+                NonRedundantCrossParentCompilation.UsesInt32Parent(model,table,page))&&!sharedInt32CrossParent)
+                return Gap("原复选必须使用来源和字典共同发布的跨表 INT 父键。");
             if(storedInt32Parent is not null&&(!sharedInt32CrossParent||
                 explicitPage!=fixedPage&&!cachedGlobalPageOverride&&!liveGlobalStoredInt32||derived||
                 FixedPageConditionCompilation.HasLogicalFields(namePage!)||
@@ -463,7 +469,8 @@ internal static class DatabaseCheckboxCompilation
                      CrossTableStorageColumns.IsLogicalPathField(target.Source,model.Catalog.ConfigColumns,scope.Column.Source.ColumnName)||
                      target.IsGlobal&&model.Tables.Any(parent=>parent.IsGlobal&&parent.Source.Id==scope.Column.Source.LinkConfigTableId))))?namePage:null);
             // 同一候选即使由表级继承，也必须用当前普通非冗余来源页的父键重新证明。
-            var pageRead=globalPageOverride||liveGlobalStoredInt32||namePage is not null&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!target.IsGlobal&&
+            var pageRead=globalPageOverride||liveGlobalStoredInt32||globalSparseInt32&&table.Source.IsRongyu==0||
+                namePage is not null&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!target.IsGlobal&&
                 (explicitPage!=fixedPage||projectJoinedScope||logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true);
             if(explicitPage!=fixedPage&&!pageRead&&(logicalPage is not null||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate,includeProjectFixedScope:false))))
                 return Gap("复选不能用页覆盖替换表级固定范围。");

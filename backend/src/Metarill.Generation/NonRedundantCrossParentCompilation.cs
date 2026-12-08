@@ -49,11 +49,17 @@ internal static class NonRedundantCrossParentCompilation
                 ?GlobalCrossTableTarget.StoredCascadeInt32Parent(model.Catalog,target.Source,page.Source,allowExact:true):null
             :Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,page.Source);
 
+    /// <summary>全局非冗余字典的 INT 路径只在显式项目和精确权限均已发布时可用。</summary>
+    internal static bool IsGlobalSparseInt32Dictionary(GenerationModel model,TableModel target,PageModel page)=>
+        target.IsGlobal&&target.Source.IsRongyu==0&&
+        GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,page.Source)&&UsesInt32Parent(model,target,page);
+
     /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
     internal static bool SharesInt32Parent(GenerationModel model,TableModel source,PageModel sourcePage,
         TableModel target,PageModel targetPage)
     {
-        if(source.IsGlobal||target.IsGlobal&&StoredInt32Dictionary(model,target,targetPage) is null)return false;
+        if(source.IsGlobal||target.IsGlobal&&!IsGlobalSparseInt32Dictionary(model,target,targetPage)&&
+            StoredInt32Dictionary(model,target,targetPage) is null)return false;
         var sourceIdentity=Identity(source,sourcePage);
         return sourceIdentity is not null&&sourceIdentity==Identity(target,targetPage);
 

@@ -1344,6 +1344,157 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
+    /// <summary>项目内多值控件从全局非冗余字典的真实路径取得 INT 业务祖先。</summary>
+    [Theory]
+    [InlineData(false,false,0)]
+    [InlineData(false,true,0)]
+    [InlineData(true,false,0)]
+    [InlineData(true,true,0)]
+    [InlineData(false,false,1)]
+    [InlineData(false,true,1)]
+    [InlineData(true,false,1)]
+    [InlineData(true,true,1)]
+    public async Task Global_sparse_multivalue_dictionary_uses_the_int32_ancestor(bool checkbox,bool alternate,int sourceStorage)
+    {
+        var catalog=AlternateCrossMultiCatalog(sourceStorage,true,alternate?"OverWriteByFirstColumn":"OnlyNew",
+            alternate?"edit":"list",0,checkbox);
+        var targetId=checkbox?"84":"83";
+        var sourceField=checkbox?"706":"704";
+        ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+        if(!alternate)catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==sourceField)
+            .Extra.Remove("controlDetail");
+        var exactDictionary=catalog.ConfigTables.Single(table=>table.Id==targetId);
+        var published=catalog.ConfigPages.Single(page=>page.Id==targetId+(alternate?"1":"0"));
+        var parent=GlobalCrossTableTarget.ExactPageParent(catalog,exactDictionary,published);
+        Assert.Equal("int32",parent?.LogicalAlternateKey(catalog,exactDictionary)?.LogicalType);
+        var model=GenerationModel.Create(catalog,"Example.GlobalSparseInt32Dictionary");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var column=source.Columns.Single(field=>field.Source.Id==sourceField);
+        var targetPage=targetId+(alternate?"1":"0");
+        if(checkbox)
+        {
+            var result=DatabaseCheckboxCompilation.Resolve(model,source,page,column);
+            Assert.True(result.Definition is {SharedInt32CrossParent:true,ExactTarget:not null},result.Reason);
+            Assert.Equal(targetPage,result.Definition.NameTargetPage?.Source.Id);
+            Assert.Equal(sourceStorage==0,result.Definition.LogicalSourceParent);
+        }
+        else
+        {
+            var result=MultiSelectCompilation.Resolve(model,source,page,column);
+            Assert.True(result.Definition is {SharedInt32CrossParent:true,ExactTarget:not null,SameParent:true},result.Reason);
+            Assert.Equal(targetPage,result.Definition.TargetPage.Source.Id);
+            Assert.Equal(sourceStorage==0,result.Definition.LogicalSourceParent);
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var nameField=checkbox?"checkitem_names":"multiitem_names";
+        var crosses=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        var targets=NonRedundantReadCompilation.ProjectMultiTargets(model,source,page);
+        var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+        var expected=NameExpression(catalog);
+        if(!alternate)return;
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-sparse-int32-exact-multiple");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            Assert.Equal(expected,NameExpression(await PublishedReadCatalog(directory,maintenanceOnly:sourceStorage==1)));
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains($"ResolveExactDataManage(\"{targetPage}\", \"list\", \"real_name\")",service);
+            Assert.Contains(checkbox?"ImportCheckbox201_706Async":"ImportMulti201_704Async",service);
+            Assert.Contains("PageImportError.MissingOverwriteKey",service);
+            Assert.Contains("Export201Async",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        // 实时来源允许备用页另设常量，但项目范围必须存在；冗余名称还要求缓存条件等价。
+        published.WhereSql=sourceStorage==0
+            ?published.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal)
+            :published.WhereSql.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        var mismatch=GenerationModel.Create(catalog,model.Namespace);
+        var mismatchSource=mismatch.Tables.Single(table=>table.Source.Id=="2");
+        var mismatchPage=Assert.Single(mismatchSource.Pages);
+        var mismatchColumn=mismatchSource.Columns.Single(field=>field.Source.Id==sourceField);
+        if(checkbox)Assert.Null(DatabaseCheckboxCompilation.Resolve(mismatch,mismatchSource,mismatchPage,mismatchColumn).Definition);
+        else Assert.Null(MultiSelectCompilation.Resolve(mismatch,mismatchSource,mismatchPage,mismatchColumn).Definition);
+
+        string NameExpression(MetadataCatalog publishedCatalog)
+        {
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            if(sourceStorage==0)
+            {
+                Assert.Contains(targets,target=>target.ColumnId==sourceField&&target.TargetPageId==targetPage&&target.ApplyPageScope);
+                var read=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(publishedCatalog,"2",[nameField],[],crosses,[],targets);
+                var mysql=read.GetType().GetProperty("MySql",flags)!.GetValue(read)!;
+                var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                    mysql.GetType().GetProperty("ArrayNamePredicates",flags)!.GetValue(mysql));
+                var predicate=predicates[nameField];
+                Assert.Contains("multi_value.`yz_project_id`",predicate);
+                Assert.True(System.Text.RegularExpressions.Regex.Matches(predicate,"`business_key`").Count>=2,predicate);
+                var stage=System.Text.RegularExpressions.Regex.Match(predicate,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+                Assert.True(stage.Success,predicate);
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                    mysql.GetType().GetProperty("Constants",flags)!.GetValue(mysql));
+                Assert.Equal(alternate?2:1,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+                return predicate;
+            }
+
+            var owner=publishedCatalog.ConfigTables.Single(table=>table.Id=="2");
+            var targetTable=publishedCatalog.ConfigTables.Single(table=>table.Id==targetId);
+            var foreign=publishedCatalog.ConfigColumns.Single(field=>field.Id==sourceField);
+            Assert.Equal(targetId+"0",GlobalMultipleRelationTarget.RequireCached(publishedCatalog,owner,foreign,targetTable).Page.Id);
+            var maintenance=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                publishedCatalog,physical,derived,MixedRelationPropagationCompilation.Excluded(model));
+            Assert.Contains(nameField,maintenance.MixedSourceColumns["textrel_source"]);
+            var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",flags)!.GetValue(maintenance));
+            var plan=plans["2"]!;
+            Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+            var readPlan=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            var expression=Assert.IsType<string>(readPlan.GetType().GetMethod("Expression",flags)!.Invoke(readPlan,[nameField]));
+            Assert.Contains("b.`country_id`",expression);
+            Assert.Contains("multi_value.`yz_project_id`",expression);
+            Assert.Contains("`business_key`",expression);
+            return expression;
+        }
+    }
+
+    /// <summary>精确项目条件不能把 INT 来源父级转换为同表记录主键。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Global_sparse_multivalue_dictionary_rejects_a_primary_parent(int sourceStorage)
+    {
+        var catalog=Int32MultipleChoiceCatalog("OnlyNew","list",targetStorage:0,sourceStorage:sourceStorage);
+        foreach(var targetId in new[]{"83","84"})
+        {
+            ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId==targetId+"06");
+            catalog.ConfigColumns.RemoveAll(field=>field.Id==targetId+"06");
+            catalog.ConfigColumns.Single(field=>field.Id==targetId+"04").LogicalType="int64";
+        }
+        var model=GenerationModel.Create(catalog,"Example.GlobalSparseInt32WrongParent");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var multi=source.Columns.Single(field=>field.Source.Id=="704");
+        var checkbox=source.Columns.Single(field=>field.Source.Id=="706");
+        Assert.Null(MultiSelectCompilation.Resolve(model,source,page,multi).Definition);
+        Assert.Null(DatabaseCheckboxCompilation.Resolve(model,source,page,checkbox).Definition);
+        if(sourceStorage!=0)return;
+
+        var crosses=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        foreach(var (column,name,dictionary) in new[]{("704","multiitem_names","830"),("706","checkitem_names","840")})
+        {
+            var binding=new Metarill.Data.Queries.NonRedundantMultiTargetScope(column,"201",dictionary,true);
+            var error=Assert.Throws<InvalidOperationException>(()=>Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(
+                catalog,"2",[name],[],crosses,[],[binding]));
+            Assert.Contains("发布同一个 INT 业务父键",error.Message);
+        }
+    }
+
     /// <summary>冗余业务页用相同的跨表 INT 祖先访问全局精确字典。</summary>
     [Theory]
     [InlineData(false,false)]

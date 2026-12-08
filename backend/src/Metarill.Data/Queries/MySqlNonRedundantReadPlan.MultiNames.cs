@@ -368,9 +368,18 @@ public static partial class MySqlNonRedundantReadCompiler
             var logicalSource=sourceBinding?.LogicalPages.Count>0;
             // 两端都证明同一业务祖先后，物理字典可以使用稀疏来源已校验的可见路径。
             var storedInt32=pageParent?.StoredCrossInt32Key is not null;
-            var logicalInt32=target.IsRongyu==1&&!global&&pageParent is not null&&sourceBinding is {LogicalPages.Count:>0}&&
-                MultiTargetParentScope.Compile(catalog,table,FixedConditionPlan.Compile(
-                    sourceBinding.Column.ColumnName+"=@parentId",columns[table.Id].Keys))?.LogicalAlternateKey(catalog,table)?.LogicalType=="int32";
+            var globalSparsePair=global&&table.IsRongyu==0&&target.IsRongyu==0&&!GlobalCrossTableTarget.Declared(table);
+            var sourceLogicalKey=pageParent is not null&&sourceBinding is {LogicalPages.Count:>0}&&
+                (target.IsRongyu==1&&!global||globalSparsePair)
+                ?MultiTargetParentScope.Compile(catalog,table,FixedConditionPlan.Compile(
+                    sourceBinding.Column.ColumnName+"=@parentId",columns[table.Id].Keys))?.LogicalAlternateKey(catalog,table)
+                :null;
+            var logicalInt32=target.IsRongyu==1&&!global&&pageParent is not null&&sourceLogicalKey?.LogicalType=="int32";
+            // 实时名称也受发布业务键约束，不能把来源级联的 INT 键与字典的实体主键比较。
+            if(globalSparsePair&&sourceLogicalKey is {LogicalType:"int32"}&&
+                (selectedScope is null||!GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope)||
+                    pageParent is not {Logical:true,Global:false}||pageParent.LogicalAlternateKey(catalog,target)?.Id!=sourceLogicalKey.Id))
+                throw new InvalidOperationException("多值名称要求全局字典与来源发布同一个 INT 业务父键。");
             var sharedStoredBusinessParent=target.IsRongyu==1&&selectedScope is not null&&
                 (!global||!GlobalCrossTableTarget.Declared(table)&&
                     (GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,selectedScope)||
@@ -379,14 +388,15 @@ public static partial class MySqlNonRedundantReadCompiler
                 UsesSharedStoredBusinessParent(table,sourceBinding,target,selectedScope,pageParent,int32Key:storedInt32);
             var storedBusinessPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null
                 ?StoredBusinessCacheParent(table,sourceBinding,target,selectedScope,pageParent,allowInt32:storedInt32):null;
-            var storedSourceInt32=table.IsRongyu==1&&!global&&!GlobalCrossTableTarget.Declared(table)&&
+            var storedSourceInt32=table.IsRongyu==1&&(!global||target.IsRongyu==0)&&!GlobalCrossTableTarget.Declared(table)&&
                 sourceBinding is not null&&sourceBinding.AdditionalColumns.Prepend(sourceBinding.Column)
                     .Any(field=>CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,table,field));
             if(target.IsRongyu==1&&(storedInt32||logicalInt32||storedSourceInt32)&&
                 (!storedInt32||!sharedStoredBusinessParent&&storedBusinessPath is null||
                     controlParents.Any(range=>!pageParent!.HasTarget(range.Target.Id))))
                 throw new InvalidOperationException("多值名称要求来源与冗余字典共用同一已发布 INT 父范围。");
-            var sparseInt32=table.IsRongyu==1&&target.IsRongyu==0&&!global&&!GlobalCrossTableTarget.Declared(table)&&
+            var sparseInt32=table.IsRongyu==1&&target.IsRongyu==0&&!GlobalCrossTableTarget.Declared(table)&&
+                (!global||selectedScope is not null&&GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&
                 pageParent is {Logical:true,Global:false}&&pageParent.LogicalAlternateKey(catalog,target) is {LogicalType:"int32"};
             var sharedSparseBusinessParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
                 (!global||GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&

@@ -473,15 +473,15 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
         var projectMultiSource=projectSource&&relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase";
-        var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource)&&
+        var globalProjectMultiSource=!Global&&globalDictionary&&!GlobalCrossTableTarget.Declared(source)&&
+            source.YzProjectId==catalog.YzProjectId&&relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase");
+        var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalProjectMultiSource)&&
             Logical&&targetTable is {IsRongyu:0}&&LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate
             ?alternate:null;
         // 全局字典的 INT 祖先已从发布页取得；普通冗余来源还须逐页核对存储槽。
-        var globalStoredMultiSource=!Global&&!Logical&&globalDictionary&&targetTable is {IsRongyu:1}&&
-            !GlobalCrossTableTarget.Declared(source)&&source.YzProjectId==catalog.YzProjectId&&
-            StoredCrossInt32Key is not null&&relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase");
-        var storedCrossParent=source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalStoredMultiSource)
-            ?StoredCrossInt32Key??sparseCrossKey:null;
+        var globalStoredMultiSource=globalProjectMultiSource&&!Logical&&targetTable is {IsRongyu:1}&&StoredCrossInt32Key is not null;
+        var storedCrossParent=sparseCrossKey??(source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalStoredMultiSource)
+            ?StoredCrossInt32Key:null);
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
             (sourcePageId is null||page.Id==sourcePageId)).ToArray();
         var selected=sourcePages.Select(page=>

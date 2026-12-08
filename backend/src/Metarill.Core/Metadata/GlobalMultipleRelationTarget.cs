@@ -366,8 +366,10 @@ public static class GlobalMultipleRelationTarget
         }
         // 精确字典的父键可由目标级联求值。全局名称副本的父键必须能从实际来源记录重算。
         var logicalProjectParentPage=false;
-        if(cachedNonRedundantExact&&GlobalCrossTableTarget.Declared(owner)&&projectParentPage&&exactParent is {Logical:true}&&
-            GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page))
+        if(cachedNonRedundantExact&&projectParentPage&&exactParent is {Logical:true}&&
+            GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page)&&
+            (GlobalCrossTableTarget.Declared(owner)||!exactParent.Global&&
+                exactParent.LogicalAlternateKey(catalog,target)?.LogicalType=="int32"))
         {
             var binding=sourcePage is null?exactParent.Source(catalog,owner,foreign):
                 exactParent.Source(catalog,owner,foreign,sourcePage);
