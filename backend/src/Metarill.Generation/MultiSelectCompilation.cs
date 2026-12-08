@@ -138,7 +138,7 @@ internal static class MultiSelectCompilation
                 return Gap("名称字段不在目标页可读投影或类型未支持。");
             if (ManagerCredentialCompilation.IsCredential(target,name)) return Gap("账号凭据不能作为多选名称读取列。");
             var sharedTextParent=SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,targetPage,
-                allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
+                allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
             var storedInt32Parent = functionForm
@@ -169,8 +169,7 @@ internal static class MultiSelectCompilation
             var globalExactOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&exactTarget is not null;
             var globalExactTreeParent=globalExactOverride&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!)
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
-            var globalExactDictionary=globalExactTreeParent is not null||
-                globalExactOverride&&target.Source.IsRongyu==0&&sharedTextParent is not null;
+            var globalExactDictionary=globalExactTreeParent is not null||globalExactOverride&&sharedTextParent is not null;
             var cachedDictionaryOverride = cachePageOverride &&
                 (storedProjectName || storedCrossName || globalExactDictionary ||
                     projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));
@@ -184,7 +183,7 @@ internal static class MultiSelectCompilation
                         model.Catalog,target.Source,primary.Source,targetPage.Source,name.Source.ColumnName) ||
                     sharedTextParent is not null &&
                         SharedRedundantParentCompilation.CommonTextParent(model, table, page, target, primary,
-                            allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:globalExactDictionary) != sharedTextParent ||
+                            allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:globalExactDictionary) != sharedTextParent ||
                     globalExactTreeParent is not null &&
                         CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,primary) is null ||
                     int32CrossDictionary &&

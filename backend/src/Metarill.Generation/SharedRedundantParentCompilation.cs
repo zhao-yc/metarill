@@ -60,10 +60,11 @@ internal static class SharedRedundantParentCompilation
 
     /// <summary>两页以相同已发布祖先路径使用文本业务键，才能共享原 parentId。</summary>
     internal static ColumnModel? CommonTextParent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage,bool allowSparseTarget=false,bool allowCompoundSource=false,bool allowGlobalSparseTarget=false)
+        TableModel target,PageModel targetPage,bool allowSparseTarget=false,bool allowCompoundSource=false,bool allowGlobalExactTarget=false)
     {
         // 全局精确字典仅在本页显式限定真实项目时，才能与来源的项目内祖先路径共用文本键。
-        var scopedGlobal=allowGlobalSparseTarget&&target.Source.IsRongyu==0&&
+        var scopedGlobal=allowGlobalExactTarget&&(target.Source.IsRongyu==0||!source.IsGlobal&&
+            CrossTableStorageColumns.DeclaresStoredTextParent(model.Catalog,target.Source,targetPage.Source))&&
             GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source);
         if(source.Source.IsRongyu!=1||target.Source.IsRongyu!=1&&(!allowSparseTarget||target.Source.IsRongyu!=0)||
             source.IsGlobal&&(!scopedGlobal||!GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,source.Source))||

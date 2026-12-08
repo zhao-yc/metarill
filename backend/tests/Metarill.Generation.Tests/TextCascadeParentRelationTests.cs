@@ -973,12 +973,15 @@ public sealed class TextCascadeParentRelationTests
 
     /// <summary>冗余来源在固定范围等价时可用全局精确备用页，并从默认发布页维护名称。</summary>
     [Theory]
-    [InlineData("OnlyNew", "list", false)]
-    [InlineData("OnlyNew", "list", true)]
-    [InlineData("OverWriteByFirstColumn", "edit", true)]
-    public async Task Project_stored_multi_uses_equivalent_global_exact_dictionary(string import,string export,bool alternate)
+    [InlineData("OnlyNew", "list", false, 0)]
+    [InlineData("OnlyNew", "list", true, 0)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 0)]
+    [InlineData("OnlyNew", "list", false, 1)]
+    [InlineData("OnlyNew", "list", true, 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 1)]
+    public async Task Project_stored_multi_uses_equivalent_global_exact_dictionary(string import,string export,bool alternate,int targetStorage)
     {
-        var catalog=AlternateCrossMultiCatalog(1,false,import,export,0);
+        var catalog=AlternateCrossMultiCatalog(1,false,import,export,targetStorage);
         ConfigureProjectGlobalExactMultiDictionary(catalog);
         if(!alternate)
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704").Extra.Remove("controlDetail");
@@ -1148,12 +1151,15 @@ public sealed class TextCascadeParentRelationTests
 
     /// <summary>同范围备用页供原复选读取及写入，名称副本仍使用表级发布页。</summary>
     [Theory]
-    [InlineData("OnlyNew", "list", false)]
-    [InlineData("OnlyNew", "list", true)]
-    [InlineData("OverWriteByFirstColumn", "edit", true)]
-    public async Task Project_stored_checkbox_uses_equivalent_global_exact_dictionary(string import,string export,bool alternate)
+    [InlineData("OnlyNew", "list", false, 0)]
+    [InlineData("OnlyNew", "list", true, 0)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 0)]
+    [InlineData("OnlyNew", "list", false, 1)]
+    [InlineData("OnlyNew", "list", true, 1)]
+    [InlineData("OverWriteByFirstColumn", "edit", true, 1)]
+    public async Task Project_stored_checkbox_uses_equivalent_global_exact_dictionary(string import,string export,bool alternate,int targetStorage)
     {
-        var catalog=AlternateCrossMultiCatalog(1,false,import,export,0,checkbox:true);
+        var catalog=AlternateCrossMultiCatalog(1,false,import,export,targetStorage,checkbox:true);
         ConfigureProjectGlobalExactMultiDictionary(catalog,"84");
         if(!alternate)
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="706").Extra.Remove("controlDetail");
@@ -1197,7 +1203,13 @@ public sealed class TextCascadeParentRelationTests
             var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
             Assert.Contains("RequirePagePermission(\"841\",\"list\")",service);
             Assert.Contains("checkboxExactAuthorization.ResolveExactDataManage(\"841\", \"list\", \"real_name\")",service);
-            Assert.Contains("DerivedCheckboxRows201_706Async(entity.CountryId",service);
+            if(targetStorage==0)
+                Assert.Contains("DerivedCheckboxRows201_706Async(entity.CountryId",service);
+            else
+            {
+                Assert.Contains("ApplyTextParent(query,session,\"country_id\",parentId!,businessKey:true)",service);
+                Assert.Contains("query=query.Where(row=>row.YzProjectId==",service);
+            }
             Assert.Contains("ImportCheckbox201_706Async",service);
             Assert.Contains("DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))",service);
             Assert.Contains("Export201Async",service);

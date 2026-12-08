@@ -2061,8 +2061,11 @@ public static partial class MySqlNonRedundantReadCompiler
         private RedundantSharedParentPlan? StoredBusinessCacheParent(TableMetadata source,MultiSourceParent binding,
             TableMetadata target,PageMetadata page,MultiTargetParentScope parent,bool allowInt32=false)
         {
+            // 仅精确且按项目发布的全局字典可用同一物理跨表文本父键，完整层位仍由下方重新证明。
+            var globalTextDictionary=GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page)&&
+                CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page);
             if(source.IsRongyu!=1||target.IsRongyu!=1||parent.Logical||parent.Global||
-                GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target))return null;
+                GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)&&!globalTextDictionary)return null;
             var sourceFields=binding.AdditionalColumns.Prepend(binding.Column).ToArray();
             var targetFields=parent.AdditionalTargets.Select(scope=>scope.Target).Prepend(parent.Target).ToArray();
             var int32Key=allowInt32&&(parent.StoredCrossInt32Key is not null||

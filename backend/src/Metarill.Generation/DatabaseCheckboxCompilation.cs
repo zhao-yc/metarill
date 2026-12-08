@@ -339,7 +339,7 @@ internal static class DatabaseCheckboxCompilation
             var selfTreeJoinedScope=sharedSelfTreeParent&&FixedPageConditionCompilation.HasJoinedFields(namePage!);
             var targetTreeFields=namePage?.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray()??[];
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,
-                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
+                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
             // 两个实际发布页分别证明与来源共用的父路径，表级页继续负责缓存和传播。
@@ -349,7 +349,7 @@ internal static class DatabaseCheckboxCompilation
                 (sharedSelfTreeParent
                     ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,defaultGlobalPage,checkbox:true) is null
                     :sharedTextParent is null||SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
-                        allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)!=sharedTextParent)))
+                        allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)!=sharedTextParent)))
                 return Gap("冗余复选要求备用字典发布同一名称、同一父键及相同范围。");
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
@@ -520,7 +520,8 @@ internal static class DatabaseCheckboxCompilation
             var controlRead=realtimeRead&&(conditions is not null||
                 scopes.Any(scope=>scope.Source=="parent"||target.IsGlobal&&scope.Source=="project"));
             // 固定页的项目条件进入候选、写和 Excel，实时名称已从实际发布页读取该条件。
-            if(storedIdentityPage||sharedSelfTreeParent&&target.IsGlobal)
+            if(storedIdentityPage||target.IsGlobal&&(sharedSelfTreeParent||
+                target.Source.IsRongyu==1&&sharedTextParent is not null))
                 scopes=scopes.Concat(publishedGlobalPage!.Scopes)
                     .DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
             // 旧复选允许只绑定表。具有物理行项目归属的全局目录仍按真实身份限定。
