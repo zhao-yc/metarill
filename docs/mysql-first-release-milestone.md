@@ -114,7 +114,7 @@ f8d4042e 修复国家子页附件绑定 501 后，原国家、固定城市子页
 
 上一冻结候选为 `b991b583`。平台和独立 Full 的两份 Linux x64 ZIP 独立复建一致，分库、共库和独立 Full 的空库安装及重启通过。[V1177／V1178 日期修复双包及三拓扑](testing/storage-mode-linux-release-v1009-v1010.md#v1177-与-v1178-日期修复候选双包及三拓扑) · [V1176 原日期与登录窗口](account-calendar-compatibility.md#v1176-修复提交原管理员日期保存通过) · [V1204 移动 Web 账号日期](account-calendar-compatibility.md#v1204-原移动-web-三项账号日期正式通过)
 
-MySQL 首版总验收仍在进行。b991b583 已完成日期专项、双包及三拓扑实库，同一提交的 Windows 30 组及 GitHub 15 个作业通过。[V1185 Windows 回归](testing/current-windows-regression-v946-v947.md#v1185-日期修复候选-windows-固定回归) · [V1190 GitHub CI](testing/ci-current-contracts.md#v1190-日期修复候选-github-ci)。Server-200 同合同明细的相邻复验达标，原四并发退化保留。上一候选的 45,756 个正式请求和 66 个配对轮次已复算。八项达标，客户复制单并发两轮触线，保留当时的失败证据。[V1206 客户删除事务分段](testing/current-mysql-performance-v1130.md#v1206-当前候选客户删除事务分段)。两表结构查询合并已通过定向实库和整包回归，当前候选客户复制正式复验达标。[V1207 两表关系结构验证](testing/current-mysql-performance-v1130.md#v1207-两表关系结构验证)。[当前九项性能复算](testing/current-mysql-performance-v1130.md#v1194-与-v1197-当前候选九项性能复算)。[相邻复验](testing/current-mysql-performance-v1130.md#v1186-与-v1187-同合同明细相邻复验)。[恢复记录](testing/current-mysql-performance-v1130.md#v1193-与-v1194-普通写入回放中断及恢复)。[同合同明细结果](testing/current-mysql-performance-v1130.md#v1180-当前候选同合同明细四并发退化)。[当前性能复验](testing/current-mysql-performance-v1130.md#v1182-与-v1183-日期修复候选性能宿主)。此前 e682cd12 的 GitHub CI 15 项、Windows 30 组及生成器六组通过，九类同条件性能达到门槛，逐次修复初测退化留证。其 Server-200 独立 Linux 已留存前 25 批结果。当前 b991b583 的独立 Linux 57 批已启动，正式结果待收回。[恢复记录](testing/current-linux-generation-batches-v945.md#v1193-独立-linux-中断回收)。真实 Tiny Cloud 编辑待有效配置。 [e682cd12 CI](testing/ci-current-contracts.md#v1138-当前候选-github-ci) · [独立 Linux 回归](testing/current-linux-generation-batches-v945.md#v1141-当前候选独立-linux-命令文件复验) · [实施进度表](project-progress.md)
+MySQL 首版总验收仍在进行。b991b583 已完成日期专项、双包及三拓扑实库，同一提交的 Windows 30 组及 GitHub 15 个作业通过。[V1185 Windows 回归](testing/current-windows-regression-v946-v947.md#v1185-日期修复候选-windows-固定回归) · [V1190 GitHub CI](testing/ci-current-contracts.md#v1190-日期修复候选-github-ci)。Server-200 同合同明细的相邻复验达标，原四并发退化保留。上一候选的 45,756 个正式请求和 66 个配对轮次已复算。八项达标，客户复制单并发两轮触线，保留当时的失败证据。[V1206 客户删除事务分段](testing/current-mysql-performance-v1130.md#v1206-当前候选客户删除事务分段)。两表结构查询合并已通过定向实库和整包回归，当前候选客户复制正式复验达标。[V1207 两表关系结构验证](testing/current-mysql-performance-v1130.md#v1207-两表关系结构验证)。[当前九项性能复算](testing/current-mysql-performance-v1130.md#v1194-与-v1197-当前候选九项性能复算)。[相邻复验](testing/current-mysql-performance-v1130.md#v1186-与-v1187-同合同明细相邻复验)。[恢复记录](testing/current-mysql-performance-v1130.md#v1193-与-v1194-普通写入回放中断及恢复)。[同合同明细结果](testing/current-mysql-performance-v1130.md#v1180-当前候选同合同明细四并发退化)。[当前性能复验](testing/current-mysql-performance-v1130.md#v1182-与-v1183-日期修复候选性能宿主)。此前 e682cd12 的 GitHub CI 15 项、Windows 30 组及生成器六组通过，九类同条件性能达到门槛，逐次修复初测退化留证。其 Server-200 独立 Linux 已留存前 25 批结果。当前 b991b583 的独立 Linux 57 批已启动，正式结果待收回。[恢复记录](testing/current-linux-generation-batches-v945.md#v1193-独立-linux-中断回收)。该候选阶段的富文本仍使用 Tiny Cloud。当前 B15 已切换到自托管，正式部署的上传及业务保存待验。 [e682cd12 CI](testing/ci-current-contracts.md#v1138-当前候选-github-ci) · [独立 Linux 回归](testing/current-linux-generation-batches-v945.md#v1141-当前候选独立-linux-命令文件复验) · [实施进度表](project-progress.md)
 
 此前候选 abbe89fb 已独立复建并通过三拓扑安装。两份 Linux x64 ZIP 逐字一致，实际分库、共库及独立 Full 通过。[V1028 当前候选三拓扑](testing/storage-mode-linux-release-v1009-v1010.md#v1028-导航修复候选三拓扑实际安装)。当前源码的原菜单双视口验收另见 V1026。
 
@@ -276,7 +276,7 @@ V719 固定候选从原 Web 实测在线助手三批六任务及回执丢失后�
 
 V728 提供仓库内可执行的发行构建与校验命令，固定 cfdfb2fe 的对应 ZIP 在不同目录两次重建逐字一致。三种隔离安装以新 ZIP 复验通过。同一产品的 GitHub CI 全部 15 项通过，含两个后端、12 个生成分组和前端。交付提交的 CI 继续单列。见 [V728 公开发行构建与安装](testing/public-release-build-v728.md)。
 
-V729 从原生成详情复验 Tiny Cloud 空配置、预览及原 HTML 字节保留，并修复内嵌 HTML 事件属性执行。独立 Full 的真实浏览器、实库和既有项目更新均已核对。实际 Cloud 编辑与发行域名仍待验收。见 [V729 富文本 Web](testing/empty-tiny-cloud-rich-text-v729.md)。
+V729 从原生成详情复验 Tiny Cloud 空配置、预览及原 HTML 字节保留，并修复内嵌 HTML 事件属性执行。独立 Full 的真实浏览器、实库和既有项目更新均已核对。现行 B15 已切换至自托管 TinyMCE，正式部署的上传及业务保存仍待验。见 [V729 富文本 Web](testing/empty-tiny-cloud-rich-text-v729.md)。
 
 V730 固定发行工具的程序集来源标记，历史包从 Git 仓库内外重建逐字一致。含富文本修正的 c7491f41 候选两包通过三种安装，实际平台按原接口配置富文本并下载 Full，返回的原 ZIP 严格编译及前端闭包通过。见 [V730 发行来源与富文本生成](testing/release-source-revision-and-rich-text-v730.md)。
 
@@ -383,7 +383,7 @@ C104后续固定da137bb完成三表TIME正式1过／0败／0跳过：14表显式
 
 2026-11-07 V483。合同明细同父追加导入。32 次预热和 1,200 次正式请求通过业务与资源检查。每端新增 4,928 条归属指定父合同的明细，逐值核对原父键及相关缓存。六轮中 1 轮触线，未触发稳定退化。 [复测证据](testing/paired-current-excel-import-v482-v483.md)
 
-2026-11-07 V484。原 Java V8 与当前生成布局的两条移动固定底栏叠放已定位。H5 重建后在三个移动视口复现，原「子表上面」选项恢复完整点击范围。固定底栏模式的首版处理待确认。 [V484 诊断与布局复核](testing/mobile-embedded-footer-layout-v484.md)
+2026-11-07 V484。原 Java V8 与当前生成布局的两条移动固定底栏叠放已定位。H5 重建后在三个移动视口复现，原「子表上面」选项恢复完整点击范围。2026-12-07 已修复固定底栏遮挡。保留原父栏和子表入口，移动浏览器已实测。见 [V484 固定底栏修复](testing/mobile-embedded-footer-layout-v484.md#固定底栏修复)。
 
 2026-11-07 V485。当前候选 1da7a305 完成客户七步 8,624 次同条件回放，逐值核对每端 616 条墓碑及实际共同索引。单并发和四并发各三轮均达标。 [正式复测](testing/paired-current-customer-write-v485.md)
 
@@ -437,7 +437,7 @@ C104后续固定da137bb完成三表TIME正式1过／0败／0跳过：14表显式
 
 2026-11-07 V528。固定 `16f53107` 的原共库平台通过 390×844 移动 Web 受保护附件完整链路。重开记录零下载，点击附件单次下载，原名和 202 字节一致，独立 MySQL／S3 读回、匿名拒绝与两轮资源回收通过。同页空 PUBLIC 控件的布局裁切仍需对照。见 [共库移动 Web 验收](testing/platform-shared-s3-mobile-v528.md)。
 
-2026-11-07 V529。固定 `984884c7` 的分库原客户页通过 390×844 移动 Web 单次受保护附件下载，业务库独立读回、平台库零文件／引用、S3 对象及回收通过。空附件按钮裁切在实际 DOM 对照中由两套构建样式共同复现，临时修正有效，产品调整待确认。见 [分库及布局对照](testing/platform-split-s3-mobile-layout-v529.md)。
+2026-11-07 V529。固定 `984884c7` 的分库原客户页通过 390×844 移动 Web 单次受保护附件下载，业务库独立读回、平台库零文件／引用、S3 对象及回收通过。当时两套构建样式均复现空附件按钮裁切。Metarill 随后修正共享 H5 样式，390 像素视口实点按钮右缘可打开原文件管理。见 [分库及布局对照](testing/platform-split-s3-mobile-layout-v529.md)、[V424 移动 Web 修复](testing/original-attachment-mobile-layout-v424.md#移动-web-修复)。
 
 2026-11-07 V530。从 `da14b07c` 重新生成的独立完整应用通过 390×844 移动 Web 原附件链。绑定前两次拒绝均无弹窗，保存重开保留级联，单次按原名下载、MySQL／S3 独立读回、匿名 401 和资源回收通过。同期核对 Windows 生成器第 1 组 275 通过、47 条件跳过，第 2 组仍在执行。见 [独立移动 Web](testing/standalone-s3-mobile-v530.md)。
 
