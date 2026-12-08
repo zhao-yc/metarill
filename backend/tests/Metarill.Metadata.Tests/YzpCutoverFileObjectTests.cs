@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Metarill.Cli;
@@ -47,6 +48,28 @@ public sealed class YzpCutoverFileObjectTests
         await stream.CopyToAsync(output);
         Assert.Equal(Body, output.ToArray());
         Assert.Equal(Body, File.ReadAllBytes(original.SourcePath));
+    }
+
+    /// <summary>旧分步上传可产生超过新上传上限的已完成对象，接管后仍能从实际存储读取。</summary>
+    [Fact]
+    public async Task Legacy_body_larger_than_the_upload_limit_can_be_cut_over()
+    {
+        const long size = 100L * 1024 * 1024 + 1;
+        using var fixture = new Files();
+        var source = fixture.WriteLocal("PUBLIC", Body);
+        await using (var file = File.OpenWrite(source)) file.SetLength(size);
+        var row = Row("local", "PUBLIC", "PUBLIC") with { Size = size };
+
+        var prepared = await PrepareAsync(Identity, row, fixture.Roots, default);
+        await CopyAsync(prepared, fixture.Roots.Target, default);
+
+        using var storage = new FileObjectStorage(new FileLibraryOptions());
+        await using var content = await storage.OpenAsync(prepared.Evidence.StorageKey, fixture.Roots.Target, size, prepared.Evidence.Sha256);
+        Assert.Equal(size, content.Length);
+        Assert.Equal(prepared.Evidence.Sha256, Convert.ToHexStringLower(await SHA256.HashDataAsync(content)));
+        Assert.Equal(size, new FileInfo(source).Length);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CommitAsync(Guid.NewGuid().ToString("N") + ".blob",
+            source, fixture.Roots.Target, size, prepared.Evidence.Sha256));
     }
 
     /// <summary>原 V8 允许的显示标点保留在元数据中，接管对象仍通过独立键定位。</summary>
@@ -143,7 +166,9 @@ public sealed class YzpCutoverFileObjectTests
         var destination = FileValidation.StoragePath(fixture.Roots.Target, original.Evidence.StorageKey);
         File.WriteAllBytes(destination, [3, 4, 5, 6]);
         await Assert.ThrowsAsync<InvalidOperationException>(() => PrepareAsync(Identity, row, fixture.Roots, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CopyAsync(original, fixture.Roots.Target, default));
         Assert.Equal(new byte[] { 3, 4, 5, 6 }, File.ReadAllBytes(destination));
+        Assert.Single(Directory.EnumerateFiles(fixture.Roots.Target));
         var otherProject = "9007199254740994";
         await Assert.ThrowsAsync<InvalidOperationException>(() => PrepareAsync(Identity, row with { Project = otherProject }, fixture.Roots, default));
     }
@@ -191,11 +216,12 @@ public sealed class YzpCutoverFileObjectTests
         private readonly string directory = Path.Combine(Path.GetTempPath(), "metarill-yzp-file-" + Guid.NewGuid().ToString("N"));
         internal Roots Roots => new(Path.Combine(directory, "target"), Path.Combine(directory, "legacy"), Path.Combine(directory, "export"));
 
-        internal void WriteLocal(string mode, byte[] content)
+        internal string WriteLocal(string mode, byte[] content)
         {
             var path = Path.Combine(Roots.LegacyLocal!, mode.ToLowerInvariant(), Key);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, content);
+            return path;
         }
 
         internal void WriteExport(LegacyFile row, string? digest = null)

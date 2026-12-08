@@ -29,8 +29,7 @@ internal static partial class YzpCutoverFileObjects
     {
         _ = YzpCutoverWritePlan.Id(row.Id);
         _ = YzpCutoverWritePlan.Id(row.Project);
-        if (row.Status != "READY" || row.AccessMode is not ("PUBLIC" or "PROTECTED") ||
-            row.Size is < 0 or > 100L * 1024 * 1024 || row.OwnerId < 0)
+        if (row.Status != "READY" || row.AccessMode is not ("PUBLIC" or "PROTECTED") || row.Size < 0 || row.OwnerId < 0)
             throw Invalid(row, "旧文件状态、访问模式、大小或拥有者不兼容");
         RequireLocator(row);
         var name = RequireLegacyDisplayName(row);
@@ -48,11 +47,7 @@ internal static partial class YzpCutoverFileObjects
         if (!Compatible(row.Current, target)) throw Invalid(row, "C# 文件列已有不同值");
         var destination = FileValidation.StoragePath(roots.Target, storageKey);
         if (File.Exists(destination))
-        {
-            await using var existing = OpenSource(destination);
-            if (await MeasureAsync(existing, null, row.Size, token) != digest)
-                throw Invalid(row, "目标存储键已有不同内容");
-        }
+            await RequireMatchingDestinationAsync(row, destination, digest, token);
         var evidence = new Change(row.Id, row.Provider, row.AccessMode, row.Size, storageKey, digest,
             YzpCutoverWritePlan.Digest(JsonSerializer.SerializeToUtf8Bytes(row)));
         return new(row, target, evidence, source);
@@ -64,6 +59,7 @@ internal static partial class YzpCutoverFileObjects
         await using var input = OpenSource(item.SourcePath);
         var root = FileValidation.RequireStorageRoot(targetRoot);
         Directory.CreateDirectory(root);
+        var destination = FileValidation.StoragePath(root, item.Evidence.StorageKey);
         var temporary = FileValidation.StoragePath(root, Guid.NewGuid().ToString("N") + ".blob");
         var created = false;
         try
@@ -74,13 +70,26 @@ internal static partial class YzpCutoverFileObjects
                 var hash = await MeasureAsync(input, output, item.Evidence.Size, token);
                 if (hash != item.Evidence.Sha256) throw Invalid(item.Original, "审核后源对象内容已改变");
             }
-            using var storage = new FileObjectStorage(new FileLibraryOptions { RootDirectory = root });
-            await storage.CommitAsync(item.Evidence.StorageKey, temporary, root, item.Evidence.Size, item.Evidence.Sha256, token);
+            // 旧直传文件按锁定行及审核字节核验，同一根目录内只发布已核对的本地暂存对象。
+            token.ThrowIfCancellationRequested();
+            try { File.Move(temporary, destination, overwrite: false); }
+            catch (IOException) when (File.Exists(destination))
+            {
+                await RequireMatchingDestinationAsync(item.Original, destination, item.Evidence.Sha256, token);
+            }
         }
         finally
         {
             if (created) File.Delete(temporary);
         }
+    }
+
+    /// <summary>审查及落盘发生同键冲突时均回读实际对象，只有相同字节可以复用。</summary>
+    private static async Task RequireMatchingDestinationAsync(LegacyFile row, string destination, string digest, CancellationToken token)
+    {
+        await using var existing = OpenSource(destination);
+        if (existing.Length != row.Size || await MeasureAsync(existing, null, row.Size, token) != digest)
+            throw Invalid(row, "目标存储键已有不同内容");
     }
 
     /// <summary>兼容原 V8 允许的显示标点。源路径和目标键均由独立字段决定，显示名只保存到元数据。</summary>
