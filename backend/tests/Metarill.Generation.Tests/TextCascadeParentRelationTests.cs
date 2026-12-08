@@ -1060,6 +1060,92 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
+    /// <summary>非冗余原复选的备用字典沿用文本业务父键，并使用自己发布的固定条件。</summary>
+    [Theory]
+    [InlineData(false,"OnlyNew","list",false)]
+    [InlineData(false,"OnlyNew","list",true)]
+    [InlineData(false,"OverWriteByFirstColumn","edit",true)]
+    [InlineData(true,"OnlyNew","list",false)]
+    [InlineData(true,"OnlyNew","list",true)]
+    [InlineData(true,"OverWriteByFirstColumn","edit",true)]
+    public async Task Project_sparse_checkbox_uses_the_actual_cross_parent_dictionary(bool globalDictionary,string import,string export,bool alternate)
+    {
+        var catalog=AlternateCrossMultiCatalog(0,false,import,export,0,checkbox:true);
+        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="707")
+            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        if(globalDictionary)ConfigureProjectGlobalExactMultiDictionary(catalog,"84");
+        if(!alternate)
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="706").Extra.Remove("controlDetail");
+
+        var model=GenerationModel.Create(catalog,"Example.ProjectSparseCrossParentCheckbox");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var result=DatabaseCheckboxCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="706"));
+        Assert.True(result.Definition is {LogicalSourceParent:true,SharedTextParent:not null},result.Reason);
+        Assert.Equal(alternate?"841":"840",result.Definition.NameTargetPage?.Source.Id);
+        Assert.Equal(globalDictionary,result.Definition.ExactTarget is not null);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(!alternate)return;
+
+        var crosses=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        var targets=NonRedundantReadCompilation.ProjectMultiTargets(model,source,page);
+        Assert.Contains(targets,target=>target is {ColumnId:"706",TargetPageId:"841",ApplyPageScope:true});
+        var expected=NamePredicate(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-sparse-checkbox-actual-dictionary");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            Assert.Equal(expected,NamePredicate(await PublishedReadCatalog(directory)));
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("DerivedCheckboxRows201_706Async(logicalRelationParentId",service);
+            Assert.Contains("ImportCheckbox201_706Async",service);
+            Assert.Contains("ExportCheckbox201_706Async(entities,actor,request.ParentId",service);
+            Assert.Contains("\"checkitem_names\",FixedReadComparison.JsonArrayAnyContains",service);
+            if(import=="OverWriteByFirstColumn")Assert.Contains("ImportMatchesAsync(",service);
+            if(globalDictionary)
+            {
+                Assert.Contains("CompileGlobalExactSingleCandidate(\"84\",\"841\"",service);
+                Assert.Contains("checkboxExactAuthorization.ResolveExactDataManage(\"841\", \"list\", \"real_name\")",service);
+            }
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        var dictionary=catalog.ConfigPages.Single(candidate=>candidate.Id=="841");
+        if(globalDictionary)
+            dictionary.WhereSql=dictionary.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
+        else
+        {
+            var targetParent=catalog.ConfigColumns.Single(column=>column.Id=="8406");
+            var definition=System.Text.Json.Nodes.JsonNode.Parse(targetParent.ControlDetail)!;
+            definition["levels"]![0]!["idField"]="id";
+            targetParent.ControlDetail=definition.ToJsonString();
+        }
+        var mismatch=GenerationModel.Create(catalog,model.Namespace);
+        var owner=mismatch.Tables.Single(table=>table.Source.Id=="2");
+        Assert.Null(DatabaseCheckboxCompilation.Resolve(mismatch,owner,Assert.Single(owner.Pages),
+            owner.Columns.Single(column=>column.Source.Id=="706")).Definition);
+
+        string NamePredicate(MetadataCatalog published)
+        {
+            var plan=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",["checkitem_names"],[],crosses,[],targets);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var mysql=plan.GetType().GetProperty("MySql",flags)!.GetValue(plan)!;
+            var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                mysql.GetType().GetProperty("ArrayNamePredicates",flags)!.GetValue(mysql));
+            var predicate=predicates["checkitem_names"];
+            Assert.Contains("multi_value.`yz_project_id`",predicate);
+            Assert.True(System.Text.RegularExpressions.Regex.Matches(predicate,"`business_key`").Count>=2,predicate);
+            var stage=System.Text.RegularExpressions.Regex.Match(predicate,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+            Assert.True(stage.Success,predicate);
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                mysql.GetType().GetProperty("Constants",flags)!.GetValue(mysql));
+            Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            return predicate;
+        }
+    }
+
     /// <summary>同范围备用页供原复选读取及写入，名称副本仍使用表级发布页。</summary>
     [Theory]
     [InlineData("OnlyNew", "list", false)]

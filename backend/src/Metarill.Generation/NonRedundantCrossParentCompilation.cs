@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Metadata;
+
 namespace Metarill.Generation;
 
 /// <summary>稀疏跨表的父范围来自唯一固定链；读范围、锁、存储复核使用同一窄计划。</summary>
@@ -66,8 +68,11 @@ internal static class NonRedundantCrossParentCompilation
         TableModel target,PageModel targetPage,bool allowStoredTarget=false,bool allowGlobalSparseTarget=false,
         bool allowCompoundSource=false)
     {
+        // 全局复选也可引用精确业务页，实际发布页须证明物理项目范围。
         if(source.Source.IsRongyu!=0||target.Source.IsRongyu!=0&&(!allowStoredTarget||target.Source.IsRongyu!=1)||source.IsGlobal||
-            target.IsGlobal&&(!allowGlobalSparseTarget||target.Source.IsRongyu!=0||!SelectionPageRenderer.Enabled(targetPage))||
+            target.IsGlobal&&(!allowGlobalSparseTarget||target.Source.IsRongyu!=0||
+                !SelectionPageRenderer.Enabled(targetPage)&&
+                !GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source))||
             source.Source.YzProjectId!=model.Catalog.YzProjectId||target.Source.YzProjectId!=model.Catalog.YzProjectId||
             sourcePage.Source.YzProjectId!=model.Catalog.YzProjectId||targetPage.Source.YzProjectId!=model.Catalog.YzProjectId)
             return null;
