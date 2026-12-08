@@ -328,8 +328,10 @@ internal static class DatabaseCheckboxCompilation
                 Path:NonRedundantCrossParentCompilation.Find(model,table,page,column),
                 Tree:CascadeTreeReadCompilation.SourceParent(model,table,page,column))).ToArray();
             // 实际字典页须和来源绑定同一发布树的节点键及祖先路径。
+            // 非冗余来源可读取全局冗余备用字典，由实际精确页重新证明项目和树父范围。
             var sourceTree=!functionForm&&namePage is not null&&
-                (explicitPage==fixedPage||cachedGlobalPageOverride||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
+                (explicitPage==fixedPage||cachedGlobalPageOverride||
+                    table.Source.IsRongyu==0&&(target.Source.IsRongyu==0||globalPageOverride&&exactTarget is not null))&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,namePage,checkbox:true):null;
             var sharedSelfTreeParent=sourceTree is not null;
