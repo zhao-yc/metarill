@@ -179,8 +179,7 @@ internal static partial class ConfigurationCascadeRules
 
     /// <summary>识别可由普通跨表级联开放的字符串名称，保留不同层位的实际配置。</summary>
     internal static IEnumerable<string> CrossTableNames(IEnumerable<ColumnMetadata> declared) =>
-        declared.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
-                column.LogicalType is ("string" or "int64") && !IsJoinColumn(column))
+        declared.Where(CrossTableStorageColumns.CanProjectPageFields)
             .SelectMany(CrossTableStorageColumns.DictionaryLevels).Select(level => level.Prefix + "_name");
 
     /// <summary>按保存后的发布与详情范围保护级联依赖，返回仍随其它级联控件发布的直接字段。</summary>

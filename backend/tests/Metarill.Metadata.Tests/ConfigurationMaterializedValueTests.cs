@@ -3045,12 +3045,15 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1, 1, "mcp", true)]
     [InlineData(2, 1, "page", true)]
     [InlineData(2, 1, "batch", true)]
-    public async Task Selection_saves_only_published_implicit_cross_name(int pageType, int storage, string entry, bool global = false)
+    [InlineData(1, 1, "page", true, true)]
+    [InlineData(2, 1, "batch", true, true)]
+    public async Task Selection_saves_only_published_implicit_cross_name(int pageType, int storage, string entry, bool global = false,
+        bool intLeaf = false)
     {
         using var f = new Fixture();
         AddCandidateCascadeDictionary(f, pageType, storage, crossTable: true);
         var storedGlobal = global && storage == 1;
-        if (storedGlobal) PublishStoredGlobalCascadeDictionary(f);
+        if (storedGlobal) PublishStoredGlobalCascadeDictionary(f, intLeaf);
         else if (global) f.Get("config_table", 11)["scope_kind"] = "global";
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
             ("type", pageType), ("yz_admin_type_id", 90L),
@@ -3131,11 +3134,13 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData("List", 0)]
     [InlineData("MultiCheckBoxDatabase", 2)]
-    public async Task Stored_global_cross_name_requires_the_actual_list_or_checkbox_page(string kind, int pageType)
+    [InlineData("List", 0, true)]
+    [InlineData("MultiCheckBoxDatabase", 2, true)]
+    public async Task Stored_global_cross_name_requires_the_actual_list_or_checkbox_page(string kind, int pageType, bool intLeaf = false)
     {
         using var f = new Fixture();
         AddCandidateCascadeDictionary(f, pageType, redundant: 1, crossTable: true);
-        PublishStoredGlobalCascadeDictionary(f);
+        PublishStoredGlobalCascadeDictionary(f, intLeaf);
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
             ("type", pageType), ("yz_admin_type_id", 90L),
             ("where_sql", "yz_project_id=@current_yz_project_id AND country_id=@parentId")));
@@ -3440,7 +3445,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     }
 
     /// <summary>使用真实物理项目列、INT 祖先键、唯一索引和实际字典层。</summary>
-    private static void PublishStoredGlobalCascadeDictionary(Fixture f)
+    private static void PublishStoredGlobalCascadeDictionary(Fixture f, bool intLeaf = false)
     {
         f.Get("config_table", 10)["is_function_table"] = 1;
         f.Get("config_table", 11)["scope_kind"] = "global";
@@ -3463,6 +3468,19 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_index", Row(("id", 86L), ("config_table_id", 13L), ("yz_project_id", 1L),
             ("is_unique", 1), ("is_enabled", 1)));
         f.Add("config_index_column", Row(("id", 87L), ("config_index_id", 86L), ("config_column_id", 84L), ("yz_project_id", 1L)));
+        if (intLeaf)
+        {
+            // 末级也使用真正的非空 INT 业务键，名称仍由原级联映射发布。
+            AddColumn(88, 12, "office_key", "int32", required: true);
+            f.Add("config_index", Row(("id", 89L), ("config_table_id", 12L), ("yz_project_id", 1L),
+                ("is_unique", 1), ("is_enabled", 1)));
+            f.Add("config_index_column", Row(("id", 91L), ("config_index_id", 89L), ("config_column_id", 88L), ("yz_project_id", 1L)));
+            var cascade = f.Get("config_column", 63);
+            cascade["logical_type"] = "int32";
+            cascade["column_type"] = "int";
+            cascade["control_detail"] =
+                """{"sourceMode":"crossTable","levels":[{"table":"country","idField":"business_key"},{"table":"office","idField":"office_key","parentField":"parent_id"}]}""";
+        }
 
         void AddColumn(long id, long table, string name, string type, long? link = null, bool required = false) =>
             f.Add("config_column", Row(("id", id), ("config_table_id", table), ("yz_project_id", 1L),

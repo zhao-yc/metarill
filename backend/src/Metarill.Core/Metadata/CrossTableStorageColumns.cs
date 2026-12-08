@@ -20,13 +20,17 @@ public static class CrossTableStorageColumns
     public static bool IsScalarAuxiliary(ColumnMetadata column)=>
         IsPlainAuxiliary(column)||column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
 
+    /// <summary>生成和配置校验使用同一种级联投影资格，排除虚拟列和联接副本。</summary>
+    public static bool CanProjectPageFields(ColumnMetadata column) =>
+        column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 && !Enabled(column, "isJoinColumn") &&
+        column.LogicalType is ("int64" or "int32" or "string");
+
     /// <summary>已开放的跨表控件发布完整层位，已绑定辅助下拉只发布对应名称。</summary>
     public static IReadOnlySet<string> ProjectedPageFields(IEnumerable<ColumnMetadata> declared,
         IReadOnlyDictionary<string, ColumnMetadata> columns, IReadOnlySet<string> visible)
     {
         var fields = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var cascade in declared.Where(column => column.ControlKind == "CascadeTree" &&
-                     column.IsVirtualColumn == 0 && !Enabled(column, "isJoinColumn") && column.LogicalType is ("int64" or "int32" or "string")))
+        foreach (var cascade in declared.Where(CanProjectPageFields))
         foreach (var level in DictionaryLevels(cascade))
         {
             var id = level.Prefix + "_id";
