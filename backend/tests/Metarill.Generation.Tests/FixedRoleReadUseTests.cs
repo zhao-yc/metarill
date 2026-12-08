@@ -100,15 +100,28 @@ public sealed class FixedRoleReadUseTests
         var original=FixedRoleCheckboxTests.Catalog().ConfigPages.Single(item=>item.Id==Manager);Assert.Equal(0,original.IsExport);Assert.Equal(0,original.IsCopy);Assert.Equal("",original.Extra.GetValueOrDefault("importMethod").ToString());
     }
 
-    /// <summary>用途修复不等于平台定制组件或安全宿主已经下发，原五处独立前端定制依赖门禁逐项保留。</summary>
+    /// <summary>平台专用控件包括已恢复的项目主题色；独立包仍逐项检查实际控件和安全宿主。</summary>
     [Fact]
     public void Canonical_platform_custom_controls_and_pending_runtime_still_block_full()
     {
         var catalog=OriginalCatalog();
         var model=GenerationModel.Create(catalog,Ns);var customs=model.Tables.SelectMany(table=>table.Pages.SelectMany(page=>page.Readable.Where(column=>column.Source.ControlKind=="CustomControl").Select(column=>(page,column)))).ToArray();
-        Assert.Equal(5,customs.Length);var gaps=GenerationCapabilityAudit.Collect(model);
-        Assert.Contains(gaps,gap=>gap.PageId==Manager&&gap.Usage=="runtime");var denied=Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
-        foreach(var item in customs)Assert.Contains("("+item.page.Source.Id+")："+item.column.Source.ControlDetail,denied.Message);
+        (string PageId, string Control)[] expected =
+        [
+            ("1870796062470516738", "yzp-button-visible-rule-editor"),
+            ("6186303424888832", "yzp-project-theme-color"),
+            ("6191083005411328", "yzp-table-storage-mode"),
+            ("6217715532627968", "yzp-control-detail-editor"),
+            ("6218036784398336", "yzp-control-detail-editor"),
+            ("7097193256583168", "yzp-button-visible-rule-editor")
+        ];
+        Assert.Equal(expected, customs.Select(item => (item.page.Source.Id, item.column.Source.ControlDetail))
+            .OrderBy(item => item.Id, StringComparer.Ordinal));
+        var gaps=GenerationCapabilityAudit.Collect(model);
+        Assert.Contains(gaps,gap=>gap.PageId==Manager&&gap.Usage=="runtime");
+        var denied=Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
+        foreach (var (pageId, control) in expected)
+            Assert.Contains($"页面{pageId}：{control}", denied.Message, StringComparison.Ordinal);
     }
 
     /// <summary>读取冻结源头元数据，不依赖当前工作目录或实库。</summary>

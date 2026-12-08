@@ -132,7 +132,29 @@ function loaded(entity={}){
 
 {
  for(const responseId of ['9007199254740994',Number(longId),null,undefined]){
- const f=mountGenerated(detail,{}, {id:longId,parent_id:parentId});try{assert.equal(f.state.readOnlyCondition,true);const before=f.requests.length;f.respond(f.requests.find(entry=>entry.options.url.includes('/detail/')),{id:responseId,name:'错误VO'});assert.equal(f.state.recordReady,false);assert.equal(f.state.readOnlyCondition,true);assert.notEqual(f.state.entity.name,'错误VO');assert.equal(f.requests.length,before);f.state.saveEntity();await f.flush();assert.equal(f.writes().length,0);assert(f.dialogs.some(dialog=>dialog.content.includes('不一致')))}finally{f.app.unmount()}
+ const f=mountGenerated(detail,{}, {id:longId,parent_id:parentId})
+ try{
+  assert.equal(f.state.readOnlyCondition,true)
+  const before=f.requests.length
+  const first=f.requests.find(entry=>entry.options.url.includes('/detail/'))
+  f.respond(first,{id:responseId,name:'错误VO'})
+  assert.equal(f.state.recordReady,false)
+  assert.equal(f.state.readOnlyCondition,true)
+  assert.notEqual(f.state.entity.name,'错误VO')
+  assert.equal(f.requests.length,before)
+  f.state.saveEntity()
+  await f.flush()
+  assert.equal(f.writes().length,0)
+  assert.equal(f.state.detailLoadState,'error')
+  assert.match(f.text(),/详情返回记录与当前页面不一致/)
+  f.state.retryDetailLoad()
+  const retry=f.requests.filter(entry=>entry.options.url.includes('/detail/')).at(-1)
+  assert.notEqual(retry,first)
+  assert.equal(retry.options.url,first.options.url)
+  f.respond(retry,{id:longId,name:'重试读取到原记录'})
+  assert.equal(f.state.recordReady,true)
+  assert.equal(f.state.entity.name,'重试读取到原记录')
+ }finally{f.app.unmount()}
  }
  const f=loaded();try{assert.equal(f.state.recordReady,true);assert.equal(f.state.readOnlyCondition,false);f.state.saveEntity();await f.flush();const write=f.writes().at(-1);f.respond(write,{id:'9007199254740994',name:'错误保存VO'});assert.equal(f.state.id,longId);assert.notEqual(f.state.entity.name,'错误保存VO');assert.equal(f.state.recordReady,false);const count=f.writes().length;f.state.saveEntity();await f.flush();assert.equal(f.writes().length,count)}finally{f.app.unmount()}
  console.log('通过：既有详情错误/数值/空VO.id整体拒收，未读同ID不能写、合法回读仍加载候选，错误保存回执不切写对象')

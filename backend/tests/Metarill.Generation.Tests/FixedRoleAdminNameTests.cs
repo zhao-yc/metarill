@@ -85,8 +85,8 @@ public sealed class FixedRoleAdminNameTests
         static string Template(string text)=>text[..text.IndexOf("<script",StringComparison.Ordinal)];
         static string Style(string text)=>text[text.IndexOf("<style",StringComparison.Ordinal)..];
         static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-        // 摘要来自精确d2c1398的受管原模板，不能读取再生成后的新文件当成旧基线而形成循环证明。
-        var expected=purpose=="list"?("149228BDF6FD9B4B1182AA42FFA7B6833E41AA8CAB774C911F5B9745464FAC8B","381B366BA6A47E60F6E9A2EE4360112A5E3C410F44CBB89AD163C373B00CB46E"):("FD970869AEA02A8C6CD87CB4BDF701219E89BB1FBFB01DC3C7A956D259117EE9","23B59EDA8DC1CCDAB83C137BD9438A02D5C7919D576FE7983FC3786C5DEB9B5C");
+        // B1320 列表冻结于 fc6525ba，B1319 详情冻结于 499296c6。两次仅更新已验收的加载反馈，样式摘要沿用 d2c1398。
+        var expected=purpose=="list"?("8F4AA20DA03D9FE9DA7F42335AC511A1056A0BBD29C96D6D131CA88E43B1F723","381B366BA6A47E60F6E9A2EE4360112A5E3C410F44CBB89AD163C373B00CB46E"):("D90185C425DA99785D2CF1C24D6506B0B0B1119FC80EB34586EBBCCD2219A5B0","23B59EDA8DC1CCDAB83C137BD9438A02D5C7919D576FE7983FC3786C5DEB9B5C");
         // 本轮用户明确批准原控件搜索/滚动分页；只排除这一段精确属性，原DOM/事件/样式摘要继续约束。
         var template=Template(current);
         if(purpose=="detail")

@@ -31,7 +31,17 @@ public sealed class FormConditionApplicationPackageTests
     {
         var catalog=NonRedundantApplicationFixture.Catalog("mt_form_application");
         catalog.ConfigColumns.AddRange([new(){Id="130",YzProjectId=catalog.YzProjectId,ConfigTableId="1",ColumnName="allowed",Name="分类",LogicalType="string",DefaultValue="%",Extra=new(){["isAutoPostBack"]=JsonSerializer.SerializeToElement(1)}},new(){Id="131",YzProjectId=catalog.YzProjectId,ConfigTableId="1",ColumnName="minimum",Name="最小ID",LogicalType="int64",DefaultValue="1",Extra=new(){["isAutoPostBack"]=JsonSerializer.SerializeToElement(1)}}]);
-        foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId=="1"))foreach(var id in new[]{"130","131"})catalog.ConfigPageColumns.Add(new(){Id=page.Id+id,YzProjectId=catalog.YzProjectId,ConfigPageId=page.Id,ConfigColumnId=id,IsShow=1,IsEdit=page.Id=="102"?0:1});
+        // 原 List 在列表筛选环境只能读取本页已开放的标量筛选，详情的编辑权限沿用原夹具。
+        foreach (var page in catalog.ConfigPages.Where(page => page.ConfigTableId == "1"))
+        foreach (var id in new[] { "130", "131" })
+        {
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = page.Id + id, YzProjectId = catalog.YzProjectId, ConfigPageId = page.Id,
+                ConfigColumnId = id, IsShow = 1, IsEdit = page.Id == "102" ? 0 : 1,
+                Extra = new() { ["isInFilter"] = JsonSerializer.SerializeToElement(1) }
+            });
+        }
         var source=catalog.ConfigColumns.Single(column=>column.Id=="15");source.ControlKind="List";source.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("201");source.ControlDetail=JsonSerializer.Serialize(new{tableId="2",nameField="name",whereSql="name LIKE @formParameters.allowed AND id>=@formParameters.minimum"});
         if (timeDependency)
         {

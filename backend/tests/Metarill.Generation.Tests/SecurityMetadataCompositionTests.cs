@@ -22,7 +22,7 @@ public sealed class SecurityMetadataCompositionTests
         var security = Read("security"); var platform = Read("platform");
         MetadataValidation.Validate(security);
         AssertPublishedTables(security);
-        Assert.Equal(153, security.ConfigColumns.Count);
+        Assert.Equal(155, security.ConfigColumns.Count);
         Assert.Equal(6, security.ConfigIndexes.Count);
         Assert.Equal(10, security.ConfigIndexColumns.Count);
         Assert.Empty(security.ConfigPages); Assert.Empty(security.ConfigPageColumns);
@@ -38,6 +38,9 @@ public sealed class SecurityMetadataCompositionTests
         // 编译真实结构计划逐表比较：列类型、主键、可空性、默认值及索引与平台物理源完全相同。
         var expected = MySqlSchemaPlanner.Compile(platform, "security_fixture").Tables.Where(table => SecurityTables.Contains(table.Name)).ToArray();
         var actual = MySqlSchemaPlanner.Compile(security, "security_fixture");
+        // 账号外观及会话凭据摘要已纳入公开物理模型，仍然只携带可空列定义。
+        AssertOptionalStringColumn(actual, "yz_manager", "appearance_theme_key", "varchar(16)");
+        AssertOptionalStringColumn(actual, "sys_session", "account_access_digest", "varchar(64)");
         var unchanged=actual.Tables.Where(table=>table.Name!="yz_manager_log").ToArray();
         Assert.Equal(6,expected.Length);Assert.Equal(MySqlSchemaPlanner.Fingerprint(new DatabaseSchema("security_fixture", expected)),MySqlSchemaPlanner.Fingerprint(new DatabaseSchema("security_fixture",unchanged)));
         var log=Assert.Single(actual.Tables,table=>table.Name=="yz_manager_log");Assert.Equal(25,log.Columns.Count);
@@ -74,7 +77,7 @@ public sealed class SecurityMetadataCompositionTests
         };
         var before = Serialize(application);
         var merged = MetadataCatalogComposition.MergePhysical(application, security);
-        Assert.Equal(7, merged.ConfigTables.Count); Assert.Equal(153, merged.ConfigColumns.Count);
+        Assert.Equal(7, merged.ConfigTables.Count); Assert.Equal(155, merged.ConfigColumns.Count);
         Assert.Equal(6, merged.ConfigIndexes.Count); Assert.Equal(10, merged.ConfigIndexColumns.Count);
         Assert.Equal(before, Serialize(application));
         application.ConfigPages.Add(new() { Id = "42", ConfigTableId = security.ConfigTables[0].Id });
@@ -145,5 +148,16 @@ public sealed class SecurityMetadataCompositionTests
     /// <summary>测试路径由源码位置定位，只读当前检出目录中的公开模型，不使用运行环境连接配置。</summary>
     private static MetadataCatalog Read(string name, [CallerFilePath] string source = "") => JsonSerializer.Deserialize<MetadataCatalog>(
         File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "metadata", name + ".json"))), JsonOptions)!;
+
+    /// <summary>按生成的 MySQL 物理计划核对列长度、空值和默认值。</summary>
+    private static void AssertOptionalStringColumn(DatabaseSchema schema, string tableName, string columnName, string storeType)
+    {
+        var table = Assert.Single(schema.Tables, table => table.Name == tableName);
+        var column = Assert.Single(table.Columns, column => column.Name == columnName);
+        Assert.Equal(storeType, column.StoreType, ignoreCase: true);
+        Assert.True(column.Nullable);
+        Assert.Null(column.DefaultSql);
+    }
+
     private static string Serialize(MetadataCatalog catalog) => JsonSerializer.Serialize(catalog, JsonOptions);
 }
