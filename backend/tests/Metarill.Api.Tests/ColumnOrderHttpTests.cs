@@ -27,6 +27,53 @@ public sealed class ColumnOrderHttpTests
     private const long FirstMapping = 9007199254742021;
     private const long SecondMapping = 9007199254742022;
 
+    /// <summary>旧库空排序必须能从两个原工作台与数字零区分，保存仍要求明确排序号。</summary>
+    [Fact]
+    public Task Workbenches_read_missing_sort_ahead_of_negative_and_zero_orders() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            fixture.Row("config_column", First)["sort_no"] = 0;
+            fixture.Row("config_column", Second)["sort_no"] = null;
+            const long negative = 9007199254742023;
+            const long anotherZero = 9007199254742024;
+            const long negativeMapping = 9007199254742025;
+            const long anotherZeroMapping = 9007199254742026;
+            var project = long.Parse(fixture.PlatformProject);
+            foreach (var (column, mapping, order) in new[] { (anotherZero, anotherZeroMapping, 0), (negative, negativeMapping, -8) })
+            {
+                fixture.Add("config_column", ("id", column), ("config_table_id", Table), ("yz_project_id", project),
+                    ("column_name", "c_" + column), ("sort_no", order));
+                fixture.Add("config_page_column", ("id", mapping), ("config_page_id", Page), ("config_column_id", column),
+                    ("yz_project_id", project), ("config_column_sort_no", 50), ("config_column_column_name", "c_" + column));
+            }
+
+            var (version, columns) = await Load(client, fixture.Token);
+            AssertOrders(columns, Second, negative, First, anotherZero);
+            var (_, mappings) = await Load(client, fixture.Token, ReadPageFields + Page);
+            AssertOrders(mappings, SecondMapping, negativeMapping, FirstMapping, anotherZeroMapping);
+            Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE ", StringComparison.Ordinal));
+
+            var unset = JsonSerializer.Serialize(new[] { new { id = Second.ToString(), sortNo = (int?)null } });
+            AssertError(await Write(client, fixture.Token, version, unset), "每个排序字段必须提供 ID 和排序号");
+            Assert.Equal(version, (await Load(client, fixture.Token)).Version);
+
+            var saved = await Write(client, fixture.Token, version, Batch((Second, -9), (negative, -8), (First, 0), (anotherZero, 0)));
+            Assert.Equal(200, saved.GetProperty("code").GetInt32());
+            AssertSort(fixture, Second, SecondMapping, 10);
+            AssertSort(fixture, negative, negativeMapping, 20);
+            AssertSort(fixture, First, FirstMapping, 30);
+            AssertSort(fixture, anotherZero, anotherZeroMapping, 40);
+        });
+
+    private static void AssertOrders(JsonElement data, params long[] expectedIds)
+    {
+        var rows = data.EnumerateArray().ToArray();
+        Assert.Equal(expectedIds.Select(id => id.ToString()), rows.Select(row => row.GetProperty("id").GetString()));
+        Assert.Equal(JsonValueKind.Null, rows[0].GetProperty("sortNo").ValueKind);
+        Assert.Equal(new[] { -8, 0, 0 }, rows.Skip(1).Select(row => row.GetProperty("sortNo").GetInt32()));
+    }
+
     /// <summary>原输入校验在项目事务前完成，原字段排序回执可直接定位需要修正的输入。</summary>
     [Fact]
     public Task Validation_uses_original_batch_messages_without_touching_columns() =>

@@ -380,9 +380,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 columnId = SqlRowStore.Text(column, "id"),
                 name = field.GetValueOrDefault("name") as string,
                 columnName = SqlRowStore.Text(column, "column_name"),
-                sortNo = column.GetValueOrDefault("sort_no") is { } sort
-                    ? (int?)Convert.ToInt32(sort, CultureInfo.InvariantCulture)
-                    : null,
+                sortNo = ColumnSortNo(column),
                 isInEdit = MetadataWorkbenchRules.StoredFlag(field.GetValueOrDefault("is_in_edit")),
                 detailGroupKey = SqlRowStore.Text(field, "detail_group_key")
             };
@@ -397,16 +395,36 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
     private static IReadOnlyList<Dictionary<string, object?>> FieldRows(PageScope scope)
     {
         var columns = scope.Columns.ToDictionary(row => SqlRowStore.Id(row));
-        return scope.Fields.OrderBy(row => Convert.ToInt32(columns[SqlRowStore.Id(row, "config_column_id")].GetValueOrDefault("sort_no") ?? 0, CultureInfo.InvariantCulture)).ThenBy(row => SqlRowStore.Id(row)).Select(row =>
-        {
-            var column = columns[SqlRowStore.Id(row, "config_column_id")];
-            var result = new Dictionary<string, object?> { ["id"] = SqlRowStore.Text(row, "id"), ["configColumnName"] = SqlRowStore.Text(column, "name"), ["configColumnColumnName"] = SqlRowStore.Text(column, "column_name"), ["sortNo"] = column.GetValueOrDefault("sort_no") ?? 0, ["detailGroupKey"] = SqlRowStore.Text(row, "detail_group_key") };
-            foreach (var (alias, physical) in MetadataWorkbenchRules.PageFlags) result[alias] = MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault(physical));
-            return result;
-        }).ToArray();
+        return scope.Fields.OrderBy(row => ColumnSortNo(columns[SqlRowStore.Id(row, "config_column_id")]))
+            .ThenBy(row => SqlRowStore.Id(row)).Select(row =>
+            {
+                var column = columns[SqlRowStore.Id(row, "config_column_id")];
+                var result = new Dictionary<string, object?>
+                {
+                    ["id"] = SqlRowStore.Text(row, "id"),
+                    ["configColumnName"] = SqlRowStore.Text(column, "name"),
+                    ["configColumnColumnName"] = SqlRowStore.Text(column, "column_name"),
+                    ["sortNo"] = ColumnSortNo(column),
+                    ["detailGroupKey"] = SqlRowStore.Text(row, "detail_group_key")
+                };
+                foreach (var (alias, physical) in MetadataWorkbenchRules.PageFlags) result[alias] = MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault(physical));
+                return result;
+            }).ToArray();
     }
+
     /// <summary>排序工作台不暴露连接或系统配置。</summary>
-    private static IReadOnlyList<Dictionary<string, object?>> ColumnRows(TableScope scope) => scope.Columns.OrderBy(row => Convert.ToInt32(row.GetValueOrDefault("sort_no") ?? 0, CultureInfo.InvariantCulture)).ThenBy(row => SqlRowStore.Id(row)).Select(row => new Dictionary<string, object?> { ["id"] = SqlRowStore.Text(row, "id"), ["name"] = SqlRowStore.Text(row, "name"), ["columnName"] = SqlRowStore.Text(row, "column_name"), ["sortNo"] = row.GetValueOrDefault("sort_no") ?? 0 }).ToArray();
+    private static IReadOnlyList<Dictionary<string, object?>> ColumnRows(TableScope scope) =>
+        scope.Columns.OrderBy(row => ColumnSortNo(row)).ThenBy(row => SqlRowStore.Id(row)).Select(row => new Dictionary<string, object?>
+        {
+            ["id"] = SqlRowStore.Text(row, "id"),
+            ["name"] = SqlRowStore.Text(row, "name"),
+            ["columnName"] = SqlRowStore.Text(row, "column_name"),
+            ["sortNo"] = ColumnSortNo(row)
+        }).ToArray();
+
+    /// <summary>保留 MySQL 升序的空值优先规则和原空排序号回显。</summary>
+    private static int? ColumnSortNo(IReadOnlyDictionary<string, object?> column) =>
+        column.GetValueOrDefault("sort_no") is { } value ? Convert.ToInt32(value, CultureInfo.InvariantCulture) : null;
 }
 
 /// <summary>显式解析工作台白名单；null、缺失与不合法类型不作隐式默认或脚本求值。</summary>
