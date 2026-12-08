@@ -107,6 +107,14 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 2026-12-08，145 项数据层与 136 项接管元数据和 CLI 回归通过。随包模型核对了 `config_page.where_sql` 的目标容量，源结构缺少生成服务读取的列时，预览会报告具体表和列。
 
+#### 配置选项字符列扩宽
+
+原 YZP V8 `66ce0752` 的 `config_column.align`、`column_length`、`match_type`，以及 `config_page.export_method`、`config_page_column.match_type` 为 `varchar(10)`，`config_column.column_type` 为 `varchar(20)`。接管预览按随包模型将容量不足的列扩至 `varchar(50)`，保留旧值、默认值、字符集、排序规则、注释和索引。
+
+当同一索引包含原 `is_copy` 等先行改型的字段时，扩宽预览会使用此前改型完成后的类型及字符集核对整组索引。离线夹具复现两种修改分别可以执行、组合后需要 800 字节的复合索引。在上限为 768 字节的结构中，预览明确指出索引并停止。正式旧库的页大小和索引结构仍在接管演练中按现场核对。
+
+2026-12-08，逐列核对原建表源和正式发布模型，147 项数据层与 136 项接管元数据和 CLI 回归通过。
+
 #### 自定义页面目录 ID 改型
 
 现场预览按主键读取旧 `config_custom_page.config_first_menu_id`，给出总行数、NULL 数、空串数、有效 ID 数和原值及预期值摘要。只在存在精确空字符串时生成清理语句，将这些值置为 NULL。支持原生正整数的完整十进制表示，发现空白文本、前导零、小数、零、负数或越界值时停止。已有目录 ID、普通索引、注释和其它列继续保留。字符串列的字符集和排序规则随数字改型移除。

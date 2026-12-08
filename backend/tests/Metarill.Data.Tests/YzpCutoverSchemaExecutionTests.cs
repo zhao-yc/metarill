@@ -116,6 +116,36 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Contains("`sql` text", fixture.Definition("config_button"));
     }
 
+    /// <summary>旧配置选项按发布长度扩宽，保留原列属性并能重复执行预览。</summary>
+    [Fact]
+    public async Task Yzp_cutover_widens_legacy_configuration_options()
+    {
+        var fixture = new CutoverFixture();
+        fixture.AddLegacyOptionWidths();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var options = review.Plan.Changes.Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
+        Assert.Equal(6, options.Length);
+        Assert.All(options, change => Assert.Contains("varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT '原配置选项'", change.Sql));
+        Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
+    /// <summary>同一复合索引同时包含 INT 改型和 VARCHAR 扩宽时，按最终类型校验整键。</summary>
+    [Fact]
+    public async Task Yzp_cutover_checks_option_width_and_text_conversion_in_the_same_key()
+    {
+        var fixture = new CutoverFixture(integerColumnOptions: true) { OptionsSmallPageIndex = true };
+        fixture.AddLegacyOptionWidths();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewYzpCutoverAsync(fixture.Published));
+        Assert.Contains("legacy_config_options", error.Message);
+        Assert.Contains("800", error.Message);
+        Assert.Equal(0, fixture.Provider.Ddl);
+    }
+
     /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
     [Fact]
     public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
@@ -263,7 +293,8 @@ public sealed partial class DescendingIndexSchemaTests
         internal int? FailAttempt { get; set; }
         internal int? ChangeOtherTableAt { get; set; }
         internal bool AuditSmallPageIndex { get; set; }
-        private readonly HashSet<(string Table, string Column)> legacyLongTextColumns = [];
+        internal bool OptionsSmallPageIndex { get; set; }
+        private readonly HashSet<(string Table, string Column)> legacyConfigurationCapacityColumns = [];
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
             bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false,
@@ -387,8 +418,22 @@ public sealed partial class DescendingIndexSchemaTests
             {
                 Field(table, column, "string", length: "longtext");
                 tables[table].Add(new(column, "text", Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "原条件"));
-                legacyLongTextColumns.Add((table, column));
+                legacyConfigurationCapacityColumns.Add((table, column));
             }
+        }
+
+        /// <summary>复刻 V8 的短配置列，附带一个可参与复合索引的旧字段。</summary>
+        internal void AddLegacyOptionWidths()
+        {
+            foreach (var (table, column, length) in new[] { ("config_column", "align", 10), ("config_column", "column_length", 10),
+                ("config_column", "column_type", 20), ("config_column", "match_type", 10), ("config_page", "export_method", 10),
+                ("config_page_column", "match_type", 10) })
+            {
+                Field(table, column, "string", length: "50");
+                tables[table].Add(new(column, $"varchar({length})", Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "原配置选项"));
+                legacyConfigurationCapacityColumns.Add((table, column));
+            }
+            tables["config_column"].Add(new("legacy_label", "varchar(100)", Charset: "utf8mb4", Collation: "utf8mb4_bin"));
         }
 
         private void Apply(string sql)
@@ -420,7 +465,7 @@ public sealed partial class DescendingIndexSchemaTests
             else if (table == "config_column" && OptionRows.ContainsKey(names[3]))
                 ApplyColumnOption(sql, names[3]);
             else if ((table, names[3]) is ("config_column", "insert_user_name" or "update_manager_real_name")
-                or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyLongTextColumns.Contains((table, names[3])))
+                or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
             {
                 var index = tables[table].FindIndex(column => column.Name == names[3]);
                 tables[table][index] = tables[table][index] with { Type = names[4].Trim().Split(' ')[0] };
@@ -439,6 +484,8 @@ public sealed partial class DescendingIndexSchemaTests
             var definitions = columns.Append("PRIMARY KEY (`id`)");
             var indexedAudit = AuditSmallPageIndex && name == "config_column";
             if (indexedAudit) definitions = definitions.Append("KEY `legacy_audit_names` (`insert_user_name`,`update_manager_real_name`)");
+            if (OptionsSmallPageIndex && name == "config_column")
+                definitions = definitions.Append("KEY `legacy_config_options` (`is_copy`,`column_type`,`legacy_label`)");
             return $"CREATE TABLE `{name}` (\n  " + string.Join(",\n  ", definitions) +
                 "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         }
@@ -456,7 +503,7 @@ public sealed partial class DescendingIndexSchemaTests
                 var result = Table("table_type", "engine", "row_format", "maxlen", "page_size");
                 var name = (string)parameters["@table"].Value!;
                 if (tables.ContainsKey(name))
-                    result.Rows.Add("BASE TABLE", "InnoDB", "Dynamic", 4, AuditSmallPageIndex ? 4096 : 16384);
+                    result.Rows.Add("BASE TABLE", "InnoDB", "Dynamic", 4, AuditSmallPageIndex || OptionsSmallPageIndex ? 4096 : 16384);
                 return result.CreateDataReader();
             }
             if (sql.StartsWith("SELECT COLUMN_NAME,COLUMN_TYPE", StringComparison.Ordinal))
@@ -483,6 +530,12 @@ public sealed partial class DescendingIndexSchemaTests
                 {
                     result.Rows.Add("legacy_audit_names", 1, 1, "insert_user_name", "A", DBNull.Value, "BTREE", "YES");
                     result.Rows.Add("legacy_audit_names", 1, 2, "update_manager_real_name", "A", DBNull.Value, "BTREE", "YES");
+                }
+                if (OptionsSmallPageIndex && sql.Split('`')[1] == "config_column")
+                {
+                    result.Rows.Add("legacy_config_options", 1, 1, "is_copy", "A", DBNull.Value, "BTREE", "YES");
+                    result.Rows.Add("legacy_config_options", 1, 2, "column_type", "A", DBNull.Value, "BTREE", "YES");
+                    result.Rows.Add("legacy_config_options", 1, 3, "legacy_label", "A", DBNull.Value, "BTREE", "YES");
                 }
                 return result.CreateDataReader();
             }

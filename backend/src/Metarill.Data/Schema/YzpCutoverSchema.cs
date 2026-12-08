@@ -9,6 +9,12 @@ public static partial class YzpCutoverSchema
     private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
     private static readonly string[] AuditNameColumns =
         ["insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name"];
+    // V8 的短配置列按随包模型扩宽，列名与实际用途绑定。
+    private static readonly HashSet<(string Table, string Column)> ConfigurationVarcharColumns =
+    [
+        ("config_column", "align"), ("config_column", "column_length"), ("config_column", "column_type"), ("config_column", "match_type"),
+        ("config_page", "export_method"), ("config_page_column", "match_type"),
+    ];
     // 旧 V8 建表中的条件及脚本列已在当前发布模型声明为 LONGTEXT。
     private static readonly HashSet<(string Table, string Column)> ConfigurationTextColumns =
     [
@@ -203,13 +209,15 @@ public static partial class YzpCutoverSchema
             if (FoundationTables.Contains(target.Name) || !actualTables.TryGetValue(target.Name, out var existing)) continue;
             var model = models[target.Name];
             var auditNames = model.Columns.Where(column => AuditNameColumns.Contains(column.Name))
-                .Select(column => ExpandAuditName(existing, column)).OfType<ColumnSchema>();
+                .Select(column => ExpandVarchar(existing, column, required: false)).OfType<ColumnSchema>();
+            var configurationOptions = model.Columns.Where(column => ConfigurationVarcharColumns.Contains((target.Name, column.Name)))
+                .Select(column => ExpandVarchar(existing, column, required: true)).OfType<ColumnSchema>();
             var configurationText = model.Columns.Where(column => ConfigurationTextColumns.Contains((target.Name, column.Name)))
                 .Select(column => ExpandConfigurationText(existing, column)).OfType<ColumnSchema>();
-            List<ColumnSchema> widths = [.. auditNames, .. configurationText];
+            List<ColumnSchema> widths = [.. auditNames, .. configurationOptions, .. configurationText];
             if (existing.Name == manager.Name && currentLength < targetLength) widths.Add(desiredPassword);
             if (widths.Count == 0) continue;
-            AddColumnWidenings(existing, widths);
+            AddColumnWidenings(existing, target, widths);
             desired[i] = target with
             {
                 Columns = [.. target.Columns.Where(column => !widths.Any(widened => widened.Name == column.Name)), .. widths]
@@ -221,12 +229,19 @@ public static partial class YzpCutoverSchema
         IReadOnlyList<SchemaChange> Compare(TableSchema expected) =>
             MySqlSchemaPlanner.Compare(current, new DatabaseSchema(current.Database, [expected]));
 
-        void AddColumnWidenings(TableSchema existing, IReadOnlyList<ColumnSchema> targets)
+        void AddColumnWidenings(TableSchema existing, TableSchema desiredColumns, IReadOnlyList<ColumnSchema> widths)
         {
-            // 同表多列进入同一次比较，让索引长度检查使用扩宽后的整组列。
-            var target = new TableSchema(existing.Name, targets);
-            var edits = Compare(target);
-            if (edits.Count != targets.Count || edits.Any(edit => edit.Kind != "widenColumn" || edit.Column is null))
+            // 引用和配置改型排在扩宽之前。索引预检以完成这些改型后的类型和字符集为基础。
+            var convertedNames = statements.Where(change => change.Table == existing.Name && IsReferenceConversion(change))
+                .Select(change => change.Column!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var staged = existing with
+            {
+                Columns = existing.Columns.Select(column => convertedNames.Contains(column.Name)
+                    ? RequiredColumn(desiredColumns, column.Name) : column).ToArray(),
+            };
+            var target = new TableSchema(existing.Name, widths);
+            var edits = MySqlSchemaPlanner.Compare(current with { Tables = [staged] }, new DatabaseSchema(current.Database, [target]));
+            if (edits.Count != widths.Count || edits.Any(edit => edit.Kind != "widenColumn" || edit.Column is null))
                 throw new InvalidOperationException($"旧表 {existing.Name} 未生成预期的安全扩宽计划。");
             foreach (var edit in edits)
             {
@@ -246,14 +261,15 @@ public static partial class YzpCutoverSchema
         }
     }
 
-    /// <summary>按实际旧列保留原可空性和默认值，仅调整已发布审计列的 VARCHAR 容量。</summary>
-    private static ColumnSchema? ExpandAuditName(TableSchema existing, ColumnSchema published)
+    /// <summary>按实际旧列保留原可空性和默认值，已达到发布容量的 VARCHAR 无需改动。</summary>
+    private static ColumnSchema? ExpandVarchar(TableSchema existing, ColumnSchema published, bool required)
     {
-        var stored = existing.Columns.SingleOrDefault(column => column.Name == published.Name);
+        var stored = required ? RequiredColumn(existing, published.Name)
+            : existing.Columns.SingleOrDefault(column => column.Name == published.Name);
         if (stored is null) return null;
         if (stored.Generated || stored.PrimaryKey || !TryVarcharLength(stored.StoreType, out var oldLength) ||
             !TryVarcharLength(published.StoreType, out var targetLength))
-            throw new InvalidOperationException($"旧审计列 {existing.Name}.{stored.Name} 不是可安全扩宽的 VARCHAR。");
+            throw new InvalidOperationException($"旧字符列 {existing.Name}.{stored.Name} 不是可安全扩宽的 VARCHAR。");
         return oldLength < targetLength ? stored with { StoreType = published.StoreType } : null;
     }
 
