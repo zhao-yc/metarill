@@ -11,6 +11,7 @@ namespace Metarill.Cli;
 /// <summary>将原对象校验后复制为现有文件服务可直接读取的本地对象键。</summary>
 internal static partial class YzpCutoverFileObjects
 {
+    internal const int LegacyDisplayNameCapacity = 500;
     internal sealed record Roots(string Target, string? LegacyLocal = null, string? Export = null);
     internal sealed record Fields(string? Name, string? ContentType, long? Size, long? OwnerId, string? StorageKey, string? Sha256);
     internal sealed record LegacyFile(string Id, string Project, string Status, string Provider, string AccessMode,
@@ -86,7 +87,7 @@ internal static partial class YzpCutoverFileObjects
     private static string RequireLegacyDisplayName(LegacyFile row)
     {
         var name = row.Name;
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name is "." or ".." ||
+        if (string.IsNullOrWhiteSpace(name) || name.EnumerateRunes().Count() > LegacyDisplayNameCapacity || name is "." or ".." ||
             name.IndexOfAny(['/', '\\']) >= 0 || name.Any(char.IsControl))
             throw Invalid(row, "旧文件显示名称无效");
         return name;

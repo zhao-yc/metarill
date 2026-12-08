@@ -10,6 +10,7 @@ public static partial class YzpCutoverSchema
     private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
     private static readonly string[] AuditNameColumns =
         ["insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name"];
+    private static readonly (string Table, string Column) LegacyFileDisplayName = ("yz_file_library", "name");
     // V8 的短配置列按随包模型扩宽，列名与实际用途绑定。
     private static readonly HashSet<(string Table, string Column)> ConfigurationVarcharColumns =
     [
@@ -115,8 +116,9 @@ public static partial class YzpCutoverSchema
                 var expected = RequiredColumn(model, column);
                 var stored = existing.Columns.SingleOrDefault(candidate => candidate.Name == column);
                 if (stored is null) return expected with { Nullable = true };
+                var expandable = AuditNameColumns.Contains(column) || (table, column) == LegacyFileDisplayName;
                 if (stored.Generated || stored.PrimaryKey || stored.StoreType != expected.StoreType &&
-                    (!AuditNameColumns.Contains(column) || !TryVarcharLength(stored.StoreType, out _) || !TryVarcharLength(expected.StoreType, out _)))
+                    !(expandable && TryVarcharLength(stored.StoreType, out _) && TryVarcharLength(expected.StoreType, out _)))
                     throw new InvalidOperationException($"文件库字段 {table}.{column} 与发布模型有差异，需先核对。");
                 return stored;
             }).ToArray());
@@ -205,13 +207,14 @@ public static partial class YzpCutoverSchema
         var managerPlan = desired.FindIndex(table => table.Name == manager.Name);
         desired[managerPlan] = desired[managerPlan] with { Columns = [.. desired[managerPlan].Columns, desiredPassword] };
 
-        // 审计与配置写入使用发布模型的容量，按同表核对受管旧列的扩宽。
+        // 审计、文件显示名与配置写入使用发布模型的容量，按同表核对受管旧列的扩宽。
         for (var i = 0; i < desired.Count; i++)
         {
             var target = desired[i];
             if (FoundationTables.Contains(target.Name) || !actualTables.TryGetValue(target.Name, out var existing)) continue;
             var model = models[target.Name];
-            var auditNames = model.Columns.Where(column => AuditNameColumns.Contains(column.Name))
+            var optionalVarchars = model.Columns.Where(column => AuditNameColumns.Contains(column.Name) ||
+                    (target.Name, column.Name) == LegacyFileDisplayName)
                 .Select(column => ExpandVarchar(existing, column, required: false)).OfType<ColumnSchema>();
             var configurationOptions = model.Columns.Where(column => ConfigurationVarcharColumns.Contains((target.Name, column.Name)))
                 .Select(column => ExpandVarchar(existing, column, required: true)).OfType<ColumnSchema>();
@@ -219,7 +222,7 @@ public static partial class YzpCutoverSchema
                 .Select(column => ExpandConfigurationText(existing, column)).OfType<ColumnSchema>();
             var auditTimes = model.Columns.Where(column => AuditTimeTables.Contains(target.Name) && IsAuditTime(column.Name))
                 .Select(column => ExpandAuditTime(existing, column)).OfType<ColumnSchema>();
-            List<ColumnSchema> widths = [.. auditNames, .. configurationOptions, .. configurationText, .. auditTimes];
+            List<ColumnSchema> widths = [.. optionalVarchars, .. configurationOptions, .. configurationText, .. auditTimes];
             if (existing.Name == manager.Name && currentLength < targetLength) widths.Add(desiredPassword);
             if (widths.Count == 0) continue;
             AddColumnWidenings(existing, target, widths);

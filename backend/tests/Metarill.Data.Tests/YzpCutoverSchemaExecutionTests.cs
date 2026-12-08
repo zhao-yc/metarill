@@ -314,10 +314,34 @@ public sealed partial class DescendingIndexSchemaTests
             Assert.Equal("addColumn", change.Kind);
             Assert.EndsWith(" NULL", change.Sql, StringComparison.Ordinal);
         });
+        Assert.Contains(files, change => change.Column == "name" && change.Sql.Contains("`name` varchar(500)", StringComparison.Ordinal));
         Assert.Equal(37, (await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).AppliedStatements);
         Assert.Contains("`object_key` varchar(500)", fixture.Definition("yz_file_library"));
         Assert.Contains("`parent_id` bigint", fixture.Definition("yz_file_library_folder"));
         Assert.Contains("`source_config_page_id` bigint", fixture.Definition("yz_file_ref"));
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
+    /// <summary>扩宽旧接管列时保留原定义，并在独立预览核对无剩余差异。</summary>
+    [Fact]
+    public async Task Yzp_cutover_widens_an_existing_file_name_without_changing_its_other_attributes()
+    {
+        var fixture = new CutoverFixture();
+        fixture.SetLegacyFileNameWidth(255);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var edit = Assert.Single(review.Plan.Changes, change => change.Table == "yz_file_library");
+        Assert.Equal("widenColumn", edit.Kind);
+        const string declaration = "`name` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT '旧名' COMMENT '原文件名'";
+        Assert.Equal("ALTER TABLE `yz_file_library` MODIFY COLUMN " + declaration, edit.Sql);
+
+        await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
+        Assert.Contains(declaration, fixture.Definition("yz_file_library"));
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+
+        fixture.SetLegacyFileNameWidth(600);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
     }
 
@@ -396,7 +420,7 @@ public sealed partial class DescendingIndexSchemaTests
         {
             var fields = new Dictionary<string, (string Name, string Type, string Length)[]>
             {
-                ["yz_file_library"] = [("name", "string", "255"), ("content_type", "string", "150"), ("size", "int64", ""),
+                ["yz_file_library"] = [("name", "string", "500"), ("content_type", "string", "150"), ("size", "int64", ""),
                     ("storage_key", "string", "100"), ("owner_id", "int64", ""), ("sha256", "string", "64"), ("upload_expires_at", "datetime", "")],
                 ["yz_file_library_folder"] = [("parent_folder_id", "int64", ""), ("owner_id", "int64", "")],
                 ["yz_file_ref"] = [("page_id", "int64", ""), ("record_id", "int64", ""), ("field_name", "string", "100")],
@@ -422,6 +446,14 @@ public sealed partial class DescendingIndexSchemaTests
                 LogicalType = type, IsDbNotNull = required ? 1 : 0, ColumnLength = length, DefaultValue = defaultValue });
 
         internal void AddUnexpectedColumn() => tables["config_first_menu"].Add(new("legacy_change", "int"));
+
+        /// <summary>模拟已有接管别名列，并保留实际 DDL 中的默认值、排序规则及注释。</summary>
+        internal void SetLegacyFileNameWidth(int width)
+        {
+            var columns = tables["yz_file_library"];
+            var index = columns.FindIndex(column => column.Name == "name");
+            columns[index] = new("name", $"varchar({width})", Charset: "utf8mb4", Collation: "utf8mb4_bin", Default: "旧名", Comment: "原文件名");
+        }
 
         /// <summary>使用原表已有的可空或必填定义，同时保留一个已较宽的审计列和普通名称。</summary>
         internal void AddLegacyAuditWidthColumns()
@@ -547,7 +579,7 @@ public sealed partial class DescendingIndexSchemaTests
                 columns[index] = column with { Type = "datetime(6)", Default = column.Default is null ? null : "CURRENT_TIMESTAMP(6)" };
             }
             else if ((table, names[3]) is ("config_column", "insert_user_name" or "update_manager_real_name")
-                or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
+                or ("yz_file_library", "name" or "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
             {
                 var index = tables[table].FindIndex(column => column.Name == names[3]);
                 var type = names[4].Trim().Split(' ')[0];

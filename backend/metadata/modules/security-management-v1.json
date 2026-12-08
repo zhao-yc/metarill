@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "moduleId": "security-management-v1",
   "sources": {
-    "platformSha256": "03d1e50eb1ce678b5cbfc4215cb544d7ab5daee8c964c4c99dddd8a267301f92",
+    "platformSha256": "be5f18cfdb2c653bee081d8ccdfa1c18425d539566a20e0327fe2d16e9d07323",
     "securitySha256": "2039e95b7f2fc4ac332a667d7beaae3e4dc296745a4d5aae1a8091892f38e8f6",
-    "filesSha256": "0f07b499c3bad6e2e11b9f57265c620531a26b9ce7fc6aba526f906d2fd5565c"
+    "filesSha256": "a51b264cccdfd58660a5d735c22a9d687a00aa773868799fe50b31eab633f0fd"
   },
   "files": {
     "schemaVersion": 1,
@@ -185,7 +185,7 @@
         "sortNo": 100,
         "logicalType": "string",
         "isDbNotNull": 1,
-        "columnLength": "255",
+        "columnLength": "500",
         "defaultValue": ""
       },
       {

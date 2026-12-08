@@ -125,10 +125,18 @@ internal static class YzpCutoverFileCommand
                     throw new InvalidOperationException("指定项目不存在或已删除。");
             await YzpCutoverDataCommand.RequireSnapshotTableAsync("yz_file_library", connection, transaction, provider, token);
             var columns = new HashSet<string>(StringComparer.Ordinal);
-            await using (var shape = Command("SELECT COLUMN_NAME FROM information_schema.COLUMNS " +
+            long nameCapacity = 0;
+            await using (var shape = Command("SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS " +
                 "WHERE TABLE_SCHEMA=DATABASE() AND BINARY TABLE_NAME='yz_file_library'"))
             await using (var reader = await shape.ExecuteReaderAsync(token))
-                while (await reader.ReadAsync(token)) columns.Add(reader.GetString(0));
+            {
+                while (await reader.ReadAsync(token))
+                {
+                    var column = reader.GetString(0);
+                    columns.Add(column);
+                    if (column == "name" && !reader.IsDBNull(1)) nameCapacity = reader.GetInt64(1);
+                }
+            }
             if (LegacyColumns.All(column => !columns.Contains(column))) return [];
             if (Projection.Split(',').Any(column => !columns.Contains(column)))
                 throw new InvalidOperationException("文件库接管字段不完整，请先完成结构预览与补列。");
@@ -138,6 +146,9 @@ internal static class YzpCutoverFileCommand
                 "AND CAST(yz_project_id AS BINARY)=CAST(@p0 AS BINARY) AND delete_no IS NULL AND " + LegacyReady + " ORDER BY id" + LockClause, project);
             await using var files = await command.ExecuteReaderAsync(token);
             while (await files.ReadAsync(token)) rows.Add(Read(files));
+            // 目标列先具备完整容量，再审核或复制正文，避免长显示名在末段导致整批失败。
+            if (rows.Count != 0 && nameCapacity < LegacyDisplayNameCapacity)
+                throw new InvalidOperationException("文件库显示名称列 yz_file_library.name 容量不足，请先完成结构预览与扩宽。");
             if (rows.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != rows.Count)
                 throw new InvalidOperationException("旧文件库含重复的文件 ID。");
             return rows;

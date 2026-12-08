@@ -18522,7 +18522,7 @@
       "sortNo": 100,
       "logicalType": "string",
       "isDbNotNull": 1,
-      "columnLength": "255",
+      "columnLength": "500",
       "defaultValue": ""
     },
     {

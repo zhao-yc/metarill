@@ -175,7 +175,8 @@ for(const [table,previous] of [[sessionTable,'token_hash'],[grantTable,'refresh_
  columns.splice(columns.findIndex(c=>c.configTableId===table.id&&c.columnName===previous)+1,0,digest);
 }
 newTable('sys_agent_task','Agent请求任务',[['account_id','账号','int64',false],['project_id','项目','int64',false],['request_id','请求标识','string',false,'36'],['capability','能力','string',false,'150'],['request_hash','请求摘要','string',false,'64'],['status','状态','string',false,'20'],['outcome','结果状态','string',false,'20'],['result_id','结果标识','int64'],['http_status','HTTP状态','int32'],['business_code','业务状态','int32'],['expires_at','过期时间','datetime',false]]);
-newTable('yz_file_library','文件库',[['name','名称','string',false,'255'],['content_type','文件类型','string',false,'150'],['size','文件大小','int64',false],['storage_key','存储标识','string',false,'100'],['access_mode','访问模式','string',false,'20'],['status','文件状态','string',false,'20'],['owner_id','所有者','int64',false],['folder_id','文件夹','int64'],['yz_project_id','项目','int64',false],['sha256','校验摘要','string',true,'64']]);
+// 旧 YZP 分步上传的显示名可写满 original_name 的 500 字符，接管后继续按原值保存。
+newTable('yz_file_library','文件库',[['name','名称','string',false,'500'],['content_type','文件类型','string',false,'150'],['size','文件大小','int64',false],['storage_key','存储标识','string',false,'100'],['access_mode','访问模式','string',false,'20'],['status','文件状态','string',false,'20'],['owner_id','所有者','int64',false],['folder_id','文件夹','int64'],['yz_project_id','项目','int64',false],['sha256','校验摘要','string',true,'64']]);
 newTable('yz_file_library_folder','文件夹',[['name','名称','string',false,'100'],['parent_folder_id','上级','int64'],['owner_id','所有者','int64',false],['yz_project_id','项目','int64',false]]);
 newTable('yz_file_ref','文件引用',[['file_id','文件','int64',false],['page_id','页面','int64',false],['record_id','记录','int64',false],['field_name','字段','string',false,'100'],['yz_project_id','项目','int64',false]]);
 for(const c of columns) {

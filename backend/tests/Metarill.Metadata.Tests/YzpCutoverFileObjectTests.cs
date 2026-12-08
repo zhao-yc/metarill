@@ -70,6 +70,24 @@ public sealed class YzpCutoverFileObjectTests
         Assert.Throws<BusinessRuleException>(() => FileValidation.RequireName(name));
     }
 
+    /// <summary>原分步上传按旧物理列容量保存展示名，包括 MySQL 按单字符计算的 Unicode 补充字符。</summary>
+    [Fact]
+    public async Task Legacy_display_name_accepts_the_full_500_character_storage_capacity()
+    {
+        using var fixture = new Files();
+        var name = new string('单', 495) + "📄.png";
+        var row = Row("local", "PUBLIC", "PUBLIC") with { Name = name };
+        fixture.WriteLocal("PUBLIC", Body);
+
+        var prepared = await PrepareAsync(Identity, row, fixture.Roots, default);
+
+        Assert.Equal(name, prepared.Target.Name);
+        Assert.Throws<BusinessRuleException>(() => FileValidation.RequireName(name));
+        var oversized = row with { Name = "单" + name };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => PrepareAsync(Identity, oversized, fixture.Roots, default));
+        Assert.Contains(FileId, error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>路径分隔符及控制字符不得作为旧文件显示名，错误定位到安全的文件 ID。</summary>
     [Theory]
     [InlineData("目录/文件.png")]
