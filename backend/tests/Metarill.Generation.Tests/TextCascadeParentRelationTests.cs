@@ -3688,7 +3688,7 @@ public sealed class TextCascadeParentRelationTests
         var owner=model.Tables.Single(item=>item.Source.Id=="2");
         var result=DatabaseCheckboxCompilation.Resolve(model,owner,Assert.Single(owner.Pages),owner.Columns.Single(field=>field.Source.Id=="706"));
         Assert.Null(result.Definition);
-        Assert.Contains("显式目标页必须已开放该字段",result.Reason);
+        Assert.Equal("数据库复选尚未支持：页级名称须沿用同一固定关系，实际目标页必须开放并证明显示字段。",result.Reason);
     }
 
     /// <summary>字典页公开简称时，冗余来源仍显式声明独立物理副本。</summary>
