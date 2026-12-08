@@ -79,12 +79,15 @@ public sealed partial class SchemaService
             references.SingleOrDefault(review => review.Table == column.Table && review.Column == column.Column)?.Values;
     }
 
-    /// <summary>借用模板切换已持有表元数据锁的目标事务，只读核对发布结构并拒绝任何待补的基础表。</summary>
-    internal async Task VerifyYzpCutoverFoundationsAsync(DbTransaction transaction, DatabaseSchema expected, CancellationToken token)
+    /// <summary>借用已持有元数据锁的目标事务，只读核对基础表。显式切换还重算完整结构计划。</summary>
+    internal async Task VerifyYzpCutoverFoundationsAsync(DbTransaction transaction, DatabaseSchema expected, CancellationToken token,
+        MetadataCatalog? publishedPhysicalModel = null)
     {
         EnsureMySql();
         var connection = transaction.Connection ?? throw new InvalidOperationException("缺少模板切换的目标事务连接。");
-        var current = await ReadSchemaAsync(connection, expected.Tables.Select(table => table.Name).ToArray(), token,
+        var expectedNames = expected.Tables.Select(table => table.Name);
+        var tableNames = publishedPhysicalModel is null ? expectedNames : expectedNames.Union(YzpCutoverSchema.TableNames, StringComparer.Ordinal);
+        var current = await ReadSchemaAsync(connection, tableNames.ToArray(), token,
             transaction, requireExactNames: true);
         foreach (var table in expected.Tables)
         {
@@ -98,6 +101,14 @@ public sealed partial class SchemaService
                 YzpCutoverSchema.VerifyRoleStorageReady(table, actual);
             else
                 _ = YzpCutoverSchema.CompareFoundation(current, table, actual);
+        }
+        if (publishedPhysicalModel is null) return;
+
+        var plan = YzpCutoverSchema.Build(current, publishedPhysicalModel);
+        if (plan.Changes.FirstOrDefault() is { } pending)
+        {
+            var name = pending.Column is null ? pending.Table : $"{pending.Table}.{pending.Column}";
+            throw new InvalidOperationException($"仍有 {plan.Changes.Count} 项接管结构变更未执行，首项为 {name}。请先完成结构接管再切换模板。");
         }
     }
 

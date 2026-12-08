@@ -6,6 +6,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Schema;
+using Metarill.Runtime;
 using Metarill.Runtime.Agent;
 using MySqlConnector;
 using static Metarill.Cli.YzpCutoverFileObjects;
@@ -24,6 +25,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
     private const string SecurityCatalogResource = "Metarill.Cli.CutoverSecurityCatalog.json";
     private const string PlatformCatalogResource = "Metarill.Cli.CutoverPlatformCatalog.json";
+    private const string FileCatalogResource = "Metarill.Cli.CutoverFileCatalog.json";
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
     [
         ("config_column.logical_type",
@@ -65,9 +67,10 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
                 .Concat(YzpCutoverFileRelations.Tables.Select(shape => shape.Table));
             if (plan.SwitchTemplateVersion || plan.LegacyColumnTypes is not null) tables = tables.Concat(LegacyMetadataTables);
             if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
-            foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            var lockedTables = tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            foreach (var table in lockedTables)
                 await RequireWritableTableAsync(table, token);
-            if (plan.SwitchTemplateVersion) unavailableRuntimeTables = await ReadUnavailableRuntimeTablesAsync(token);
+            if (plan.SwitchTemplateVersion) unavailableRuntimeTables = await VerifyTemplateStructureAsync(lockedTables, token);
             else await schemas.VerifyYzpCutoverFoundationsAsync(transaction, new(connection.Database, [PublishedMenuSchema()]), token);
             await RequireWorkbenchColumnsAsync(token);
             if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerStorageAsync(token);
@@ -128,12 +131,13 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
     }
 
-    /// <summary>复用旧账号及角色表已有的元数据锁，并以零行查询锁定新增运行时表，不读取认证记录。</summary>
-    private async Task<IReadOnlyList<string>> ReadUnavailableRuntimeTablesAsync(CancellationToken token)
+    /// <summary>补齐固定结构清单的元数据锁，在同一事务确认基础表及原结构计划已经就绪。</summary>
+    private async Task<IReadOnlyList<string>> VerifyTemplateStructureAsync(IReadOnlyList<string> lockedTables, CancellationToken token)
     {
         var expected = TemplateSwitchSchema(plan.Project, connection.Database);
         var unavailable = new List<string>();
-        foreach (var table in expected.Tables.Select(item => item.Name).Except(TargetTables, StringComparer.Ordinal))
+        var foundationNames = expected.Tables.Select(item => item.Name).ToArray();
+        foreach (var table in foundationNames.Except(lockedTables, StringComparer.Ordinal))
         {
             try
             {
@@ -144,18 +148,22 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
                 unavailable.Add(table);
             }
         }
-        if (unavailable.Count == 0)
-            await schemas.VerifyYzpCutoverFoundationsAsync(transaction, expected, token);
+        if (unavailable.Count != 0) return unavailable;
+        foreach (var table in YzpCutoverSchema.TableNames.Except(lockedTables, StringComparer.Ordinal)
+            .Except(foundationNames, StringComparer.Ordinal))
+        {
+            try { await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token); }
+            catch (MySqlException error) when (error.ErrorCode == MySqlErrorCode.NoSuchTable)
+            { throw new InvalidOperationException($"结构清单缺少表 {table}，请先完成结构接管。"); }
+        }
+        await schemas.VerifyYzpCutoverFoundationsAsync(transaction, expected, token, PublishedPhysicalModel());
         return unavailable;
     }
 
     /// <summary>切换所需结构来自随包模型，项目目录不能改写这些定义。</summary>
     internal static DatabaseSchema TemplateSwitchSchema(string project, string database)
     {
-        using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(SecurityCatalogResource) ??
-            throw new InvalidOperationException("当前 CLI 缺少模板切换所需的安全发布模型。");
-        var security = JsonSerializer.Deserialize<MetadataCatalog>(stream, YzpCutoverDataCommand.Json) ??
-            throw new InvalidOperationException("当前 CLI 的安全发布模型为空。");
+        var security = ReadPublishedCatalog(SecurityCatalogResource);
         var securityTables = MySqlSchemaPlanner.Compile(security, database).Tables;
         var account = securityTables.Single(table => table.Name == YzpCutoverSchema.AccountTable);
         var role = securityTables.Single(table => table.Name == YzpCutoverSchema.RoleTable);
@@ -169,12 +177,25 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     /// <summary>菜单迁移和模板切换共用同一份平台菜单列及索引定义。</summary>
     private static TableSchema PublishedMenuSchema()
     {
-        using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(PlatformCatalogResource) ??
-            throw new InvalidOperationException("当前 CLI 缺少单表菜单的发布模型。");
-        var platform = JsonSerializer.Deserialize<MetadataCatalog>(stream, YzpCutoverDataCommand.Json) ??
-            throw new InvalidOperationException("当前 CLI 的平台发布模型为空。");
+        var platform = ReadPublishedCatalog(PlatformCatalogResource);
         var menu = platform.ConfigTables.Single(table => table.TableName == YzpCutoverSchema.MenuTable);
         return MySqlSchemaPlanner.CompileTable(platform, menu);
+    }
+
+    /// <summary>与原结构接管一样按平台、文件、安全及 Agent 目录合成物理定义。</summary>
+    internal static MetadataCatalog PublishedPhysicalModel()
+    {
+        var platform = ReadPublishedCatalog(PlatformCatalogResource);
+        var models = new ProjectPhysicalModels(ReadPublishedCatalog(FileCatalogResource), ReadPublishedCatalog(SecurityCatalogResource), platform);
+        return models.Compose(platform);
+    }
+
+    private static MetadataCatalog ReadPublishedCatalog(string resource)
+    {
+        using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(resource) ??
+            throw new InvalidOperationException("当前 CLI 缺少旧库接管所需的随包发布模型。");
+        return JsonSerializer.Deserialize<MetadataCatalog>(stream, YzpCutoverDataCommand.Json) ??
+            throw new InvalidOperationException("当前 CLI 的随包发布模型为空。");
     }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>

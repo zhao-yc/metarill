@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Data;
 using System.Globalization;
 using Metarill.Data.Schema;
 using Xunit;
@@ -7,6 +8,45 @@ namespace Metarill.Data.Tests;
 
 public sealed partial class DescendingIndexSchemaTests
 {
+    /// <summary>已安装基础表时，仍要挡住剩余的旧长关联列，直到原结构计划执行完成。</summary>
+    [Fact]
+    public async Task Yzp_template_switch_requires_the_entire_structure_plan_to_be_finished()
+    {
+        var fixture = new CutoverFixture(textPlatformReferences: true);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var initial = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.True((await service.ApplyYzpCutoverAsync(initial.Plan, initial.Confirmation)).Succeeded);
+        var menu = MySqlSchemaPlanner.Compile(fixture.Published, session.Options.ExpectedDatabase).Tables
+            .Single(table => table.Name == "config_menu");
+        DatabaseSchema foundations = new(session.Options.ExpectedDatabase, [menu]);
+        await VerifyAsync(switching: true);
+
+        fixture.SetExistingColumnType("config_page", "config_table_id", "varchar(50)");
+        await VerifyAsync(switching: false);
+        var writes = fixture.Provider.Ddl;
+        var commits = fixture.Provider.Commits;
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyAsync(switching: true));
+        Assert.Contains("config_page.config_table_id", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(writes, fixture.Provider.Ddl);
+        Assert.Equal(commits, fixture.Provider.Commits);
+
+        var remainder = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var conversion = Assert.Single(remainder.Plan.Changes, change => change.Kind == "convertPlatformReferenceId");
+        Assert.Equal("config_table_id", conversion.Column);
+        Assert.True((await service.ApplyYzpCutoverAsync(remainder.Plan, remainder.Confirmation)).Succeeded);
+        await VerifyAsync(switching: true);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+
+        async Task VerifyAsync(bool switching)
+        {
+            await using var connection = fixture.Provider.CreateConnection(session.Options);
+            await connection.OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+            await service.VerifyYzpCutoverFoundationsAsync(transaction, foundations, default, switching ? fixture.Published : null);
+        }
+    }
+
     /// <summary>平台旧引用和子页排序号可一起改型，保留长 ID、可空性及原注释。</summary>
     [Fact]
     public async Task Yzp_platform_references_preserve_bigint_precision_and_required_columns()

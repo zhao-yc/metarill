@@ -20,6 +20,15 @@ public sealed class YzpCutoverSchemaTests
     private static readonly Lazy<TableSchema> PublishedLoginAuditTable = new(() =>
         MySqlSchemaPlanner.Compile(PlatformModel(), LegacyDatabase).Tables.Single(table => table.Name == "yz_manager_log"));
 
+    /// <summary>随包的切换前检和源码结构接管生成同一实体、字段及索引指纹。</summary>
+    [Fact]
+    public void Template_switch_uses_the_same_physical_model_as_structure_upgrade()
+    {
+        var published = MySqlSchemaPlanner.Compile(YzpCutoverMySqlTarget.PublishedPhysicalModel(), LegacyDatabase);
+        var source = MySqlSchemaPlanner.Compile(PlatformModel(), LegacyDatabase);
+        Assert.Equal(MySqlSchemaPlanner.Fingerprint(source), MySqlSchemaPlanner.Fingerprint(published));
+    }
+
     /// <summary>用实际发布模型编译差异。旧表及其额外业务字段不进入变更清单。</summary>
     [Fact]
     public void Legacy_snapshot_reports_only_the_known_foundation_gaps()

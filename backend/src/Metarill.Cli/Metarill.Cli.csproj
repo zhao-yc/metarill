@@ -4,6 +4,7 @@
   <ItemGroup>
     <EmbeddedResource Include="../../metadata/security.json" LogicalName="Metarill.Cli.CutoverSecurityCatalog.json" WithCulture="false" />
     <EmbeddedResource Include="../../metadata/platform.json" LogicalName="Metarill.Cli.CutoverPlatformCatalog.json" WithCulture="false" />
+    <EmbeddedResource Include="../../metadata/files.json" LogicalName="Metarill.Cli.CutoverFileCatalog.json" WithCulture="false" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../Metarill.Generation/Metarill.Generation.csproj" /><ProjectReference Include="../Metarill.Runtime/Metarill.Runtime.csproj" /></ItemGroup>
 </Project>

@@ -951,8 +951,12 @@ public sealed partial class DescendingIndexSchemaTests
 
         /// <summary>仅更换合成账号列的物理类型，原默认和注释随结构升级验证。</summary>
         internal void SetAccountStorageType(string field, string type)
+            => SetExistingColumnType("yz_manager", field, type);
+
+        /// <summary>模拟结构漂移时保留该实体列原有空值、注释及默认信息。</summary>
+        internal void SetExistingColumnType(string table, string field, string type)
         {
-            var columns = tables["yz_manager"];
+            var columns = tables[table];
             var index = columns.FindIndex(column => column.Name == field);
             columns[index] = columns[index] with { Type = type };
         }

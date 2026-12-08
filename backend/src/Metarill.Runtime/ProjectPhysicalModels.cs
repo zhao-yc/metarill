@@ -12,8 +12,10 @@ public sealed class ProjectPhysicalModels
     /// <summary>普通应用仅允许严格物理合成，JSON中的项目标识不能开启平台例外。</summary>
     public ProjectPhysicalModels(MetadataCatalog files,MetadataCatalog security){this.files=Clone(files);this.security=Clone(security);}
     /// <summary>仅平台宿主显式装配真实发布目录；保存副本，后续调用者改写输入不能扩大允许页面。</summary>
-    public ProjectPhysicalModels(MetadataCatalog files,MetadataCatalog security,MetadataRegistry registry):this(files,security)
-    {platform=Clone(registry.Platform);}
+    public ProjectPhysicalModels(MetadataCatalog files,MetadataCatalog security,MetadataRegistry registry):this(files,security,registry.Platform){}
+    /// <summary>离线接管 CLI 从自身随包资源装配同一份可信平台目录。</summary>
+    internal ProjectPhysicalModels(MetadataCatalog files,MetadataCatalog security,MetadataCatalog publishedPlatform):this(files,security)
+    {platform=Clone(publishedPlatform);}
     /// <summary>结构只形成独立模型；平台原管理页先校验归属后暂离物理合成，保留表/字段/索引仍执行原严格检查。</summary>
     public MetadataCatalog Compose(MetadataCatalog application)
     {
