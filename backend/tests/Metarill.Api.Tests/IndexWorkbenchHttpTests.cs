@@ -142,6 +142,46 @@ public sealed class IndexWorkbenchHttpTests
             Assert.All(index.GetProperty("columns").EnumerateArray(), column => Assert.Equal("DESC", column.GetProperty("sortDirection").GetString()));
         });
 
+    /// <summary>删除失败沿用原索引提示，并回滚已注销的字段与审计值。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Delete_index_write_rejection_returns_original_message_and_rolls_back(bool failIndexRow) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var version = await ReadVersion(client, fixture.Token);
+            var childWrites = 0;
+            fixture.Provider.ReturnsZeroWithoutWriting = sql =>
+            {
+                if (sql.StartsWith("UPDATE `config_index_column` ", StringComparison.Ordinal))
+                    return ++childWrites == 2 && !failIndexRow;
+                return failIndexRow && sql.StartsWith("UPDATE `config_index` ", StringComparison.Ordinal);
+            };
+            var request = new { indexId = Index.ToString() };
+            var failed = await Post(client, fixture.Token, DeleteRoute, request);
+            Assert.Equal(500, failed.GetProperty("code").GetInt32());
+            Assert.Equal($"索引配置删除失败：{Index}", failed.GetProperty("msg").GetString());
+            Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+            Assert.Equal(2, childWrites);
+            foreach (var (table, id) in new[] { ("config_index", Index), ("config_index_column", FirstField), ("config_index_column", SecondField) })
+            {
+                var row = fixture.Row(table, id);
+                Assert.Null(row.GetValueOrDefault("delete_no"));
+                Assert.Equal(OldAudit, row["update_time"]);
+            }
+            Assert.Equal(version, await ReadVersion(client, fixture.Token));
+
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
+            var success = await Post(client, fixture.Token, DeleteRoute, request);
+            Assert.Equal(200, success.GetProperty("code").GetInt32());
+            Assert.Equal(JsonValueKind.Null, success.GetProperty("data").ValueKind);
+            Assert.NotNull(fixture.Row("config_index", Index)["delete_no"]);
+            Assert.NotNull(fixture.Row("config_index_column", FirstField)["delete_no"]);
+            Assert.NotNull(fixture.Row("config_index_column", SecondField)["delete_no"]);
+            Assert.NotEqual(version, await ReadVersion(client, fixture.Token));
+        });
+
     /// <summary>用户保存全量同值表单时保留物理字段、原审计及原版本，无需数据库报告等值更新。</summary>
     [Fact]
     public Task Unchanged_index_form_does_not_update_audit_or_version() =>

@@ -46,8 +46,16 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business) : 
         CancellationToken cancellationToken)
     {
         var indexId = request?.IndexId.ToString();
-        await business.DeleteIndexAsync(indexId, cancellationToken);
-        return R<object?>.Success();
+        try
+        {
+            await business.DeleteIndexAsync(indexId, cancellationToken);
+            return R<object?>.Success();
+        }
+        catch (RecordWriteRejectedException exception) when (exception.Operation == RecordMutationOperation.Delete)
+        {
+            // 聚合事务已回滚，原网页按已校验的目标索引展示删除失败。
+            return R<object?>.Error($"索引配置删除失败：{indexId}");
+        }
     }
 
     /// <summary>map兼容既有工作台的版本读取方式。</summary>
