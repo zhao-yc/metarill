@@ -7,3 +7,42 @@ export function pageFieldPatchPayload(rows) {
 export function columnOrderPatchPayload(rows) {
  return rows.map(row=>Object.fromEntries(['id','sortNo'].filter(key=>Object.prototype.hasOwnProperty.call(row,key)).map(key=>[key,row[key]])));
 }
+
+/** 一份工作台快照只服务打开它的登录和项目，上个实例的回执由请求层在全局提示前拦截。 */
+export function createMetadataWorkbenchRequests(request, readIdentity) {
+ const identity = readIdentity();
+ let active = null;
+ let closed = false;
+ const isCurrent = () => !closed && readIdentity() === identity;
+ return {
+  isCurrent,
+  close() {
+   closed = true;
+   const previous = active;
+   active = null;
+   previous?.task?.abort?.();
+  },
+  run(options) {
+   if (active || !isCurrent()) return;
+   const call = { task: null };
+   active = call;
+   const current = () => active === call && isCurrent();
+   const finish = response => {
+    if (active !== call) return;
+    active = null;
+    options.complete?.(response);
+   };
+   try {
+    call.task = request({
+     ...options,
+     isCurrent: current,
+     success: response => { if (current()) options.success?.(response); },
+     complete: finish
+    });
+   } finally {
+    // 登录失效等情况可能未创建任务，仍须释放本页保存状态。
+    if (!call.task) finish();
+   }
+  }
+ };
+}

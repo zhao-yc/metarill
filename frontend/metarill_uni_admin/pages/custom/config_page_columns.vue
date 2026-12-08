@@ -73,9 +73,9 @@
 </template>
 
 <script>
-	import utils from "@/common/utils";
 	import yzp from "@/common/yzp";
-	import { pageFieldPatchPayload } from '@/common/metadataWorkbenchPayload';
+	import { createMetadataWorkbenchRequests, pageFieldPatchPayload } from '@/common/metadataWorkbenchPayload';
+	import { readWorkbenchIdentity } from '@/common/menuWorkbench';
 	export default {
 		data() {
 			return {
@@ -95,16 +95,19 @@
 			}
 		},
 		onLoad: function(e) {
-			var that = this;
+			this._fieldRequests?.close();
 			this.config_page_id = e.config_page_id;
-
-			yzp.request({
-				url: '/admin/custom/index/config_page_columns?configPageId=' + this.config_page_id,
+			this.list = [];
+			this.revision = '';
+			this._fieldRequests = createMetadataWorkbenchRequests(options => yzp.request(options),
+				() => readWorkbenchIdentity(key => uni.getStorageSync(key)));
+			this._fieldRequests.run({
+				url: '/admin/custom/index/config_page_columns?configPageId=' + encodeURIComponent(this.config_page_id),
 				sendSessionId: true,
-				success: function(res) {
+				success: res => {
 					if (res.code == 200) {
-						that.list = res.data;
-						that.revision = res.map && res.map.revision || '';
+						this.list = res.data;
+						this.revision = res.map && res.map.revision || '';
 					} else {
 						uni.showModal({
 							showCancel: false,
@@ -114,6 +117,7 @@
 				},
 			})
 		},
+		onUnload() { this._fieldRequests?.close(); },
 		methods: {
 			chkAllChange: function(key) {
 				var val = false;
@@ -136,8 +140,8 @@
 					case "isInFilter":
 						val = this.chkAll.isInFilter = this.changeValue(this.chkAll.isInFilter);
 						break;
-					case "isImporant":
-						val = this.chkAll.isImporant = this.changeValue(this.chkAll.isImporant);
+					case "isImportant":
+						val = this.chkAll.isImportant = this.changeValue(this.chkAll.isImportant);
 						break;
 					case "isPrint":
 						val = this.chkAll.isPrint = this.changeValue(this.chkAll.isPrint);
@@ -186,10 +190,13 @@
 				}
 			},
 			save: function() {
-				var that = this;
+				if (this._fieldRequests && !this._fieldRequests.isCurrent()) {
+					yzp.showErrorModal('登录状态或项目上下文已变化，请重新打开列权限。');
+					return;
+				}
 				// 并发版本来自本次读取快照；缺失时禁止覆盖服务端配置。
 				if (!this.revision) { yzp.showErrorModal('请重新进入此页面读取最新配置后保存'); return; }
-				yzp.request({
+				this._fieldRequests.run({
 					url: '/admin/custom/index/save_config_page_columns',
 					sendSessionId: true,
 					data: pageFieldPatchPayload(this.list),

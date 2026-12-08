@@ -24,7 +24,7 @@
 
 <script>
 	import yzp from "@/common/yzp";
-	import { columnOrderPatchPayload } from '@/common/metadataWorkbenchPayload';
+	import { columnOrderPatchPayload, createMetadataWorkbenchRequests } from '@/common/metadataWorkbenchPayload';
 	import { MENU_SORT_API, menuSortQuery, createWorkbenchRequestLane, readWorkbenchIdentity } from '@/common/menuWorkbench';
 
 	export default {
@@ -38,6 +38,14 @@
 			}
 		},
 		onLoad: function(e) {
+			this._columnRequests?.close();
+			this._columnRequests = null;
+			this._menuSortLane?.invalidate();
+			this.firstMenuId = '';
+			this.list = [];
+			this.revision = '';
+			this.listLoaded = false;
+			this.savingSort = false;
 			if (e.first_menu_id) {
 				this.firstMenuId = e.first_menu_id;
 				this._menuSortScope = { id: e.first_menu_id, projectId: e.project_id, adminTypeId: e.admin_type_id };
@@ -50,7 +58,9 @@
 				this.loadMenuSort();
 				return;
 			}
-			yzp.request({
+			this._columnRequests = createMetadataWorkbenchRequests(options => yzp.request(options),
+				() => readWorkbenchIdentity(key => uni.getStorageSync(key)));
+			this._columnRequests.run({
 				url: '/admin/custom/index/config_columns?configTableId=' + encodeURIComponent(e.config_table_id),
 				sendSessionId: true,
 				success: res => {
@@ -67,7 +77,10 @@
 				},
 			})
 		},
-		onUnload() { this._menuSortLane?.invalidate(); },
+		onUnload() {
+			this._columnRequests?.close();
+			this._menuSortLane?.invalidate();
+		},
 		methods: {
 			// 按一级菜单读取完整批次，记录原排序号以识别并发修改。
 			async loadMenuSort() {
@@ -117,10 +130,14 @@
 				if (this.firstMenuId) {
 					return this.list.length ? this.saveMenuSort() : undefined;
 				}
+				if (this._columnRequests && !this._columnRequests.isCurrent()) {
+					yzp.showErrorModal('登录状态或项目上下文已变化，请重新打开列排序。');
+					return;
+				}
 				// 列排序继续使用 Metarill 的并发版本和精确排序补丁。
 				if (!this.revision) { yzp.showErrorModal('请重新进入此页面读取最新配置后保存'); return; }
 				this.savingSort = true;
-				yzp.request({
+				this._columnRequests.run({
 					url: '/admin/custom/index/save_config_columns',
 					sendSessionId: true,
 					data: columnOrderPatchPayload(this.list),
