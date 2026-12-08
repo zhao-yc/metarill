@@ -146,6 +146,7 @@ public sealed class OriginalUniappDetailTests
     [InlineData(0,"Tab")]
     [InlineData(0,"OneWithMany")]
     [InlineData(1,"Tab")]
+    [InlineData(1,"OneWithMany")]
     public async Task Original_detail_keeps_parent_child_lifecycle_and_original_component_contract(int buttonsPosition,string childPlace)
     {
         var catalog=Catalog();var table=catalog.ConfigTables.Single();var clone=JsonSerializer.Deserialize<TableMetadata>(JsonSerializer.Serialize(table))!;clone.Id="child";clone.TableName="original_child";catalog.ConfigTables.Add(clone);
@@ -158,6 +159,8 @@ public sealed class OriginalUniappDetailTests
         // 固定底栏只标记实际有子页的生成详情，“子表上面”仍走原静态布局。
         foreach(var marker in new[]{"yzp-child-inline-actions","yzp-detail-fixed-spacer","yzp-detail-fixed-actions"})
             Assert.Equal(buttonsPosition==0,detail.Contains(marker,StringComparison.Ordinal));
+        var childClass = buttonsPosition == 0 ? "yzp-detail-children yzp-child-inline-actions" : "yzp-detail-children";
+        Assert.Contains($"<view v-if=\"originalChildrenReady\" class='{childClass}'>", detail);
         Assert.Equal(childPlace=="Tab",detail.Contains("class=\"yzp-child-content\"",StringComparison.Ordinal));
         Assert.Contains("v-if=\"originalChildrenReady\"",detail);Assert.Contains(":parent_id='id'",detail);Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'",detail);Assert.Contains(":parent_page_sn='page_sn'",detail);Assert.Contains(":child_page_open_type='2'",detail);Assert.Contains("this.$refs.ChildList88?.refreshData()",detail);Assert.True(detail.IndexOf("</uni-forms>",StringComparison.Ordinal)<detail.IndexOf("<ChildList88",StringComparison.Ordinal));
         await Probe(detail,"children");

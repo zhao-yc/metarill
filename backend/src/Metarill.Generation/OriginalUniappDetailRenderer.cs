@@ -243,8 +243,9 @@ if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
     {
         if(c.Children.Count==0)return "";
         var tabs=ChildrenCompilation.Tabs(c.Page);
-        var childActions=fixedButtonsWithChildren?" class='yzp-child-inline-actions'":"";
-        var output=new StringBuilder($"<view v-if=\"originalChildrenReady\"{childActions}>");
+        // 由父详情标识子表容器，移动样式只作用于这里挂载的列表。
+        var childClass = fixedButtonsWithChildren ? "yzp-detail-children yzp-child-inline-actions" : "yzp-detail-children";
+        var output=new StringBuilder($"<view v-if=\"originalChildrenReady\" class='{childClass}'>");
         if (tabs)
         {
             // 原项目扩展只控制页签的呈现。子页继续绑定已确认的父记录及原读写范围。

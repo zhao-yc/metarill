@@ -719,6 +719,64 @@ uni-page-body > .detail-page.ispc > .yzp-child-content > * > .list-page.main-pag
 	flex: 0 0 auto;
 }
 
+/* #ifdef H5 */
+/* 顺排子表只匹配详情的直接子项或生成器标记的子表容器。 */
+uni-page-body > .detail-page.ismobile {
+	&,
+	> :is(.yzp-detail-children, .yzp-child-inline-actions) {
+		> .list-page.main-page:has(> .list-page-mobile) {
+			margin: $uni-spacing-base $uni-spacing-base 0;
+			background-color: $uni-white;
+			border: 1px solid $uni-border-2;
+			border-radius: $uni-border-radius;
+
+			> .son-page-uni-section {
+				margin-top: 0;
+				background-color: transparent;
+
+				> .uni-section-header {
+					border-bottom: 1px solid $uni-border-2;
+				}
+			}
+		}
+	}
+
+	/* 页签和内容相邻且有移动列表时，兼容旧生成页的外层容器。 */
+	&,
+	> uni-view {
+		> .yzp-child-tabs:has(+ .yzp-child-content > * > .list-page.main-page > .list-page-mobile) {
+			background-color: $uni-white;
+			border-bottom: 0;
+			border-radius: $uni-border-radius $uni-border-radius 0 0;
+		}
+
+		> .yzp-child-tabs + .yzp-child-content:has(> * > .list-page.main-page > .list-page-mobile) {
+			margin: 0 $uni-spacing-base $uni-spacing-base;
+			padding: 0;
+			background-color: $uni-white;
+			border: 1px solid $uni-border-2;
+			border-top: 0;
+			border-radius: 0 0 $uni-border-radius $uni-border-radius;
+
+			> * > .list-page.main-page > .son-page-uni-section {
+				margin-top: 0;
+				background-color: transparent;
+			}
+		}
+	}
+
+	/* 表单按钮和子表按钮都不贴底时，缩短空列表下的留白。 */
+	&:has(> .base-info > .bottom-buttons.is-before-child) {
+		> .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
+		> :is(.yzp-detail-children, .yzp-child-inline-actions) > .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
+		> .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
+		> uni-view > .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)) {
+			padding-bottom: 0;
+		}
+	}
+}
+/* #endif */
+
 .detail-page .base-info .section-view {
 	padding: $uni-spacing-base;
 	background-color: #fff;
