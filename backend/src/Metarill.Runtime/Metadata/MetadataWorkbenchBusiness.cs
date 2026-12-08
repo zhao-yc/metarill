@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Metarill.Core.Security;
+using Metarill.Data;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 
@@ -62,7 +63,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
         RequireDetailLayoutAccess(writing: false);
         return RunDetailLayoutStorageAsync(() => store.Session.InReadSnapshotAsync(async () =>
             BuildLayoutSnapshot(await ReadPageScopeAsync(pageId, token, locking: false, pageUnavailable: MissingLayoutPage)),
-            token));
+            token), writing: false, token: token);
     }
 
     /// <summary>保存显式布局和完整字段归属，缺失字段、跨页字段或版本冲突均整体拒绝。</summary>
@@ -82,7 +83,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             if(await store.UpdateAsync("config_page",input.PageId,Audit(new(){["detail_layout"]=JsonSerializer.Serialize(input.Layout,JsonDefaults.Options)},actor),cancellationToken)!=1)
                 throw new InvalidOperationException("详情布局页面已变化，请刷新后重试。");
             return BuildLayoutSnapshot(await ReadPageScopeAsync(input.PageId, cancellationToken, pageUnavailable: MissingLayoutPage));
-        }, cancellationToken));
+        }, cancellationToken), writing: true, token: cancellationToken);
     }
 
     /// <summary>已登录的网页账号使用布局读写专属提示，管理员判定仍基于宿主建立的身份。</summary>
@@ -97,11 +98,12 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
 
     private static BusinessRuleException MissingLayoutPage() => new("配置页面不存在或已删除");
 
-    /// <summary>等读取或保存事务结束后再转译数据库异常，其他校验、冲突和取消继续由原入口处理。</summary>
-    private static async Task<object> RunDetailLayoutStorageAsync(Func<Task<object>> execute)
+    /// <summary>读取可直接提示重试，写入仅在确认提交前已回滚时给出同样的提示。</summary>
+    private static async Task<object> RunDetailLayoutStorageAsync(Func<Task<object>> execute, bool writing, CancellationToken token)
     {
         try { return await execute(); }
-        catch (DbException error) { throw new DetailLayoutStorageException(error); }
+        catch (DbException error) when (!token.IsCancellationRequested && (!writing || DatabaseSession.WasRolledBackBeforeCommit(error)))
+        { throw new DetailLayoutStorageException(error); }
     }
 
     /// <summary>只包装纯输入解析，数据库操作和提交异常不能被重新分类为参数前检失败。</summary>

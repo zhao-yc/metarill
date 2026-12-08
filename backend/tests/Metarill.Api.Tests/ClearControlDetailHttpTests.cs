@@ -47,13 +47,13 @@ public sealed class ClearControlDetailHttpTests
 
     /// <summary>第二区块写入失败时定位具体页面字段或提示重试，前面的修改必须回滚。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task Failure_rolls_back_both_fields_and_retry_clears_the_same_batch(bool button) =>
+    [InlineData(Current)]
+    [InlineData(Alias)]
+    [InlineData(Execute)]
+    public Task Failure_rolls_back_both_fields_and_retry_clears_the_same_batch(string route) =>
         PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
             var leases = Seed(fixture);
-            var route = button ? Execute : Current;
             var writes = 0;
             fixture.Provider.ReturnsZeroWithoutWriting = sql => IsOverrideWrite(sql) && ++writes == 2;
             Failure(await Invoke(client, fixture.Token, route, Column.ToString()), "页面字段控件明细清空失败：" + Second);
@@ -71,6 +71,19 @@ public sealed class ClearControlDetailHttpTests
             AssertUnchanged(fixture);
 
             fixture.Provider.BeforeWrite = null;
+            var commitAttempts = 0;
+            fixture.Provider.BeforeCommit = () =>
+            {
+                Assert.Equal("", fixture.Row("config_page_column", First)["control_detail"]);
+                Assert.Equal("", fixture.Row("config_page_column", Second)["control_detail"]);
+                commitAttempts++;
+                throw new TestStorageException();
+            };
+            Failure(await Invoke(client, fixture.Token, route, Column.ToString()), "操作失败，请查看服务端日志。");
+            Assert.Equal(1, commitAttempts);
+            fixture.Provider.BeforeCommit = null;
+            AssertUnchanged(fixture);
+
             var response = await Invoke(client, fixture.Token, route, Column.ToString());
             Assert.Equal(200, response.GetProperty("code").GetInt32());
             Assert.Equal("清空成功，共处理 2 条页面字段", response.GetProperty("data").GetString());
@@ -82,7 +95,7 @@ public sealed class ClearControlDetailHttpTests
             }
             Assert.Equal("base-control", fixture.Row("config_column", Column)["control_detail"]);
             Assert.Equal("unrelated-control", fixture.Row("config_page_column", Unrelated)["control_detail"]);
-            Assert.Equal(button ? 3 : 0, leases.Count);
+            Assert.Equal(route == Execute ? 4 : 0, leases.Count);
             Assert.All(leases, lease => Assert.True(lease.Released));
         }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 

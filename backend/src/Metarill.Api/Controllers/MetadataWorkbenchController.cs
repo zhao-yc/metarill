@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Data;
 using Metarill.Runtime.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -39,7 +40,8 @@ public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness busine
     {
         try { return Rows(await save()); }
         catch (MetadataRevisionConflictException error) { return R<object>.Error(error.Message, 409); }
-        catch (DbException error) when (!token.IsCancellationRequested) { return StorageFailure(error, action); }
+        catch (DbException error) when (!token.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error))
+        { return StorageFailure(error, action); }
     }
     /// <summary>同时兼容原表单请求和Agent的JSON对象，不接受未知表单参数。</summary>
     private async Task<JsonElement> ReadConfigurationRequest(CancellationToken cancellationToken)
@@ -96,7 +98,8 @@ public sealed class MetadataWorkbenchController(MetadataWorkbenchBusiness busine
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? request, CancellationToken token)
     {
         try { return R<object>.Success(await business.SaveJoinColumnsAsync(request.GetValueOrDefault(), token)); }
-        catch (DbException error) when (!token.IsCancellationRequested) { return StorageFailure(error, "保存联接字段"); }
+        catch (DbException error) when (!token.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error))
+        { return StorageFailure(error, "保存联接字段"); }
     }
 
     /// <summary>客户端只看到操作和重试提示，驱动异常及请求追踪标识留在日志。</summary>

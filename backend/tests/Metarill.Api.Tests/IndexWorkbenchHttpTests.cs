@@ -416,6 +416,18 @@ public sealed class IndexWorkbenchHttpTests
             Assert.Equal(revision, await ReadVersion(client, fixture.Token));
 
             fixture.Provider.BeforeWrite = null;
+            var commitAttempts = 0;
+            fixture.Provider.BeforeCommit = () =>
+            {
+                Assert.NotEqual(originalFields, JsonSerializer.Serialize(fixture.Provider.Rows["config_index_column"]));
+                commitAttempts++;
+                throw new IndexStorageFailure();
+            };
+            AssertStorageFailure(await Post(client, fixture.Token, route, body), "操作失败，请查看服务端日志。");
+            Assert.Equal(1, commitAttempts);
+            fixture.Provider.BeforeCommit = null;
+            Assert.Equal(revision, await ReadVersion(client, fixture.Token));
+
             var retried = await Post(client, fixture.Token, route, body);
             Assert.Equal(200, retried.GetProperty("code").GetInt32());
             Assert.NotEqual(revision, await ReadVersion(client, fixture.Token));

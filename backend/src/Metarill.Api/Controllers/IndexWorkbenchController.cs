@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
+using Metarill.Data;
 using Metarill.Runtime.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -50,7 +51,7 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business, IL
         {
             return R<IndexWorkbenchSnapshot>.Error("索引配置未完整写入，请重新读取后重试。", 409);
         }
-        catch (DbException error) when (!cancellationToken.IsCancellationRequested)
+        catch (DbException error) when (!cancellationToken.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error))
         {
             return StorageFailure<IndexWorkbenchSnapshot>(error, "保存");
         }
@@ -72,7 +73,7 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business, IL
             // 聚合事务已回滚，原网页按已校验的目标索引展示删除失败。
             return R<object?>.Error($"索引配置删除失败：{indexId}");
         }
-        catch (DbException error) when (!cancellationToken.IsCancellationRequested)
+        catch (DbException error) when (!cancellationToken.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error))
         {
             return StorageFailure<object?>(error, "删除");
         }

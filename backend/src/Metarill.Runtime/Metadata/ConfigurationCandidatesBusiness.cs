@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
+using Metarill.Data;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 
@@ -293,9 +294,9 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
                 return "清空成功，共处理 " + fields.Count.ToString(CultureInfo.InvariantCulture) + " 条页面字段";
             }, token);
         }
-        catch (DbException error) when (!token.IsCancellationRequested)
+        catch (DbException error) when (!token.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error))
         {
-            // 事务退出后再将底层异常转换为两个原入口共用的回执。
+            // 只有确定已回滚才提示重试，两个原直调地址及中央按钮共用回执。
             throw new ClearPageControlDetailStorageException(error);
         }
     }

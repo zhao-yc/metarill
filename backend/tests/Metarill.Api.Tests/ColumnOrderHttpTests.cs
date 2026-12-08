@@ -182,6 +182,21 @@ public sealed class ColumnOrderHttpTests
             Assert.DoesNotContain(OfflineStorageException.InternalDetail, failed.GetRawText());
 
             fixture.Provider.BeforeWrite = null;
+            var commitAttempts = 0;
+            fixture.Provider.BeforeCommit = () =>
+            {
+                var field = fixture.Row("config_page_column", FirstMapping);
+                Assert.Equal(pageFields ? 1 : 10, Convert.ToInt32(field[pageFields ? "is_important" : "config_column_sort_no"]));
+                commitAttempts++;
+                throw new OfflineStorageException();
+            };
+            var unconfirmed = await Write(client, fixture.Token, revision, body, save);
+            AssertError(unconfirmed, "操作失败，请查看服务端日志。");
+            Assert.DoesNotContain(OfflineStorageException.InternalDetail, unconfirmed.GetRawText());
+            Assert.Equal(1, commitAttempts);
+            fixture.Provider.BeforeCommit = null;
+            Assert.Equal(revision, (await Load(client, fixture.Token, read)).Version);
+
             var saved = await Write(client, fixture.Token, revision, body, save);
             Assert.Equal(200, saved.GetProperty("code").GetInt32());
             Assert.NotEqual(revision, saved.GetProperty("map").GetProperty("revision").GetString());

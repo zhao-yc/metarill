@@ -103,6 +103,21 @@ public sealed class JoinColumnWorkbenchHttpTests
             fixture.Provider.ReturnsZeroWithoutWriting = null;
             Assert.Equal(2, await CandidateCount(client, fixture.Token));
 
+            var commitAttempts = 0;
+            var columnsBeforeSave = fixture.Provider.Rows["config_column"].Count;
+            fixture.Provider.BeforeCommit = () =>
+            {
+                Assert.Equal(columnsBeforeSave + 2, fixture.Provider.Rows["config_column"].Count);
+                commitAttempts++;
+                throw new JoinStorageFailure();
+            };
+            var unconfirmed = await Post(client, fixture.Token, Save, Payload(Source, First, Second));
+            AssertError(unconfirmed, "操作失败，请查看服务端日志。");
+            Assert.DoesNotContain("测试驱动的内部详情", unconfirmed.GetRawText());
+            Assert.Equal(1, commitAttempts);
+            fixture.Provider.BeforeCommit = null;
+            Assert.Equal(2, await CandidateCount(client, fixture.Token));
+
             var saved = await Post(client, fixture.Token, Save, Payload(Source, First, Second));
             Assert.Equal(200, saved.GetProperty("code").GetInt32());
             var data = saved.GetProperty("data");

@@ -64,6 +64,18 @@ public sealed class MenuSortHttpTests
             Assert.Null(fixture.Row("config_menu", First).GetValueOrDefault("update_manager_id"));
             Assert.Null(fixture.Row("config_menu", Second).GetValueOrDefault("update_manager_id"));
             fixture.Provider.BeforeWrite = null;
+            var commitAttempts = 0;
+            fixture.Provider.BeforeCommit = () =>
+            {
+                Assert.Equal(7, fixture.Row("config_menu", First)["sort_no"]);
+                Assert.Equal(8, fixture.Row("config_menu", Second)["sort_no"]);
+                commitAttempts++;
+                throw new SortDatabaseFailure(PrivateDiagnostic);
+            };
+            AssertFailure(await Post(client, "&action=save", fixture.Token, Changes()), "操作失败，请查看服务端日志。");
+            Assert.Equal(1, commitAttempts);
+            fixture.Provider.BeforeCommit = null;
+            Assert.Null(fixture.Row("config_menu", First)["sort_no"]);
 
             var opened = await Post(client, "", fixture.Token);
             Assert.Equal(200, opened.GetProperty("code").GetInt32());

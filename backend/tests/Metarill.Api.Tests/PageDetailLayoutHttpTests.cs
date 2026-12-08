@@ -110,6 +110,19 @@ public sealed class PageDetailLayoutHttpTests
             Assert.Null(fixture.Row("config_page", long.Parse(PageId))["detail_layout"]);
             Assert.Equal("", fixture.Row("config_page_column", long.Parse(FieldId))["detail_group_key"]);
             fixture.Provider.BeforeWrite = null;
+            var commitAttempts = 0;
+            fixture.Provider.BeforeCommit = () =>
+            {
+                Assert.Equal("main", fixture.Row("config_page_column", long.Parse(FieldId))["detail_group_key"]);
+                Assert.NotNull(fixture.Row("config_page", long.Parse(PageId))["detail_layout"]);
+                commitAttempts++;
+                throw new LayoutDatabaseFailure(Diagnostic);
+            };
+            Failure(await Post(client, Save, fixture.Token, LayoutRequest(revision)), "操作失败，请查看服务端日志。");
+            Assert.Equal(1, commitAttempts);
+            fixture.Provider.BeforeCommit = null;
+            Assert.Null(fixture.Row("config_page", long.Parse(PageId))["detail_layout"]);
+
             var saved = Success(await Post(client, Save, fixture.Token, LayoutRequest(revision)));
             Assert.Equal("main", saved.GetProperty("fields")[0].GetProperty("detailGroupKey").GetString());
             Assert.Equal("tabs", saved.GetProperty("detailLayout").GetProperty("mode").GetString());

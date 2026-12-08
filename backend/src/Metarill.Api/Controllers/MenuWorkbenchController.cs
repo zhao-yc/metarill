@@ -1,4 +1,5 @@
 using Metarill.Core.Contracts;
+using Metarill.Data;
 using Metarill.Runtime;
 using Metarill.Runtime.Menus;
 using Metarill.Runtime.Persistence;
@@ -46,9 +47,10 @@ public sealed class MenuWorkbenchController(MenuWorkbenchBusiness business,SqlRo
             // 原按钮保存成功返回空数据，现工作台携带显式范围时需要通知对应的导航。
             return R<object>.Success(action == "save" && projectId is null ? null : data);
         }
-        catch (DbException error)
+        catch (DbException error) when (!token.IsCancellationRequested &&
+            (action != "save" || DatabaseSession.WasRolledBackBeforeCommit(error)))
         {
-            // 等业务事务处理完异常后再返回原重试提示，连接和命令诊断只写服务端日志。
+            // 读取可以重试，保存须确认未提交且已回滚，驱动诊断只写服务端日志。
             logger.LogError(error, "菜单排序读写失败，追踪标识 {TraceId}", HttpContext.TraceIdentifier);
             return R<object>.Error("菜单排序读写失败，请稍后重试");
         }
