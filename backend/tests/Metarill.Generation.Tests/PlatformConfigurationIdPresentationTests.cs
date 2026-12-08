@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using Xunit;
@@ -37,11 +36,10 @@ public sealed class PlatformConfigurationIdPresentationTests
             foreach(var page in new[]{"config_child-detail-1679390851298631682.vue","config_page_column-detail-6218036784398336.vue"})
             {
                 var relative=Path.Combine("frontend/pages/yzp",page);
-                Assert.Equal(File.ReadAllBytes(Path.Combine(expected,relative)),File.ReadAllBytes(Path.Combine(output,relative)));
+                var current = File.ReadAllBytes(Path.Combine(output, relative));
+                Assert.Equal(File.ReadAllBytes(Path.Combine(expected, relative)), current);
+                Assert.Equal(File.ReadAllBytes(Path.Combine(NonRedundantApplicationFixture.Root(), "backend", "generated", "platform", relative)), current);
             }
-            // 校验采用当前值后更新固定基线。ID 类型转换仍须保持该页面的完整生成结果。
-            Assert.Equal("96017cd8517e394c7f900bb532c851d308764afbf7903554ef40f210c7086dd9",
-                Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(output,"frontend/pages/yzp/config_child-detail-1679390851298631682.vue")))));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
         Assert.Equal(original,JsonSerializer.Serialize(catalog));Assert.Equal(legacyBefore,JsonSerializer.Serialize(legacy));
@@ -51,8 +49,22 @@ public sealed class PlatformConfigurationIdPresentationTests
     [Fact]
     public void Other_projects_keep_their_own_declared_presentation()
     {
-        var catalog=Catalog();catalog.YzProjectId="9007199254740993";var model=GenerationModel.Create(catalog,"Example.Other");Assert.Same(model,PlatformConfigurationIdPresentation.ForFrontend(model));
+        // 只构造同名同 ID 的普通项目字段，避免移植整个平台目录后触发无关的全局关系归属校验。
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigTables.Single().TableName = "config_child";
+        var column = catalog.ConfigColumns.Single(field => field.ColumnName == "remark");
+        var pageField = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == column.Id);
+        column.Id = "1679391146044956674";
+        column.ColumnName = "child_config_page_id";
+        column.LogicalType = "int64";
+        pageField.ConfigColumnId = column.Id;
+
+        var model = GenerationModel.Create(catalog, "Example.Other");
+        Assert.Same(model, PlatformConfigurationIdPresentation.ForFrontend(model));
+        Assert.Equal("long?", model.Tables.Single().Columns.Single(field => field.Source.Id == column.Id).Type);
     }
     /// <summary>读取当前发布源，不依赖旧YZP路径、数据库或生成缓存。</summary>
-    private static MetadataCatalog Catalog()=>JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../metadata/platform.json"))),new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    private static MetadataCatalog Catalog()=>JsonSerializer.Deserialize<MetadataCatalog>(
+        File.ReadAllText(Path.Combine(NonRedundantApplicationFixture.Root(), "backend", "metadata", "platform.json")),
+        new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 }

@@ -17,7 +17,12 @@ public sealed class OriginalFrontendCapabilityTests
             var catalog=GeneratorTests.Catalog();var column=catalog.ConfigColumns.Single(column=>column.ColumnName=="remark");column.ControlKind=kind;
             if(kind=="CascadeTree")column.ControlDetail="{\"sourceMode\":\"selfTree\",\"selfTree\":{\"table\":\"customer\",\"idField\":\"id\",\"nameField\":\"name\",\"parentField\":\"parent_id\"}}";
             var field=catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==column.Id);field.Extra["isReadOnly"]=JsonSerializer.SerializeToElement(1);
-            if(search)field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+            if(search)
+            {
+                // 原附件的文本筛选已接通；这个用例核对未提供候选契约的页级动态下拉依然阻断完整包。
+                field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+                field.Extra["controlKind"]=JsonSerializer.SerializeToElement("List");
+            }
             var result=new CSharpGenerator().Generate(catalog,Path.Combine(output,"fragments"),"Example.Gaps");
             using var gaps=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"fragments/generation-capabilities.json")));
             Assert.Contains(gaps.RootElement.GetProperty("unsupportedControls").EnumerateArray(),gap=>gap.GetProperty("column").GetString()=="remark"&&gap.GetProperty("usage").GetString()==usage);

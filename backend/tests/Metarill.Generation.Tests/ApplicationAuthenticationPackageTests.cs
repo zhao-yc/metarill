@@ -38,7 +38,12 @@ public sealed partial class ApplicationAuthenticationPackageTests:IAsyncLifetime
     public void Platform_backend_only_still_exports_while_full_security_page_models_fail_before_stage()
     {
         var platform=JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(SourceRoot(),"backend/metadata/platform.json")),Json)!;var backend=Path.Combine(root,"platform-backend");new ApplicationPackager().Create(platform,backend,"Example.PlatformContract",SourceRoot(),ApplicationPackageMode.BackendOnly);Assert.False(File.Exists(Path.Combine(backend,"backend/metadata/security.json")));
-        var full=Path.Combine(root,"platform-full");var error=Assert.Throws<InvalidOperationException>(()=>new ApplicationPackager().Create(platform,full,"Example.PlatformContract",SourceRoot()));Assert.Contains("独立前端缺少已接线的自定义控件",error.Message);Assert.False(Directory.Exists(full));Assert.Empty(Directory.GetDirectories(root,"platform-full.staging-*"));
+        var full = Path.Combine(root, "platform-full");
+        var error = Assert.Throws<InvalidOperationException>(() => new ApplicationPackager().Create(platform, full, "Example.PlatformContract", SourceRoot()));
+        Assert.Contains("独立前端自定义控件缺少手写前端源码", error.Message, StringComparison.Ordinal);
+        Assert.Contains("页面1870796062470516738", error.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(full));
+        Assert.Empty(Directory.GetDirectories(root, "platform-full.staging-*"));
         var collision=Catalog();collision.ConfigTables[0].TableName="yz_manager";var rejected=Path.Combine(root,"collision");Assert.Throws<InvalidOperationException>(()=>new ApplicationPackager().Create(collision,rejected,"Example.BadProfile",SourceRoot()));Assert.False(Directory.Exists(rejected));
     }
 

@@ -84,6 +84,7 @@ public sealed partial class LocalGenerationUpdateTests : IAsyncLifetime
     [InlineData("src/Metarill.Data/Finance/MySqlPlatformContractLedger.Receivables.cs")]
     [InlineData("src/Metarill.Data/Schema/SchemaService.YzpCutoverDirectory.cs")]
     [InlineData("src/Metarill.Data/Schema/YzpCutoverSchema.Directory.cs")]
+    [InlineData("src/Metarill.Data/Schema/YzpCutoverSchema.AuditTime.cs")]
     public void Runtime_update_only_changes_runtime_and_manifest_files(string runtime)
     {
         var (target, candidate) = Packages(Catalog(), Catalog());
@@ -92,6 +93,49 @@ public sealed partial class LocalGenerationUpdateTests : IAsyncLifetime
         Assert.All(plan.Files.Where(file => file.Action != "preserve"), file => Assert.Contains(file.Scope, new[] { "sync-runtime", "manifest" }));
         var metadata = File.ReadAllBytes(Path.Combine(target, "backend/metadata/project.json")); updater.Apply(plan, plan.PlanSha256);
         Assert.Equal(metadata, File.ReadAllBytes(Path.Combine(target, "backend/metadata/project.json"))); Assert.EndsWith("// 新运行时修订。\n", File.ReadAllText(Path.Combine(target, runtime)));
+    }
+
+    /// <summary>审计时间拆分源码可随运行时补齐，当前候选不得遗漏该文件或声明任意同目录 partial。</summary>
+    [Fact]
+    public void Cutover_audit_time_is_required_and_only_its_published_path_can_be_synced()
+    {
+        const string runtime = "src/Metarill.Data/Schema/YzpCutoverSchema.AuditTime.cs";
+        const string unknown = "src/Metarill.Data/Schema/YzpCutoverSchema.Unverified.cs";
+        var (target, candidate) = Packages(Catalog(), Catalog());
+        var targetMarker = Path.Combine(target, ".metarill-package.json");
+        var legacy = JsonNode.Parse(File.ReadAllText(targetMarker))!;
+        var legacyFiles = legacy["files"]!.AsArray();
+        Assert.True(legacyFiles.Remove(legacyFiles.Single(entry => entry!["path"]!.GetValue<string>() == runtime)));
+        File.Delete(Path.Combine(target, runtime));
+        File.WriteAllText(targetMarker, legacy.ToJsonString(Json) + "\n");
+
+        var updater = new LocalGenerationUpdater();
+        var sync = updater.Preview(target, candidate, ["sync-runtime"]);
+        Assert.True(sync.CanApply);
+        Assert.Contains(sync.Files, file => file.Path == runtime && file.Scope == "sync-runtime" && file.Action == "create");
+        updater.Apply(sync, sync.PlanSha256);
+        Assert.Equal(File.ReadAllBytes(Path.Combine(candidate, runtime)), File.ReadAllBytes(Path.Combine(target, runtime)));
+
+        var marker = Path.Combine(candidate, ".metarill-package.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(marker))!;
+        var entries = manifest["files"]!.AsArray();
+        var entry = entries.Single(item => item!["path"]!.GetValue<string>() == runtime)!;
+        Assert.True(entries.Remove(entry));
+        var content = File.ReadAllBytes(Path.Combine(candidate, runtime));
+        File.Delete(Path.Combine(candidate, runtime));
+        File.WriteAllText(marker, manifest.ToJsonString(Json) + "\n");
+        var missing = Assert.Throws<InvalidOperationException>(() => updater.Preview(target, candidate, ["sync-runtime"]));
+        Assert.Contains("完整包缺少必要启动归属：" + runtime, missing.Message, StringComparison.Ordinal);
+
+        File.WriteAllBytes(Path.Combine(candidate, runtime), content);
+        File.WriteAllBytes(Path.Combine(candidate, unknown), content);
+        entries.Add(entry);
+        var added = entry.DeepClone();
+        added["path"] = unknown;
+        entries.Add(added);
+        File.WriteAllText(marker, manifest.ToJsonString(Json) + "\n");
+        var unnamed = Assert.Throws<InvalidOperationException>(() => updater.Preview(target, candidate, ["sync-runtime"]));
+        Assert.Contains("包包含未声明更新策略的路径：" + unknown, unnamed.Message, StringComparison.Ordinal);
     }
 
     /// <summary>跨表partial与逻辑父范围适配器随运行时同步，保留动作依赖、手写字节及未知相邻partial拒绝。</summary>

@@ -39,6 +39,7 @@ public sealed partial class LocalGenerationUpdater
     private const string SchemaDropRuntime = "src/Metarill.Data/Schema/SchemaService.Drop.cs";
     private const string CutoverSchemaServiceRuntime = "src/Metarill.Data/Schema/SchemaService.YzpCutover.cs";
     private const string CutoverSchemaRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.cs";
+    private const string CutoverAuditTimeRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.AuditTime.cs";
     private const string CutoverDirectoryServiceRuntime = "src/Metarill.Data/Schema/SchemaService.YzpCutoverDirectory.cs";
     private const string CutoverDirectoryRuntime = "src/Metarill.Data/Schema/YzpCutoverSchema.Directory.cs";
     private const string BankLedgerRuntime = "src/Metarill.Data/Finance/MySqlPlatformContractLedger.Bank.cs";
@@ -53,7 +54,7 @@ public sealed partial class LocalGenerationUpdater
       "src/Metarill.Security/SecurityCustomPageResource.cs", "src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs",
       // 结构同步和原单项结构工具的拆分源码按发布路径升级。
       "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs", SchemaOperationsRuntime, SchemaDropRuntime,
-      CutoverSchemaServiceRuntime, CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime,
+      CutoverSchemaServiceRuntime, CutoverSchemaRuntime, CutoverAuditTimeRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime,
       BankLedgerRuntime, BankImportRuntime, ReceivablesRuntime,
       // 跨表读取partial只登记这一路径，未知多点源码继续拒绝。
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.CrossTable.cs",
@@ -141,7 +142,7 @@ public sealed partial class LocalGenerationUpdater
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Files/FileLibraryService.ReferenceSync.cs","src/Metarill.Files/FileObjectStorage.Direct.cs"});
         // 当前 SchemaService 编译依赖这些文件，旧目标可在同步时补齐。
         if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime, CutoverSchemaServiceRuntime,
-            CutoverSchemaRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime, BankLedgerRuntime, BankImportRuntime,
+            CutoverSchemaRuntime, CutoverAuditTimeRuntime, CutoverDirectoryServiceRuntime, CutoverDirectoryRuntime, BankLedgerRuntime, BankImportRuntime,
             ReceivablesRuntime });
         // Data接口直接引用物理身份类型，当前候选必须带适配源码。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Data/MySqlDatabaseIdentity.cs"});

@@ -55,8 +55,12 @@ public sealed class PlatformSeedRollbackNativePreparationTests
     public async Task Failure_checkpoints_are_last_real_seed_rows_in_both_published_catalogs()
     {
         var root = NonRedundantApplicationFixture.Root();
-        async Task<MetadataCatalog> Read(string name) => JsonSerializer.Deserialize<MetadataCatalog>(await File.ReadAllTextAsync(Path.Combine(root, "backend", "metadata", name + ".json")), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        var platform = await Read("platform"); var demo = await Read("demo");
+        async Task<JsonDocument> Read(string name) => JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root, "backend", "metadata", name + ".json")));
+        using var platformSource = await Read("platform");
+        using var demoSource = await Read("demo");
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var platform = platformSource.RootElement.Deserialize<MetadataCatalog>(json)!;
+        var demo = demoSource.RootElement.Deserialize<MetadataCatalog>(json)!;
         var actions = platform.ConfigColumns.Where(column => column.ConfigTableId == "2062361618091741184" &&
             column.Id.StartsWith("230000000001301000", StringComparison.Ordinal)).Select(MySqlSchemaPlanner.CompileColumn).ToArray();
         Assert.Equal(["is_delete", "is_export", "is_new", "is_query", "is_update"], actions.Select(column => column.Name).Order(StringComparer.Ordinal));
@@ -73,9 +77,16 @@ public sealed class PlatformSeedRollbackNativePreparationTests
         Assert.True(buttonOwner.Nullable);
         Assert.Null(buttonOwner.DefaultSql);
         var first = PlatformSeedRollbackCheckpoint.For(platform); var second = PlatformSeedRollbackCheckpoint.For(demo);
-        Assert.Equal("config_index_column", first.Table); Assert.Equal(1511, first.PriorRows); Assert.Equal(platform.ConfigIndexColumns[^1].GetProperty("id").ToString(), first.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal("config_menu", second.Table); Assert.Equal(24, second.PriorRows); Assert.Equal(demo.ConfigMenus[^1].Id, second.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal(1537, first.PriorRows + second.PriorRows + 2);
+        Assert.Equal("config_index_column", first.Table);
+        Assert.Equal("config_menu", second.Table);
+        Assert.Equal(platform.ConfigIndexColumns[^1].GetProperty("id").ToString(), first.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(demo.ConfigMenus[^1].Id, second.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // 独立从当前发布输入按种子集合计数，避免后续新增页面继续沿用历史包的总条数。
+        string[] collections = ["configTables", "configColumns", "configPages", "configPageColumns", "yzAdminTypes", "configMenus",
+            "configCustomPages", "configButtons", "configChildren", "configIndexes", "configIndexColumns"];
+        int PublishedRows(JsonElement source) => collections.Sum(name => source.TryGetProperty(name, out var items) ? items.GetArrayLength() : 0);
+        Assert.Equal(PublishedRows(platformSource.RootElement) - 1, first.PriorRows);
+        Assert.Equal(PublishedRows(demoSource.RootElement) - 1, second.PriorRows);
         Assert.DoesNotContain(PlatformSeedRollbackCheckpoint.Rows(platform).SelectMany(x => x.Ids), id => id == second.LastId);
     }
 }
