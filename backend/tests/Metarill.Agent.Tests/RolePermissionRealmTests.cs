@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
+using Metarill.Core.Persistence;
+using Metarill.Data;
 using Metarill.Runtime;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -182,6 +185,61 @@ public sealed class RolePermissionRealmTests
         var identity = await f.Identity();
         Assert.Contains(first + ":is_query", identity.Permissions);
         Assert.DoesNotContain(identity.Permissions, permission => permission.StartsWith(second + ":", StringComparison.Ordinal));
+    }
+
+    /// <summary>末笔授权新增零行时整批回滚，并沿原工作台提示保留可重试的版本。</summary>
+    [Fact]
+    public async Task Workbench_replacement_reports_original_save_failure_after_confirmed_rollback()
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var business = Business(f, await f.Identity());
+        var pages = f.Registry.Platform.ConfigPages.Take(2).Select(page => page.Id).ToArray();
+        f.Add("yz_role_permission", ("id", 101L), ("yz_role_id", 11L), ("config_page_id", long.Parse(pages[0])),
+            ("yz_project_id", long.Parse(f.PlatformProject)), ("permission_values", "[\"is_all\"]"));
+        var before = Fingerprint(f.Provider.Rows["yz_role_permission"]);
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var revision = snapshot.GetProperty("revision").GetString()!;
+        var request = new RolePermissionSave("11", revision, new([], new() { [pages[0]] = ["is_query"], [pages[1]] = ["is_query"] }, []));
+        var inserts = 0;
+        f.Provider.ReturnsZeroWithoutWriting = sql => sql.StartsWith("INSERT INTO `yz_role_permission`", StringComparison.Ordinal) && ++inserts == 2;
+
+        var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => business.SaveAsync(request));
+        Assert.Equal("独立授权保存失败", rejected.Message);
+        Assert.Equal(2, inserts);
+        Assert.Equal(before, Fingerprint(f.Provider.Rows["yz_role_permission"]));
+        Assert.Equal(revision, Json(await business.SnapshotAsync("11")).GetProperty("revision").GetString());
+
+        f.Provider.ReturnsZeroWithoutWriting = null;
+        var saved = Json(await business.SaveAsync(request));
+        Assert.NotEqual(revision, saved.GetProperty("revision").GetString());
+        var grants = saved.GetProperty("grants").GetProperty("pagePermissions");
+        Assert.All(pages, page => Assert.Equal("is_query", Assert.Single(grants.GetProperty(page).EnumerateArray()).GetString()));
+    }
+
+    /// <summary>写入结果不明时保留原错误，避免通知用户按未提交的草稿直接重试。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Workbench_replacement_keeps_internal_failure_after_commit_attempt_or_failed_rollback(bool duringCommit)
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var request = new RolePermissionSave("11", snapshot.GetProperty("revision").GetString()!,
+            new([], new() { [f.Registry.Platform.ConfigPages[0].Id] = ["is_query"] }, []));
+        var injected = Assert.Throws<RecordWriteRejectedException>(() => RecordWriteRejectedException.RequireOne(0, RecordMutationOperation.Create));
+        if (duringCommit) f.Provider.BeforeCommit = () => throw injected;
+        else
+        {
+            f.Provider.ReturnsZeroWithoutWriting = sql => sql.StartsWith("INSERT INTO `yz_role_permission`", StringComparison.Ordinal);
+            f.Provider.BeforeRollback = () => throw injected;
+        }
+
+        var failure = await Assert.ThrowsAsync<RecordWriteRejectedException>(() => business.SaveAsync(request));
+        Assert.Same(injected, failure);
+        Assert.False(DatabaseSession.WasRolledBackBeforeCommit(failure));
     }
 
     /// <summary>表类型撤掉页面复制和导入时，拒绝从旧动作目录提交的整份草稿，并保留已保存授权。</summary>

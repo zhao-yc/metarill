@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using Metarill.Core.Security;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
+using Metarill.Data;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Security;
@@ -45,7 +47,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     public async Task<object> SaveAsync(RolePermissionSave request,CancellationToken token=default)
     {
         authorization.RequireIdentity();
-        return await store.Session.InTransactionAsync(async()=>
+        var save = store.Session.InTransactionAsync(async()=>
         {
             var scope=await coordinator.PrepareRolePermissionsAsync(request.RoleId,token);
             var identity=scope.Identity;var actor=identity.Actor;
@@ -100,6 +102,16 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             foreach(var button in request.Grants.ButtonIds.Distinct())await Add("config_button_id",button,"[]");
             return Snapshot(role,catalog,await Grants(request.RoleId,true,token),principal.ProjectId);
         },token);
+        try
+        {
+            return await save;
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Create &&
+            !token.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error))
+        {
+            // 确认整份草稿已回滚后才返回原版提示，此时可沿用原授权版本重试。
+            throw new BusinessRuleException("独立授权保存失败");
+        }
     }
     /// <summary>沿用现有冲突回执，保留工作台草稿及重新读取操作。</summary>
     private static InvalidOperationException Changed() => new("YZP_CONFLICT：角色授权或资源目录已变化，请重新读取。");
