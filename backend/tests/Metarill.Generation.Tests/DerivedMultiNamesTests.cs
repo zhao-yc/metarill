@@ -1328,13 +1328,35 @@ public sealed class DerivedMultiNamesTests
         if(kind=="redundantBadCache"){c.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;c.ConfigColumns.Single(x=>x.Id=="27").IsVirtualColumn=1;}
         var output=Path.Combine(Path.GetTempPath(),"metarill-derived-multi-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidDerivedMulti",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }
-    /// <summary>原R1目标物理Join缓存仍需独立证明，不能随R0逻辑名称门禁放开。</summary>
+    /// <summary>冗余字典的联接副本仅在实际候选页开放时可通过完整包发布。</summary>
     [Fact]
-    public async Task Redundant_target_join_name_retains_old_gate()
+    public async Task Redundant_target_join_name_requires_its_published_projection()
     {
-        var catalog=Catalog("derived_multi",false);catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=1;var boundary=Path.Combine(Path.GetTempPath(),"metarill-derived-multi-physical-gate");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
-        try{Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(catalog,output,"Example.UnprovedRedundantTarget",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));}
-        finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+        const string ns = "Example.StoredMultiTarget";
+        var catalog = Catalog("derived_multi",false);
+        catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=1;
+        var model = GenerationModel.Create(catalog,ns);
+        var source = model.Tables.Single(table=>table.Source.Id=="2");
+        var page = source.Pages.Single(item=>item.Source.Id=="201");
+        var relation = Assert.Single(MultiSelectCompilation.ForPage(model,source,page));
+        Assert.True(relation.HasProjectStoredLabel);
+        Assert.Equal(("301","32"),(relation.TargetPage.Source.Id,relation.Name.Source.Id));
+
+        var boundary = Path.Combine(Path.GetTempPath(),"metarill-derived-multi-physical-gate");
+        var directory = Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var root = NonRedundantApplicationFixture.Root();
+            var packager = new ApplicationPackager();
+            Assert.True(packager.Create(catalog,Path.Combine(directory,"published"),ns,root).FrontendIncluded);
+
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="301"&&field.ConfigColumnId=="32");
+            var unpublished = Path.Combine(directory,"unpublished");
+            var error = Assert.ThrowsAny<InvalidOperationException>(()=>packager.Create(catalog,unpublished,ns,root));
+            Assert.Contains("名称字段不在目标页可读投影或类型未支持",error.Message);
+            Assert.False(Directory.Exists(unpublished));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>冗余多选的独立维护目录保留旧关联页和实际联接名称。</summary>
     [Theory]

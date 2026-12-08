@@ -1891,12 +1891,24 @@ public sealed class DerivedCheckboxNamesTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>未证明的名称、存储或条件在stage创建前拒绝，隐藏字段不能绕过。</summary>
-    [Theory][InlineData("global")][InlineData("targetR1")][InlineData("sourceR1BadCache")][InlineData("credential")][InlineData("array")][InlineData("broken")][InlineData("decimalKey")][InlineData("derivedScope")][InlineData("overlay")][InlineData("hiddenBad")]
+    [Theory][InlineData("global")][InlineData("unpublishedTargetR1")][InlineData("sourceR1BadCache")][InlineData("credential")][InlineData("array")][InlineData("broken")][InlineData("decimalKey")][InlineData("derivedScope")][InlineData("overlay")][InlineData("hiddenBad")]
     public void Invalid_derived_checkbox_is_rejected_before_staging(string kind)
     {
         var c=Catalog("relation",false);var name=c.ConfigColumns.Single(column=>column.Id=="32");
         if(kind=="global")c.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-        if(kind=="targetR1")c.ConfigTables.Single(table=>table.Id=="3").IsRongyu=1;
+        if(kind=="unpublishedTargetR1")
+        {
+            // 冗余字典已支持已存联接名称，但实际候选页仍须发布该列。
+            c.ConfigTables.Single(table=>table.Id=="3").IsRongyu=1;
+            c.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="301"&&field.ConfigColumnId==name.Id);
+            var model=GenerationModel.Create(c,"Example.InvalidDerivedCheckbox");
+            var source=model.Tables.Single(table=>table.Source.Id=="2");
+            var page=source.Pages.Single(page=>page.Source.Id=="201");
+            var checkbox=source.Columns.Single(column=>column.Source.Id=="25");
+            var resolution=DatabaseCheckboxCompilation.Resolve(model,source,page,checkbox);
+            Assert.Null(resolution.Definition);
+            Assert.Equal("数据库复选尚未支持：物理联接名称必须由实际字典页发布，并有已存副本证明。",resolution.Reason);
+        }
         if(kind=="sourceR1BadCache"){c.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;c.ConfigColumns.Single(x=>x.Id=="27").IsVirtualColumn=1;}
         if(kind=="credential"){c.ConfigColumns.Single(column=>column.Id=="42").ColumnName="password";name.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.password");}
         if(kind=="array")c.ConfigColumns.Single(column=>column.Id=="42").ControlKind="FileLibrary";
