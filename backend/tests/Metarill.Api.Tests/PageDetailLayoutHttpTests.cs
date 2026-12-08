@@ -3,12 +3,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Metarill.Agent.Tests;
-using Metarill.Core.Persistence;
-using Metarill.Data;
-using Metarill.Runtime.Persistence;
-using Metarill.Runtime.Security;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
 
 namespace Metarill.Api.Tests;
@@ -55,10 +49,10 @@ public sealed class PageDetailLayoutHttpTests
             Failure(await Post(client, Execute, fixture.Token, ButtonRequest(OtherButtonId)), "页面字段的表或项目引用不一致。");
             fixture.Row("config_page_column", long.Parse(FieldId))["config_column_id"] = long.Parse(ColumnId);
             fixture.Provider.Commands.Clear();
-            var leases = new List<LayoutLease>();
+            var leases = new List<PlatformWebRealmTestHost.OfflineButtonLease>();
             fixture.Provider.AcquireLease = _ =>
             {
-                var lease = new LayoutLease();
+                var lease = new PlatformWebRealmTestHost.OfflineButtonLease();
                 leases.Add(lease);
                 return lease;
             };
@@ -72,7 +66,7 @@ public sealed class PageDetailLayoutHttpTests
             Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE ", StringComparison.Ordinal));
             Assert.Equal(2, leases.Count);
             Assert.All(leases, lease => Assert.True(lease.Released));
-        }, customize: AddButtonGuard);
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>原读取和写入权限提示分别确认，普通用户的输入不触发目标布局读写。</summary>
     [Fact]
@@ -86,7 +80,7 @@ public sealed class PageDetailLayoutHttpTests
             Failure(await Post(client, Save, fixture.Token, LayoutRequest(new string('a', 64))), WriteDenied);
             Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.Contains(" FROM `config_page_column`", StringComparison.Ordinal));
             Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE ", StringComparison.Ordinal));
-        }, super: false, customize: AddButtonGuard);
+        }, super: false, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>实际平台管线用同一固定数据库提示，末笔失败后保留旧布局、旧字段及已保存版本。</summary>
     [Fact]
@@ -122,22 +116,12 @@ public sealed class PageDetailLayoutHttpTests
             var stale = await Post(client, Save, fixture.Token, LayoutRequest(revision));
             Assert.Equal(409, stale.GetProperty("code").GetInt32());
             Assert.Contains("版本冲突", stale.GetProperty("msg").GetString());
-        }, customize: AddButtonGuard);
-
-    /// <summary>继续执行正式按钮守卫，只让目标数据库和租约传输指向同一离线存储。</summary>
-    private static void AddButtonGuard(IServiceCollection services) =>
-        services.RemoveAll<IBusinessButtonExecutionGuard>().AddScoped<IBusinessButtonExecutionGuard>(provider =>
-        {
-            var store = provider.GetRequiredService<SqlRowStore>();
-            return new PlatformBusinessButtonExecutionGuard(store, provider.GetRequiredService<ISecurityResourceRegistry>(),
-                provider.GetRequiredService<ISecurityIdentityAccessor>(), provider.GetRequiredService<SecurityRealmMutationGuard>(),
-                _ => store.Session);
-        });
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>真实路由使用已保存的两个标准按钮及同项目页面、字段，所有长 ID 按原字符串协议回读。</summary>
     private static void AddLayout(PrincipalRealmFixture fixture)
     {
-        fixture.Provider.AcquireLease = _ => new LayoutLease();
+        fixture.Provider.AcquireLease = _ => new PlatformWebRealmTestHost.OfflineButtonLease();
         var project = long.Parse(fixture.PlatformProject);
         var admin = long.Parse(fixture.PlatformAdmin);
         foreach (var (id, page) in new[] { (ButtonId, 6191175925956608L), (OtherButtonId, 1868973685063311361L) })
@@ -190,19 +174,6 @@ public sealed class PageDetailLayoutHttpTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return document.RootElement.Clone();
-    }
-
-    private sealed class LayoutLease : IDatabaseExecutionLease
-    {
-        internal bool Released { get; private set; }
-        public bool IsExpired => false;
-        public bool CleanupFailed => false;
-
-        public ValueTask DisposeAsync()
-        {
-            Released = true;
-            return ValueTask.CompletedTask;
-        }
     }
 
     private sealed class LayoutDatabaseFailure(string message) : DbException(message);

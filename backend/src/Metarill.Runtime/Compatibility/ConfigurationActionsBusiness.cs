@@ -24,7 +24,8 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
     /// <summary>只复制源页出向的主子关系，子页仍指原目标；入向关系和权限记录保持原状。</summary>
     public Task<ConfigurationActionReceipt> CopyPageAsync(string sourceId, CancellationToken cancellationToken = default) => InProjectAsync(async actor =>
     {
-        var scope = await LockPageAsync(sourceId, actor, cancellationToken);
+        var scope = await LockPageAsync(Parse(sourceId), actor, cancellationToken,
+            static () => new BusinessRuleException("配置页面不存在"));
         await ValidatePageReferences(scope.Page, scope.Table, actor, cancellationToken);
         var source = scope.Page; var pageId = ids.NextId(); var name = CopyName(SqlRowStore.Text(source,"name"));
         var fields = await LockedRows("config_page_column","config_page_id",SqlRowStore.Id(source),actor,cancellationToken);
@@ -99,7 +100,7 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
     /// <summary>快捷入口使用同后台根目录“页面”；全树规则及版本与菜单工作台共用，重复调用不新增菜单。</summary>
     public Task<ConfigurationActionReceipt> CreateMenuAsync(string pageId, CancellationToken cancellationToken = default) => InProjectAsync(async actor =>
     {
-        var scope=await LockPageAsync(pageId,actor,cancellationToken);
+        var scope=await LockPageAsync(Parse(pageId),actor,cancellationToken);
         var admin=await RequireAdminType(scope.Page,actor,cancellationToken);var adminId=SqlRowStore.Text(admin,"id");
         if (!MenuWorkbenchBusiness.CanOpenAsIndependentMenu(MetadataRepository.DecodeRow<PageMetadata>(scope.Page)))
             throw new InvalidOperationException("子表页面不能创建独立菜单入口。");
@@ -142,11 +143,12 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
         },cancellationToken);
     }
     /// <summary>项目锁建立后重新查归属，再按表→页顺序取得当前读锁。</summary>
-    private async Task<PageScope> LockPageAsync(string pageId,RuntimeActor actor,CancellationToken cancellationToken)
+    private async Task<PageScope> LockPageAsync(long pageId, RuntimeActor actor, CancellationToken cancellationToken,
+        Func<Exception>? pageUnavailable = null)
     {
-        var page=await Owned("config_page",Parse(pageId),actor,false,cancellationToken);
+        var page=await Owned("config_page",pageId,actor,false,cancellationToken,pageUnavailable);
         var table=await Owned("config_table",SqlRowStore.Id(page,"config_table_id"),actor,true,cancellationToken);
-        page=await Owned("config_page",Parse(pageId),actor,true,cancellationToken);
+        page=await Owned("config_page",pageId,actor,true,cancellationToken,pageUnavailable);
         if(SqlRowStore.Id(page,"config_table_id")!=SqlRowStore.Id(table))throw new InvalidOperationException("页面所属表已变化，请重试。");
         return new(page,table,await Columns(table,actor,cancellationToken));
     }
@@ -160,12 +162,13 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
         return rows;
     }
     /// <summary>每个明确关联ID同时匹配真实项目，逻辑删除记录不参与复制。</summary>
-    private async Task<Dictionary<string,object?>> Owned(string table,long id,RuntimeActor actor,bool locking,CancellationToken cancellationToken)
+    private async Task<Dictionary<string,object?>> Owned(string table,long id,RuntimeActor actor,bool locking,
+        CancellationToken cancellationToken, Func<Exception>? unavailable = null)
     {
         if(id<=0)throw new InvalidOperationException("配置关联标识无效。");
         var filter=new Dictionary<string,object?>{{"id",id},{"yz_project_id",Parse(actor.ProjectId)}};
         var rows=locking?await store.ReadForUpdateAsync(table,filter,cancellationToken):await store.ReadAsync(table,filter,cancellationToken);
-        return rows.SingleOrDefault()??throw new UnauthorizedAccessException("配置对象不存在或不属于当前项目。");
+        return rows.SingleOrDefault() ?? throw (unavailable?.Invoke() ?? new UnauthorizedAccessException("配置对象不存在或不属于当前项目。"));
     }
     /// <summary>页面或表直接归属的后台必须是当前项目内的有效记录。</summary>
     private Task<Dictionary<string,object?>> RequireAdminType(Dictionary<string,object?> row,RuntimeActor actor,CancellationToken cancellationToken)=>Owned("yz_admin_type",SqlRowStore.Id(row,"yz_admin_type_id"),actor,true,cancellationToken);

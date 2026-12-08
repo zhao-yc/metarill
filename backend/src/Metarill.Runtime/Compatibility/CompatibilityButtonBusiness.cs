@@ -193,6 +193,17 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     private async Task<CompatibilityButtonResult> ExecuteRegisteredAsync(RuntimeActor actor, IReadOnlyDictionary<string, object?> button, string? entityId, CancellationToken cancellationToken)
     {
         var action = CompatibilityButtonPolicy.RequireAction(actor, registry, button);
+        if (action.Operation == "copyPage")
+        {
+            if (string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException("页面ID不能为空");
+            var id = CompatibilityButtonPolicy.RequireId(entityId);
+            // 复制事务按当前项目查找并锁定源页，避免在动作之前用未限定项目的查询判定是否存在。
+            return await execution.ExecuteAsync(registry.Platform.YzProjectId, SqlRowStore.Text(button, "id"), async () =>
+            {
+                var receipt = await configurationActions.CopyPageAsync(id, cancellationToken);
+                return new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId, Configuration: receipt);
+            }, cancellationToken);
+        }
         if (action.Operation == "layout")
         {
             if (string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException("请先保存页面再配置详情布局");
@@ -212,13 +223,11 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
         return await execution.ExecuteAsync(registry.Platform.YzProjectId,SqlRowStore.Text(button,"id"),async()=>
         {
             var result = CompatibilityButtonPolicy.Resolve(actor, action, entity, parent);
-            if (action.Operation is not ("copyPage" or "createPage" or "createMenu")) return result;
-            var receipt = action.Operation switch
-            {
-                "copyPage" => await configurationActions.CopyPageAsync(SqlRowStore.Text(entity, "id"), cancellationToken),
-                "createPage" => await configurationActions.CreatePageAsync(SqlRowStore.Text(entity, "id"), cancellationToken),
-                _ => await configurationActions.CreateMenuAsync(SqlRowStore.Text(entity, "id"), cancellationToken)
-            };
+            if (action.Operation is not ("createPage" or "createMenu")) return result;
+            var id = SqlRowStore.Text(entity, "id");
+            var receipt = action.Operation == "createPage"
+                ? await configurationActions.CreatePageAsync(id, cancellationToken)
+                : await configurationActions.CreateMenuAsync(id, cancellationToken);
             return result with { Configuration = receipt };
         },cancellationToken);
     }

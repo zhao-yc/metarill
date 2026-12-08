@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Metarill.Agent.Tests;
+using Metarill.Core.Persistence;
+using Metarill.Data;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -11,6 +13,29 @@ namespace Metarill.Api.Tests;
 
 internal static class PlatformWebRealmTestHost
 {
+    /// <summary>保留正式按钮守卫，平台及目标连接均指向同一离线存储。</summary>
+    internal static void AddOfflineButtonGuard(IServiceCollection services) =>
+        services.RemoveAll<IBusinessButtonExecutionGuard>().AddScoped<IBusinessButtonExecutionGuard>(provider =>
+        {
+            var store = provider.GetRequiredService<SqlRowStore>();
+            return new PlatformBusinessButtonExecutionGuard(store, provider.GetRequiredService<ISecurityResourceRegistry>(),
+                provider.GetRequiredService<ISecurityIdentityAccessor>(), provider.GetRequiredService<SecurityRealmMutationGuard>(),
+                _ => store.Session);
+        });
+
+    internal sealed class OfflineButtonLease : IDatabaseExecutionLease
+    {
+        internal bool Released { get; private set; }
+        public bool IsExpired => false;
+        public bool CleanupFailed => false;
+
+        public ValueTask DisposeAsync()
+        {
+            Released = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>启动实际平台管线，换用离线数据库传输并移除 Redis 失败计数依赖。</summary>
     internal static async Task RunAsync(Func<PrincipalRealmFixture, HttpClient, Task> run, bool super = true,
         bool allowLegacyYzpPasswords = false, Action<IServiceCollection>? customize = null)
