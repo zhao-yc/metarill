@@ -24,7 +24,7 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business, IL
     {
         try
         {
-            return Envelope(await business.SnapshotAsync(request.GetValueOrDefault(), cancellationToken));
+            return Envelope(await business.SnapshotAsync(request.GetValueOrDefault(), cancellationToken, reportMissingRecords: true));
         }
         catch (DbException error) when (!cancellationToken.IsCancellationRequested)
         {
@@ -40,7 +40,7 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business, IL
     {
         try
         {
-            return Envelope(await business.SaveAsync(request.GetValueOrDefault(), revision, cancellationToken));
+            return Envelope(await business.SaveAsync(request.GetValueOrDefault(), revision, cancellationToken, reportMissingRecords: true));
         }
         catch (MetadataRevisionConflictException exception)
         {
@@ -64,7 +64,7 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business, IL
         var indexId = request?.IndexId.ToString();
         try
         {
-            await business.DeleteIndexAsync(indexId, cancellationToken);
+            await business.DeleteIndexAsync(indexId, cancellationToken, reportMissingRecords: true);
             return R<object?>.Success();
         }
         catch (RecordWriteRejectedException exception) when (exception.Operation == RecordMutationOperation.Delete)

@@ -97,6 +97,87 @@ public sealed class IndexWorkbenchHttpTests
             Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE `config_index", StringComparison.Ordinal));
         });
 
+    /// <summary>原读取与保存只按当前项目查表。不存在、逻辑删除与其他项目均按失效表提示。</summary>
+    [Theory]
+    [InlineData(SnapshotRoute)]
+    [InlineData(SaveRoute)]
+    public Task Unavailable_table_returns_original_message_without_writing(string route) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            const long missing = Table + 20, deleted = Table + 21, foreign = Table + 22;
+            fixture.Add("config_table", ("id", deleted), ("yz_project_id", long.Parse(fixture.PlatformProject)),
+                ("table_name", "deleted_index_table"), ("delete_no", OldAudit));
+            fixture.Add("config_table", ("id", foreign), ("yz_project_id", long.Parse(fixture.DemoProject)),
+                ("table_name", "foreign_index_table"));
+            var revision = await ReadVersion(client, fixture.Token);
+            fixture.Provider.Commands.Clear();
+
+            foreach (var id in new[] { missing, deleted, foreign })
+            {
+                var body = route == SnapshotRoute
+                    ? (object)new { configTableId = id.ToString() }
+                    : new { configTableId = id.ToString(), revision, indexes = Array.Empty<object>() };
+                var failed = await Post(client, fixture.Token, route, body);
+                AssertFailure(failed, "配置表不存在");
+            }
+
+            Assert.DoesNotContain(fixture.Provider.Commands, IsMutation);
+            Assert.Equal(revision, await ReadVersion(client, fixture.Token));
+        });
+
+    /// <summary>删除只查看当前项目的索引。索引失效回显请求标识，所属表失效时提示配置表不存在。</summary>
+    [Fact]
+    public Task Unavailable_index_or_its_table_returns_original_delete_message() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            const long missing = Index + 20, deleted = Index + 21, foreign = Index + 22, orphan = Index + 23;
+            var project = long.Parse(fixture.PlatformProject);
+            fixture.Add("config_index", ("id", deleted), ("config_table_id", Table), ("yz_project_id", project),
+                ("delete_no", OldAudit));
+            var otherProject = long.Parse(fixture.DemoProject);
+            const long foreignTable = Table + 31;
+            fixture.Add("config_table", ("id", foreignTable), ("yz_project_id", otherProject), ("table_name", "other_index_table"));
+            fixture.Add("config_index", ("id", foreign), ("config_table_id", foreignTable), ("yz_project_id", otherProject));
+            fixture.Add("config_index", ("id", orphan), ("config_table_id", Table + 30), ("yz_project_id", project));
+            var revision = await ReadVersion(client, fixture.Token);
+            fixture.Provider.Commands.Clear();
+
+            foreach (var id in new[] { missing, deleted, foreign })
+            {
+                var failed = await Post(client, fixture.Token, DeleteRoute, new { indexId = id.ToString() });
+                AssertFailure(failed, $"索引配置不存在：{id}");
+            }
+            AssertFailure(await Post(client, fixture.Token, DeleteRoute, new { indexId = orphan.ToString() }), "配置表不存在");
+            Assert.DoesNotContain(fixture.Provider.Commands, IsMutation);
+            Assert.Equal(revision, await ReadVersion(client, fixture.Token));
+        });
+
+    /// <summary>只有通过原管理员校验的请求才会得到目标对象失效提示。</summary>
+    [Fact]
+    public Task Index_workbench_keeps_the_permission_response_for_non_administrators() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            const string permission = "无权执行此操作。";
+            var missing = (Table + 30).ToString();
+            AssertFailure(await Post(client, fixture.Token, SnapshotRoute, new { configTableId = missing }), permission);
+            AssertFailure(await Post(client, fixture.Token, SaveRoute,
+                new { configTableId = missing, revision = new string('a', 64), indexes = Array.Empty<object>() }), permission);
+            AssertFailure(await Post(client, fixture.Token, DeleteRoute, new { indexId = missing }), permission);
+            Assert.DoesNotContain(fixture.Provider.Commands, IsMutation);
+        }, super: false);
+
+    private static bool IsMutation(string sql) =>
+        sql.StartsWith("UPDATE ", StringComparison.Ordinal) || sql.StartsWith("INSERT ", StringComparison.Ordinal);
+
+    private static void AssertFailure(JsonElement failed, string message)
+    {
+        Assert.Equal(500, failed.GetProperty("code").GetInt32());
+        Assert.Equal(message, failed.GetProperty("msg").GetString());
+        Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+    }
+
     /// <summary>索引定义或末笔字段写入未命中时，Web 回报失败，先前写入、审计及版本一并恢复。</summary>
     [Theory]
     [InlineData(false)]
@@ -342,9 +423,7 @@ public sealed class IndexWorkbenchHttpTests
 
     private static void AssertStorageFailure(JsonElement failed, string message)
     {
-        Assert.Equal(500, failed.GetProperty("code").GetInt32());
-        Assert.Equal(message, failed.GetProperty("msg").GetString());
-        Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+        AssertFailure(failed, message);
         Assert.DoesNotContain(IndexStorageFailure.Diagnostic, failed.GetRawText());
     }
 

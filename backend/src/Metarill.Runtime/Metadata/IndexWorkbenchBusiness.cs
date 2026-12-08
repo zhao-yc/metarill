@@ -26,20 +26,22 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
     }
 
     /// <summary>读取也使用项目到表的固定聚合锁，版本和完整列表来自同一代记录。</summary>
-    public Task<IndexWorkbenchSnapshot> SnapshotAsync(JsonElement request, CancellationToken cancellationToken = default)
+    public Task<IndexWorkbenchSnapshot> SnapshotAsync(JsonElement request, CancellationToken cancellationToken = default,
+        bool reportMissingRecords = false)
     {
         var tableId = IndexWorkbenchRules.TableId(request, "configTableId");
         RequireAdministrator();
-        return store.Session.InTransactionAsync(async () => Snapshot(await ReadScopeAsync(tableId, cancellationToken)), cancellationToken);
+        return store.Session.InTransactionAsync(async () => Snapshot(await ReadScopeAsync(tableId, cancellationToken, reportMissingRecords)), cancellationToken);
     }
 
     /// <summary>先完整校验所有索引及其字段再写入；任何一项失败均保留整个原聚合。</summary>
-    public Task<IndexWorkbenchSnapshot> SaveAsync(JsonElement request, string? revision = null, CancellationToken cancellationToken = default)
+    public Task<IndexWorkbenchSnapshot> SaveAsync(JsonElement request, string? revision = null,
+        CancellationToken cancellationToken = default, bool reportMissingRecords = false)
     {
         var input = IndexWorkbenchRules.Parse(request, revision); var actor = RequireAdministrator();
         return store.Session.InTransactionAsync(async () =>
         {
-            var scope = await ReadScopeAsync(input.TableId, cancellationToken);
+            var scope = await ReadScopeAsync(input.TableId, cancellationToken, reportMissingRecords);
             if (input.Revision != Revision(scope)) throw new MetadataRevisionConflictException();
             await ApplyLockedAsync(scope, input.Indexes, replaceAll: true, actor, cancellationToken);
             var updated = await ReadLockedScopeAsync(input.TableId, scope.Project, cancellationToken);
@@ -49,7 +51,7 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
     }
 
     /// <summary>网页登录入口和 MCP 共用单项删除，在项目锁内注销真实索引及其从属字段。</summary>
-    public Task<long> DeleteIndexAsync(string? indexId, CancellationToken token)
+    public Task<long> DeleteIndexAsync(string? indexId, CancellationToken token, bool reportMissingRecords = false)
     {
         var actor = RequireAdministrator();
         if (string.IsNullOrWhiteSpace(indexId)) throw new ArgumentException("索引配置ID不能为空");
@@ -59,9 +61,10 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             var project = await LockProjectAsync(actor, token);
             var rows = await store.ReadProjectedAsync("config_index", ["config_table_id"],
                 new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = SqlRowStore.Id(project) }, token);
-            var row = rows.SingleOrDefault() ?? throw new UnauthorizedAccessException("索引不存在或不属于当前项目。");
-            var scope = await ReadLockedScopeAsync(SqlRowStore.Id(row, "config_table_id"), project, token);
-            RequireManagedTarget(scope, id);
+            var row = rows.SingleOrDefault() ??
+                throw UnavailableIndex(id, reportMissingRecords, "索引不存在或不属于当前项目。");
+            var scope = await ReadLockedScopeAsync(SqlRowStore.Id(row, "config_table_id"), project, token, reportMissingRecords);
+            RequireManagedTarget(scope, id, reportMissingRecords);
             foreach (var column in scope.IndexColumns.Where(column => SqlRowStore.Id(column, "config_index_id") == id))
                 await MarkDeletedAsync("config_index_column", SqlRowStore.Id(column), actor, token);
             await MarkDeletedAsync("config_index", id, actor, token);
@@ -90,12 +93,17 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
     }
 
     /// <summary>实际目标必须在锁住的当前表内且属于业务托管索引。</summary>
-    private static void RequireManagedTarget(Scope scope, long id)
+    private static void RequireManagedTarget(Scope scope, long id, bool reportMissingRecords = false)
     {
         var target = scope.Indexes.SingleOrDefault(row => SqlRowStore.Id(row) == id)
-            ?? throw new UnauthorizedAccessException("索引不存在或不属于当前配置表。");
+            ?? throw UnavailableIndex(id, reportMissingRecords, "索引不存在或不属于当前配置表。");
         if (!IsManaged(target)) throw new BusinessRuleException("只能修改或删除业务托管索引。");
     }
+
+    /// <summary>原网页只回显已校验的请求 ID，不跨项目探查索引是否存在。</summary>
+    private static Exception UnavailableIndex(long id, bool reportMissingRecords, string denied) => reportMissingRecords
+        ? new BusinessRuleException($"索引配置不存在：{id.ToString(CultureInfo.InvariantCulture)}")
+        : new UnauthorizedAccessException(denied);
 
     /// <summary>锁后校验并应用索引。全量工作台与原单索引工具共用物理列、名称和序号规则。</summary>
     private async Task<IReadOnlyList<long>> ApplyLockedAsync(Scope scope, IReadOnlyList<IndexWorkbenchRules.Index> indexes,
@@ -263,14 +271,21 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             .SingleOrDefault() ?? throw new UnauthorizedAccessException("当前项目不存在。");
     }
 
-    private async Task<Scope> ReadScopeAsync(long tableId, CancellationToken token) =>
-        await ReadLockedScopeAsync(tableId, await LockProjectAsync(RequireAdministrator(), token), token);
+    private async Task<Scope> ReadScopeAsync(long tableId, CancellationToken token, bool reportMissingRecords) =>
+        await ReadLockedScopeAsync(tableId, await LockProjectAsync(RequireAdministrator(), token), token, reportMissingRecords);
 
     /// <summary>项目之后按表、原字段、索引及索引字段加锁，并检查全部实际归属。</summary>
-    private async Task<Scope> ReadLockedScopeAsync(long tableId, Dictionary<string, object?> project, CancellationToken cancellationToken)
+    private async Task<Scope> ReadLockedScopeAsync(long tableId, Dictionary<string, object?> project,
+        CancellationToken cancellationToken, bool reportMissingRecords = false)
     {
         var projectId = SqlRowStore.Id(project);
-        var table = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?> { ["id"] = tableId, ["yz_project_id"] = projectId }, cancellationToken)).SingleOrDefault() ?? throw new UnauthorizedAccessException("配置表不存在或不属于当前项目。");
+        var table = (await store.ReadForUpdateAsync("config_table",
+            new Dictionary<string, object?> { ["id"] = tableId, ["yz_project_id"] = projectId }, cancellationToken)).SingleOrDefault();
+        if (table is null)
+        {
+            if (reportMissingRecords) throw new BusinessRuleException("配置表不存在");
+            throw new UnauthorizedAccessException("配置表不存在或不属于当前项目。");
+        }
         if (Flag(table, "is_view") || Flag(table, "is_function_table")) throw new InvalidOperationException("视图或功能表不能配置实体索引。");
         Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(SqlRowStore.Text(table, "table_name"));
         var columns = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?> { ["config_table_id"] = tableId }, cancellationToken);
