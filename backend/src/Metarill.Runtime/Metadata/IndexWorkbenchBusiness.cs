@@ -177,14 +177,18 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             }
         }
         // 工作台替换完整托管列表，单索引工具仅替换目标索引的字段。两者都保留平台基础索引。
-        foreach (var row in scope.IndexColumns.Where(row =>
-            (replaceAll ? existing.ContainsKey(SqlRowStore.Id(row, "config_index_id")) : usedIndexes.Contains(SqlRowStore.Id(row, "config_index_id"))) &&
-            !usedChildren.Contains(SqlRowStore.Id(row))))
-            await MarkDeletedAsync("config_index_column", SqlRowStore.Id(row), actor, cancellationToken);
+        foreach (var row in scope.IndexColumns.Where(row => !usedChildren.Contains(SqlRowStore.Id(row))))
+        {
+            var ownerId = SqlRowStore.Id(row, "config_index_id");
+            var retainedIndex = usedIndexes.Contains(ownerId);
+            if (!(replaceAll ? existing.ContainsKey(ownerId) : retainedIndex)) continue;
+            await MarkDeletedAsync("config_index_column", SqlRowStore.Id(row), actor, cancellationToken,
+                removedIndexId: retainedIndex ? null : ownerId);
+        }
         if (replaceAll)
         {
-            foreach (var row in existing.Values.Where(row => !usedIndexes.Contains(SqlRowStore.Id(row))))
-                await MarkDeletedAsync("config_index", SqlRowStore.Id(row), actor, cancellationToken);
+            foreach (var indexId in existing.Keys.Where(id => !usedIndexes.Contains(id)))
+                await MarkDeletedAsync("config_index", indexId, actor, cancellationToken, removedIndexId: indexId);
         }
         return savedIds;
 
@@ -239,10 +243,14 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             RecordMutationOperation.Update);
     }
 
-    /// <summary>逻辑删除必须命中当前锁定记录，避免字段与定义只提交了一部分。</summary>
-    private async Task MarkDeletedAsync(string table, long id, RuntimeActor actor, CancellationToken token) =>
-        RecordWriteRejectedException.RequireOne(await store.UpdateAsync(table, id, Audit(new() { ["delete_no"] = BusinessCalendar.Now }, actor), token),
-            RecordMutationOperation.Delete);
+    /// <summary>逻辑删除必须命中一行。全量草稿移除整个索引时，零行回执使用锁定的索引标识。</summary>
+    private async Task MarkDeletedAsync(string table, long id, RuntimeActor actor, CancellationToken token, long? removedIndexId = null)
+    {
+        var affected = await store.UpdateAsync(table, id, Audit(new() { ["delete_no"] = BusinessCalendar.Now }, actor), token);
+        if (affected == 0 && removedIndexId is { } indexId)
+            throw new BusinessRuleException($"索引配置删除失败：{indexId.ToString(CultureInfo.InvariantCulture)}");
+        RecordWriteRejectedException.RequireOne(affected, RecordMutationOperation.Delete);
+    }
 
     /// <summary>只接受真实认证上下文中的当前项目管理员；Agent不能借内部调用绕过能力白名单。</summary>
     private RuntimeActor RequireAdministrator()

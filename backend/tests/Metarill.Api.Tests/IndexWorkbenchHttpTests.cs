@@ -182,6 +182,61 @@ public sealed class IndexWorkbenchHttpTests
             Assert.NotEqual(version, await ReadVersion(client, fixture.Token));
         });
 
+    /// <summary>完整草稿移除旧索引时，两处零行失败都应指出旧索引并回滚已新增的替代索引。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Saving_replacement_index_reports_removed_index_and_rolls_back(bool failIndexRow) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var version = await ReadVersion(client, fixture.Token);
+            var initialRows = JsonSerializer.Serialize(fixture.Provider.Rows["config_index"]);
+            var initialFields = JsonSerializer.Serialize(fixture.Provider.Rows["config_index_column"]);
+            var childWrites = 0;
+            var replacementWasWritten = false;
+            fixture.Provider.ReturnsZeroWithoutWriting = sql =>
+            {
+                if (sql.StartsWith("UPDATE `config_index_column` ", StringComparison.Ordinal))
+                {
+                    childWrites++;
+                    replacementWasWritten |= fixture.Provider.Rows["config_index"].Count == 2;
+                    return childWrites == 2 && !failIndexRow;
+                }
+                return failIndexRow && sql.StartsWith("UPDATE `config_index` ", StringComparison.Ordinal);
+            };
+            var request = new
+            {
+                configTableId = Table.ToString(), revision = version,
+                indexes = new[]
+                {
+                    new { indexName = "yzp_idx_replacement", indexType = "NORMAL", isEnabled = 1,
+                        columns = new[]
+                        {
+                            new { configColumnId = SecondColumn.ToString(), columnName = "sort_no", sortNo = 10, sortDirection = "DESC" }
+                        } }
+                }
+            };
+            var failed = await Post(client, fixture.Token, SaveRoute, request);
+            Assert.Equal(500, failed.GetProperty("code").GetInt32());
+            Assert.Equal($"索引配置删除失败：{Index}", failed.GetProperty("msg").GetString());
+            Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+            Assert.True(replacementWasWritten);
+            Assert.Equal(2, childWrites);
+            Assert.Equal(initialRows, JsonSerializer.Serialize(fixture.Provider.Rows["config_index"]));
+            Assert.Equal(initialFields, JsonSerializer.Serialize(fixture.Provider.Rows["config_index_column"]));
+            Assert.Equal(version, await ReadVersion(client, fixture.Token));
+
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
+            var success = Data(await Post(client, fixture.Token, SaveRoute, request));
+            var replacement = Assert.Single(success.GetProperty("indexes").EnumerateArray());
+            Assert.Equal("yzp_idx_replacement", replacement.GetProperty("indexName").GetString());
+            Assert.NotEqual(version, success.GetProperty("revision").GetString());
+            Assert.NotNull(fixture.Row("config_index", Index)["delete_no"]);
+            Assert.NotNull(fixture.Row("config_index_column", FirstField)["delete_no"]);
+            Assert.NotNull(fixture.Row("config_index_column", SecondField)["delete_no"]);
+        });
+
     /// <summary>用户保存全量同值表单时保留物理字段、原审计及原版本，无需数据库报告等值更新。</summary>
     [Fact]
     public Task Unchanged_index_form_does_not_update_audit_or_version() =>
