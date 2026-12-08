@@ -22,6 +22,25 @@ try{
  detail.state.openSelect15();await detail.flush();target=detail.targets.at(-1);target.confirm({id:'9007199254740993',[targetName]:chosenName});await detail.flush()
  assert.equal(detail.state.entity.customerId,'9007199254740993');assert.equal(detail.state.entity[display],chosenName)
  detail.state.openSelect15();await detail.flush();target=detail.targets.at(-1);detail.setPermission(false);target.confirm({id:'102',name:'迟到结果'});await detail.flush();assert.equal(detail.state.entity.customerId,'9007199254740993')
+ // 移动端使用页面导航及同一回填合同，取消返程后仍可再次打开。
+ detail.setPermission(true)
+ detail.app.config.globalProperties.$deviceInfo.is_pc=false
+ detail.state.openSelect15()
+ const cancelled=detail.navigations.at(-1)
+ assert.equal(cancelled.url,'/pages/main/relation_selection')
+ let context
+ cancelled.success({eventChannel:{emit(event,value){assert.equal(event,'relationSelectionContext');context=value}}})
+ assert.equal(String(context.props.parent_id),parent?'71':'')
+ cancelled.events.relationSelectionClosed()
+ cancelled.events.relationSelected({id:'102',[targetName]:oldName})
+ assert.equal(detail.state.entity.customerId,'9007199254740993')
+ detail.state.openSelect15()
+ const selected=detail.navigations.at(-1)
+ assert.notEqual(selected,cancelled)
+ selected.events.relationSelected({id:'9007199254740994',[targetName]:oldName})
+ selected.events.relationSelectionClosed()
+ assert.equal(detail.state.entity.customerId,'9007199254740994')
+ assert.equal(detail.state.entity[display],oldName)
 }finally{detail.app.unmount()}
 if(process.argv[8]==='independent'){
  const detail=mountGenerated(await readFile(join(root,'frontend/pages/yzp',stem+'_order-detail-106.vue'),'utf8'),{},{id:'9007199254741001'})

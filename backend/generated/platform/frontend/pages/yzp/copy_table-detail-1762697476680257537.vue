@@ -40,6 +40,7 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import OriginalSelection1762697713180282881 from "@/pages/yzp/config_menu-list-2092484830187962370.vue";
+import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';
 
 const originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';
 
@@ -339,10 +340,18 @@ fromConfigTableIdDetailChange(item) { if(this.fromConfigTableIdReadOnly) return;
 loadOriginalOptions1762697712580497410() {if(!this.canLoadOriginalOptions())return;const that=this;that.to_yz_project_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1762697712580497410"]||0)+1;that._originalOptions["1762697712580497410"]=optionSequence;const optionParent=null;that.requestOriginalOptions({url:"/admin/auto/copy_table/1762697476680257537/findNameIdToYzProject1762697712580497410",isCurrent:()=>optionSequence===that._originalOptions["1762697712580497410"]&&true,data:{parentId:that.parent_id,formParameters:that.originalOptionParameters(),...(that.readOnlyCondition?{id:that.entity.toYzProjectId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.to_yz_project_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},
 toYzProjectIdDetailChange(item) { if(this.toYzProjectIdReadOnly) return; this.entity.toYzProjectId=item ? item.id : ''; this.entity.toYzProjectName=item ? item.name : ''; },
 selectionCurrent1762697713180282881() { return this._selection1762697713180282881?.()===true; },
-openSelect1762697713180282881() { if(this.toConfigFirstMenuIdReadOnly)return; const parent=String(this.entity.toYzProjectId??'');if(!/^[1-9][0-9]{0,18}$/.test(parent)||parent.length===19&&parent>'9223372036854775807'){uni.showModal({showCancel:false,content:'目标父范围尚未明确，请先选择或保存父记录。'});return;}const current=this.originalContext();this.originalSelectionParent1762697713180282881=parent;this._selection1762697713180282881=()=>current()&&parent===String(this.entity.toYzProjectId??'');this.originalSelection1762697713180282881=true;this.$nextTick(()=>{if(this._selection1762697713180282881?.())this.$refs.selectPageDialog1762697713180282881.open();}); },
+openSelect1762697713180282881() {
+    if(this.toConfigFirstMenuIdReadOnly || this.originalSelection1762697713180282881)return;
+    const parent=String(this.entity.toYzProjectId??'');if(!/^[1-9][0-9]{0,18}$/.test(parent)||parent.length===19&&parent>'9223372036854775807'){uni.showModal({showCancel:false,content:'目标父范围尚未明确，请先选择或保存父记录。'});return;}const current=this.originalContext();this.originalSelectionParent1762697713180282881=parent;this._selection1762697713180282881=()=>current()&&parent===String(this.entity.toYzProjectId??'');
+    this.originalSelection1762697713180282881=true;
+    if(this.$deviceInfo?.is_pc===false && openMobileSelection(this,OriginalSelection1762697713180282881,"\u9009\u62E9\u4E00\u7EA7\u83DC\u5355-\u5168\u90E8\u9879\u76EE",
+        {parent_id:this.originalSelectionParent1762697713180282881, selectedIds:this.entity.toConfigFirstMenuId, selectedNames:this.entity.toConfigFirstMenuName, selectedNameField:"name"},
+        row=>this.onPopSelect1762697713180282881(row,false), ()=>this.onPopClose1762697713180282881(false)))return;
+    this.$nextTick(()=>{if(this._selection1762697713180282881?.())this.$refs.selectPageDialog1762697713180282881.open();});
+},
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose1762697713180282881(closePopup=true) { const opened=this.originalSelection1762697713180282881;this.originalSelection1762697713180282881=false;this._selection1762697713180282881=null;this.originalSelectionParent1762697713180282881='';if(closePopup&&opened)this.$refs.selectPageDialog1762697713180282881?.close(); },
-onPopSelect1762697713180282881(row) { this.permissionVersion++;if(this.toConfigFirstMenuIdReadOnly || !this._selection1762697713180282881?.() || !row || !originalRecordId(row.id))return;this.entity.toConfigFirstMenuId=row.id;this.entity.toConfigFirstMenuName=row.name; this.onPopClose1762697713180282881(); },
+onPopSelect1762697713180282881(row,closePopup=true) { this.permissionVersion++;if(this.toConfigFirstMenuIdReadOnly || !this._selection1762697713180282881?.() || !row || !originalRecordId(row.id))return;this.entity.toConfigFirstMenuId=row.id;this.entity.toConfigFirstMenuName=row.name; if(closePopup)this.onPopClose1762697713180282881(); },
 customerButtonHandler1762710292862619650() { this.runOriginalButton("1762710292862619650"); },
 showCustomerButtons() { const current=this.originalContext(),actions=this.originalButtons.filter(button=>this['customerButtonShow'+button.id]);if(!actions.length){uni.showToast({title:'暂无可用操作',icon:'none'});return;}uni.showActionSheet({itemList:actions.map(button=>button.name),success:res=>{if(current()&&actions[res.tapIndex])this['customerButtonHandler'+actions[res.tapIndex].id]();}}); },
 

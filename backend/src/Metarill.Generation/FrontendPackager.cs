@@ -174,6 +174,8 @@ public sealed partial class FrontendPackager
         }
         foreach (var path in new[] { "main.js", "uni.scss", "common/utils.js", "common/yzp.scss", "pages/main/rtf/rtf.vue", "THIRD-PARTY-NOTICES.md", "uni_modules/LICENSE.uni-ui", "licenses/sheetjs.LICENSE", "licenses/sheetjs-dist.LICENSE", "licenses/dompurify.LICENSE", "vendor/xlsx-0.20.3.tgz", "vendor/sheetjs-source.json", "common/yzp_runtime/vendor/cropperjs/cropper.esm.js", "common/yzp_runtime/vendor/cropperjs/cropper.css", "common/yzp_runtime/vendor/cropperjs/LICENSE" }) Copy(path);
         foreach (var path in RuntimeModulePaths) Copy(path);
+        Copy("common/yzp_runtime/mobileSelectionNavigation.js");
+        Copy("pages/main/relation_selection.vue");
         foreach (var path in RichTextRuntimeAssets) Copy(path);
         foreach (var path in DropdownRuntimeAssets) Copy(path);
         foreach (var path in AppearanceRuntimeAssets)

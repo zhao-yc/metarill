@@ -43,6 +43,14 @@
       }
     },
     {
+      "path": "pages/main/relation_selection",
+      "style": {
+        "navigationBarTitleText": "",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/main/left",
       "style": {
         "navigationBarTitleText": ""

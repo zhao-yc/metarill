@@ -52,6 +52,7 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import OriginalSelection2097212924853620736 from "@/pages/yzp/bank_transaction-list-2097212842947252224.vue";
+import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';
 import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
 
 const originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';
@@ -348,10 +349,18 @@ runOriginalButton(id) {
 
     loadOriginalOptions2071000000000013005() {this.loadOriginalRemoteOptions("2071000000000013005");},
 projectCustomerIdDetailChange(item) { if(this.projectCustomerIdReadOnly) return; this.entity.projectCustomerId=item ? item.id : ''; this.entity.projectCustomerName=item ? item.name : ''; },
-openSelect2097212924853620736() { if(this.bankTransactionIdReadOnly)return; this._selection2097212924853620736=this.originalContext();this.originalSelection2097212924853620736=true;this.$nextTick(()=>{if(this._selection2097212924853620736?.())this.$refs.selectPageDialog2097212924853620736.open();}); },
+openSelect2097212924853620736() {
+    if(this.bankTransactionIdReadOnly || this.originalSelection2097212924853620736)return;
+    this._selection2097212924853620736=this.originalContext();
+    this.originalSelection2097212924853620736=true;
+    if(this.$deviceInfo?.is_pc===false && openMobileSelection(this,OriginalSelection2097212924853620736,"\u9009\u62E9\u6536\u5165\u6D41\u6C34",
+        {parent_id:'', selectedIds:this.entity.bankTransactionId, selectedNames:this.entity.bankTransactionTransactionNo, selectedNameField:"transactionNo"},
+        row=>this.onPopSelect2097212924853620736(row,false), ()=>this.onPopClose2097212924853620736(false)))return;
+    this.$nextTick(()=>{if(this._selection2097212924853620736?.())this.$refs.selectPageDialog2097212924853620736.open();});
+},
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose2097212924853620736(closePopup=true) { const opened=this.originalSelection2097212924853620736;this.originalSelection2097212924853620736=false;this._selection2097212924853620736=null;if(closePopup&&opened)this.$refs.selectPageDialog2097212924853620736?.close(); },
-onPopSelect2097212924853620736(row) { this.permissionVersion++;if(this.bankTransactionIdReadOnly || !this._selection2097212924853620736?.() || !row || !originalRecordId(row.id))return;this.entity.bankTransactionId=row.id;this.entity.bankTransactionTransactionNo=row.transactionNo; this.onPopClose2097212924853620736(); },
+onPopSelect2097212924853620736(row,closePopup=true) { this.permissionVersion++;if(this.bankTransactionIdReadOnly || !this._selection2097212924853620736?.() || !row || !originalRecordId(row.id))return;this.entity.bankTransactionId=row.id;this.entity.bankTransactionTransactionNo=row.transactionNo; if(closePopup)this.onPopClose2097212924853620736(); },
 paymentVoucherCaptureFileSelection() { const current=this.originalContext();return ()=>current()&&!this.paymentVoucherReadOnly; },
 paymentVoucherFileSelect(e) { if(this.paymentVoucherReadOnly)return; const that=this,current=this.originalContext();
  const active=()=>current()&&!that.paymentVoucherReadOnly;

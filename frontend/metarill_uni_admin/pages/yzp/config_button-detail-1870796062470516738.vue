@@ -104,6 +104,7 @@ import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalR
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
+import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';
 import config_page_1869016706289577986 from '@/pages/yzp/config_page-list-1869016706289577986.vue';
 export default {
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
@@ -252,7 +253,7 @@ export default {
     },showCustomerButtons: function() {var that = this;var actions = [];if (actions.length == 0) {uni.showToast({title: '暂无可用操作', icon: 'none'});return;}uni.showActionSheet({itemList: actions.map(function(item) { return item.name; }),success: function(res) {actions[res.tapIndex].handler();}});},/* 刷新权限快照后递增版本，触发按钮显示重新计算。 */refreshCurrentPermissions: function(done) {var that = this;var finish = function() {that.permissionVersion++;if (typeof done === 'function') { done(); }};yzp.refreshCurrentPermissions(finish, finish);},
 
 
-    openSelect1675765996607209473() {this.$refs.selectPageDialog1675765996607209473.open();},onPopClose1675765996607209473() {this.$refs.selectPageDialog1675765996607209473.close();},onPopSelect1675765996607209473(e) {this.entity.configPageId=e.id;this.entity.configPageName=e.name;this.$refs.selectPageDialog1675765996607209473.close();},
+    openSelect1675765996607209473() {if(this.configPageIdReadOnly)return;const entity=this.entity;if(openMobileSelection(this,config_page_1869016706289577986,"选择配置页面",{sourcePageColumnId:"1870796062780895233"},row=>{if(row&&this.entity===entity&&!this.configPageIdReadOnly)this.onPopSelect1675765996607209473(row,false);}))return;this.$refs.selectPageDialog1675765996607209473.open();},onPopClose1675765996607209473() {this.$refs.selectPageDialog1675765996607209473.close();},onPopSelect1675765996607209473(e,closePopup=true) {this.entity.configPageId=e.id;this.entity.configPageName=e.name;if(closePopup)this.$refs.selectPageDialog1675765996607209473.close();},
     config_custom_pageSelectChange: function(item) {
       this.entity.configCustomPageId = item ? item.id : null;
       this.entity.configCustomPageName = item ? item.name : '';

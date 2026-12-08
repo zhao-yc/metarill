@@ -52,6 +52,7 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import OriginalSelection1679391145852018689 from "@/pages/yzp/config_page-list-1869016706289577986.vue";
+import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';
 import OriginalSelection1679391146044956674 from "@/pages/yzp/config_page-list-1869016706289577986.vue";
 
 const originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';
@@ -346,14 +347,30 @@ runOriginalButton(id) {
  if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(modal.confirm)execute();}});else execute();
 },
 
-    openSelect1679391145852018689() { if(this.parentConfigPageIdReadOnly)return; this._selection1679391145852018689=this.originalContext();this.originalSelection1679391145852018689=true;this.$nextTick(()=>{if(this._selection1679391145852018689?.())this.$refs.selectPageDialog1679391145852018689.open();}); },
+    openSelect1679391145852018689() {
+    if(this.parentConfigPageIdReadOnly || this.originalSelection1679391145852018689)return;
+    this._selection1679391145852018689=this.originalContext();
+    this.originalSelection1679391145852018689=true;
+    if(this.$deviceInfo?.is_pc===false && openMobileSelection(this,OriginalSelection1679391145852018689,"\u9009\u62E9\u914D\u7F6E\u9875\u9762",
+        {parent_id:'', selectedIds:this.entity.parentConfigPageId, selectedNames:this.entity.parentConfigPageName, selectedNameField:"name"},
+        row=>this.onPopSelect1679391145852018689(row,false), ()=>this.onPopClose1679391145852018689(false)))return;
+    this.$nextTick(()=>{if(this._selection1679391145852018689?.())this.$refs.selectPageDialog1679391145852018689.open();});
+},
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose1679391145852018689(closePopup=true) { const opened=this.originalSelection1679391145852018689;this.originalSelection1679391145852018689=false;this._selection1679391145852018689=null;if(closePopup&&opened)this.$refs.selectPageDialog1679391145852018689?.close(); },
-onPopSelect1679391145852018689(row) { this.permissionVersion++;if(this.parentConfigPageIdReadOnly || !this._selection1679391145852018689?.() || !row || !originalRecordId(row.id))return;this.entity.parentConfigPageId=row.id;this.entity.parentConfigPageName=row.name; this.onPopClose1679391145852018689(); },
-openSelect1679391146044956674() { if(this.childConfigPageIdReadOnly)return; this._selection1679391146044956674=this.originalContext();this.originalSelection1679391146044956674=true;this.$nextTick(()=>{if(this._selection1679391146044956674?.())this.$refs.selectPageDialog1679391146044956674.open();}); },
+onPopSelect1679391145852018689(row,closePopup=true) { this.permissionVersion++;if(this.parentConfigPageIdReadOnly || !this._selection1679391145852018689?.() || !row || !originalRecordId(row.id))return;this.entity.parentConfigPageId=row.id;this.entity.parentConfigPageName=row.name; if(closePopup)this.onPopClose1679391145852018689(); },
+openSelect1679391146044956674() {
+    if(this.childConfigPageIdReadOnly || this.originalSelection1679391146044956674)return;
+    this._selection1679391146044956674=this.originalContext();
+    this.originalSelection1679391146044956674=true;
+    if(this.$deviceInfo?.is_pc===false && openMobileSelection(this,OriginalSelection1679391146044956674,"\u9009\u62E9\u914D\u7F6E\u9875\u9762",
+        {parent_id:'', selectedIds:this.entity.childConfigPageId, selectedNames:this.entity.childConfigPageName, selectedNameField:"name"},
+        row=>this.onPopSelect1679391146044956674(row,false), ()=>this.onPopClose1679391146044956674(false)))return;
+    this.$nextTick(()=>{if(this._selection1679391146044956674?.())this.$refs.selectPageDialog1679391146044956674.open();});
+},
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose1679391146044956674(closePopup=true) { const opened=this.originalSelection1679391146044956674;this.originalSelection1679391146044956674=false;this._selection1679391146044956674=null;if(closePopup&&opened)this.$refs.selectPageDialog1679391146044956674?.close(); },
-onPopSelect1679391146044956674(row) { this.permissionVersion++;if(this.childConfigPageIdReadOnly || !this._selection1679391146044956674?.() || !row || !originalRecordId(row.id))return;this.entity.childConfigPageId=row.id;this.entity.childConfigPageName=row.name; this.onPopClose1679391146044956674(); },
+onPopSelect1679391146044956674(row,closePopup=true) { this.permissionVersion++;if(this.childConfigPageIdReadOnly || !this._selection1679391146044956674?.() || !row || !originalRecordId(row.id))return;this.entity.childConfigPageId=row.id;this.entity.childConfigPageName=row.name; if(closePopup)this.onPopClose1679391146044956674(); },
 showCustomerButtons() { const current=this.originalContext(),actions=this.originalButtons.filter(button=>this['customerButtonShow'+button.id]);if(!actions.length){uni.showToast({title:'暂无可用操作',icon:'none'});return;}uni.showActionSheet({itemList:actions.map(button=>button.name),success:res=>{if(current()&&actions[res.tapIndex])this['customerButtonHandler'+actions[res.tapIndex].id]();}}); },
 
     

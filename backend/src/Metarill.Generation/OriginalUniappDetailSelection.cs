@@ -35,6 +35,11 @@ internal static class OriginalUniappDetailSelection
         }
         else
         {
+            if (!c.UsesMobileSelectionNavigation)
+            {
+                c.Imports.AppendLine("import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';");
+                c.UsesMobileSelectionNavigation = true;
+            }
             var targetParent=functionSelection is null?TargetParent(c,f.Column,targetTable,targetPage):"''";
             var parentField = functionSelection?.Parent?.JsonName;
             // 原目标菜单只接收目标项目；复用单选弹层的上下文与迟到响应判断。
@@ -76,11 +81,21 @@ internal static class OriginalUniappDetailSelection
                 else if(NonRedundantSelectionCompilation.RequiresScalarReceipt(targetName))
                     selectedName=$"row.$selectionLabels?.[{Js(targetName.JsonName)}]??null";
             }
+            var selectionParent = targetParent.StartsWith("originalSelectionParent", StringComparison.Ordinal) ? "this." + targetParent :
+                targetParent == "parent_id" ? "this.parent_id" : targetParent;
             c.Methods.AppendLine($$$"""
-openSelect{{{id}}}() { if(this.{{{ro}}})return; {{{capture}}}this.originalSelection{{{id}}}=true;this.$nextTick(()=>{if(this._selection{{{id}}}?.())this.$refs.selectPageDialog{{{id}}}.open();}); },
+openSelect{{{id}}}() {
+    if(this.{{{ro}}} || this.originalSelection{{{id}}})return;
+    {{{capture}}}
+    this.originalSelection{{{id}}}=true;
+    if(this.$deviceInfo?.is_pc===false && openMobileSelection(this,{{{component}}},{{{Js(targetPage.Source.Name)}}},
+        {parent_id:{{{selectionParent}}}, selectedIds:this.entity.{{{field}}}, selectedNames:this.entity.{{{display}}}, selectedNameField:{{{Js(targetName.JsonName)}}}},
+        row=>this.onPopSelect{{{id}}}(row,false), ()=>this.onPopClose{{{id}}}(false)))return;
+    this.$nextTick(()=>{if(this._selection{{{id}}}?.())this.$refs.selectPageDialog{{{id}}}.open();});
+},
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose{{{id}}}(closePopup=true) { const opened=this.originalSelection{{{id}}};this.originalSelection{{{id}}}=false;this._selection{{{id}}}=null;{{{release}}}if(closePopup&&opened)this.$refs.selectPageDialog{{{id}}}?.close(); },
-onPopSelect{{{id}}}(row) { this.permissionVersion++;if(this.{{{ro}}} || !this._selection{{{id}}}?.() || !row || !originalRecordId(row.id))return;this.entity.{{{field}}}=row.id;{{{(display==field?"":$"this.entity.{display}={selectedName};")}}} this.onPopClose{{{id}}}(); },
+onPopSelect{{{id}}}(row,closePopup=true) { this.permissionVersion++;if(this.{{{ro}}} || !this._selection{{{id}}}?.() || !row || !originalRecordId(row.id))return;this.entity.{{{field}}}=row.id;{{{(display==field?"":$"this.entity.{display}={selectedName};")}}} if(closePopup)this.onPopClose{{{id}}}(); },
 """);
             c.Popups.AppendLine($"<yzp-popup ref=\"selectPageDialog{id}\" type=\"center\" @change=\"!$event.show && onPopClose{id}(false)\"><view class=\"select-page-dialog-view\"><{component} v-if=\"originalSelection{id}\" ref='{id}' @onPopSelect=\"onPopSelect{id}\" @onPopClose=\"onPopClose{id}\" :selectedIds=\"entity.{field}\" :selectedNames=\"entity.{display}\" selected-name-field=\"{Html(targetName.JsonName)}\" :parent_id=\"{targetParent}\" :parentReadOnlyCondition=\"{popupReadOnly}\" /></view></yzp-popup>");
         }

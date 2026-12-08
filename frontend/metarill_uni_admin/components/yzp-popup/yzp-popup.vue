@@ -15,19 +15,12 @@
         key="2"
         :mode-class="ani"
         name="content"
-        custom-class="yzp-popup__content"
         :styles="transClass"
         :duration="duration"
         :show="showTrans"
         @click="onTap"
       >
         <view class="yzp-popup__wrapper" :style="getStyles" :class="[popupstyle]" @click="clear">
-          <!-- #ifdef H5 -->
-          <view v-if="popupstyle === 'center'" class="yzp-popup__selection-header">
-            <text>选择</text>
-            <button class="yzp-popup__selection-cancel" size="mini" @click.stop="close">取消</button>
-          </view>
-          <!-- #endif -->
           <slot />
         </view>
       </uni-transition>
@@ -547,58 +540,6 @@ export default {
   position: fixed;
   /* #ifndef APP-NVUE */
   z-index: 99;
-  /* #endif */
-
-  /* #ifdef H5 */
-  .yzp-popup__selection-header {
-    display: none;
-  }
-
-  /* 与 uni-app 左窗使用同一断点，只放大直接承载选择列表的弹层。 */
-  @media (width < 768px) {
-    &.center:has(> * > .yzp-popup__content > .yzp-popup__wrapper > .select-page-dialog-view > .list-page) {
-      z-index: 1000;
-
-      > * > .yzp-popup__content {
-        transform: none !important; // 保持内部筛选弹层的 fixed 定位相对于视口。
-
-        > .yzp-popup__wrapper {
-          display: flex;
-          flex-direction: column;
-          width: 100%;
-          height: 100%;
-
-          > .yzp-popup__selection-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-shrink: 0;
-            padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
-            background-color: #fff;
-            border-bottom: 1px solid #eee;
-            font-weight: 600;
-
-            .yzp-popup__selection-cancel {
-              margin: 0;
-            }
-          }
-
-          :deep(> .select-page-dialog-view) {
-            box-sizing: border-box;
-            flex: 1 1 auto;
-            min-height: 0;
-            width: 100%;
-            max-width: none;
-            max-height: none;
-            margin: 0;
-            border-radius: 0;
-            overflow: auto;
-            overscroll-behavior: contain;
-          }
-        }
-      }
-    }
-  }
   /* #endif */
 
   &.top,

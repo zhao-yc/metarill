@@ -90,6 +90,7 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import OriginalSelection1675765996607209473 from "@/pages/yzp/config_page-list-1869016706289577986.vue";
+import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';
 import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
 
 const originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';
@@ -399,10 +400,18 @@ runOriginalButton(id) {
 
     loadOriginalOptions2300000000013020001() {this.loadOriginalRemoteOptions("2300000000013020001");},
 configCustomPageIdDetailChange(item) { if(this.configCustomPageIdReadOnly) return; this.entity.configCustomPageId=item ? item.id : ''; this.entity.configCustomPageName=item ? item.name : ''; },
-openSelect1675765996607209473() { if(this.configPageIdReadOnly)return; this._selection1675765996607209473=this.originalContext();this.originalSelection1675765996607209473=true;this.$nextTick(()=>{if(this._selection1675765996607209473?.())this.$refs.selectPageDialog1675765996607209473.open();}); },
+openSelect1675765996607209473() {
+    if(this.configPageIdReadOnly || this.originalSelection1675765996607209473)return;
+    this._selection1675765996607209473=this.originalContext();
+    this.originalSelection1675765996607209473=true;
+    if(this.$deviceInfo?.is_pc===false && openMobileSelection(this,OriginalSelection1675765996607209473,"\u9009\u62E9\u914D\u7F6E\u9875\u9762",
+        {parent_id:'', selectedIds:this.entity.configPageId, selectedNames:this.entity.configPageName, selectedNameField:"name"},
+        row=>this.onPopSelect1675765996607209473(row,false), ()=>this.onPopClose1675765996607209473(false)))return;
+    this.$nextTick(()=>{if(this._selection1675765996607209473?.())this.$refs.selectPageDialog1675765996607209473.open();});
+},
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose1675765996607209473(closePopup=true) { const opened=this.originalSelection1675765996607209473;this.originalSelection1675765996607209473=false;this._selection1675765996607209473=null;if(closePopup&&opened)this.$refs.selectPageDialog1675765996607209473?.close(); },
-onPopSelect1675765996607209473(row) { this.permissionVersion++;if(this.configPageIdReadOnly || !this._selection1675765996607209473?.() || !row || !originalRecordId(row.id))return;this.entity.configPageId=row.id;this.entity.configPageName=row.name; this.onPopClose1675765996607209473(); },
+onPopSelect1675765996607209473(row,closePopup=true) { this.permissionVersion++;if(this.configPageIdReadOnly || !this._selection1675765996607209473?.() || !row || !originalRecordId(row.id))return;this.entity.configPageId=row.id;this.entity.configPageName=row.name; if(closePopup)this.onPopClose1675765996607209473(); },
 receive1774021578269784000(newEntity) { if(this.visibleRuleJsonReadOnly) return; this.entity=newEntity; },
 showCustomerButtons() { const current=this.originalContext(),actions=this.originalButtons.filter(button=>this['customerButtonShow'+button.id]);if(!actions.length){uni.showToast({title:'暂无可用操作',icon:'none'});return;}uni.showActionSheet({itemList:actions.map(button=>button.name),success:res=>{if(current()&&actions[res.tapIndex])this['customerButtonHandler'+actions[res.tapIndex].id]();}}); },
 

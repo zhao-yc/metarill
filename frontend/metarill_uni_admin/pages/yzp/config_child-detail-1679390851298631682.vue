@@ -55,7 +55,7 @@
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
-import config_page_1869016706289577986 from '@/pages/yzp/config_page-list-1869016706289577986.vue';
+import { openMobileSelection } from '@/common/yzp_runtime/mobileSelectionNavigation';import config_page_1869016706289577986 from '@/pages/yzp/config_page-list-1869016706289577986.vue';
 export default {
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
   onUnload() { yzp.resetOriginalDetailRequests(this); },
@@ -191,7 +191,7 @@ export default {
     showCustomerButtons: function() {var that = this;var actions = [];if (actions.length == 0) {uni.showToast({title: '暂无可用操作', icon: 'none'});return;}uni.showActionSheet({itemList: actions.map(function(item) { return item.name; }),success: function(res) {actions[res.tapIndex].handler();}});},/* 刷新权限快照后递增版本，触发按钮显示重新计算。 */refreshCurrentPermissions: function(done) {var that = this;var finish = function() {that.permissionVersion++;if (typeof done === 'function') { done(); }};yzp.refreshCurrentPermissions(finish, finish);},
 
 
-    openSelect1679391145852018689() {this.$refs.selectPageDialog1679391145852018689.open();},onPopClose1679391145852018689() {this.$refs.selectPageDialog1679391145852018689.close();},onPopSelect1679391145852018689(e) {this.entity.parentConfigPageId=e.id;this.entity.parentConfigPageName=e.name;this.$refs.selectPageDialog1679391145852018689.close();},openSelect1679391146044956674() {this.$refs.selectPageDialog1679391146044956674.open();},onPopClose1679391146044956674() {this.$refs.selectPageDialog1679391146044956674.close();},onPopSelect1679391146044956674(e) {this.entity.childConfigPageId=e.id;this.entity.childConfigPageName=e.name;this.$refs.selectPageDialog1679391146044956674.close();},
+    openSelect1679391145852018689() {if(this.parentConfigPageIdReadOnly)return;const entity=this.entity;if(openMobileSelection(this,config_page_1869016706289577986,"选择配置页面",{sourcePageColumnId:"1679391145914933250"},row=>{if(row&&this.entity===entity&&!this.parentConfigPageIdReadOnly)this.onPopSelect1679391145852018689(row,false);}))return;this.$refs.selectPageDialog1679391145852018689.open();},onPopClose1679391145852018689() {this.$refs.selectPageDialog1679391145852018689.close();},onPopSelect1679391145852018689(e,closePopup=true) {this.entity.parentConfigPageId=e.id;this.entity.parentConfigPageName=e.name;if(closePopup)this.$refs.selectPageDialog1679391145852018689.close();},openSelect1679391146044956674() {if(this.childConfigPageIdReadOnly)return;const entity=this.entity;if(openMobileSelection(this,config_page_1869016706289577986,"选择配置页面",{sourcePageColumnId:"1679391146044956675"},row=>{if(row&&this.entity===entity&&!this.childConfigPageIdReadOnly)this.onPopSelect1679391146044956674(row,false);}))return;this.$refs.selectPageDialog1679391146044956674.open();},onPopClose1679391146044956674() {this.$refs.selectPageDialog1679391146044956674.close();},onPopSelect1679391146044956674(e,closePopup=true) {this.entity.childConfigPageId=e.id;this.entity.childConfigPageName=e.name;if(closePopup)this.$refs.selectPageDialog1679391146044956674.close();},
     initLists: function () {
       // 整页只读时只展示详情数据，不加载编辑候选项接口。
       if (this.readOnlyCondition && !this.page_is_function_table) {
