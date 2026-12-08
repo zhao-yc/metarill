@@ -19,7 +19,7 @@ public static partial class YzpCutoverSchema
         ("config_page", "export_method"), ("config_page_column", "description"), ("config_page_column", "developer_remarks"),
         ("config_page_column", "hint"), ("config_page_column", "match_type"),
     ];
-    // 旧 V8 建表中的条件及脚本列已在当前发布模型声明为 LONGTEXT。
+    // 旧 V8 建表中的条件、脚本和角色授权文档按当前发布模型核对文本容量。
     private static readonly HashSet<(string Table, string Column)> ConfigurationTextColumns =
     [
         ("config_button", "sql"), ("config_button", "visible_rule_json"), ("config_page", "where_sql"),
@@ -27,6 +27,7 @@ public static partial class YzpCutoverSchema
         ("config_table", "before_delete_sql"), ("config_table", "document_ready"),
         ("config_table", "group_by"), ("config_table", "oracle_sql"), ("config_table", "order_by"),
         ("config_table", "sql"), ("config_table", "sql_grid"), ("config_table", "sql_more"), ("config_table", "where_sql"),
+        ("yz_role_permission", "permission_values"),
     ];
     private static readonly (string Table, string[] Columns)[] FileColumns =
     [
@@ -283,7 +284,7 @@ public static partial class YzpCutoverSchema
         return oldLength < targetLength ? stored with { StoreType = published.StoreType } : null;
     }
 
-    /// <summary>按 MySQL 文本字节容量扩宽条件和脚本列，保留旧列的物理属性。</summary>
+    /// <summary>按 MySQL 文本字节容量扩宽旧配置及角色授权文档，保留旧列的物理属性。</summary>
     private static ColumnSchema? ExpandConfigurationText(TableSchema existing, ColumnSchema published)
     {
         var stored = RequiredColumn(existing, published.Name);

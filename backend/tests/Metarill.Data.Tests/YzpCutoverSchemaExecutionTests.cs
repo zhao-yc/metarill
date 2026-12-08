@@ -98,7 +98,9 @@ public sealed partial class DescendingIndexSchemaTests
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
         var updates = review.Plan.Changes.Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
-        Assert.Equal(12, updates.Length);
+        Assert.Contains(updates, change => change.Table == "yz_role_permission" && change.Column == "permission_values" &&
+            change.Sql.EndsWith("COMMENT '原授权文档'", StringComparison.Ordinal));
+        Assert.Equal(13, updates.Length);
         Assert.All(updates, change => Assert.Contains("longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", change.Sql));
         Assert.Contains(updates, change => change.Table == "config_page" && change.Column == "where_sql" &&
             change.Sql.EndsWith("COMMENT '原条件'", StringComparison.Ordinal));
@@ -114,6 +116,8 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.True((await service.ApplyYzpCutoverAsync(remaining.Plan, remaining.Confirmation)).Succeeded);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
         Assert.Contains("`sql` text", fixture.Definition("config_button"));
+        Assert.Contains("`permission_values` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT '原授权文档'",
+            fixture.Definition("yz_role_permission"));
     }
 
     /// <summary>原按钮长文本可从早期 Metarill 的窄列升级，保留选项并支持重复预览。</summary>
@@ -370,6 +374,7 @@ public sealed partial class DescendingIndexSchemaTests
             tables["config_second_menu"].Add(new("config_first_menu_id", "varchar(50)"));
             tables["config_page"].Add(new("config_first_menu_id", "varchar(50)"));
             tables["yz_role_permission"].Add(new("config_second_menu_id", "varchar(50)"));
+            tables["yz_role_permission"].Add(new("permission_values", "longtext"));
             tables["config_custom_page"].Add(new("is_query", "int", false, Default: "0"));
             tables["yz_manager"].Add(new("password", "varchar(50)", false, "utf8mb4", "utf8mb4_bin", "old", "旧列"));
             tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
@@ -386,6 +391,7 @@ public sealed partial class DescendingIndexSchemaTests
             Field("config_custom_page", "config_first_menu_id", "int64");
             foreach (var column in new[] { "config_menu_id", "config_page_id", "config_button_id" })
                 Field("yz_role_permission", column, "int64");
+            Field("yz_role_permission", "permission_values", "string", length: "longtext");
             Field("yz_manager", "password", "string", length: "255");
             foreach (var table in new[] { "yz_manager", "yz_role", "yz_role_permission" })
             {
@@ -484,6 +490,10 @@ public sealed partial class DescendingIndexSchemaTests
                 "oracle_sql", "order_by", "sql", "sql_grid", "sql_more", "where_sql" })
                 Add("config_table", column);
             Add("config_page", "where_sql");
+            var permissions = tables["yz_role_permission"];
+            permissions[permissions.FindIndex(column => column.Name == "permission_values")] =
+                new("permission_values", "text", Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "原授权文档");
+            legacyConfigurationCapacityColumns.Add(("yz_role_permission", "permission_values"));
             Field("config_button", "sql", "string", length: "text");
             tables["config_button"].Add(new("sql", "text"));
 

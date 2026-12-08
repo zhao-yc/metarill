@@ -109,6 +109,12 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 2026-12-08，145 项数据层与 136 项接管元数据和 CLI 回归通过。随包模型核对了 `config_page.where_sql` 的目标容量，源结构缺少生成服务读取的列时，预览会报告具体表和列。
 
+#### 角色授权文档扩容
+
+YZP V8 b5c4182b 的建表脚本将角色授权文档 yz_role_permission.permission_values 定义为 TEXT。通过当前发布模型实际编译核对，Metarill 使用 LONGTEXT。旧库接管预览将容量不足的原列扩为 LONGTEXT，保留原可空性、字符集、排序规则、注释和索引。缺列会报告具体位置，已达到发布容量时无需执行改型。此步骤只调整存储容量，授权数据仍由单独的接管事务读取和写入。
+
+2026-12-08，以 c40a57fd 复现预览和结构执行计划都漏掉该列。修复后使用实际发布模型核对扩容，再用离线结构执行验证带原列属性的 DDL、中断后按未执行步骤续跑及重复零差异。149 项接管元数据及 18 项结构执行回归通过，零失败、零跳过。正式旧库演练后置。
+
 #### 配置选项字符列扩宽
 
 原 YZP V8 `66ce0752` 的 `config_column.align`、`column_length`、`match_type`，以及 `config_page.export_method`、`config_page_column.match_type` 为 `varchar(10)`，`config_column.column_type` 为 `varchar(20)`。接管预览按随包模型将容量不足的列扩至 `varchar(50)`，保留旧值、默认值、字符集、排序规则、注释和索引。
@@ -450,6 +456,7 @@ metarill cutover data-apply @cutover --switch-template-version --confirm-sha $re
 | 原 `config_column.is_copy`、`control_width` 为 `INT`，发布字段为文本 | 已接入可空 `varchar(50)` 改型与按原值回读核对，然后可按现场类型回填。实际改型留待演练。 |
 | 原六张配置表的 14 个关联列为文本，后台类型缺少两列审计账号名 | 已接入精确采集、无损结构计划及回读。实库改型与原配置操作留待演练。 |
 | A19 历史结构的六个子页和关联 ID 列可能为文本 | 已纳入同一结构计划，现场按物理类型决定是否改型。已为兼容 BIGINT 的列直接通过，旧文本列保留合法长 ID，仅空串置 NULL。 |
+| 原角色授权文档列 permission_values 使用 TEXT | 结构计划按发布模型扩至 LONGTEXT，保留列属性及原授权数据。实际扩容和权限回放留待演练。 |
 | 原账号、角色与授权缺少项目列 | 已接入结构补齐和同一数据事务。兼容项目列按原账号与角色所属后台补齐。实际登录与角色权限留待演练。 |
 | 原文件库目录、业务引用和对象定位与发布模型不同 | 已接入结构、目录／引用回填和正文接管。支持旧本地目录与 S3／OSS 导出，按原文件 ID 切换到 C# 可读键。真实附件和旧链接仍待接管演练。 |
 | 原 `config_page.is_no_check` 已从两边新版本移除 | 停止旧应用并备份旧列，在接管副本执行[旧列清理 SQL](migrations/20261207-remove-page-auth-bypass.sql)，核对配置及页面授权。 |

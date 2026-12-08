@@ -75,19 +75,21 @@ public sealed class YzpCutoverSchemaTests
     }
 
     /// <summary>用随包元数据核对旧文本列的扩容，缺少生成代码读取的旧列时报告具体位置。</summary>
-    [Fact]
-    public void Configuration_text_preview_uses_the_published_capacity_and_reports_missing_fields()
+    [Theory]
+    [InlineData("config_page", "where_sql")]
+    [InlineData("yz_role_permission", "permission_values")]
+    public void Configuration_text_preview_uses_the_published_capacity_and_reports_missing_fields(string tableName, string columnName)
     {
         var physical = PlatformModel();
         var snapshot = Legacy();
-        var narrow = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == "config_page"
-            ? table with { Columns = table.Columns.Select(column => column.Name == "where_sql" ? column with { StoreType = "text" } : column).ToArray() }
+        var narrow = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == tableName
+            ? table with { Columns = table.Columns.Select(column => column.Name == columnName ? column with { StoreType = "text" } : column).ToArray() }
             : table).ToArray());
-        Assert.Contains(new("widenColumn", "config_page", "where_sql", "text", "longtext"), YzpCutoverSchemaCommand.Build(narrow, physical).Changes);
+        Assert.Contains(new("widenColumn", tableName, columnName, "text", "longtext"), YzpCutoverSchemaCommand.Build(narrow, physical).Changes);
 
-        var missing = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == "config_page"
-            ? table with { Columns = table.Columns.Where(column => column.Name != "where_sql").ToArray() } : table).ToArray());
-        Assert.Contains("config_page.where_sql", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, physical)).Message);
+        var missing = Snapshot(snapshot.Schema.Tables.Select(table => table.Name == tableName
+            ? table with { Columns = table.Columns.Where(column => column.Name != columnName).ToArray() } : table).ToArray());
+        Assert.Contains($"{tableName}.{columnName}", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, physical)).Message);
     }
 
     /// <summary>原 YZP 库保留足够的容量，旧 Metarill 模型中的五个短列按实际发布值扩宽。</summary>
@@ -430,7 +432,8 @@ public sealed class YzpCutoverSchemaTests
         RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true),
             new("confirm_msg", "varchar(100)", true), new("sql", "text", true), new("visible_rule_json", "text", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
-        RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),
+        RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true),
+            new("permission_values", "longtext", true)),
         RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),
         RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true),
             new("is_copy", "varchar(50)", true), new("control_width", "varchar(50)", true),
