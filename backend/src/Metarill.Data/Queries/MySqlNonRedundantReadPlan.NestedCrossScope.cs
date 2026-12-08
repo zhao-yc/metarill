@@ -1386,7 +1386,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 var storedSource=catalog.ConfigPages.Single(page=>page.Id==storedSourceId&&page.ConfigTableId==owner.Id);
                 var storedProof=global?GlobalSingleRelationTarget.Require(catalog,owner,relation,target,storedSource):null;
                 var stored=global
-                    ?storedProof is {UsesListPageScope:true} or {UsesSelectionPageScope:true} or {Parent.SelfTreeBusinessParent:true}
+                    ?storedProof is {UsesListPageScope:true} or {UsesSelectionPageScope:true} or {Parent.SelfTreeBusinessParent:true} or
+                        {Parent.StoredCrossInt32Key:not null}
                         ?storedProof.Page:null
                     :ProjectScopedSingleRelationTarget.NestedPage(catalog,owner,storedSource,relation,target,allowStoredTarget:true)?.Page;
                 if(stored is null||stored.Id!=binding.PageId)
@@ -1991,7 +1992,9 @@ public static partial class MySqlNonRedundantReadCompiler
             var sharedTextParent=false;
             if(table.IsRongyu==1&&target.IsRongyu==0&&parent is {Logical:true}&&binding is not null&&
                 (!parent.Global||binding.AdditionalColumns.Count>0&&parent.Target.LogicalType=="string")&&
-                !GlobalCrossTableTarget.Declared(table)&&!GlobalCrossTableTarget.Declared(target))
+                !GlobalCrossTableTarget.Declared(table)&&(!GlobalCrossTableTarget.Declared(target)||
+                    !parent.Global&&parent.LogicalAlternateKey(catalog,target) is {LogicalType:"int32"}&&
+                    GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page)))
             {
                 if(!parent.Global&&parent.LogicalAlternateKey(catalog,target) is {LogicalType:"int32"})
                 {
@@ -2007,12 +2010,14 @@ public static partial class MySqlNonRedundantReadCompiler
             var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true);
             singleCachePages[alias]=page;
             if(GlobalCrossTableTarget.Declared(target))publishedTreeIntermediatePages[alias]=page;
-            var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,foreign.ControlKind);
+            var globalStoredInt32=parent is {Global:false,StoredCrossInt32Key:not null}&&
+                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
+            var physicalExact=globalStoredInt32||ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,foreign.ControlKind);
             var storedPath=parent is {Logical:false}?StoredBusinessCacheParent(table,binding!,target,page,parent,allowInt32:true):null;
             // 共用冗余业务父路径已独立验证，页面固定条件与全部父列分别约束可见性。
             var visible=storedPath is not null
                 ?PhysicalAccountCacheCondition(target,alias,page,cacheOwner,parent!.Target,allowFixedOnly:true,
-                    separateExactScope:physicalExact,allowStoredPageCaches:true,
+                    separateExactScope:physicalExact,globalMultiProject:globalStoredInt32,allowStoredPageCaches:true,
                     additionalParents:parent.AdditionalTargets.Count==0?null:
                         parent.AdditionalTargets.Select(scope=>scope.Target.ColumnName).ToHashSet(StringComparer.Ordinal))
                 :PublishedSingleCondition(target,alias,page,cacheOwner,parent?.Target,parent?.Logical==true?sourceParent:null,

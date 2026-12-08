@@ -1499,7 +1499,17 @@ public static partial class MySqlNonRedundantReadCompiler
                     allowStoredConditionCaches:allowStoredConditionCaches);
             if(crossNameTargetPage is not null)
                 crossNameSourcePages[alias]=crossNameTargetPage;
-            if(accountParent is {Logical:false})
+            if(accountParent is {Logical:false,StoredCrossInt32Key:not null}&&sourceParent is not null&&publishedPage is not null&&
+                parentBinding is {LogicalPages.Count:>0})
+            {
+                // 实时名称继续使用来源行已验证的 INT 业务祖先，目标页须证明相同发布路径。
+                if(!UsesSharedStoredBusinessParent(ownerTable,parentBinding,target,publishedPage,accountParent,int32Key:true))
+                    throw new InvalidOperationException("冗余字典缺少与来源共同发布的 INT 父范围。");
+                var parents=accountParent.AdditionalTargets.Prepend(accountParent)
+                    .Select(parent=>PhysicalBusinessParentMatch(target,alias,parent.Target,sourceParent));
+                scope=string.Join(" AND ",new[]{scope}.Concat(parents).Where(part=>part.Length>0));
+            }
+            else if(accountParent is {Logical:false})
                 scope+=(scope.Length==0?"":" AND ")+SinglePhysicalParentCondition(ownerTable,ownerAlias,alias,accountParent,
                     parentBinding!.Column,sourceParent:sourceParent,sourcePage:actualPage);
             if(projectSingle is not null)

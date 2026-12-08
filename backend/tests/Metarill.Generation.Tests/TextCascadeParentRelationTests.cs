@@ -555,6 +555,119 @@ public sealed class TextCascadeParentRelationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>原下拉和选档按实际全局精确字典页使用相同的跨表 INT 业务祖先。</summary>
+    [Theory]
+    [InlineData(0,0)]
+    [InlineData(0,1)]
+    [InlineData(1,0)]
+    [InlineData(1,1)]
+    public async Task Global_int32_cross_parent_scopes_original_single_choices(int sourceStorage,int targetStorage)
+    {
+        var catalog=Int32SingleChoiceCatalog(sourceStorage==0?"OnlyNew":"OverWriteByFirstColumn",
+            sourceStorage==0?"list":"edit",sourceStorage,targetStorage);
+        ConfigureProjectGlobalExactMultiDictionary(catalog,"81");
+        ConfigureProjectGlobalExactMultiDictionary(catalog,"82");
+        var model=GenerationModel.Create(catalog,"Example.GlobalInt32SingleChoices");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var relations=RelationCompilation.ForPage(model,page,true,forExcel:true);
+        Assert.Equal(2,relations.Count);
+        foreach(var relation in relations)
+        {
+            Assert.True(relation.SharedInt32CrossParent,relation.SourceColumn.Source.ControlKind);
+            Assert.Equal(sourceStorage==0,relation.LogicalSourceParent);
+            Assert.True(ControlRenderer.RelationContext(page,relation,false).SameParent);
+            Assert.Equal(targetStorage==1,relation.ScopedStoredSingle);
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        string[] names=["listitem_name","singleitem_name"];
+        var crosses=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        var targets=NonRedundantReadCompilation.ProjectSingleTargets(model,source,page,names);
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+        var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+        const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        var expected=NamePlan(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-int32-single");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            var published=await PublishedReadCatalog(directory,maintenanceOnly:sourceStorage==1);
+            Assert.Equal(expected,NamePlan(published));
+            VerifyCandidates(published);
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            foreach(var (id,dictionaryPage) in new[]{("700","810"),("702","820")})
+            {
+                Assert.Contains($"ResolveExactDataManage(\"{dictionaryPage}\", \"list\", \"real_name\")",service);
+                Assert.Contains($"ImportRelation201_{id}Async",service);
+                if(targetStorage==1)Assert.DoesNotContain($"\"options_page_201_{id}\",actor.ProjectId,locking,targetParentId",service);
+            }
+            Assert.Contains("Export201Async",service);
+            Assert.Equal(sourceStorage==1,service.Contains("PageImportError.MissingOverwriteKey",StringComparison.Ordinal));
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        string NamePlan(MetadataCatalog published)
+        {
+            object sql;
+            if(sourceStorage==0)
+            {
+                Assert.Equal(2,targets.Count);
+                var read=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",names,[],crosses,targets);
+                sql=read.GetType().GetProperty("MySql",flags)!.GetValue(read)!;
+            }
+            else
+            {
+                var maintenance=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                    published,physical,derived,MixedRelationPropagationCompilation.Excluded(model));
+                Assert.Contains("business_key",maintenance.MixedTargetKeys("textrel_country"));
+                Assert.All(names,name=>Assert.Contains(name,maintenance.MixedSourceColumns["textrel_source"]));
+                var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",flags)!.GetValue(maintenance));
+                var plan=plans["2"]!;
+                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                sql=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            }
+            var from=Assert.IsType<string>(sql.GetType().GetProperty("From",flags)!.GetValue(sql));
+            if(targetStorage==1)Assert.DoesNotContain("single_parent_",from);
+            var expressions=names.Select(name=>Assert.IsType<string>(sql.GetType().GetMethod("Expression",flags)!.Invoke(sql,[name])));
+            var query=from+string.Join("\n",expressions);
+            Assert.Contains("`business_key`",query);
+            Assert.Contains("`yz_project_id`",query);
+            return query;
+        }
+
+        void VerifyCandidates(MetadataCatalog published)
+        {
+            using var session=new Metarill.Data.DatabaseSession(new(){ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused"});
+            var actor=new Metarill.Core.Security.RuntimeActor(7,"合成账号",false,published.YzProjectId,"5");
+            foreach(var relation in relations)
+            {
+                var plan=Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+                    published,relation.Target.Source.Id,relation.TargetPage.Source.Id,["id","name"],["country_id"]).BindAccount(actor);
+                var mysql=plan.GetType().GetProperty("MySql",flags)!.GetValue(plan)!;
+                if(targetStorage==1)
+                {
+                    var paths=Assert.IsAssignableFrom<System.Collections.IEnumerable>(mysql.GetType().GetProperty("CandidateParents",flags)!.GetValue(mysql));
+                    Assert.Single(paths.Cast<object>());
+                    Assert.Contains("`yz_project_id`",Assert.IsType<string>(mysql.GetType().GetProperty("Scope",flags)!.GetValue(mysql)));
+                }
+                else
+                {
+                    var sql=Metarill.Data.Queries.NonRedundantCrossTableScopeSql.ApplyCandidate(session.Select<ScopeRow>(),session,
+                        plan,"global_int_parent",actor.ProjectId,false,"2147483647").ToSql();
+                    Assert.Contains("`business_key`",sql);
+                    Assert.Contains("=@global_int_parent_parent",sql);
+                    Assert.Throws<ArgumentException>(()=>Metarill.Data.Queries.NonRedundantCrossTableScopeSql.ApplyCandidate(
+                        session.Select<ScopeRow>(),session,plan,"global_int_parent",actor.ProjectId,false,"2147483648"));
+                }
+            }
+        }
+    }
+
     /// <summary>字典改用真实主键父范围时，来源的 INT 业务键不能被透传过去。</summary>
     [Theory]
     [InlineData(0)]
@@ -580,6 +693,33 @@ public sealed class TextCascadeParentRelationTests
             var error = Assert.Throws<InvalidOperationException>(() => Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(
                 model.Catalog,"2",["listitem_name"],[],NonRedundantCrossTableCompilation.Bindings(model,source,page),[binding]));
             Assert.Contains("相同发布 INT 父路径", error.Message);
+        }
+    }
+
+    /// <summary>实际发布页的项目权限不能把同表主键当作来源的跨表 INT 业务键。</summary>
+    [Theory]
+    [InlineData(0,0)]
+    [InlineData(0,1)]
+    [InlineData(1,0)]
+    [InlineData(1,1)]
+    public void Global_int32_single_choices_reject_primary_parent(int sourceStorage,int targetStorage)
+    {
+        var catalog=Int32SingleChoiceCatalog("OnlyNew","list",sourceStorage,targetStorage);
+        foreach(var targetId in new[]{"81","82"})
+        {
+            ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId==targetId+"06");
+            catalog.ConfigColumns.RemoveAll(field=>field.Id==targetId+"06");
+            catalog.ConfigColumns.Single(field=>field.Id==targetId+"04").LogicalType="int64";
+        }
+        var model=GenerationModel.Create(catalog,"Example.GlobalInt32SingleWrongParent");
+        var page=Assert.Single(model.Tables.Single(table=>table.Source.Id=="2").Pages);
+        foreach(var field in new[]{"700","702"})
+        {
+            var error=Record.Exception(()=>RelationCompilation.ForPage(model,page,true,forExcel:true,scopeSourceId:field));
+            Assert.NotNull(error);
+            Assert.True(error is NotSupportedException or InvalidOperationException,error.Message);
+            Assert.Contains("父",error.Message);
         }
     }
 

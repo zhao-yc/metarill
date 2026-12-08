@@ -263,9 +263,11 @@ public static partial class MySqlNonRedundantReadCompiler
                     :ProjectStoredListParent(source,relation,target,page,pageCondition,control);
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
+            var globalStoredInt32=parent is {Global:false,StoredCrossInt32Key:not null}&&
+                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
                 global&&GlobalCrossTableTarget.DeclaresExactSingle(target,page)&&
-                (relation.ControlKind=="List"||parent is {SelfTreeBusinessParent:true})&&
+                (relation.ControlKind=="List"||parent is {SelfTreeBusinessParent:true}||globalStoredInt32)&&
                 GlobalSingleRelationTarget.Require(catalog,source,relation,target,sourcePage).Page.Id==page.Id;
             if (parent is {Logical:true} || (parent is null)!=(sourceParentId is null) ||
                 !physicalExact&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0)
@@ -280,9 +282,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,parent.Target);
             var sharedTextParent=false;
             var sharedInt32Parent=false;
-            if(parent is not null&&parentSource is {LogicalPages.Count:>0}&&!global)
+            if(parent is not null&&parentSource is {LogicalPages.Count:>0}&&(!global||globalStoredInt32))
             {
-                sharedTextParent=!storedInt32Parent&&UsesSharedStoredBusinessParent(source,parentSource,target,page,parent);
+                sharedTextParent=!storedInt32Parent&&!global&&UsesSharedStoredBusinessParent(source,parentSource,target,page,parent);
                 if(!sharedTextParent&&!parent.Global)
                     sharedInt32Parent=UsesSharedStoredBusinessParent(source,parentSource,target,page,parent,int32Key:true);
             }
@@ -346,12 +348,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     validity.Add(StoredCandidateParentVisibility(candidatePath,targetParent,prefix));
                 }
                 else if(sharedTextParent||sharedInt32Parent)
-                {
-                    // 来源已验证此祖先，目标物理列比较原业务键即可复用同一祖先和账号范围。
-                    Use(target,parent.Target);
-                    Touch(targetAlias,parent.Target.ColumnName);
-                    validity.Add(SameSingleParent(targetAlias+"."+Q(parent.Target.ColumnName),sourceParent));
-                }
+                    validity.Add(PhysicalBusinessParentMatch(target,targetAlias,parent.Target,sourceParent));
                 else validity.Add(SinglePhysicalParentCondition(source,owner,targetAlias,parent,parentSource.Column,sourceParent:sourceParent));
                 foreach(var additional in parent.AdditionalTargets)
                 {
@@ -369,6 +366,14 @@ public static partial class MySqlNonRedundantReadCompiler
                 Touch(targetAlias,field);
                 return targetAlias+"."+Q(field);
             }
+        }
+
+        /// <summary>来源祖先已验证，按实际业务键比较目标的持久父字段并保留查询依赖。</summary>
+        private string PhysicalBusinessParentMatch(TableMetadata target,string alias,ColumnMetadata field,string sourceParent)
+        {
+            Use(target,field);
+            Touch(alias,field.ColumnName);
+            return SameSingleParent(alias+"."+Q(field.ColumnName),sourceParent);
         }
 
         /// <summary>仅认领页面参数绑定的主键级联槽，并通过和整数候选相同的发布证明。</summary>

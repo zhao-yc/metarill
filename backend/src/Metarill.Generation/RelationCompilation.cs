@@ -244,7 +244,9 @@ internal static class RelationCompilation
                 throw new InvalidOperationException("固定条件的候选必须与外键及显示来源的目标一致。");
             var sourceParents = page.Scopes.Where(scope => scope.Source == "parent").Select(scope => Parent(model, scope.Column, owner, page)).DistinctBy(parent => parent.Source.Id).ToArray();
             var accountParent=SharedRedundantParentCompilation.HasAccountPath(model,target,targetPage);
-            var storedInt32Target=owner.Source.IsRongyu is (0 or 1)&&target.Source.IsRongyu==1&&!owner.IsGlobal&&!target.IsGlobal&&
+            var exactGlobalDictionary=GlobalCrossTableTarget.HasExactSingleProjectScope(model.Catalog,target.Source,targetPage.Source);
+            var storedInt32Target=owner.Source.IsRongyu is (0 or 1)&&target.Source.IsRongyu==1&&!owner.IsGlobal&&
+                (!target.IsGlobal||exactGlobalDictionary&&fixedParent?.StoredCrossInt32Key is not null)&&
                 NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage);
             var targetParents = targetPage.Scopes.Concat(scopes).Where(scope => scope.Source == "parent")
                 .Select(scope => fixedParent?.HasTarget(scope.Column.Source.Id)==true
@@ -358,7 +360,8 @@ internal static class RelationCompilation
             var sameParentTable=sourceParents is [var sourceParent]&&targetParents is [var targetParent]&&
                 sourceParent.Source.Id==targetParent.Source.Id;
             // 替代业务键不能仅凭父表相同就沿用同一个父参数。
-            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu is (0 or 1)&&!owner.IsGlobal&&!target.IsGlobal&&
+            var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu is (0 or 1)&&!owner.IsGlobal&&
+                (!target.IsGlobal||exactGlobalDictionary)&&
                 target.Source.IsRongyu is (0 or 1)&&
                 (storedInt32Target||NonRedundantCrossParentCompilation.UsesInt32Parent(model,owner,page)||
                     target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));

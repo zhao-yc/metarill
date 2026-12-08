@@ -338,6 +338,7 @@ internal static partial class NonRedundantReadCompilation
     internal static bool UsesProjectSingleRead(RelationModel relation)=>
         relation.ParentBinding?.Declared!=true && (relation.ScopedStoredSingle || relation.MixedStoredTextParent ||
             relation.Target.Source.IsRongyu==0 && (UsesProjectControlRead(relation)||UsesGlobalSingleCrossName(relation)||
+                relation.SharedInt32CrossParent&&DerivedRelationNamesCompilation.IsGlobalExactSingle(relation)||
                 !relation.Target.IsGlobal&&(relation.TargetPage.Condition is not null||relation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"))));
 
     /// <summary>全局级联显示值与实际发布字典页的范围一同冻结到所有名称读取路径。</summary>
