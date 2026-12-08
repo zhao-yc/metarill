@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Cli;
 using Metarill.Core.Metadata;
 using Metarill.Data;
@@ -175,6 +176,51 @@ public sealed partial class YzpCutoverWriteTests
 
         db.Rows[("config_page", 105)]["is_update"] = 1;
         await Assert.ThrowsAsync<InvalidOperationException>(() => PreviewAsync(plan, Database, db, default));
+    }
+
+    /// <summary>页面动作来自原配置，不能仅凭普通角色是否授予此动作判断两端一致。</summary>
+    [Theory]
+    [InlineData("configPages", "105", "isNew", "isNew", "is_new")]
+    [InlineData("configPages", "105", "isUpdate", "isSave", "is_update")]
+    [InlineData("configPages", "105", "isDelete", "isDelete", "is_delete")]
+    [InlineData("configPages", "105", "isCopy", "isCopy", "is_copy")]
+    [InlineData("configPages", "105", "importMethod", "isImport", "is_import")]
+    [InlineData("configPages", "105", "exportMethod", "isExport", "is_export")]
+    [InlineData("configCustomPages", "106", "isNew", "isNew", "is_new")]
+    [InlineData("configCustomPages", "106", "isUpdate", "isUpdate", "is_update")]
+    [InlineData("configCustomPages", "106", "isDelete", "isDelete", "is_delete")]
+    [InlineData("configCustomPages", "106", "isExport", "isExport", "is_export")]
+    public void Publication_preserves_explicit_page_actions_without_role_grants(string collection, string pageId,
+        string sourceFlag, string publishedFlag, string action)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldPage = source[collection]!.AsArray().Single(page => (string?)page!["id"] == pageId)!;
+        var newPage = published[collection]!.AsArray().Single(page => (string?)page!["id"] == pageId)!;
+        var isStandard = collection == "configPages";
+        var issue = new PublicationIssue(isStandard ? "page" : "custom-page", pageId, "legacy-action-changed",
+            OriginalTargetId: isStandard ? "103" : null, Action: action);
+        foreach (var oldValue in new[] { 0, 1 })
+        {
+            oldPage[sourceFlag] = sourceFlag switch
+            {
+                "importMethod" => JsonValue.Create(oldValue == 1 ? "Append" : ""),
+                "exportMethod" => JsonValue.Create(oldValue == 1 ? "edit" : ""),
+                _ => JsonValue.Create(oldValue),
+            };
+            var sourceBytes = Bytes(source.ToJsonString());
+            var plan = Conversion(sourceBytes);
+            newPage[publishedFlag] = 1 - oldValue;
+            var mismatch = Bytes(published.ToJsonString());
+            var review = CheckPublication(sourceBytes, plan, mismatch);
+            Assert.Equal(issue, Assert.Single(review.Issues));
+            Assert.Throws<InvalidOperationException>(() => Read(sourceBytes, plan, mismatch));
+
+            newPage[publishedFlag] = oldValue;
+            var matched = Bytes(published.ToJsonString());
+            Assert.True(CheckPublication(sourceBytes, plan, matched).PublicationAligned);
+            Assert.DoesNotContain(Read(sourceBytes, plan, matched).Owners, row => row.Id == Id(pageId) && row.Values.ContainsKey(action));
+        }
     }
 
     [Fact]

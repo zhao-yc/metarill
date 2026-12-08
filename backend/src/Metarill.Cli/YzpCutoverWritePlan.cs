@@ -121,7 +121,7 @@ internal sealed partial class YzpCutoverWritePlan
         var customPicker = expectsCustomPicker ? ResolveCustomPicker(root, catalog, workbench!) : null;
         var removedIndexDelete = ResolveLegacyIndexDelete(plan.YzProjectId, catalog, owners, oldStandardPages, oldTables, publicationIssues);
         review = ComparePublication(root, plan, catalog, owners, workbench, picker, expectsCustomPicker, customPicker,
-            Digest(conversion), Digest(published), publicationIssues);
+            Digest(conversion), Digest(published), removedIndexDelete, publicationIssues);
         if (!review.PublicationAligned) return null;
 
         var writes = new List<Row>();

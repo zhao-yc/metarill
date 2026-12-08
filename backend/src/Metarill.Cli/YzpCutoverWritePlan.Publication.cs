@@ -23,7 +23,7 @@ internal sealed partial class YzpCutoverWritePlan
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
         IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, IReadOnlyList<PickerBinding>? picker,
         bool expectsCustomPicker, CustomPickerPlan? customPicker, string planSha256, string publishedSha256,
-        IReadOnlyList<PublicationIssue> preliminaryIssues)
+        IReadOnlySet<string> removedIndexDelete, IReadOnlyList<PublicationIssue> preliminaryIssues)
     {
         var issues = new List<PublicationIssue>(preliminaryIssues);
         if (picker is null)
@@ -115,7 +115,10 @@ internal sealed partial class YzpCutoverWritePlan
                     page.YzProjectId != plan.YzProjectId || page.YzAdminTypeId != owner.YzAdminTypeId ||
                     page.IsQuery != owner.IsQuery ? "binding-changed" :
                     path is null || path.TrimStart('/') != page.PagePath?.TrimStart('/') ? "path-changed" : null;
-                if (reason is not null) issues.Add(new("custom-page", id, reason));
+                if (reason is not null)
+                    issues.Add(new("custom-page", id, reason));
+                else
+                    ComparePageActions(owner, oldCustom[id]);
                 continue;
             }
 
@@ -132,14 +135,7 @@ internal sealed partial class YzpCutoverWritePlan
                      (table.IsFunctionTable == 1) != (oldTable.TryGetProperty("isFunctionTable", out var function) && function.ToString() == "1"))
                 issues.Add(new("page", id, "table-changed", OriginalTargetId: tableId));
             else
-            {
-                var closed = LegacyPageActionFlags.Where(flag => IsExplicitNull(oldPages[id], flag.SnapshotKey)).ToArray();
-                if (closed.Length == 0) continue;
-                var actions = PageActions(catalog, owner, owner.YzAdminTypeId!, plan.YzProjectId);
-                foreach (var (column, _) in closed)
-                    if (actions.Contains(column))
-                        issues.Add(new("page", id, "legacy-null-action-enabled", OriginalTargetId: tableId, Action: column));
-            }
+                ComparePageActions(owner, oldPages[id], tableId, legacyCanTransfer: table.IsFunctionTable != 1);
         }
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
@@ -148,6 +144,47 @@ internal sealed partial class YzpCutoverWritePlan
                 .ThenBy(issue => issue.Action, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
+
+        // 已采集开关按旧页面的实际动作核对，角色未显式授予该动作也可能通过全权或管理员使用。
+        void ComparePageActions(Owner owner, JsonElement old, string? tableId = null, bool legacyCanTransfer = false)
+        {
+            HashSet<string>? actions = null;
+            foreach (var (column, key) in LegacyPageActionFlags)
+            {
+                // 仅接受已核验的两张平台索引页关闭删除的决定。
+                if (column == "is_delete" && removedIndexDelete.Contains(owner.Id)) continue;
+                CompareFlag(column, key);
+            }
+
+            if (tableId is null)
+            {
+                CompareFlag("is_export", "isExport");
+                return;
+            }
+
+            CompareFlag("is_copy", "isCopy", legacyCanTransfer);
+            if (old.TryGetProperty("importMethod", out var import))
+                CompareAction("is_import", import, legacyCanTransfer &&
+                    import.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(import.GetString()));
+            if (old.TryGetProperty("exportMethod", out var export))
+                CompareAction("is_export", export, export.ValueKind == JsonValueKind.String && export.GetString() is "list" or "edit");
+
+            void CompareFlag(string column, string key, bool available = true)
+            {
+                if (old.TryGetProperty(key, out var value))
+                    CompareAction(column, value, available && LegacyPageActionValue(old, key) == 1);
+            }
+
+            void CompareAction(string column, JsonElement captured, bool enabled)
+            {
+                actions ??= PageActions(catalog, owner, owner.YzAdminTypeId!, plan.YzProjectId);
+                if (enabled == actions.Contains(column)) return;
+
+                var resource = tableId is null ? "custom-page" : "page";
+                var reason = captured.ValueKind == JsonValueKind.Null ? "legacy-null-action-enabled" : "legacy-action-changed";
+                issues.Add(new(resource, owner.Id, reason, OriginalTargetId: tableId, Action: column));
+            }
+        }
 
         void RequirePage(string id, string admin, string? kind = null)
         {
