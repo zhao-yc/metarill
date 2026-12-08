@@ -65,6 +65,8 @@ export function createRuntimeBatchBridge({ request, uni, fingerprint, environmen
    job.inflight = request({ ...options, sendSessionId: true, showLoading: false, showError: false, isCurrent: job.current,
     success: response => settle(resolve, response), fail: () => settle(reject, new Error('网络结果未知')),
     complete: () => settle(reject, new Error('未收到完整批次回执')) });
+   // 共享请求可在创建传输任务前退出，此时不会再调用任何回调。
+   if (!job.inflight) settle(reject, new Error('请求未发起'));
   });
  }
  /** 回执汇总沿用原回调刷新规则；只有至少一个applied且其余全部applied/skipped才返回成功。 */

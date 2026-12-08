@@ -71,6 +71,30 @@ test('空集合明确没有可同步项目；部分成功不会覆盖其它项�
  }
 });
 
+test('全部项目同步失去某项目查询权限时保留原批次，权限恢复后只回读', async () => {
+ const f = fixture();
+ f.bridge.start(f.options);
+ const target = { projectId: '8', projectName: '另一个项目' };
+ f.reply(response([item('queued'), item('queued', target)]));
+ await turn();
+ await f.tick();
+ f.reply(response([item('applied'), item('manual_recovery', {
+  ...target, requestId: null, errorCode: 'target-project-reauthentication-required'
+ })]));
+ await turn();
+ assert.equal(f.callbacks[0].code, 500);
+ assert.match(f.callbacks[0].msg, /另一个项目：结果未知/);
+ assert.deepEqual(f.storage[CACHE].map(value => value.batchId), [id]);
+
+ f.bridge.start(f.options);
+ assert.equal(f.requests.filter(entry => entry.options.url === url).length, 1);
+ assert.deepEqual(f.requests.at(-1).options.data, { batchId: id });
+ f.reply(response([item('applied'), item('applied', target)]));
+ await turn();
+ assert.equal(f.callbacks.at(-1).code, 200);
+ assert.deepEqual(f.storage[CACHE], []);
+});
+
 for (const drift of ['login', 'project', 'device', 'account', 'environment']) {
  test(drift + '变化后迟到应用回执不刷新/弹成功/发起新查询', async () => {
   const f = fixture(); f.bridge.start(f.options); const req = f.requests[0].options;
@@ -102,6 +126,53 @@ test('取消及等待期限仅停止查询，原编号仍可只读恢复', async
 test('只收到complete或登录失效收尾不留下悬空等待', async () => {
  const f = fixture(); f.bridge.start(f.options); f.requests[0].options.complete({ code: 500, msg: '登录超时' }); await turn();
  assert.equal(f.requests.length, 2); f.requests[1].options.complete({ code: 500, msg: '登录超时' }); await turn(); assert.equal(f.callbacks[0].code, 500); assert.equal(f.completed.length, 1); assert.equal(f.storage[CACHE].length, 1);
+});
+
+test('首次传输未创建请求也会结束等待，下一次只查询原批次', async () => {
+ const f = fixture(), attempts = [];
+ const bridge = createRuntimeBatchBridge({ ...f.settings, request(options) { attempts.push(options); } });
+ bridge.start(f.options);
+ await turn();
+ assert.deepEqual(attempts.map(options => options.url), [url, '/admin/sys/generation-assistant/runtime-batch/status']);
+ assert.deepEqual(attempts[1].data, { batchId: id });
+ assert.equal(f.callbacks.length, 1);
+ assert.equal(f.callbacks[0].code, 500);
+ assert.match(f.callbacks[0].msg, /原编号已保留/);
+ assert.equal(f.completed.length, 1);
+ assert.equal(f.loading.at(-1), '结束');
+ assert.equal(f.storage[CACHE][0].batchId, id);
+ assert.equal(f.timers.size, 0);
+
+ f.bridge.start(f.options);
+ assert.deepEqual(f.requests.map(entry => entry.options.url), ['/admin/sys/generation-assistant/runtime-batch/status']);
+ f.reply(response([item('applied')]));
+ await turn();
+ assert.equal(f.callbacks.at(-1).code, 200);
+});
+
+test('项目详情轮询未创建请求时保留原项目批次，关闭本轮加载', async () => {
+ const f = fixture(), targetProjectId = '9007199254740993', attempts = [];
+ const bridge = createRuntimeBatchBridge({ ...f.settings, request(options) {
+  attempts.push(options);
+  if (options.url.endsWith('/status')) return;
+  return f.raw(options);
+ } });
+ const options = { ...f.options, url: '/admin/sys/config_button/execute',
+  data: { buttonId: '2069009428958547968', entityId: targetProjectId } };
+ bridge.start(options, targetProjectId);
+ f.reply(response([item('queued', { projectId: targetProjectId })]));
+ await turn();
+ await f.tick();
+ assert.equal(attempts.length, 2);
+ assert.equal(attempts[1].url, '/admin/sys/generation-assistant/runtime-batch/status');
+ assert.deepEqual(attempts[1].data, { batchId: id });
+ assert.equal(f.callbacks.length, 1);
+ assert.equal(f.callbacks[0].code, 500);
+ assert.match(f.callbacks[0].msg, /原编号已保留/);
+ assert.equal(f.completed.length, 1);
+ assert.equal(f.loading.at(-1), '结束');
+ assert.deepEqual(f.storage[CACHE].map(value => value.batchId), [id]);
+ assert.equal(f.timers.size, 0);
 });
 
 test('部分依赖待确认时其它项目继续轮询，不主动确认或扩大动作', async () => {

@@ -8,6 +8,8 @@ namespace Metarill.Api.GenerationAssistant;
 /// <summary>旧页面批量按钮的兼容协调器：服务器逐项目重新认证和查关联，保持页面无需改操作。</summary>
 public sealed class GenerationAssistantBatchEnqueuer(GenerationAssistantQueue queue,GenerationAssistantDeviceScopeReader scopes,MetadataRepository metadata,AgentOAuthService oauth,AgentAuthenticationService authentication)
 {
+    private const string TargetReauthenticationRequired="target-project-reauthentication-required";
+
     /// <summary>批量入口只接受当前网页登录的同账号目标项目，返回逐项稳定状态；不返回凭据或路径。</summary>
     public async Task<AssistantRuntimeBatchEnqueueResult> EnqueueAsync(AuthenticatedIdentity current,string deviceId,string batchId,string? loginStateId,string? authorizationHeader,CancellationToken token=default,string? targetProjectId=null)
     {
@@ -22,7 +24,7 @@ public sealed class GenerationAssistantBatchEnqueuer(GenerationAssistantQueue qu
                 catch (UnauthorizedAccessException)
                 {
                     // 尚未创建批次，只回传提交的行 ID，授权后可明确重新发起。
-                    return new(deviceId,[new(targetProjectId,targetProjectId,"failed","target-project-reauthentication-required",null)],false,batchId);
+                    return new(deviceId,[new(targetProjectId,targetProjectId,"failed",TargetReauthenticationRequired,null)],false,batchId);
                 }
             }
             var discovery = await scopes.DiscoverAsync(discoveryActor,deviceId,token,targetProjectId);
@@ -47,7 +49,13 @@ public sealed class GenerationAssistantBatchEnqueuer(GenerationAssistantQueue qu
                 if(intent is null)
                 {
                     var binding=await FindBindingAsync(targetOwner,target,scope,token);
-                    if(binding is null){queue.RejectRuntimeBatchItem(owner,batchId,index,"approved_runtime_binding_missing");items.Add(new(project.ProjectId,project.ProjectName,"failed","approved_runtime_binding_missing",null));continue;}
+                    if(binding is null)
+                    {
+                        const string reason="approved_runtime_binding_missing";
+                        var failure=queue.RejectRuntimeBatchItem(owner,batchId,index,reason);
+                        items.Add(UnverifiedBatchItem(project.ProjectId,project.ProjectName,failure,reason));
+                        continue;
+                    }
                     var snapshot=LocalGenerationUpdater.CreateRequest(await metadata.LoadProjectAsync(target.Actor.ProjectId,token),"sync-runtime",scope.Parts);
                     intent=queue.PrepareRuntimeBatchItem(owner,batchId,index,targetOwner,binding.Value.Binding.BindingId,snapshot,new(scope,binding.Value.Association.AssociationSha256),scope);
                 }
@@ -61,16 +69,16 @@ public sealed class GenerationAssistantBatchEnqueuer(GenerationAssistantQueue qu
             }
             catch(UnauthorizedAccessException)
             {
-                // 目标撤权后可能已有写入意图，不能把无法查询误报为确定失败。
-                var uncertain = batch.TargetProjectId is not null && queue.RuntimeBatchIntent(owner,batchId,index) is not null;
-                if (!uncertain) queue.RejectRuntimeBatchItem(owner,batchId,index,"target-project-reauthentication-required");
-                items.Add(new(project.ProjectId,project.ProjectName,uncertain ? "manual_recovery" : "failed","target-project-reauthentication-required",null));
+                // 同批次可能已有写入意图，由队列在同一把锁内确认能否记录拒绝。
+                var failure=queue.RejectRuntimeBatchItem(owner,batchId,index,TargetReauthenticationRequired);
+                items.Add(UnverifiedBatchItem(project.ProjectId,project.ProjectName,failure,TargetReauthenticationRequired));
             }
             catch(InvalidOperationException)
             {
                 // 原意图已落盘后的异常可能发生在任务发布之后，保持未知并让调用者只查原批次，不伪装明确失败。
-                if(queue.RuntimeBatchIntent(owner,batchId,index) is not null)throw;
-                queue.RejectRuntimeBatchItem(owner,batchId,index,"runtime_enqueue_rejected");items.Add(new(project.ProjectId,project.ProjectName,"failed","runtime_enqueue_rejected",null));
+                var failure=queue.RejectRuntimeBatchItem(owner,batchId,index,"runtime_enqueue_rejected");
+                if(failure is null)throw;
+                items.Add(new(project.ProjectId,project.ProjectName,"failed",failure,null));
             }
         }
         return new(batch.DeviceId,items.ToArray(),items.Any(item=>item.Status=="queued"),batchId);
@@ -86,13 +94,17 @@ public sealed class GenerationAssistantBatchEnqueuer(GenerationAssistantQueue qu
             try{var target=await AuthenticateTargetAsync(current,project.ProjectId,loginStateId,authorizationHeader,token);items.Add(queue.RuntimeBatchItemStatus(owner,batchId,index,new(target.Actor.AccountId,target.Actor.ProjectId)));}
             catch(UnauthorizedAccessException)
             {
-                // 详情页只读恢复保持原请求编号，直到重新获得目标项目状态。
-                var status = batch.TargetProjectId is null ? "failed" : "manual_recovery";
-                items.Add(new(project.ProjectId,project.ProjectName,status,"target-project-reauthentication-required",null));
+                // 已记录的拒绝可以结束等待。其余保持原批次且不公开目标任务。
+                var failure=queue.RuntimeBatchRecordedFailure(owner,batchId,index);
+                items.Add(UnverifiedBatchItem(project.ProjectId,project.ProjectName,failure,TargetReauthenticationRequired));
             }
         }
         return new(batch.DeviceId,items.ToArray(),items.Any(item=>item.Status=="queued"),batchId);
     }
+    /// <summary>目标结果不可验证时，仅返回原拒绝或保留批次待核查，省略目标任务编号。</summary>
+    private static AssistantRuntimeBatchEnqueueItem UnverifiedBatchItem(string projectId,string projectName,string? failure,string reason)=>
+        new(projectId,projectName,failure is null?"manual_recovery":"failed",failure??reason,null);
+
     /// <summary>批次必须来自实际Web管理员会话；会话ID只进私有状态，不输出到HTTP。</summary>
     private static AssistantRuntimeBatchOwner BatchOwner(AuthenticatedIdentity identity)
     {

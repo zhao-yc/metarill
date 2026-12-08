@@ -73,6 +73,54 @@ public sealed partial class GenerationAssistantRuntimeOriginTests
         Assert.Equal(before,BatchDisk());
     }
 
+    /// <summary>全部项目同步遇到目标权限变化时，仅已落盘的明确失败可以作为终态回传。</summary>
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("prepared")]
+    [InlineData("queued")]
+    [InlineData("failed")]
+    public async Task Runtime_batch_reauthentication_differentiates_unknown_outcome_from_recorded_failure(string initial)
+    {
+        const string needsLogin = "target-project-reauthentication-required";
+        const string missingBinding = "approved_runtime_binding_missing";
+        var queue = Queue();
+        var origin = Setup(queue);
+        var owner = BatchOwner with { ProjectId = "9007199254740993" };
+        var current = new AuthenticatedIdentity(new RuntimeActor(owner.AccountId, "测试管理员", true, owner.ProjectId, "1"),
+            new HashSet<string>(), owner.SessionId, null);
+        var service = new GenerationAssistantBatchEnqueuer(queue, null!, null!, null!, null!);
+        var id = Guid.NewGuid().ToString("D");
+        queue.BeginRuntimeBatch(owner, id, new("11",
+            [Discovery().Projects[0], new(owner.ProjectId, "跳过项目", null, "skipped", "generation_disabled", null)]));
+        if (initial is "prepared" or "queued")
+            queue.PrepareRuntimeBatchItem(owner, id, 0, Web, binding, Snapshot(), origin, Scope());
+        if (initial == "queued")
+            queue.EnqueueRuntimeBatchItem(owner, id, 0, Web, Scope());
+        if (initial == "failed")
+            queue.RejectRuntimeBatchItem(owner, id, 0, missingBinding);
+
+        var originalState = BatchDisk();
+        var status = await service.StatusAsync(current, id, null, null);
+        Assert.Equal(id, status.BatchId);
+        Assert.Equal(initial == "failed" ? "failed" : "manual_recovery", status.Items[0].Status);
+        Assert.Equal(initial == "failed" ? missingBinding : needsLogin, status.Items[0].ErrorCode);
+        Assert.Null(status.Items[0].RequestId);
+        Assert.Equal("skipped", status.Items[1].Status);
+        Assert.Equal(originalState, BatchDisk());
+
+        var repeated = await service.EnqueueAsync(current, "11", id, null, null);
+        var knownFailure = initial is "pending" or "failed";
+        Assert.Equal(knownFailure ? "failed" : "manual_recovery", repeated.Items[0].Status);
+        Assert.Equal(initial == "failed" ? missingBinding : needsLogin, repeated.Items[0].ErrorCode);
+        Assert.Null(repeated.Items[0].RequestId);
+        Assert.Equal("skipped", repeated.Items[1].Status);
+        if (initial == "pending")
+            Assert.Equal("failed", (await service.StatusAsync(current, id, null, null)).Items[0].Status);
+        else
+            Assert.Equal(originalState, BatchDisk());
+        Assert.Equal(initial == "queued" ? 1 : 0, Directory.GetFiles(root, "task-*.json").Length);
+    }
+
     /// <summary>单项目快照和精确指向先刷盘；模拟重启后沿原意图创建任务，重复创建不重新排队。</summary>
     [Fact]
     public void Runtime_batch_prepared_intent_survives_restart_and_publishes_same_exact_task()

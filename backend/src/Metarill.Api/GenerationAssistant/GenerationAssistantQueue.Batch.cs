@@ -29,6 +29,11 @@ public sealed partial class GenerationAssistantQueue
     {
         var batch=RequireBatch(owner,batchId);_=BatchSelection(batch,index);return ReadBatchItem(batch,index)?.Intent;
     });
+    /// <summary>原会话失去目标项目权限时，只允许回读尚未开始执行就已记录的拒绝代码。</summary>
+    internal string? RuntimeBatchRecordedFailure(AssistantRuntimeBatchOwner owner,string batchId,int index)=>Locked(()=>
+    {
+        var batch=RequireBatch(owner,batchId);_=BatchSelection(batch,index);return ReadBatchItem(batch,index)?.ErrorCode;
+    });
     /// <summary>准备先固定本次快照和实际任务指向，再允许入队；命中其它活动任务时先保存别名，崩溃后不重新选取。</summary>
     public AssistantRuntimeBatchIntent PrepareRuntimeBatchItem(AssistantRuntimeBatchOwner owner,string batchId,int index,AssistantOwner target,string bindingId,Metarill.Generation.GenerationUpdateRequest snapshot,AssistantRuntimeOrigin origin,AssistantDeviceScope current)=>Locked(()=>
     {
@@ -76,12 +81,15 @@ public sealed partial class GenerationAssistantQueue
         if(task.Status is "queued" or "leased"&&(clock.GetUtcNow()>=task.ExpiresAt||task.LeaseExpiresAt is{} lease&&clock.GetUtcNow()>=lease))task=task with{Status="expired"};
         return GenerationAssistantBatchPlanning.FromTask(target.ProjectId,selection.ProjectName,View(task));
     });
-    /// <summary>只有尚未准备的项目可记明确失败；未知磁盘/网络错误或已固定意图不覆写成其它失败记录。</summary>
-    public void RejectRuntimeBatchItem(AssistantRuntimeBatchOwner owner,string batchId,int index,string errorCode)=>Locked(()=>
+    /// <summary>原子地记录或回读明确拒绝。返回空表示原意图已固定，应继续核对该意图的结果。</summary>
+    public string? RejectRuntimeBatchItem(AssistantRuntimeBatchOwner owner,string batchId,int index,string errorCode)=>Locked(()=>
     {
         var batch=RequireBatch(owner,batchId);_=BatchSelection(batch,index);
         if(errorCode is not("approved_runtime_binding_missing" or "target-project-reauthentication-required" or "runtime_enqueue_rejected"))throw new InvalidOperationException("批次错误代码无效。");
-        if(ReadBatchItem(batch,index) is null)SaveBatchItem(batch,new(1,batchId,index,batch.IntegritySha256,null,errorCode,""));return true;
+        var existing=ReadBatchItem(batch,index);
+        if(existing is not null)return existing.ErrorCode;
+        SaveBatchItem(batch,new(1,batchId,index,batch.IntegritySha256,null,errorCode,""));
+        return errorCode;
     });
     /// <summary>原发现清单与身份必须结构有效，校验和用于漂移检测，不当作授予权限的签名。</summary>
     private static void ValidateBatch(RuntimeBatch batch)
