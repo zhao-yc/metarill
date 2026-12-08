@@ -364,7 +364,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             var row = assignment.Row;
             var fields = assignment.From.Keys.ToArray();
             var set = string.Join(", ", fields.Select((field, index) => Q(field) + " = @p" + index));
-            if (row.Table == "config_page" && LegacyPageActionFlags.Any(flag => fields.Contains(flag.Column)))
+            if (row.Table == "config_page" && LegacyPageActionFlags.Any(flag => fields.Contains(flag.Column)) ||
+                row.Table == "config_table" && fields.Contains("scope_kind"))
                 set += ", `update_time` = `update_time`";
             await using var command = Command($"UPDATE {Q(row.Table)} SET {set} WHERE `id` = @p{fields.Length} AND `delete_no` IS NULL",
                 [.. fields.Select(field => row.Values[field]), Text(row.Id)]);

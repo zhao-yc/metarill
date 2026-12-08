@@ -263,6 +263,47 @@ public sealed partial class YzpCutoverWriteTests
         TemplateVersionCatalog.ValidateStoredProjectVersion(db.Template!.Value);
     }
 
+    /// <summary>显式切换时将已发布的全局范围纳入同一审核、写入和回读。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task Template_switch_restores_the_reviewed_global_table_scope(string? previous)
+    {
+        var published = WithGlobalScope(Published);
+        var ordinary = Read(Source, Conversion(), published);
+        Assert.DoesNotContain(ordinary.Owners, row => row.Values.ContainsKey("scope_kind"));
+
+        var plan = Read(Source, Conversion(), published, switchTemplateVersion: true);
+        var db = new MemoryTarget(plan) { Template = new(OldV8Version, "v8") };
+        var table = db.Rows[("config_table", 103L)];
+        table["scope_kind"] = previous;
+        var review = await PreviewAsync(plan, Database, db, default);
+        var scope = Assert.Single(review.Changes.Owners, change => change.Row.Values.ContainsKey("scope_kind"));
+        Assert.Equal(("config_table", 103L), (scope.Row.Table, scope.Row.Id));
+        Assert.Equal(previous, scope.From["scope_kind"]);
+        Assert.Equal("global", scope.Row.Values["scope_kind"]);
+
+        table["scope_kind"] = "project";
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ApplyAsync(plan, Database, db, ReviewDigest(review), default));
+        Assert.Contains("103", error.Message);
+        Assert.Contains("scope_kind", error.Message);
+        Assert.Equal(0, db.Writes);
+        Assert.Equal(0, db.Commits);
+        Assert.Equal(OldV8Version, db.Template!.Value);
+        Assert.Equal("project", table["scope_kind"]);
+
+        table["scope_kind"] = previous;
+        await ApplyAsync(plan, Database, db, ReviewDigest(review), default);
+        Assert.Equal("global", db.Rows[("config_table", 103L)]["scope_kind"]);
+        Assert.Equal(TemplateVersionCatalog.CurrentId, db.Template!.Value);
+        Assert.Equal(1, db.Commits);
+        Assert.True((await PreviewAsync(plan, Database, db, default)).Changes.Empty);
+    }
+
+    private static byte[] WithGlobalScope(byte[] published) => Bytes(Encoding.UTF8.GetString(published)
+        .Replace("\"tableName\":\"record\"", "\"tableName\":\"record\",\"scopeKind\":\"global\"", StringComparison.Ordinal));
+
     /// <summary>基础表未就绪时可预览普通数据迁移，模板切换在任何写入之前停止。</summary>
     [Theory]
     [InlineData("yz_manager_log")]

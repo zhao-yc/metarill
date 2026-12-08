@@ -151,6 +151,8 @@ internal static class YzpCutoverWriteCommand
                 if (Equals(value, expected)) continue;
                 if (field == "yz_admin_type_id" && value is not null)
                     throw new InvalidOperationException($"配置 {row.Table}/{row.Id} 已归属其他后台。");
+                if (field == "scope_kind" && value is not (null or ""))
+                    throw new InvalidOperationException($"配置 {row.Table}/{row.Id} 的 scope_kind 与审核的发布范围冲突。");
                 if (row.Table == "config_page" && value is not null && LegacyPageActionFlags.Any(flag => flag.Column == field))
                     throw new InvalidOperationException($"配置页面 {row.Id} 的 {field} 已变化，请重新采集并转换。");
                 before.Add(field, value);

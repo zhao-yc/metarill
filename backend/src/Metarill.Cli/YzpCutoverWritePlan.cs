@@ -116,9 +116,25 @@ internal sealed partial class YzpCutoverWritePlan
             Digest(conversion), Digest(published), workbenchIssues);
         if (!review.PublicationAligned) return null;
 
-        var writes = plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
-                owner.Id != workbench?.TableId)
-            .Select(owner => OwnerRow("config_table", owner)).ToList();
+        var writes = new List<Row>();
+        var publishedGlobals = catalog.ConfigTables.Where(table => switchTemplateVersion && GlobalCrossTableTarget.Declared(table))
+            .ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var oldTables = Index(root, "configTables");
+        foreach (var owner in plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
+                     owner.Id != workbench?.TableId))
+        {
+            var row = OwnerRow("config_table", owner);
+            // 只采信审核目录里同项目、同实体的显式全局声明，旧表结构不用于推断访问范围。
+            if (publishedGlobals.TryGetValue(owner.Id, out var table))
+            {
+                var old = oldTables[owner.Id];
+                if (table.YzProjectId != plan.YzProjectId || table.TableName != Text(old, "tableName") ||
+                    (table.IsFunctionTable == 1) != (old.TryGetProperty("isFunctionTable", out var function) && function.ToString() == "1"))
+                    throw new InvalidOperationException($"全局表配置 {owner.Id} 的发布实体或项目与原快照不一致。");
+                row.Values.Add("scope_kind", "global");
+            }
+            writes.Add(row);
+        }
         var oldStandardPages = Index(root, "configPages");
         foreach (var owner in plan.PageOwners)
         {
