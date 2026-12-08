@@ -208,6 +208,32 @@ public sealed partial class YzpCutoverWriteTests
         TemplateVersionCatalog.ValidateStoredProjectVersion(db.Template!.Value);
     }
 
+    /// <summary>等待日志表时可预览普通数据迁移，但旧版本与权限改动都不能进入模板切换事务。</summary>
+    [Fact]
+    public async Task Project_template_switch_requires_login_audit_storage_before_writing()
+    {
+        var plan = Create(switchTemplateVersion: true);
+        var db = new MemoryTarget(plan) { Template = new(OldV8Version, "v8"), LoginAuditReady = true };
+        var priorReview = await PreviewAsync(plan, Database, db, default);
+        db.LoginAuditReady = false;
+
+        var ordinary = await PreviewAsync(Create(), Database, db, default);
+        Assert.Null(ordinary.Changes.ProjectVersion);
+        var blockedPreview = await Assert.ThrowsAsync<InvalidOperationException>(() => PreviewAsync(plan, Database, db, default));
+        Assert.Contains("yz_manager_log", blockedPreview.Message);
+        var blockedApply = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ApplyAsync(plan, Database, db, ReviewDigest(priorReview), default));
+        Assert.Contains("yz_manager_log", blockedApply.Message);
+        Assert.Equal(0, db.Writes);
+        Assert.Equal(0, db.Commits);
+        Assert.Equal(OldV8Version, db.Template?.Value);
+
+        db.LoginAuditReady = true;
+        await ApplyAsync(plan, Database, db, ReviewDigest(priorReview), default);
+        Assert.Equal(1, db.Commits);
+        Assert.Equal(TemplateVersionCatalog.CurrentId, db.Template?.Value);
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("", null)]
@@ -485,6 +511,7 @@ public sealed partial class YzpCutoverWriteTests
         internal IReadOnlyList<RealmRow> RealmRows { get; set; } = [];
         internal IReadOnlyList<FileRow> FileRows { get; set; } = [];
         internal ReadyInventory? AttachmentInventory { get; set; }
+        internal bool LoginAuditReady { get; set; } = true;
         internal ReadyInventory? ChangedAttachmentInventory { get; set; }
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
         private List<FoundGrant>? workingGrants;
@@ -505,7 +532,7 @@ public sealed partial class YzpCutoverWriteTests
 
         public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
             workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows, workingFileRows ?? FileRows,
-            (workingRows is null ? null : ChangedAttachmentInventory) ?? AttachmentInventory));
+            (workingRows is null ? null : ChangedAttachmentInventory) ?? AttachmentInventory, LoginAuditReady));
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {

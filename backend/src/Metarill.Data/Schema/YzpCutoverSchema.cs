@@ -30,14 +30,16 @@ public static partial class YzpCutoverSchema
         ("config_table", "sql"), ("config_table", "sql_grid"), ("config_table", "sql_more"), ("config_table", "where_sql"),
         ("yz_role_permission", "permission_values"),
     ];
-    private const string LoginAuditTable = "yz_manager_log";
-    private static readonly (string Table, string[] Columns)[] CompatibilityColumns =
+    internal const string LoginAuditTable = "yz_manager_log";
+    internal static IReadOnlyList<string> LoginAuditColumns { get; } = Array.AsReadOnly<string>(
+        ["name", "detail", "ip", "yz_manager_id", "yz_manager_name", "action_type", "execute_result",
+            "delete_no", "insert_time", "update_time"]);
+    private static readonly (string Table, IReadOnlyList<string> Columns)[] CompatibilityColumns =
     [
         ("yz_file_library", ["name", "content_type", "size", "storage_key", "owner_id", "sha256", "upload_expires_at", "insert_user_name", "update_user_name"]),
         ("yz_file_library_folder", ["parent_folder_id", "owner_id", "insert_user_name", "update_user_name"]),
         ("yz_file_ref", ["page_id", "record_id", "field_name", "insert_user_name", "update_user_name"]),
-        (LoginAuditTable, ["name", "detail", "ip", "yz_manager_id", "yz_manager_name", "action_type", "execute_result",
-            "delete_no", "insert_time", "update_time"]),
+        (LoginAuditTable, LoginAuditColumns),
     ];
     private static readonly (string Table, string[] Columns)[] CutoverColumns =
     [

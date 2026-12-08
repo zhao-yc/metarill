@@ -5,6 +5,8 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Schema;
+using MySqlConnector;
 using static Metarill.Cli.YzpCutoverFileObjects;
 using static Metarill.Cli.YzpCutoverWriteCommand;
 using static Metarill.Cli.YzpCutoverWritePlan;
@@ -46,6 +48,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     ]);
     private readonly SnowflakeIdGenerator ids = new();
     private bool verifiedTables;
+    private bool loginAuditReady;
     private bool checkingLegacyAttachments;
     private string LockClause => lockRows ? " FOR UPDATE" : "";
 
@@ -59,14 +62,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             if (plan.SwitchTemplateVersion || plan.LegacyColumnTypes is not null) tables = tables.Concat(LegacyMetadataTables);
             if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
-            {
-                await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token);
-                await using var primary = Command("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE " +
-                    "WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = @p0 AND CONSTRAINT_NAME = 'PRIMARY'", table);
-                await using var reader = await primary.ExecuteReaderAsync(token);
-                if (!await reader.ReadAsync(token) || reader.GetString(0) != "id" || await reader.ReadAsync(token))
-                    throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
-            }
+                await RequireWritableTableAsync(table, token);
+            if (plan.SwitchTemplateVersion) loginAuditReady = await ReadLoginAuditReadyAsync(token);
             await RequireWorkbenchColumnsAsync(token);
             if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerStorageAsync(token);
             verifiedTables = true;
@@ -112,7 +109,35 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             found.Add((table, id), values);
         }
         return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token),
-            await ReadLegacyFileRelationsAsync(token), attachments);
+            await ReadLegacyFileRelationsAsync(token), attachments, loginAuditReady);
+    }
+
+    /// <summary>在目标事务内持有已核验表的元数据锁，并确认接管所需的单列主键。</summary>
+    private async Task RequireWritableTableAsync(string table, CancellationToken token)
+    {
+        await YzpCutoverDataCommand.RequireSnapshotTableAsync(table, connection, transaction, provider, token);
+        await using var primary = Command("SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE " +
+            "WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = @p0 AND CONSTRAINT_NAME = 'PRIMARY'", table);
+        await using var reader = await primary.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token) || reader.GetString(0) != "id" || await reader.ReadAsync(token))
+            throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
+    }
+
+    /// <summary>零行查询解析审计列并持锁，无需读取历史登录记录。缺表或缺列留给切换预检说明。</summary>
+    private async Task<bool> ReadLoginAuditReadyAsync(CancellationToken token)
+    {
+        var table = YzpCutoverSchema.LoginAuditTable;
+        try
+        {
+            await RequireWritableTableAsync(table, token);
+            await using var probe = Command($"SELECT {Columns(YzpCutoverSchema.LoginAuditColumns)} FROM {Q(table)} LIMIT 0");
+            _ = await probe.ExecuteScalarAsync(token);
+            return true;
+        }
+        catch (MySqlException error) when (error.ErrorCode is MySqlErrorCode.BadFieldError or MySqlErrorCode.NoSuchTable)
+        {
+            return false;
+        }
     }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
