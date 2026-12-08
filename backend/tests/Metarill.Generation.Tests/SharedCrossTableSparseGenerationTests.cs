@@ -398,7 +398,52 @@ public sealed class SharedCrossTableSparseGenerationTests
     [Theory][InlineData("default")][InlineData("overlay")][InlineData("parentName")][InlineData("exact")][InlineData("badPeer")]
     public void Invalid_shared_R0_keeps_all_members_closed(string kind)
     {
-        var c=Catalog("string","int64",false,false);if(kind=="default")c.ConfigColumns.Single(x=>x.Id=="80").DefaultValue="1";if(kind=="overlay"){var column=c.ConfigColumns.Single(x=>x.Id=="80");var json=JsonNode.Parse(column.ControlDetail)!;json["levels"]![0]!["key"]="changed-root";c.ConfigPageColumns.Single(x=>x.ConfigPageId=="201"&&x.ConfigColumnId=="80").Extra["controlDetail"]=JsonSerializer.SerializeToElement(json.ToJsonString());}if(kind=="parentName")c.ConfigPages.Single(x=>x.Id=="201").WhereSql+=" AND country_name=@parentId";if(kind=="exact")c.ConfigPages.Single(x=>x.Id=="201").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("unpublished_scope_field");if(kind=="badPeer"){var col=c.ConfigColumns.Single(x=>x.Id=="80");var json=JsonNode.Parse(col.ControlDetail)!;json["levels"]![2]!["nameField"]="missing";col.ControlDetail=json.ToJsonString();}var model=GenerationModel.Create(c,"Example.InvalidSharedSparse");var table=model.Tables.Single(x=>x.Source.Id=="2");Assert.Empty(CrossTableWriteCompilation.ForService(model,table,Assert.Single(table.Pages)));var boundary=Path.Combine(Path.GetTempPath(),"metarill-invalid-shared-sparse");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,model.Namespace,NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
+        var catalog = Catalog("string", "int64", false, false);
+        var column = catalog.ConfigColumns.Single(field => field.Id == "80");
+        var page = catalog.ConfigPages.Single(item => item.Id == "201");
+        switch (kind)
+        {
+            case "default":
+                column.DefaultValue = "1";
+                break;
+            case "overlay":
+                var detail = JsonNode.Parse(column.ControlDetail)!;
+                var root = detail["levels"]![0]!;
+                var storedRole = (root["key"] ?? root["table"])!.GetValue<string>();
+                var field = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == page.Id && item.ConfigColumnId == column.Id);
+                // 页面别名可以改，生成计划仍须解析到表级的同一个存储槽。
+                root["key"] = "changed-root";
+                field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(detail.ToJsonString());
+                var valid = GenerationModel.Create(catalog, "Example.SharedSparseAlias");
+                var source = valid.Tables.Single(table => table.Source.Id == "2");
+                var plans = CrossTableWriteCompilation.ForService(valid, source, Assert.Single(source.Pages));
+                Assert.Equal(2, plans.Count);
+                var rootPlan = Assert.Single(plans, plan => plan.Read.Source.Source.Id == column.Id).Read.Levels[0];
+                Assert.Equal("changed-root", rootPlan.Key);
+                Assert.Equal(storedRole, rootPlan.StorageRoleKey);
+                // 相同别名不能对应两个物理层位，任一分支冲突时整个共享组必须拒绝。
+                detail["levels"]![1]!["key"] = "changed-root";
+                field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(detail.ToJsonString());
+                break;
+            case "parentName":
+                page.WhereSql += " AND country_name=@parentId";
+                break;
+            case "exact":
+                page.Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement("unpublished_scope_field");
+                break;
+            case "badPeer":
+                var peer = JsonNode.Parse(column.ControlDetail)!;
+                peer["levels"]![2]!["nameField"] = "missing";
+                column.ControlDetail = peer.ToJsonString();
+                break;
+        }
+        var model = GenerationModel.Create(catalog, "Example.InvalidSharedSparse");
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        Assert.Empty(CrossTableWriteCompilation.ForService(model, table, Assert.Single(table.Pages)));
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-invalid-shared-sparse");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        Assert.ThrowsAny<Exception>(() => new ApplicationPackager().Create(catalog, output, model.Namespace, NonRedundantApplicationFixture.Root()));
+        Assert.False(Directory.Exists(output));
     }
     /// <summary>沿用同一个原共享控件模型，仅将来源改为非冗余，不重写原前端。</summary>
     internal static Metarill.Core.Metadata.MetadataCatalog Catalog(string type,string parent,bool shorter=false,bool derived=false,string prefix="shared_cross")

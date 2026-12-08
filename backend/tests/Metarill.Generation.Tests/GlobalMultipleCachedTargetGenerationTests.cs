@@ -729,8 +729,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 }
                 else
                 {
-                    // 纯物理字典沿原强类型查询锁定，比较列取当前页面选择的显示字段。
-                    Assert.Contains("query=query.Where(row=>row."+GenerationModel.Pascal(shortName)+"==name);",serviceCode);
+                    // Excel 优先按字节匹配当前页的物理显示列，再使用同一范围的旧排序规则。
+                    Assert.Contains("TextCascadeTreeSql.Match(NameScope(),session,"+
+                        JsonSerializer.Serialize(shortName)+",\"mt_excel_label_31_34\",[name]).OrderBy(row=>row.Id).ForUpdate().Limit(2)",serviceCode);
+                    Assert.Contains("if(matches.Count==0)matches=await NameScope().Where(row=>row."+
+                        GenerationModel.Pascal(shortName)+"==name).OrderBy(row=>row.Id).ForUpdate().Limit(2)",serviceCode);
                 }
                 var detail=await File.ReadAllTextAsync(Path.Combine(output,"frontend/pages/yzp/cached_consumer-detail-31.vue"));
                 Assert.Contains(shortName=="short_caption"?"selected-name-field=\"shortCaption\"":"selected-name-field=\"globalTargetName\"",detail);

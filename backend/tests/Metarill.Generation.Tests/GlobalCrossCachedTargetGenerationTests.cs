@@ -763,7 +763,35 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     [Theory][InlineData("producerProject")][InlineData("privateTerminal")][InlineData("pageForeign")][InlineData("pageVariable")][InlineData("cacheCondition")][InlineData("path")][InlineData("parentJoin")][InlineData("fakeOther")]
     public void Invalid_cached_role_rejects_complete_package_before_staging(string kind)
     {
-        var c=GlobalCrossCachedTargetFixture.Create(1,1,"string","int64",true);if(kind=="producerProject")c.ConfigColumns.Add(new(){Id="199",ConfigTableId="1",YzProjectId="100",ColumnName="yz_project_id",LogicalType="int64"});if(kind=="privateTerminal")c.ConfigTables.Single(x=>x.Id=="2").Extra.Clear();if(kind=="pageForeign")c.ConfigPages.Single(x=>x.Id=="10").YzProjectId="101";if(kind=="pageVariable")c.ConfigPages.Single(x=>x.Id=="10").WhereSql="id=@parent_id";if(kind=="cacheCondition")c.ConfigPages.Single(x=>x.Id=="10").WhereSql="lookup_name='甲'";if(kind=="path")c.ConfigColumns.Single(x=>x.Id=="114").Extra["columnFullName"]=JsonSerializer.SerializeToElement("unknown.name");if(kind=="parentJoin")c.ConfigColumns.Single(x=>x.Id=="p1").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);if(kind=="fakeOther")c.ConfigColumns.Single(x=>x.Id=="405").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+        var c=GlobalCrossCachedTargetFixture.Create(1,1,"string","int64",true);
+        switch (kind)
+        {
+            case "producerProject":
+                c.ConfigColumns.Add(new(){Id="199",ConfigTableId="1",YzProjectId="100",ColumnName="yz_project_id",LogicalType="int64"});
+                break;
+            case "privateTerminal":
+                c.ConfigTables.Single(table=>table.Id=="2").Extra.Clear();
+                break;
+            case "pageForeign":
+                c.ConfigPages.Single(page=>page.Id=="10").YzProjectId="101";
+                break;
+            case "pageVariable":
+                c.ConfigPages.Single(page=>page.Id=="10").WhereSql="id=@parent_id";
+                break;
+            case "cacheCondition":
+                // 已发布的派生名称可参与固定条件，未定义的名称字段仍不得发布。
+                c.ConfigPages.Single(page=>page.Id=="10").WhereSql="unpublished_lookup='甲'";
+                break;
+            case "path":
+                c.ConfigColumns.Single(column=>column.Id=="114").Extra["columnFullName"]=JsonSerializer.SerializeToElement("unknown.name");
+                break;
+            case "parentJoin":
+                c.ConfigColumns.Single(column=>column.Id=="p1").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+                break;
+            case "fakeOther":
+                c.ConfigColumns.Single(column=>column.Id=="405").Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+                break;
+        }
         var output=Path.Combine(Path.GetTempPath(),"metarill-global-cross-cached-invalid",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidGlobalCrossCachedTarget",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }
 }

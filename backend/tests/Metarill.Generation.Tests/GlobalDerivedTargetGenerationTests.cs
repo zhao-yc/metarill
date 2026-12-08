@@ -417,17 +417,23 @@ public sealed class GlobalDerivedTargetGenerationTests
         JsonElement Overlay(string where)=>JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new{whereSql=where}));
     }
 
-    /// <summary>多段副本的中间页拒绝不同名称及与已声明字典冲突的页面。</summary>
-    [Theory][InlineData("nameField","status")][InlineData("pageId","30")]
+    /// <summary>多段副本允许同一字典公开的标量显示，仍拒绝隐藏列和不同字典页。</summary>
+    [Theory][InlineData("nameField","delete_no")][InlineData("pageId","30")]
     public void Global_R1_name_cache_rejects_a_changed_intermediate_binding(string key,string value)
     {
         var catalog=Catalog(1,"int64","int64");
-        var overlay=new Dictionary<string,string>{{key,value}};
-        catalog.ConfigPageColumns.Single(field=>field.Id=="1013").Extra["controlDetail"]=
-            JsonSerializer.SerializeToElement(JsonSerializer.Serialize(overlay));
+        var field=catalog.ConfigPageColumns.Single(item=>item.Id=="1013");
         var owner=catalog.ConfigTables.Single(table=>table.Id=="3");
         var target=catalog.ConfigTables.Single(table=>table.Id=="1");
         var foreign=catalog.ConfigColumns.Single(column=>column.Id=="34");
+        if (key == "nameField")
+        {
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { nameField = "status" });
+            var published = GlobalSingleRelationTarget.RequireCached(catalog, owner, foreign, target);
+            Assert.Equal("10", published.Page.Id);
+            Assert.Equal("global_target_name", published.Name.ColumnName);
+        }
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [key] = value });
         var failure=Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCached(catalog,owner,foreign,target));
         Assert.Contains(key=="nameField"?"已发布的目标和名称":"真实目标页",failure.Message);
     }
@@ -492,8 +498,8 @@ public sealed class GlobalDerivedTargetGenerationTests
             case "fakePath":c.ConfigColumns.Single(f=>f.Id=="14").Extra["columnFullName"]=JsonSerializer.SerializeToElement("missing.name");break;
             case "wrongProject":c.ConfigTables.Single(t=>t.Id=="1").YzProjectId="101";break;
             case "foreignName":
-                // 物理整数已可用，负例改为页级名称与发布目录中的固定名称冲突。
-                c.ConfigPageColumns.Single(f => f.Id == "3034").Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { nameField = "status" });
+                // 页级标量名称允许来自实际字典，隐藏的删除标记仍不能用作显示列。
+                c.ConfigPageColumns.Single(f => f.Id == "3034").Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { nameField = "delete_no" });
                 break;
         }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-derived-reject");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.GlobalDerivedReject",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
