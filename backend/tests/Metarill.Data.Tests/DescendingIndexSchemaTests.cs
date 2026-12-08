@@ -384,6 +384,29 @@ public sealed partial class DescendingIndexSchemaTests
         if(mode=="begin")Assert.Empty(inTransaction);else{Assert.NotEmpty(inTransaction);Assert.Single(inTransaction.Select(entry=>entry.Transaction).Distinct());Assert.All(inTransaction,entry=>Assert.Equal(snapshot.Transactions[0].Transaction,entry.Transaction));}
         Assert.All(snapshot.Transactions.Where(entry=>!entry.Succeeded),entry=>Assert.Equal((mode=="rollback"?rollback:primary).GetType().FullName,entry.ErrorType));
     }
+    /// <summary>提交、回滚或启动失败时，同一个异常对象也不能继承先前的回滚结论。</summary>
+    [Theory]
+    [InlineData("begin")]
+    [InlineData("commit")]
+    [InlineData("rollback")]
+    public async Task Business_transaction_only_marks_confirmed_rollback_before_commit(string phase)
+    {
+        var failure = new InvalidOperationException("数据库失败");
+        var provider = new RecordingProvider();
+        using var session = Session(provider);
+        var actionFailure = await Record.ExceptionAsync(() => session.InTransactionAsync<int>(() => throw failure));
+        Assert.Same(failure, actionFailure);
+        Assert.True(DatabaseSession.WasRolledBackBeforeCommit(failure));
+
+        provider.BeginFailure = phase == "begin" ? failure : null;
+        provider.CommitFailure = phase == "commit" ? failure : null;
+        provider.RollbackFailure = phase == "rollback" ? failure : null;
+        var laterFailure = await Record.ExceptionAsync(() => session.InTransactionAsync(() =>
+            phase == "rollback" ? throw new InvalidOperationException("先前写入失败") : Task.FromResult(1)));
+        Assert.Same(failure, laterFailure);
+        Assert.False(DatabaseSession.WasRolledBackBeforeCommit(failure));
+    }
+
     /// <summary>反查使用数据库返回的物理名，而不是请求中的大小写别名。</summary>
     [Theory]
     [InlineData(0,"Record","Record")]

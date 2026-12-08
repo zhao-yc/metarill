@@ -9,6 +9,8 @@ namespace Metarill.Data;
 /// <summary>一个实例可供多个请求使用；事务仅沿当前异步调用链传播。</summary>
 public sealed class DatabaseSession : IDisposable
 {
+    private static readonly object ConfirmedRollbackKey = new();
+
     private sealed class TransactionScope(DbTransaction transaction, bool readSnapshot, bool scalarCacheWrite, bool authorizationLocks = false)
     {
         public DbTransaction Transaction { get; } = transaction;
@@ -197,6 +199,9 @@ public sealed class DatabaseSession : IDisposable
     /// <summary>完整业务流程开启事务；内层 Service 加入同一事务，任何内层失败均阻止外层提交。</summary>
     public Task<T> InTransactionAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken = default)=>ExecuteTransactionAsync(action,false,cancellationToken);
 
+    /// <summary>只有事务在发出提交前已成功回滚，调用方才可以提示重试。</summary>
+    public static bool WasRolledBackBeforeCommit(Exception error) => error.Data[ConfirmedRollbackKey] is true;
+
     /// <summary>登记本事务新建的外部对象清理。只有未尝试提交且回滚成功时才执行。</summary>
     public void AfterConfirmedRollback(Func<Task> action)
     {
@@ -242,7 +247,7 @@ public sealed class DatabaseSession : IDisposable
                 await connection.BeginTransactionAsync(cancellationToken);
             beginObservation?.Complete(transaction,null);
         }
-        catch(Exception error){beginObservation?.Complete(null,error);throw;}
+        catch(Exception error){error.Data.Remove(ConfirmedRollbackKey);beginObservation?.Complete(null,error);throw;}
         await using var ownedTransaction=transaction;
         var current = new TransactionScope(transaction, readSnapshot, scalarCacheWrite);
         _transaction.Value = current;
@@ -260,10 +265,12 @@ public sealed class DatabaseSession : IDisposable
         }
         catch (Exception error)
         {
+            error.Data.Remove(ConfirmedRollbackKey);
             // 回滚不使用已取消的请求令牌，避免取消使清理动作被跳过。
             var rollbackObservation=DatabaseCommandObservation.StartTransaction(connection,transaction,DatabaseTransactionOperation.Rollback);
             try{await transaction.RollbackAsync(CancellationToken.None);rollbackObservation?.Complete(transaction,null);}
-            catch(Exception rollbackError){rollbackObservation?.Complete(transaction,rollbackError);throw;}
+            catch(Exception rollbackError){rollbackError.Data.Remove(ConfirmedRollbackKey);rollbackObservation?.Complete(transaction,rollbackError);throw;}
+            if (!commitAttempted) error.Data[ConfirmedRollbackKey] = true;
             // 提交请求已发出时结果可能不明，即使随后回滚返回成功也必须保留对象。
             if (!commitAttempted && current.RollbackActions is { } actions)
             {

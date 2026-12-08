@@ -243,6 +243,7 @@ app.Use(async(context,next)=>
         {
             DetailLayoutStorageException layout => layout.Message,
             ClearPageControlDetailStorageException clear => clear.Message,
+            ConfigurationButtonStorageException button => button.Message,
             _ => "操作失败，请查看服务端日志。"
         };
         context.Response.StatusCode=200;await context.Response.WriteAsJsonAsync(R<object>.Error(message),context.RequestAborted);

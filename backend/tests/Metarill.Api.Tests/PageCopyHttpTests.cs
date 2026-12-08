@@ -48,19 +48,35 @@ public sealed class PageCopyHttpTests
         }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>原版回执恢复后，仍以服务端记录复制整棵配置，保留源配置和原权限，末笔失败全部回滚。</summary>
-    [Fact]
-    public Task Copy_retains_original_success_receipt_source_configuration_and_atomic_rollback() =>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task Copy_retains_original_success_receipt_source_configuration_and_atomic_rollback(bool central, bool zeroAffected) =>
         PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
             var leases = Seed(fixture);
             var insertionReached = false;
-            fixture.Provider.BeforeWrite = sql =>
+            bool TargetWrite(string sql)
             {
-                if (!sql.StartsWith("INSERT INTO `config_child`", StringComparison.Ordinal)) return;
+                if (!sql.StartsWith("INSERT INTO `config_child`", StringComparison.Ordinal)) return false;
                 insertionReached = true;
-                throw new CopyDatabaseFailure(InternalDiagnostic);
-            };
-            Failure(await RunButton(client, fixture.Token, ConfigPageButton, Page), "操作失败，请查看服务端日志。");
+                Assert.Equal(5, fixture.Provider.Rows["config_page"].Count);
+                return true;
+            }
+
+            if (zeroAffected)
+                fixture.Provider.ReturnsZeroWithoutWriting = TargetWrite;
+            else
+                fixture.Provider.BeforeWrite = sql =>
+                {
+                    if (TargetWrite(sql)) throw new CopyDatabaseFailure(InternalDiagnostic);
+                };
+            var failed = central
+                ? await RunButton(client, fixture.Token, ConfigPageButton, Page)
+                : await Post(client, Copy + "?id=" + Page, fixture.Token);
+            Failure(failed, "复制页面失败，请稍后重试");
             Assert.True(insertionReached);
             Assert.Equal(4, fixture.Provider.Rows["config_page"].Count);
             Assert.Single(fixture.Provider.Rows["config_page_column"]);
@@ -68,10 +84,11 @@ public sealed class PageCopyHttpTests
             Assert.Single(fixture.Provider.Rows["config_child"]);
 
             fixture.Provider.BeforeWrite = null;
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
             var direct = await Post(client, Copy, fixture.Token, JsonContent.Create(new { id = Page.ToString() }));
-            var central = await RunButton(client, fixture.Token, ConfigPageButton, Page);
+            var centralResult = await RunButton(client, fixture.Token, ConfigPageButton, Page);
             var directId = AssertCopy(fixture, direct);
-            Assert.NotEqual(directId, AssertCopy(fixture, central));
+            Assert.NotEqual(directId, AssertCopy(fixture, centralResult));
             Assert.Equal("源页面", fixture.Row("config_page", Page)["name"]);
             Assert.Equal(Page.ToString(), SqlRowStore.Text(fixture.Row("config_page_column", LayoutField), "config_page_id"));
             Assert.Equal(Page.ToString(), SqlRowStore.Text(fixture.Row("config_child", SourceLink), "parent_config_page_id"));

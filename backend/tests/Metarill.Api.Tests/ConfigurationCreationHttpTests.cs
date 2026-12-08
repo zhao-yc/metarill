@@ -52,26 +52,49 @@ public sealed class ConfigurationCreationHttpTests
         }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>建页仍初始化真实表字段，末笔审计写入失败时页面和字段一起回滚，原按钮可重试。</summary>
-    [Fact]
-    public Task Original_create_page_keeps_initial_fields_refresh_receipt_and_rollback() =>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task Original_create_page_keeps_initial_fields_refresh_receipt_and_rollback(bool central, bool zeroAffected) =>
         PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
-            Seed(fixture);
-            var auditing = false;
-            fixture.Provider.BeforeWrite = sql =>
+            var leases = Seed(fixture);
+            var fieldWriteReached = false;
+            bool TargetWrite(string sql)
             {
-                if (!sql.StartsWith("UPDATE `config_page_column`", StringComparison.Ordinal)) return;
-                auditing = true;
-                throw new TestDatabaseFailure(Diagnostic);
-            };
-            Error(await RunButton(client, fixture.Token, PageButton, Current), "操作失败，请查看服务端日志。");
-            Assert.True(auditing);
+                var statement = zeroAffected ? "INSERT INTO `config_page_column`" : "UPDATE `config_page_column`";
+                if (!sql.StartsWith(statement, StringComparison.Ordinal)) return false;
+                fieldWriteReached = true;
+                Assert.Equal(4, fixture.Provider.Rows["config_page"].Count);
+                return true;
+            }
+
+            if (zeroAffected)
+                fixture.Provider.ReturnsZeroWithoutWriting = TargetWrite;
+            else
+                fixture.Provider.BeforeWrite = sql =>
+                {
+                    if (TargetWrite(sql)) throw new TestDatabaseFailure(Diagnostic);
+                };
+            var failed = central
+                ? await RunButton(client, fixture.Token, PageButton, Current)
+                : await Post(client, PageRoute + "?id=" + Current, fixture.Token);
+            Error(failed, "创建页面失败，请稍后重试");
+            Assert.True(fieldWriteReached);
             Assert.Equal(3, fixture.Provider.Rows["config_page"].Count);
             Assert.Empty(fixture.Provider.Rows.GetValueOrDefault("config_page_column") ?? []);
 
             fixture.Provider.BeforeWrite = null;
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
             using var body = new FormUrlEncodedContent(new Dictionary<string, string> { ["id"] = Current.ToString() });
-            var receipt = Receipt(await Post(client, PageRoute, fixture.Token, body), "createPage");
+            var retried = central
+                ? await RunButton(client, fixture.Token, PageButton, Current)
+                : await Post(client, PageRoute, fixture.Token, body);
+            var receipt = Receipt(retried, "createPage");
+            Assert.Equal(2, leases.Count);
+            Assert.All(leases, lease => Assert.True(lease.Released));
             Assert.True(receipt.GetProperty("created").GetBoolean());
             var newPage = long.Parse(receipt.GetProperty("pageId").GetString()!);
             Assert.NotEqual(Current, newPage);
@@ -84,9 +107,11 @@ public sealed class ConfigurationCreationHttpTests
 
     /// <summary>默认根和菜单项一并回滚，重复调用复用同一入口并保留当前后台。</summary>
     [Theory]
-    [InlineData(false, "操作失败，请查看服务端日志。")]
-    [InlineData(true, "菜单保存失败")]
-    public Task Original_create_menu_keeps_single_entry_and_rolls_back_partial_tree(bool zeroAffected, string message) =>
+    [InlineData(false, false, "创建菜单失败，请稍后重试")]
+    [InlineData(true, false, "创建菜单失败，请稍后重试")]
+    [InlineData(false, true, "菜单保存失败")]
+    [InlineData(true, true, "菜单保存失败")]
+    public Task Original_create_menu_keeps_single_entry_and_rolls_back_partial_tree(bool central, bool zeroAffected, string message) =>
         PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
             Seed(fixture);
@@ -99,7 +124,10 @@ public sealed class ConfigurationCreationHttpTests
             if (zeroAffected)
                 fixture.Provider.ReturnsZeroWithoutWriting = sql =>
                     sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal) && ++inserts == 2;
-            Error(await RunButton(client, fixture.Token, MenuButton, Current), message);
+            var failed = central
+                ? await RunButton(client, fixture.Token, MenuButton, Current)
+                : await Post(client, MenuRoute + "?id=" + Current, fixture.Token);
+            Error(failed, message);
             Assert.Equal(2, inserts);
             Assert.Empty(fixture.Provider.Rows.GetValueOrDefault("config_menu") ?? []);
 
@@ -189,6 +217,16 @@ public sealed class ConfigurationCreationHttpTests
             Assert.Single(fixture.Provider.Rows["config_menu"]);
 
             fixture.Provider.ReturnsZeroWithoutWriting = null;
+            fixture.Provider.BeforeWrite = sql =>
+            {
+                if (sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal))
+                    throw new TestDatabaseFailure(Diagnostic);
+            };
+            Error(await Direct(OtherPage), "创建菜单失败，请稍后重试");
+            Error(await Central(OtherPage), "创建菜单失败，请稍后重试");
+            Assert.Single(fixture.Provider.Rows["config_menu"]);
+
+            fixture.Provider.BeforeWrite = null;
             var result = await Direct(OtherPage);
             Assert.Equal(200, result.GetProperty("code").GetInt32());
             Assert.Equal("菜单创建成功：原自定义页", result.GetProperty("data").GetString());

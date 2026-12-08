@@ -1,8 +1,10 @@
+using System.Data.Common;
 using System.Globalization;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Core.Persistence;
+using Metarill.Data;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Menus;
 using Metarill.Runtime.Persistence;
@@ -18,6 +20,12 @@ public sealed record CompatibilityButtonResult(string Type, string? Path = null,
     [System.Text.Json.Serialization.JsonIgnore] public string? GenerationTableId { get; init; }
 }
 public sealed record CompatibilityButtonAction(string Route, string EntityTable, string Operation);
+
+/// <summary>标记原配置按钮的驱动故障，宿主展示操作重试提示并记录原异常链。</summary>
+public sealed class ConfigurationButtonStorageException : Exception
+{
+    internal ConfigurationButtonStorageException(string message, DbException error) : base(message, error) { }
+}
 
 /// <summary>旧按钮仅解释已登记的路由白名单；sql 字段永远不作为 SQL、脚本或可执行地址使用。</summary>
 public static class CompatibilityButtonPolicy
@@ -144,7 +152,8 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
         var actor = authorization.RequireAdministrator();
         return await execution.ExecuteAsync(registry.Platform.YzProjectId, CustomPageMenuButtonId, async () =>
             new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId,
-                Configuration: await CreateMenuWithOriginalReceiptAsync(() => menus.CreateCustomPageMenuAsync(id, directory, token))), token);
+                Configuration: await WriteWithOriginalReceiptAsync(() => menus.CreateCustomPageMenuAsync(id, directory, token),
+                    "创建菜单", token, "菜单保存失败")), token);
     }
 
     /// <summary>复制表只有原功能表输入。当前按钮登记、网页身份及数据库项目都由服务端验证。</summary>
@@ -209,9 +218,12 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
             {
                 var receipt = action.Operation switch
                 {
-                    "copyPage" => await configurationActions.CopyPageAsync(id, cancellationToken),
-                    "createPage" => await configurationActions.CreatePageAsync(id, cancellationToken),
-                    _ => await CreateMenuWithOriginalReceiptAsync(() => configurationActions.CreateMenuAsync(id, cancellationToken))
+                    "copyPage" => await WriteWithOriginalReceiptAsync(() => configurationActions.CopyPageAsync(id, cancellationToken),
+                        "复制页面", cancellationToken),
+                    "createPage" => await WriteWithOriginalReceiptAsync(() => configurationActions.CreatePageAsync(id, cancellationToken),
+                        "创建页面", cancellationToken),
+                    _ => await WriteWithOriginalReceiptAsync(() => configurationActions.CreateMenuAsync(id, cancellationToken),
+                        "创建菜单", cancellationToken, "菜单保存失败")
                 };
                 return new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId, Configuration: receipt);
             }, cancellationToken);
@@ -245,14 +257,19 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
             () => Task.FromResult(CompatibilityButtonPolicy.Resolve(actor, action, entity, parent)), cancellationToken);
     }
 
-    /// <summary>菜单事务退出后才将明确的新增零行转成原回执，数据库异常继续走宿主的错误处理。</summary>
-    private static async Task<ConfigurationActionReceipt> CreateMenuWithOriginalReceiptAsync(
-        Func<Task<ConfigurationActionReceipt>> create)
+    /// <summary>领域事务退出后按已登记动作返回可重试提示，菜单新增零行沿用原回执。</summary>
+    private static async Task<ConfigurationActionReceipt> WriteWithOriginalReceiptAsync(
+        Func<Task<ConfigurationActionReceipt>> write, string action, CancellationToken token, string? zeroWriteMessage = null)
     {
-        try { return await create(); }
-        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Create)
+        try { return await write(); }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Create &&
+            DatabaseSession.WasRolledBackBeforeCommit(error) && !token.IsCancellationRequested)
         {
-            throw new BusinessRuleException("菜单保存失败");
+            throw new BusinessRuleException(zeroWriteMessage ?? $"{action}失败，请稍后重试");
+        }
+        catch (DbException error) when (DatabaseSession.WasRolledBackBeforeCommit(error) && !token.IsCancellationRequested)
+        {
+            throw new ConfigurationButtonStorageException($"{action}失败，请稍后重试", error);
         }
     }
 
