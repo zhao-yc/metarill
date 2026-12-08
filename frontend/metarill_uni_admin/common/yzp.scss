@@ -181,17 +181,6 @@ uni-button:after {
 	gap: 6px 12px;
 }
 
-/* 桌面操作从单元格左侧内边距起排，可见按钮和间距共同撑开列宽。 */
-.list-page .list-page-pc-body-table td.uni-table-td.buttons > view {
-	justify-content: flex-start;
-	flex-wrap: nowrap;
-}
-
-/* 覆盖旧表头的列宽提示，让原生表格按操作内容分配宽度。 */
-.list-page .list-page-pc-body-table > table.uni-table:has(td.buttons:first-child) > :is(tr, tbody > tr) > th.uni-table-th:first-child {
-	width: 1px !important;
-}
-
 .list-page .list-action-link {
 	color: $uni-primary;
 	cursor: pointer;
