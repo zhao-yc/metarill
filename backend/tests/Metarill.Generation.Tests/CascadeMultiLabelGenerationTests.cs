@@ -136,7 +136,14 @@ public sealed class CascadeMultiLabelGenerationTests
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
             var code=File.ReadAllText(Path.Combine(directory,"generated/Services/DrNamesOrderService.g.cs"));
-            Assert.Contains("CompileScopedMultiLabel(\"2\",\"201\",\""+label+"\"",code);
+            var checkbox = kind == "MultiCheckBoxDatabase";
+            if (checkbox)
+            {
+                var model = GenerationModel.Create(catalog, ns);
+                AssertPublishedCheckbox(model, "1", "101", label);
+                Assert.Contains("CheckboxScope101_15Async", code, StringComparison.Ordinal);
+            }
+            else Assert.Contains("CompileScopedMultiLabel(\"2\",\"201\",\""+label+"\"",code);
             Assert.Contains(".BindAccount(actor)",code);
             Assert.Contains("Import101Async",code);
             Assert.Contains("Export101Async",code);
@@ -153,6 +160,44 @@ public sealed class CascadeMultiLabelGenerationTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             foreach(var service in new[]{"DrNamesOrderService","DrNamesPartyService"})
                 RuntimeHelpers.RunClassConstructor(assembly.GetType(ns+".Generated.Services."+service,true)!.TypeHandle);
+            // 校验实际候选计划绑定认证门店，且缺少门店时拒绝读取。
+            var owner = assembly.GetType(ns + ".Generated.Services.DrNamesOrderService", true)!;
+            var candidateName = checkbox ? "DerivedCheckboxPlan101_15" : "MultiDerivedPlan101_15";
+            var actor = new RuntimeActor(7, "测试门店账号", false, catalog.YzProjectId, "9");
+            const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Static;
+            var candidate = (NonRedundantReadPlan?)owner.GetField(candidateName, fields)?.GetValue(null);
+            if (candidate is not null) Assert.Equal("string", candidate.OutputTypes[label]);
+            if (candidate?.RequiresAccount == true)
+            {
+                Assert.Throws<UnauthorizedAccessException>(() => candidate.BindAccount(actor));
+                const BindingFlags properties = BindingFlags.NonPublic | BindingFlags.Instance;
+                var sql = typeof(NonRedundantReadPlan).GetProperty("MySql", properties)!.GetValue(candidate.BindAccount(actor with { StoreId = 51 }))!;
+                var scope = sql.GetType().GetProperty("Scope", properties)!.GetValue(sql) + " " +
+                    sql.GetType().GetProperty("From", properties)!.GetValue(sql);
+                Assert.Contains("`store_id`", scope, StringComparison.Ordinal);
+                Assert.Contains("`delete_no` IS NULL", scope, StringComparison.Ordinal);
+                var constants = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(sql.GetType()
+                    .GetProperty("Constants", properties)!.GetValue(sql));
+                Assert.Contains(51L, constants.Values);
+            }
+            else
+            {
+                // 实体复选及分开绑定的派生计划仍要执行真实发布页的门店谓词。
+                Assert.True(checkbox);
+                var condition = new[] { "CheckboxTargetCondition101_15", "CheckboxGlobalCondition101_15" }
+                    .Where(name => code.Contains(name + ".BindAccount(actor)", StringComparison.Ordinal))
+                    .Select(name => (FixedConditionSqlPlan?)owner.GetField(name, fields)?.GetValue(null))
+                    .FirstOrDefault(plan => plan?.Variables.Contains("current_store_id", StringComparer.Ordinal) == true);
+                Assert.NotNull(condition);
+                Assert.Throws<UnauthorizedAccessException>(() => condition.BindAccount(actor));
+                using var session = new DatabaseSession(new() { Provider = "mysql", ExpectedDatabase = "offline",
+                    ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;" });
+                using var command = new MySqlConnector.MySqlCommand();
+                var predicate = condition.BindAccount(actor with { StoreId = 51 }).BindConstants(command, session, "checkbox_account");
+                Assert.Contains("`store_id`=", predicate, StringComparison.Ordinal);
+                Assert.Contains(command.Parameters.Cast<MySqlConnector.MySqlParameter>(), parameter => Equals(51L, parameter.Value));
+                Assert.Contains("row.DeleteNo==null", code.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+            }
             if(mode==1)
             {
                 var runtime=assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!;
@@ -163,6 +208,18 @@ public sealed class CascadeMultiLabelGenerationTests
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>从实际发布的复选定义核对字典表、页面和显示列。</summary>
+    private static void AssertPublishedCheckbox(GenerationModel model, string ownerId, string pageId, string label)
+    {
+        var owner = model.Tables.Single(table => table.Source.Id == ownerId);
+        var page = owner.Pages.Single(item => item.Source.Id == pageId);
+        var checkbox = Assert.Single(DatabaseCheckboxCompilation.ForPage(model, owner, page));
+        Assert.Equal("2", checkbox.Target.Source.Id);
+        Assert.Equal("201", (checkbox.LogicalTargetPage ?? checkbox.PhysicalTargetPage ??
+            checkbox.GlobalPage ?? checkbox.NameTargetPage)?.Source.Id);
+        Assert.Equal(label, checkbox.Name.Source.ColumnName);
     }
 
     /// <summary>通过普通关联取跨表祖先或自树叶名，发布与维护必须包含中间记录的依赖。</summary>
@@ -1405,7 +1462,8 @@ public sealed class CascadeMultiLabelGenerationTests
                     {
                         var result=MultiSelectCompilation.Resolve(mismatched,owner,page,field);
                         Assert.Null(result.Definition);
-                        Assert.Contains(textBusinessParent?"文本业务键":"同一个已发布业务键",result.Reason);
+                        Assert.Contains("来源",result.Reason);
+                        Assert.Contains("业务键",result.Reason);
                     }
                 }
                 finally { control.ControlDetail=original; }
@@ -1656,7 +1714,13 @@ public sealed class CascadeMultiLabelGenerationTests
                         kind=="MultiCheckBoxDatabase"&&(storedDictionary||mode==0&&logicalParent||customCheckboxParentType is not null||
                             publishedGlobalCheckbox||mode==1&&joinedCheckboxLabel)
                             ?"CompileScopedCheckboxLabel":"CompileScopedMultiLabel";
-                    Assert.Contains(compiler+"(\"2\",\"201\",\""+display+"\"",code);
+                    if (kind == "MultiCheckBoxDatabase" && compiler == "CompileScopedMultiLabel")
+                    {
+                        AssertPublishedCheckbox(model, "9", "901", display);
+                        Assert.Contains("CheckboxScope901_95Async", code, StringComparison.Ordinal);
+                    }
+                    else
+                        Assert.Contains(compiler+"(\"2\",\"201\",\""+display+"\"",code);
                     if(exact)
                     {
                         Assert.Contains("""multiExactAuthorization.ResolveExactDataManage("201", "list", "real_name")""",code);
@@ -1763,7 +1827,7 @@ public sealed class CascadeMultiLabelGenerationTests
                 if(parent)
                 {
                     if(compoundSourceParent is not null&&onlyParent&&!projectStoredGlobalParent)
-                        Assert.Contains("row.TargetScopeId == targetParentId!",code);
+                        Assert.Contains("""new("target_scope_id",FixedReadComparison.Equal,targetParentId!)""",code);
                     else if(textBusinessParent)Assert.Contains(kind=="MultiCheckBoxDatabase"
                         ?"""FixedReadFilter.ForTextParent("country_id",parentId!,businessKey:true)"""
                         :"""FixedReadFilter.ForTextParent("country_id",targetParentId!,businessKey:true)""",code);
@@ -2429,9 +2493,11 @@ public sealed class CascadeMultiLabelGenerationTests
                     var original=config.Extra["controlDetail"];
                     try
                     {
+                        // TIME 用合法的文字常量，确保失败来自字典范围覆盖而非字段类型校验。
+                        var conflictingScope = joinedCheckboxLabel ? "priority>=3 AND segment=@formParameters.segment"
+                            : checkboxLabelType == "time" ? "name <> '01:02:03'" : "name <> '另一个范围'";
                         config.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new
-                            {nameField="short_name",whereSql=joinedCheckboxLabel
-                                ?"priority>=3 AND segment=@formParameters.segment":"name <> '另一个范围'"});
+                            {nameField="short_name",whereSql=conflictingScope});
                         var table=model.Tables.Single(item=>item.Source.Id=="9");
                         var page=table.Pages.Single(item=>item.Source.Id=="902");
                         var column=table.Columns.Single(item=>item.Source.Id=="95");
