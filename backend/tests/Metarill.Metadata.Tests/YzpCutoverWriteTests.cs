@@ -136,6 +136,53 @@ public sealed partial class YzpCutoverWriteTests
             Bytes(Encoding.UTF8.GetString(Conversion()).Replace("\"buttonIds\":[\"112\"]", "\"buttonIds\":[\"500\"]", StringComparison.Ordinal)), Published));
     }
 
+    /// <summary>原嵌入子页可从父详情打开，发布预检须保留关系、顺序和打开方式。</summary>
+    [Theory]
+    [InlineData("missing", "not-published", null)]
+    [InlineData("deleted", "not-published", null)]
+    [InlineData("retargeted", "binding-changed", null)]
+    [InlineData("project", "binding-changed", null)]
+    [InlineData("order", "legacy-child-setting-changed", "sort_no")]
+    [InlineData("popup", "legacy-child-setting-changed", "child_page_open_type")]
+    [InlineData("added", "legacy-child-link-added", null)]
+    public void Publication_preserves_captured_child_links(string scenario, string reason, string? field)
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["configChildren"] = JsonNode.Parse("""
+            [{"id":"111","parentConfigPageId":"104","childConfigPageId":"105","sortNo":"5","childPageOpenType":null}]
+            """);
+        var sourceBytes = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(sourceBytes))!;
+        // 原页没有显式子页授权时，父详情仍会经由这条关系显示子页。
+        conversion["roleGrants"]![0]!.AsObject().Remove("pageGrantDocuments");
+        var conversionBytes = Bytes(conversion.ToJsonString());
+        var released = JsonNode.Parse(Published)!;
+        var links = released["configChildren"]!.AsArray();
+        var link = links[0]!.AsObject();
+        link["sortNo"] = 5;
+        link["childPageOpenType"] = 1;
+        Assert.True(CheckPublication(sourceBytes, conversionBytes, Bytes(released.ToJsonString())).PublicationAligned);
+        switch (scenario)
+        {
+            case "missing": links.Clear(); break;
+            case "deleted": link["deleteNo"] = "2026-12-09T01:02:03"; break;
+            case "retargeted": link["childConfigPageId"] = "104"; break;
+            case "project": link["yzProjectId"] = "201"; break;
+            case "order": link["sortNo"] = 6; break;
+            case "popup": link["childPageOpenType"] = 2; break;
+            case "added": links.Add(JsonNode.Parse("""
+                {"id":"114","parentConfigPageId":"105","childConfigPageId":"104"}
+                """)); break;
+        }
+        var changed = Bytes(released.ToJsonString());
+        var review = CheckPublication(sourceBytes, conversionBytes, changed);
+        Assert.False(review.PublicationAligned);
+        var (id, parent, child) = scenario == "added" ? ("114", "105", "104") : ("111", "104", "105");
+        Assert.Equal(new PublicationIssue("child-page-link", id, reason, parent, child, Action: field), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(sourceBytes, conversionBytes, changed));
+        Assert.Throws<InvalidOperationException>(() => Read(sourceBytes, conversionBytes, changed, switchTemplateVersion: true));
+    }
+
     /// <summary>原关闭动作不能因目标默认值开启，已对齐的目录只在本项目回填原 NULL 开关。</summary>
     [Fact]
     public async Task Legacy_null_standard_page_actions_stay_closed_through_cutover()

@@ -80,7 +80,10 @@ public sealed class YzpCutoverDataTests
         Assert.Contains("is_edit", pages.Fields);
         Assert.Contains("is_not_generate_detail_page", pages.Fields);
         Assert.Contains("config_first_menu_id", queries.Single(query => query.Property == "configTables").Fields);
-        Assert.Contains("CAST(t.parent_config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", queries.Single(query => query.Property == "configChildren").Sql);
+        var children = queries.Single(query => query.Property == "configChildren");
+        Assert.Contains("CAST(t.parent_config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", children.Sql);
+        Assert.Contains("sort_no", children.Fields);
+        Assert.Contains("child_page_open_type", children.Fields);
         Assert.Contains("CAST(t.yz_role_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM yz_role WHERE delete_no IS NULL",
             queries.Single(query => query.Property == "yzRolePermissions").Sql);
         Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND CAST(yz_project_id AS BINARY) = CAST(@project AS BINARY)",
@@ -104,6 +107,28 @@ public sealed class YzpCutoverDataTests
         Assert.Null(rows[0]["yzProjectId"]);
         Assert.Equal("", rows[0]["configFirstMenuId"]);
         Assert.Equal("", rows[0]["importMethod"]);
+    }
+
+    /// <summary>结构改型前后的子页顺序和打开方式生成相同的快照值。</summary>
+    [Fact]
+    public async Task Child_capture_preserves_settings_across_sort_type_upgrade()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configChildren");
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, 101L, 104L, 105L, "5", 2);
+        table.Rows.Add(9007199254740993L, 101L, 104L, 105L, 5, 2);
+        table.Rows.Add(9007199254740995L, 101L, 104L, 105L, "", DBNull.Value);
+        table.Rows.Add(9007199254740995L, 101L, 104L, 105L, DBNull.Value, DBNull.Value);
+        await using var reader = table.CreateDataReader();
+        var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
+        Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
+        Assert.Equal(JsonSerializer.Serialize(rows[2]), JsonSerializer.Serialize(rows[3]));
+        Assert.Equal("9007199254740993", rows[0]["id"]);
+        Assert.Equal("5", rows[0]["sortNo"]);
+        Assert.Equal("2", rows[0]["childPageOpenType"]);
+        Assert.Null(rows[2]["sortNo"]);
+        Assert.Null(rows[2]["childPageOpenType"]);
     }
 
     /// <summary>以驱动可能读出的整数、字符标识、布尔和空值检查与 Node 转换器的 JSON 字段契约。</summary>

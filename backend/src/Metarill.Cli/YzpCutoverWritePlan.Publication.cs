@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Core.Metadata;
@@ -90,6 +91,7 @@ internal sealed partial class YzpCutoverWritePlan
         var releasedTables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
         var releasedPages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
         var releasedCustom = catalog.ConfigCustomPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        CompareChildLinks();
         if (customPicker is not null)
         {
             var oldDirectories = Index(source, "configFirstMenus");
@@ -147,6 +149,56 @@ internal sealed partial class YzpCutoverWritePlan
                 .ThenBy(issue => issue.Action, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
+
+        // 内嵌页即使从未单独授权，也会随原父页访问并参与子页权限计算。
+        void CompareChildLinks()
+        {
+            if (!source.TryGetProperty("configChildren", out _)) return;
+            var oldLinks = Index(source, "configChildren");
+            var releasedLinks = catalog.ConfigChildren.Where(Active).ToDictionary(row => Text(row, "id") ?? "", StringComparer.Ordinal);
+            var retired = workbench?.LegacyPageIds.ToHashSet(StringComparer.Ordinal) ?? [];
+            var replacedPicker = picker is { Count: > 0 } ? PlatformTableCopy.MenuPageId : null;
+            foreach (var (id, row) in oldLinks)
+            {
+                var parent = Text(row, "parentConfigPageId");
+                var child = Text(row, "childConfigPageId");
+                if (parent is null || child is null || !owners.TryGetValue(parent, out var owner) ||
+                    !owners.TryGetValue(child, out var target) || owner.Kind != "GENERATED_PAGE" || target.Kind != owner.Kind ||
+                    owner.YzAdminTypeId is null || owner.YzAdminTypeId != target.YzAdminTypeId)
+                {
+                    issues.Add(new("child-page-link", id, "legacy-child-binding-invalid", parent, child));
+                    continue;
+                }
+                // 已核实的旧工作台内部关系可缺席，已改为只读选择器的原父页也不再生成旧子页。
+                if (retired.Contains(child) && (retired.Contains(parent) || parent == replacedPicker)) continue;
+                referencedPages.Add(parent);
+                referencedPages.Add(child);
+                if (!releasedLinks.TryGetValue(id, out var publishedLink))
+                    issues.Add(new("child-page-link", id, "not-published", parent, child));
+                else if (Text(publishedLink, "parentConfigPageId") != parent || Text(publishedLink, "childConfigPageId") != child ||
+                         Text(publishedLink, "yzProjectId") is { } project && project != plan.YzProjectId)
+                    issues.Add(new("child-page-link", id, "binding-changed", parent, child));
+                else
+                {
+                    CompareChildSetting("sortNo", "sort_no", defaultValue: null);
+                    CompareChildSetting("childPageOpenType", "child_page_open_type", defaultValue: 1);
+                }
+
+                void CompareChildSetting(string key, string column, int? defaultValue)
+                {
+                    if (!row.TryGetProperty(key, out var oldValue)) return;
+                    publishedLink.TryGetProperty(key, out var newValue);
+                    if (ChildSetting(oldValue, defaultValue, allowEmpty: key == "sortNo") !=
+                        ChildSetting(newValue, defaultValue, allowEmpty: key == "sortNo"))
+                        issues.Add(new("child-page-link", id, "legacy-child-setting-changed", parent, child, Action: column));
+                }
+            }
+
+            foreach (var (id, row) in releasedLinks)
+                if (!oldLinks.ContainsKey(id) && Text(row, "parentConfigPageId") is { } parent &&
+                    Text(row, "childConfigPageId") is { } child && oldPages.ContainsKey(parent) && oldPages.ContainsKey(child))
+                    issues.Add(new("child-page-link", id, "legacy-child-link-added", parent, child));
+        }
 
         // 列表点开详情与修改权限分别配置，选择页类型和详情文件也必须与原入口对应。
         void CompareStandardPageEntry(JsonElement old, PageMetadata publishedPage)
@@ -235,6 +287,17 @@ internal sealed partial class YzpCutoverWritePlan
 
     private static Dictionary<string, JsonElement> Index(JsonElement root, string field) =>
         root.GetProperty(field).EnumerateArray().Where(Active).ToDictionary(row => Text(row, "id") ?? "", StringComparer.Ordinal);
+
+    /// <summary>兼容结构改型前的排序文本和原打开方式缺省值，保留明确的数字设置。</summary>
+    private static int? ChildSetting(JsonElement value, int? defaultValue, bool allowEmpty)
+    {
+        if (value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null || allowEmpty && value.ValueKind == JsonValueKind.String && value.GetString() == "")
+            return defaultValue;
+        if (value.ValueKind is JsonValueKind.String or JsonValueKind.Number &&
+            int.TryParse(value.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
+            return number;
+        throw new InvalidOperationException("子页关系的排序或打开方式无法按整数核对。");
+    }
 
     private static string? Text(JsonElement row, string field) =>
         row.TryGetProperty(field, out var value) ? Empty(value.GetString()) : null;

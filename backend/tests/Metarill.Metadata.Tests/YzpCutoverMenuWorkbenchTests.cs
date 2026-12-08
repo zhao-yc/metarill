@@ -168,7 +168,10 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         var review = CheckPublication(snapshot, plan, Bytes(published));
         Assert.Null(review.WorkbenchReplacement);
         Assert.False(review.PublicationAligned);
-        Assert.Equal(4, review.Issues.Count(issue => issue.RoleId is null));
+        Assert.Equal(4, review.Issues.Count(issue => issue.RoleId is null && issue.Resource != "child-page-link"));
+        Assert.Equal(new PublicationIssue("child-page-link", "505", scenario == "cross-page" ? "legacy-child-binding-invalid" : "not-published",
+            FirstPage, scenario == "cross-page" ? "501" : "1871196124827189249"),
+            Assert.Single(review.Issues, issue => issue.Resource == "child-page-link"));
         var roleIssue = scenario switch
         {
             "source-page-grant" => new PublicationIssue("page", FirstPage, "workbench-role-reference", RoleId: "502"),

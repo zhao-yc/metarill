@@ -60,7 +60,7 @@ internal static class YzpCutoverDataCommand
             PageScope),
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         Buttons,
-        new("configChildren", "config_child", "id yz_project_id parent_config_page_id child_config_page_id",
+        new("configChildren", "config_child", "id yz_project_id parent_config_page_id child_config_page_id sort_no child_page_open_type",
             ProjectScope + " OR CAST(t.parent_config_page_id AS BINARY) IN (" + Pages + ")"),
         new("yzRoles", "yz_role", "id yz_admin_type_id", "CAST(t.yz_admin_type_id AS BINARY) IN (" + Admins + ")"),
         new("yzRolePermissions", "yz_role_permission", "id yz_role_id config_second_menu_id permission_values", "CAST(t.yz_role_id AS BINARY) IN (" + Roles + ")"),
@@ -221,7 +221,7 @@ internal static class YzpCutoverDataCommand
                 var value = reader.GetValue(index);
                 // 原快照应用与结构改型一致的空值编码，保留其它历史值供接管检查。
                 if (value is "" && (query.Table, field) is
-                    ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id"))
+                    ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id") or ("config_child", "sort_no"))
                     value = DBNull.Value;
                 row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)

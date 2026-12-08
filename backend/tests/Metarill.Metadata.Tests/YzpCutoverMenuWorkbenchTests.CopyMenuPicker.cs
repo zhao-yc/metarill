@@ -9,6 +9,25 @@ namespace Metarill.Metadata.Tests;
 
 public sealed partial class YzpCutoverMenuWorkbenchTests
 {
+    /// <summary>只读选择器确定接替后，允许省略原详情曾嵌入的已下线工作台子页。</summary>
+    [Fact]
+    public void Picker_replacement_drops_only_its_retired_detail_link()
+    {
+        var (source, conversion, published) = Fixture();
+        source["configChildren"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"514","parentConfigPageId":"2092484830187962370","childConfigPageId":"1871196124827189249"}
+            """));
+        var snapshot = Bytes(source);
+        var plan = PlanBytes(conversion, snapshot);
+        Assert.True(CheckPublication(snapshot, plan, Bytes(published)).PublicationAligned);
+
+        var field = published["configPageColumns"]!.AsArray().Single(row => row!["id"]!.GetValue<string>() == "2092484832490635266")!;
+        field["configColumnId"] = "2200000000000000294";
+        var rejected = CheckPublication(snapshot, plan, Bytes(published));
+        Assert.Contains(rejected.Issues, issue => issue.Resource == "copy-menu-picker");
+        Assert.Contains(rejected.Issues, issue => issue.Resource == "child-page-link" && issue.Id == "514");
+    }
+
     [Fact]
     public async Task Picker_rebinds_the_original_ids_and_clears_only_the_old_control_override()
     {
