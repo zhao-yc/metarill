@@ -284,26 +284,49 @@ export default {
 			if (version !== this._loadVersion || this.draft?.id !== scope.id || !this.ensureIdentity()) return
 			const savedDraft = this.dirty ? { ...this.draft } : null
 			const baseline = this.baseline
+			// 同一菜单可连续保存排序。上一笔刷新结束时，下一笔可能仍在读取。
+			const refresh = Symbol()
+			this._menuSortRefresh = refresh
+			const current = () => version === this._loadVersion && this._menuSortRefresh === refresh
 			this.loading = true
 			try {
 				const result = await this._snapshotLane.run('/snapshot', { projectId: scope.projectId, adminTypeId: scope.adminTypeId })
-				if (!result.current || version !== this._loadVersion) return
+				if (!result.current || !current()) return
 				this.applySnapshot(result.data, scope.id)
 				if (savedDraft) {
 					this.staleDraft = this.draft?.id !== scope.id || this.baseline !== baseline
 					this.recovered = this.staleDraft
 					this.baseline = baseline; this.draft = savedDraft
 				}
-			} catch (error) { if (version === this._loadVersion) this.mutationError = error.message }
-			finally { if (version === this._loadVersion) { this.loading = false; this.persistDraft() } }
+			} catch (error) { if (current()) this.mutationError = error.message }
+			finally {
+				if (current()) {
+					this._menuSortRefresh = null
+					this.loading = false
+					this.persistDraft()
+				}
+			}
 		},
-		/** 删除必须确认，子菜单和授权引用是否允许删除交由服务端统一校验。 */
+		/** 确认仅对应打开弹窗时的菜单与版本，子菜单和授权引用由服务端校验。 */
 		removeNode() {
-			if (!this.ensureIdentity() || this.busy || !this.canDelete) return
+			if (this._menuDeleteConfirmation || !this.ensureIdentity() || this.busy || !this.canDelete || this.staleDraft) return
 			const node = this.selectedNode
-			const request = { projectId: this.snapshot.projectId, adminTypeId: this.snapshot.adminTypeId, revision: this.snapshot.revision, id: this.draft.id }
-			uni.showModal({ title: '删除菜单', content: '确定删除“' + (node && node.name || this.draft.name) + '”？存在子菜单或授权引用时不能删除。', confirmText: '确认删除',
-				success: result => { if (result.confirm && this.ensureIdentity()) this.mutate('/delete', request) } })
+			if (!node) return
+			const draft = this.draft
+			const version = this._loadVersion
+			const request = { projectId: this.snapshot.projectId, adminTypeId: this.snapshot.adminTypeId, revision: this.snapshot.revision, id: node.id }
+			const confirmation = Symbol()
+			this._menuDeleteConfirmation = confirmation
+			const finish = confirmed => {
+				if (this._menuDeleteConfirmation !== confirmation) return
+				this._menuDeleteConfirmation = null
+				if (!confirmed || version !== this._loadVersion || this.draft !== draft || !this.ensureIdentity() ||
+					this.busy || !this.canDelete || this.staleDraft || this.snapshot.revision !== request.revision ||
+					this.projectId !== request.projectId || this.adminTypeId !== request.adminTypeId) return
+				this.mutate('/delete', request)
+			}
+			uni.showModal({ title: '删除菜单', content: '确定删除“' + (node.name || draft.name) + '”？存在子菜单或授权引用时不能删除。', confirmText: '确认删除',
+				success: result => finish(result.confirm), fail: () => finish(false) })
 		},
 		/** 保存期间禁止切换上下文，响应必须仍属于本次加载代次。 */
 		async mutate(path, data) {

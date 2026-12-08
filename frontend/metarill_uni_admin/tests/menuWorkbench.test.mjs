@@ -269,3 +269,77 @@ test('成功保存回读服务端树，清除草稿并通知指定项目；并�
 	await view.save()
 	assert.equal(view.draft.name, '并发草稿'); assert.equal(view.dirty, true); assert.match(view.mutationError, /其他人已修改/)
 })
+
+test('菜单排序连续回执时旧刷新不能解除新请求的加载状态', async () => {
+	const { view } = componentFixture()
+	view.draft.name = '未保存名称'
+	const reads = []
+	view._snapshotLane = { run: (_path, scope) => new Promise(resolve => reads.push({ scope, resolve })) }
+	const scope = { id: '分组甲', projectId: '项目甲', adminTypeId: '后台甲' }
+	const first = view.refreshAfterMenuSort(scope, view._loadVersion)
+	const second = view.refreshAfterMenuSort(scope, view._loadVersion)
+	reads[0].resolve({ current: false })
+	await first
+	assert.equal(view.loading, true)
+	assert.equal(view.draft.name, '未保存名称')
+	assert.deepEqual(reads[1].scope, { projectId: '项目甲', adminTypeId: '后台甲' })
+	const latest = { ...snapshot(), revision: '菜单排序后第二个版本' }
+	latest.tree[0].children[0].sortNo = 70
+	reads[1].resolve({ current: true, data: latest })
+	await second
+	assert.equal(view.loading, false)
+	assert.equal(view.snapshot.revision, '菜单排序后第二个版本')
+	assert.equal(view.flatNodes.find(node => node.id === '目录').sortNo, 70)
+	assert.equal(view.draft.name, '未保存名称')
+	assert.equal(view.staleDraft, false)
+})
+
+test('旧菜单删除确认在切换节点或项目后不会发出写入', async () => {
+	const { view } = componentFixture()
+	const dialogs = [], writes = []
+	globalThis.uni.showModal = options => dialogs.push(options)
+	view._mutationLane = { run: async (...args) => { writes.push(args); return { current: true, data: snapshot() } } }
+	const pick = id => view.selectNode(view.flatNodes.find(node => node.id === id))
+	await pick('分组乙')
+	view.removeNode()
+	await pick('分组甲')
+	dialogs[0].success({ confirm: true })
+	assert.deepEqual(writes, [])
+	assert.equal(view.draft.id, '分组甲')
+
+	await pick('分组乙')
+	view.removeNode()
+	const next = { ...snapshot(), projectId: '项目乙', revision: '项目乙版本' }
+	view._snapshotLane = { run: async () => ({ current: true, data: next }) }
+	await view.changeProject({ id: '项目乙' })
+	dialogs[1].success({ confirm: true })
+	assert.deepEqual(writes, [])
+	assert.equal(view.projectId, '项目乙')
+	assert.equal(view.snapshot.revision, '项目乙版本')
+})
+
+test('同一菜单只接受当前一次删除确认，回调重放不触发二次写入', async () => {
+	const { view } = componentFixture()
+	await view.selectNode(view.flatNodes.find(node => node.id === '分组乙'))
+	const dialogs = [], writes = []
+	globalThis.uni.showModal = options => dialogs.push(options)
+	view._mutationLane = { run: (...args) => new Promise(resolve => writes.push({ args, resolve })) }
+	view.removeNode()
+	view.removeNode()
+	assert.equal(dialogs.length, 1)
+	dialogs[0].fail()
+	view.removeNode()
+	dialogs[0].success({ confirm: true })
+	assert.equal(writes.length, 0)
+	dialogs[1].success({ confirm: true })
+	dialogs[1].success({ confirm: true })
+	assert.equal(writes.length, 1)
+	assert.deepEqual(writes[0].args, ['/delete', { projectId: '项目甲', adminTypeId: '后台甲', revision: '版本甲', id: '分组乙' }])
+	const next = { ...snapshot(), revision: '删除后版本' }
+	next.tree.pop()
+	writes[0].resolve({ current: true, data: next })
+	await new Promise(resolve => setImmediate(resolve))
+	assert.equal(view.snapshot.revision, '删除后版本')
+	assert.equal(view.loading, false)
+	assert.equal(view.saving, false)
+})
