@@ -155,7 +155,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         return await ReadInspectedTablesAsync(desired.Tables.Select(t => t.Name).ToArray(), cancellationToken);
     }
 
-    /// <summary>接管前可反查未在发布目录登记的旧表。沿用只读反查并要求调用者固定目标实例。</summary>
+    /// <summary>按调用方提供的小清单只读反查，包括未登记的旧表。调用者须固定目标实例。</summary>
     public async Task<SchemaInspectionSnapshot> InspectNamedTablesSnapshotAsync(IReadOnlyList<string> names, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(names);
@@ -163,6 +163,19 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         if (names.Count is < 1 or > 16 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count)
             throw new ArgumentException("指定表的反查要求 1 至 16 个不重复的表名。");
         foreach (var name in names) MetadataValidation.RequireIdentifier(name);
+        return await ReadNamedTablesSnapshotAsync(names, token);
+    }
+
+    /// <summary>旧 YZP 接管固定采集全部受管表，用同一连接核对实例并生成统一结构摘要。</summary>
+    public Task<SchemaInspectionSnapshot> CaptureYzpCutoverSchemaAsync(CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(expectedServerUuid)) throw new InvalidOperationException("接管结构采集必须绑定 MySQL 服务器 UUID。");
+        return ReadNamedTablesSnapshotAsync(YzpCutoverSchema.TableNames, token);
+    }
+
+    /// <summary>使用精确表名读取实际结构，尚未创建的表留给结构计划处理。</summary>
+    private async Task<SchemaInspectionSnapshot> ReadNamedTablesSnapshotAsync(IReadOnlyList<string> names, CancellationToken token)
+    {
         EnsureMySql();
         var schema = await ReadInspectedTablesAsync(names, token, requireExactNames: true);
         return new(session.Provider.Name, schema, MySqlSchemaPlanner.Fingerprint(schema));

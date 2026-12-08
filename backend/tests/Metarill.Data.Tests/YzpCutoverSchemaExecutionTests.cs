@@ -8,6 +8,86 @@ namespace Metarill.Data.Tests;
 
 public sealed partial class DescendingIndexSchemaTests
 {
+    /// <summary>接管快照从同一已核验连接读全量固定表，允许基础表尚未安装。</summary>
+    [Fact]
+    public async Task Yzp_cutover_capture_reads_the_full_fixed_inventory_without_writes()
+    {
+        var fixture = new CutoverFixture();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.InspectNamedTablesSnapshotAsync(YzpCutoverSchema.TableNames));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SchemaService(session).CaptureYzpCutoverSchemaAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SchemaService(session, expectedServerUuid: "foreign").CaptureYzpCutoverSchemaAsync());
+        var snapshot = await service.CaptureYzpCutoverSchemaAsync();
+
+        var missingFoundations = new[] { "config_menu", "sys_session", "sys_agent_grant", "sys_agent_task" };
+        Assert.True(YzpCutoverSchema.TableNames.Count > 16);
+        Assert.Equal(YzpCutoverSchema.TableNames.Except(missingFoundations).Order(StringComparer.Ordinal),
+            snapshot.Schema.Tables.Select(table => table.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(snapshot.Fingerprint, MySqlSchemaPlanner.Fingerprint(snapshot.Schema));
+        Assert.Equal(0, fixture.Provider.Ddl);
+        Assert.Equal(0, fixture.Provider.Locks);
+    }
+
+    /// <summary>旧元数据和文件库写入较长的审计姓名前，扩宽受管列并保留原定义。</summary>
+    [Fact]
+    public async Task Yzp_cutover_widens_legacy_audit_names_without_narrowing_or_rewriting_other_columns()
+    {
+        var fixture = new CutoverFixture();
+        fixture.AddLegacyAuditWidthColumns();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var updates = review.Plan.Changes.Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
+        Assert.Collection(updates,
+            file =>
+            {
+                Assert.Equal("yz_file_library", file.Table);
+                Assert.Equal("update_user_name", file.Column);
+                Assert.Contains("varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", file.Sql);
+            },
+            insert =>
+            {
+                Assert.Equal("config_column", insert.Table);
+                Assert.Equal("insert_user_name", insert.Column);
+                Assert.Contains("varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT '旧账号' COMMENT '原创建账号'", insert.Sql);
+            },
+            update =>
+            {
+                Assert.Equal("config_column", update.Table);
+                Assert.Equal("update_manager_real_name", update.Column);
+                Assert.Contains("varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL", update.Sql);
+            },
+            admin =>
+            {
+                Assert.Equal("yz_admin_type", admin.Table);
+                Assert.Equal("insert_user_name", admin.Column);
+                Assert.Equal("ALTER TABLE `yz_admin_type` MODIFY COLUMN `insert_user_name` varchar(100)", admin.Sql);
+            });
+        Assert.Equal(0, fixture.Provider.Ddl);
+
+        var result = await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation);
+        Assert.True(result.Succeeded);
+        Assert.Equal(review.Plan.Changes.Count, result.AppliedStatements);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+        Assert.Contains("`insert_manager_real_name` varchar(150)", fixture.Definition("config_column"));
+        Assert.Contains("`name` varchar(50)", fixture.Definition("config_column"));
+    }
+
+    /// <summary>两个列单独扩宽均能容纳，合在同一个旧复合索引中超长时须在生成 DDL 前拒绝。</summary>
+    [Fact]
+    public async Task Yzp_cutover_checks_combined_audit_width_against_the_existing_index()
+    {
+        var fixture = new CutoverFixture { AuditSmallPageIndex = true };
+        fixture.AddLegacyAuditWidthColumns();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewYzpCutoverAsync(fixture.Published));
+        Assert.Contains("legacy_audit_names", error.Message);
+        Assert.Contains("768", error.Message);
+        Assert.Equal(0, fixture.Provider.Ddl);
+    }
+
     /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
     [Fact]
     public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
@@ -154,6 +234,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal MetadataCatalog Published { get; } = new() { YzProjectId = "998" };
         internal int? FailAttempt { get; set; }
         internal int? ChangeOtherTableAt { get; set; }
+        internal bool AuditSmallPageIndex { get; set; }
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
             bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false,
@@ -241,6 +322,28 @@ public sealed partial class DescendingIndexSchemaTests
 
         internal void AddUnexpectedColumn() => tables["config_first_menu"].Add(new("legacy_change", "int"));
 
+        /// <summary>使用原表已有的可空或必填定义，同时保留一个已较宽的审计列和普通名称。</summary>
+        internal void AddLegacyAuditWidthColumns()
+        {
+            foreach (var (name, width, required, value, comment) in new (string, int, bool, string?, string)[]
+            {
+                ("insert_user_name", 45, false, "旧账号", "原创建账号"),
+                ("update_manager_real_name", 50, true, null, ""),
+                ("insert_manager_real_name", 150, false, null, ""),
+                ("name", 50, false, null, ""),
+            })
+            {
+                Field("config_column", name, "string", length: "100");
+                tables["config_column"].Add(new(name, $"varchar({width})", !required, "utf8mb4", "utf8mb4_bin", value, comment));
+            }
+            var fileColumns = tables["yz_file_library"];
+            var audit = fileColumns.FindIndex(column => column.Name == "update_user_name");
+            fileColumns[audit] = fileColumns[audit] with { Type = "varchar(50)", Charset = "utf8mb4", Collation = "utf8mb4_bin" };
+            var adminColumns = tables["yz_admin_type"];
+            var adminAudit = adminColumns.FindIndex(column => column.Name == "insert_user_name");
+            adminColumns[adminAudit] = adminColumns[adminAudit] with { Type = "varchar(50)" };
+        }
+
         private void Apply(string sql)
         {
             if (Provider.Ddl == FailAttempt) throw new InvalidOperationException("合成DDL中途失败。");
@@ -269,6 +372,12 @@ public sealed partial class DescendingIndexSchemaTests
                 ApplyPlatformReference(sql, table, names[3]);
             else if (table == "config_column" && OptionRows.ContainsKey(names[3]))
                 ApplyColumnOption(sql, names[3]);
+            else if ((table, names[3]) is ("config_column", "insert_user_name" or "update_manager_real_name")
+                or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name"))
+            {
+                var index = tables[table].FindIndex(column => column.Name == names[3]);
+                tables[table][index] = tables[table][index] with { Type = names[4].Trim().Split(' ')[0] };
+            }
             else throw new InvalidOperationException("出现超出接管范围的DDL。");
             if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();
         }
@@ -280,7 +389,10 @@ public sealed partial class DescendingIndexSchemaTests
                 (column.Nullable ? "" : " NOT NULL") + (column.Default is { } value ? $" DEFAULT '{value}'" : "") +
                 (column.Comment.Length == 0 ? "" : $" COMMENT '{column.Comment}'") +
                 (name == "yz_manager" && column.Name == "password" ? " COLUMN_FORMAT DEFAULT" : ""));
-            return $"CREATE TABLE `{name}` (\n  " + string.Join(",\n  ", columns.Append("PRIMARY KEY (`id`)")) +
+            var definitions = columns.Append("PRIMARY KEY (`id`)");
+            var indexedAudit = AuditSmallPageIndex && name == "config_column";
+            if (indexedAudit) definitions = definitions.Append("KEY `legacy_audit_names` (`insert_user_name`,`update_manager_real_name`)");
+            return $"CREATE TABLE `{name}` (\n  " + string.Join(",\n  ", definitions) +
                 "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         }
 
@@ -295,7 +407,9 @@ public sealed partial class DescendingIndexSchemaTests
             if (sql.StartsWith("SELECT t.TABLE_TYPE,t.ENGINE", StringComparison.Ordinal))
             {
                 var result = Table("table_type", "engine", "row_format", "maxlen", "page_size");
-                if (tables.ContainsKey((string)parameters["@table"].Value!)) result.Rows.Add("BASE TABLE", "InnoDB", "Dynamic", 4, 16384);
+                var name = (string)parameters["@table"].Value!;
+                if (tables.ContainsKey(name))
+                    result.Rows.Add("BASE TABLE", "InnoDB", "Dynamic", 4, AuditSmallPageIndex ? 4096 : 16384);
                 return result.CreateDataReader();
             }
             if (sql.StartsWith("SELECT COLUMN_NAME,COLUMN_TYPE", StringComparison.Ordinal))
@@ -318,6 +432,11 @@ public sealed partial class DescendingIndexSchemaTests
             {
                 var result = Table("Key_name", "Non_unique", "Seq_in_index", "Column_name", "Collation", "Sub_part", "Index_type", "Visible");
                 result.Rows.Add("PRIMARY", 0, 1, "id", "A", DBNull.Value, "BTREE", "YES");
+                if (AuditSmallPageIndex && sql.Split('`')[1] == "config_column")
+                {
+                    result.Rows.Add("legacy_audit_names", 1, 1, "insert_user_name", "A", DBNull.Value, "BTREE", "YES");
+                    result.Rows.Add("legacy_audit_names", 1, 2, "update_manager_real_name", "A", DBNull.Value, "BTREE", "YES");
+                }
                 return result.CreateDataReader();
             }
             return null;

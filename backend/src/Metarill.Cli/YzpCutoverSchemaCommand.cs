@@ -34,7 +34,7 @@ internal static class YzpCutoverSchemaCommand
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var service = new SchemaService(session, expectedServerUuid: uuid.ToString("D"));
         SchemaInspectionSnapshot snapshot;
-        try { snapshot = await service.InspectNamedTablesSnapshotAsync(YzpCutoverSchema.TableNames, deadline.Token); }
+        try { snapshot = await service.CaptureYzpCutoverSchemaAsync(deadline.Token); }
         catch (Exception error) when (error is DbException or OperationCanceledException)
         { throw new InvalidOperationException("旧库结构读取失败，请核对 MySQL 连接和只读权限。"); }
         output.WriteLine(JsonSerializer.Serialize(snapshot, Json));

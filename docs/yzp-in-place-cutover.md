@@ -58,7 +58,7 @@ node tools/metadata/plan-yzp-cutover.mjs .local/yzp-cutover-snapshot.json
 
 ## 旧库结构预检
 
-使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。先核对实际库名及实例，再采集双表菜单、页面及角色引用、子页排序号、按钮类型及归属、账号密码列、两张设备绑定表和本批待补的基础表。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。
+使用已有的 Metarill CLI 采集固定范围的 MySQL 表结构。通过私有 JSON 中的 `Metarill.Database` 提供只读账号及 `ExpectedDatabase`，命令额外要求目标 MySQL 的服务器 UUID。在同一连接核对实际库名及实例，再按固定的 24 张表采集结构和生成摘要。清单包括双表菜单、页面及角色引用、账号和设备绑定、文件库及待补的基础表。尚未安装的表留给后续结构预览。该命令可在原库仍由 Java 宿主使用时独立运行，只读取数据库结构。通用反查仍接受至多 16 个表名。
 
 ```powershell
 metarill cutover schema-capture --settings .local/yzp-readonly.settings.json --server-uuid $yzpServerUuid > .local/yzp-cutover-schema.json
@@ -90,6 +90,14 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 ```
 
 密码列沿用旧的可空性、默认值、字符集、排序规则和注释，扩宽也检查相关索引的键长。执行后回读受影响结构及原表定义。MySQL DDL 分条生效，失败回执的 `appliedStatements` 统计已收到成功结果的语句数。失败或回执不确定时，以现场重新预览为准，审核剩余差异后继续。全部完成后预览应显示零变更。
+
+#### 审计姓名列扩宽
+
+核对原 YZP V8 `66ce0752` 的建表源与 Metarill 当前发布模型。原配置表中存在 `varchar(45)` 和 `varchar(50)` 的审计姓名列，当前发布模型有 `varchar(100)` 定义。文件库、文件夹和文件引用表中也有旧 `varchar(50)` 审计姓名列，当前模型要求 `varchar(255)`。
+
+结构预览按表匹配已发布的 `insert_manager_real_name`、`update_manager_real_name`、`insert_user_name` 和 `update_user_name`，只扩大已存在且容量不足的 VARCHAR 列。扩列保留原可空性、默认值、字符集、排序规则和注释，先按同表扩宽后的全部列检查原索引键长，再在执行后回读原列和索引。离线回归覆盖较宽旧列、同表多列扩宽、复合索引超限和重复预览零差异。旧库接管与实际 DDL 验收仍按 A58 追踪。
+
+2026-12-08，141 项数据层及 135 项接管元数据和 CLI 回归通过。固定清单采集同时验证了未绑定实例、错误实例和通用反查超限时的拒绝结果。
 
 #### 自定义页面目录 ID 改型
 
