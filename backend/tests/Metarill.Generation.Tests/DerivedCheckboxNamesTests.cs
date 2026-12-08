@@ -1706,8 +1706,12 @@ public sealed class DerivedCheckboxNamesTests
                 Assert.Contains("CompileScopedCheckboxLabel",generated);
                 Assert.Contains("new(\"target_country_id\",FixedReadComparison.Equal,long.Parse(parentId!",generated);
             }
-            else Assert.Contains(checkbox.DerivedName?"new(\"target_scope_id\",FixedReadComparison.Equal,parentId!)":
-                derived?"row.TargetScopeId==parentId!":"row.TargetScopeId==long.Parse(parentId!",generated);
+            else if (checkbox.DerivedName)
+                Assert.Contains("new(\"target_scope_id\",FixedReadComparison.Equal,parentId!)",generated);
+            else if (targetParent.LogicalType=="string")
+                Assert.Contains("NonRedundantReads.ApplyTextParent(query,session,\"target_scope_id\",parentId!",generated);
+            else
+                Assert.Contains("row.TargetScopeId==long.Parse(parentId!",generated);
             if(alternateName.Length>0)
             {
                 Assert.Contains("SelectedNames",generated);
