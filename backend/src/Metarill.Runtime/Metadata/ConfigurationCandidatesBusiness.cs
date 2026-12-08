@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using System.Globalization;
@@ -9,6 +10,13 @@ using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 
 namespace Metarill.Runtime.Metadata;
+
+/// <summary>直调和原按钮共用固定重试提示，底层异常由宿主记录。</summary>
+public sealed class ClearPageControlDetailStorageException : Exception
+{
+    internal ClearPageControlDetailStorageException(DbException error)
+        : base("页面字段控件明细清空失败，请稍后重试", error) { }
+}
 
 public sealed record ConfigurationCandidateOption(string Id, string Name, string Value, string Text)
 {
@@ -241,39 +249,55 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     public Task<string> ClearPageControlDetailAsync(JsonElement request, CancellationToken token = default)
     {
         MetadataWorkbenchRules.Object(request, "id");
+        if (MetadataWorkbenchRules.MissingId(request, "id")) throw new BusinessRuleException(MissingClearColumnId);
         return ClearPageControlDetailAsync(MetadataWorkbenchRules.Id(request, "id"), token);
     }
 
+    internal const string MissingClearColumnId = "字段ID不能为空";
+
     /// <summary>平台原按钮已解析真实字段 ID，直调和按钮进入同一个配置事务。</summary>
-    internal Task<string> ClearPageControlDetailAsync(long id, CancellationToken token)
+    internal async Task<string> ClearPageControlDetailAsync(long id, CancellationToken token)
     {
         var actor = RequireAdministrator();
-        return store.Session.InTransactionAsync(async () =>
+        try
         {
-            var definition = registry.Platform.ConfigTables.Single(table => table.TableName == "config_page_column");
-            var page = registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == definition.Id);
-            await preparation.BeforeMutationAsync(new(page.Id, definition.TableName, RecordMutationOperation.Update, actor, store.Session.CurrentTransaction!), token);
-            var column = await Owned("config_column", id, actor, token);
-            var tableId = SqlRowStore.Id(column, "config_table_id"); await Owned("config_table", tableId, actor, token);
-            // 不在查询中隐藏跨项目脏引用；发现冲突必须整体拒绝，不跳过继续清空。
-            var fields = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?> { ["config_column_id"] = id }, token);
-            foreach (var field in fields)
+            return await store.Session.InTransactionAsync(async () =>
             {
-                if (SqlRowStore.Text(field, "yz_project_id") != actor.ProjectId) throw new UnauthorizedAccessException("页面字段项目归属不一致。");
-                var owner = await Owned("config_page", SqlRowStore.Id(field, "config_page_id"), actor, token);
-                if (SqlRowStore.Id(owner, "config_table_id") != tableId) throw new InvalidOperationException("页面字段与所属字段不在同一配置表。");
-            }
-            // 整批比较清空后的覆盖。共享名称副本可同时恢复一组页面的表级配置。
-            var cleared = fields.Where(field => !string.IsNullOrWhiteSpace(SqlRowStore.Text(field, "control_detail")))
-                .ToDictionary(field => SqlRowStore.Text(field, "id"), field => (PageColumnMetadata?)MetadataRepository.DecodeRow<PageColumnMetadata>(
-                    new Dictionary<string, object?>(field) { ["control_detail"] = "" }), StringComparer.Ordinal);
-            await ConfigurationJoinRules.RequirePageFieldChangesAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId), cleared, token);
-            foreach (var field in fields.OrderBy(row => SqlRowStore.Id(row)))
-                if (await store.UpdateAsync("config_page_column", SqlRowStore.Id(field), new Dictionary<string, object?>
-                    { ["control_detail"] = "", ["update_time"] = BusinessCalendar.Now, ["update_manager_id"] = actor.AccountId, ["update_manager_real_name"] = actor.AccountName, ["update_user_name"] = actor.AccountName }, token) != 1)
-                    throw new InvalidOperationException("页面字段控件明细清空失败。");
-            return "清空成功，共处理 " + fields.Count.ToString(CultureInfo.InvariantCulture) + " 条页面字段";
-        }, token);
+                var definition = registry.Platform.ConfigTables.Single(table => table.TableName == "config_page_column");
+                var page = registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == definition.Id);
+                await preparation.BeforeMutationAsync(new(page.Id, definition.TableName, RecordMutationOperation.Update, actor, store.Session.CurrentTransaction!), token);
+                var column = await Owned("config_column", id, actor, token, "字段配置不存在");
+                var tableId = SqlRowStore.Id(column, "config_table_id");
+                if (tableId <= 0) throw new BusinessRuleException("字段所属表不能为空");
+                await Owned("config_table", tableId, actor, token, "字段所属表不存在或缺少项目归属");
+                // 保留跨项目异常引用用于完整校验，发现冲突时回滚整个批次。
+                var fields = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?> { ["config_column_id"] = id }, token);
+                foreach (var field in fields)
+                {
+                    if (SqlRowStore.Text(field, "yz_project_id") != actor.ProjectId) throw new UnauthorizedAccessException("页面字段项目归属不一致。");
+                    var owner = await Owned("config_page", SqlRowStore.Id(field, "config_page_id"), actor, token);
+                    if (SqlRowStore.Id(owner, "config_table_id") != tableId) throw new InvalidOperationException("页面字段与所属字段不在同一配置表。");
+                }
+                // 整批比较清空后的覆盖。共享名称副本可同时恢复一组页面的表级配置。
+                var cleared = fields.Where(field => !string.IsNullOrWhiteSpace(SqlRowStore.Text(field, "control_detail")))
+                    .ToDictionary(field => SqlRowStore.Text(field, "id"), field => (PageColumnMetadata?)MetadataRepository.DecodeRow<PageColumnMetadata>(
+                        new Dictionary<string, object?>(field) { ["control_detail"] = "" }), StringComparer.Ordinal);
+                await ConfigurationJoinRules.RequirePageFieldChangesAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId), cleared, token);
+                foreach (var field in fields.OrderBy(row => SqlRowStore.Id(row)))
+                {
+                    var fieldId = SqlRowStore.Id(field);
+                    if (await store.UpdateAsync("config_page_column", fieldId, new Dictionary<string, object?>
+                        { ["control_detail"] = "", ["update_time"] = BusinessCalendar.Now, ["update_manager_id"] = actor.AccountId, ["update_manager_real_name"] = actor.AccountName, ["update_user_name"] = actor.AccountName }, token) != 1)
+                        throw new BusinessRuleException("页面字段控件明细清空失败：" + fieldId.ToString(CultureInfo.InvariantCulture));
+                }
+                return "清空成功，共处理 " + fields.Count.ToString(CultureInfo.InvariantCulture) + " 条页面字段";
+            }, token);
+        }
+        catch (DbException error) when (!token.IsCancellationRequested)
+        {
+            // 事务退出后再将底层异常转换为两个原入口共用的回执。
+            throw new ClearPageControlDetailStorageException(error);
+        }
     }
 
     /// <summary>配置工作台仅允许真实网页登录管理员，不能将设备或项目选择当作授权。</summary>
@@ -292,7 +316,9 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     private static ConfigurationCandidateOption Option(Dictionary<string, object?> row)
     { var id = SqlRowStore.Text(row, "id"); var name = SqlRowStore.Text(row, "name"); return new(id, name, id, name); }
     /// <summary>项目锁之后才读取对象当前行，所有父级都必须属于真实项目。</summary>
-    private async Task<Dictionary<string, object?>> Owned(string table, long id, RuntimeActor actor, CancellationToken token) =>
+    private async Task<Dictionary<string, object?>> Owned(string table, long id, RuntimeActor actor, CancellationToken token,
+        string? unavailable = null) =>
         (await store.ReadForUpdateAsync(table, new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = MetadataWorkbenchRules.ParseId(actor.ProjectId) }, token)).SingleOrDefault()
-        ?? throw new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。");
+        ?? throw (unavailable is null ? new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。")
+            : new BusinessRuleException(unavailable));
 }

@@ -239,7 +239,12 @@ app.Use(async(context,next)=>
     {
         if(context.Response.HasStarted)throw;
         context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Metarill.Api").LogError(exception,"操作失败，追踪标识 {TraceId}",context.TraceIdentifier);
-        var message = exception is DetailLayoutStorageException layout ? layout.Message : "操作失败，请查看服务端日志。";
+        var message = exception switch
+        {
+            DetailLayoutStorageException layout => layout.Message,
+            ClearPageControlDetailStorageException clear => clear.Message,
+            _ => "操作失败，请查看服务端日志。"
+        };
         context.Response.StatusCode=200;await context.Response.WriteAsJsonAsync(R<object>.Error(message),context.RequestAborted);
     }
 });

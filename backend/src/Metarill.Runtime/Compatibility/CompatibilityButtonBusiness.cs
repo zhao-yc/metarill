@@ -165,7 +165,8 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     /// <summary>原字段按钮按真实记录 ID 进入既有事务，保留按钮执行互斥，忽略客户端实体。</summary>
     public async Task<string> ClearControlDetailAsync(string? entityId, ConfigurationCandidatesBusiness candidates, CancellationToken cancellationToken)
     {
-        var fieldId = long.Parse(CompatibilityButtonPolicy.RequireId(entityId ?? ""), CultureInfo.InvariantCulture);
+        if (string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException(ConfigurationCandidatesBusiness.MissingClearColumnId);
+        var fieldId = long.Parse(CompatibilityButtonPolicy.RequireId(entityId), CultureInfo.InvariantCulture);
         await RequireRegisteredOperationAsync(ClearControlDetailButtonId, "clearControlDetail", cancellationToken);
         return await execution.ExecuteAsync(registry.Platform.YzProjectId, ClearControlDetailButtonId,
             () => candidates.ClearPageControlDetailAsync(fieldId, cancellationToken), cancellationToken);
