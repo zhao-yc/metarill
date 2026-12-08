@@ -258,7 +258,7 @@
 <button size='mini' type='default' v-if='customerButtonShow1696795154426523650' @click='customerButtonHandler1696795154426523650'>在数据库删除表</button>
 <button size='mini' type='default' v-if='customerButtonShow1697063177846710274' @click='customerButtonHandler1697063177846710274'>创建视图</button>
 </view></view>
-    <view v-if="originalChildrenReady"><ChildList1868973890525487105 :key="id + ':1868973890525487105'" :parent_id='id' :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='1' ref='ChildList1868973890525487105' /><ChildList1610249810450849794 :key="id + ':1610249810450849794'" :parent_id='id' :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='1' ref='ChildList1610249810450849794' /></view><view v-else class='section-view'>为避免数据丢失，请先保存当前页面的数据，再维护子表。</view>
+    <view v-if="originalChildrenReady" class='yzp-detail-children'><ChildList1868973890525487105 :key="id + ':1868973890525487105'" :parent_id='id' :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='1' ref='ChildList1868973890525487105' /><ChildList1610249810450849794 :key="id + ':1610249810450849794'" :parent_id='id' :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='1' ref='ChildList1610249810450849794' /></view><view v-else class='section-view'>为避免数据丢失，请先保存当前页面的数据，再维护子表。</view>
     
   </view>
 </template>
