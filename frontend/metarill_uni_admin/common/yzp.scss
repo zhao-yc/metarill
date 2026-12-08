@@ -765,6 +765,27 @@ uni-page-body > .detail-page.ismobile {
 		}
 	}
 
+	> .list-page.main-page,
+	> :is(.yzp-detail-children, .yzp-child-inline-actions) > .list-page.main-page,
+	> .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page,
+	> uni-view > .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page {
+		/* 空的网格容器不占空间，原状态行和父页底栏的占位继续各自渲染。 */
+		> .list-page-mobile > .yz-row-container:empty {
+			display: none;
+		}
+
+		> .list-page-mobile:has(> .yz-row-container:empty + .uni-load-more) {
+			padding-bottom: 0;
+
+			/* 空表的新增入口留在状态行下方，避免与父详情的固定底栏重叠。 */
+			> .bottom-buttons {
+				position: static;
+				padding-bottom: 6px;
+				background-color: transparent;
+			}
+		}
+	}
+
 	/* 表单按钮和子表按钮都不贴底时，缩短空列表下的留白。 */
 	&:has(> .base-info > .bottom-buttons.is-before-child) {
 		> .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
