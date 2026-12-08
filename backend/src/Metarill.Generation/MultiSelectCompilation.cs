@@ -166,10 +166,11 @@ internal static class MultiSelectCompilation
                 (CrossTableStorageColumns.PublishesProjectMultiCrossName(model.Catalog,target.Source,targetPage.Source,name.Source.ColumnName)||
                     primary is not null&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
                         model.Catalog,target.Source,primary.Source,name.Source.ColumnName));
-            var globalSparseOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&target.Source.IsRongyu==0&&exactTarget is not null;
-            var globalExactTreeParent=globalSparseOverride&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!)
+            var globalExactOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&exactTarget is not null;
+            var globalExactTreeParent=globalExactOverride&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!)
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
-            var globalExactDictionary=globalSparseOverride&&(sharedTextParent is not null||globalExactTreeParent is not null);
+            var globalExactDictionary=globalExactTreeParent is not null||
+                globalExactOverride&&target.Source.IsRongyu==0&&sharedTextParent is not null;
             var cachedDictionaryOverride = cachePageOverride &&
                 (storedProjectName || storedCrossName || globalExactDictionary ||
                     projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));

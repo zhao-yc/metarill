@@ -39,12 +39,16 @@ public static class GlobalMultipleRelationTarget
     public static GlobalMultipleRelationPlan RequireCachedSelectionPage(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata sourcePage)
     {
-        if(foreign.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")||target.IsRongyu!=0||
+        if(foreign.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")||target.IsRongyu is not(0 or 1)||
             !IsPublishedSourcePage(catalog,owner,sourcePage))
-            throw new NotSupportedException("全局冗余多值控件的备用页要求已发布来源和实际非冗余字典。");
+            throw new NotSupportedException("全局冗余多值控件的备用页要求已发布来源和实际字典。");
         var selected=RequireSource(catalog,owner,foreign,target,cached:true,sourcePage:sourcePage);
         if(!GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selected.Page))
             throw new NotSupportedException("全局冗余多值控件的备用字典须声明精确权限和物理项目范围。");
+        // 已存字典还须发布真实自树业务父路径，供生成和维护分别校验当前页与表级页。
+        if(target.IsRongyu==1&&MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
+            catalog,target,selected.Page,checkbox:foreign.ControlKind=="MultiCheckBoxDatabase",allowExact:true) is null)
+            throw new NotSupportedException("全局冗余备用字典须发布实际自树业务父键。");
         return selected;
     }
 

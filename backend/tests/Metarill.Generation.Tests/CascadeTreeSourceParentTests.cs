@@ -391,11 +391,14 @@ public sealed class CascadeTreeSourceParentTests
 
     /// <summary>冗余复选的备用页使用自身精确权限，并沿同一个自树父级维护缓存。</summary>
     [Theory]
-    [InlineData("string")]
-    [InlineData("int32")]
-    [InlineData("int64")]
-    public Task Stored_checkbox_global_exact_alternate_keeps_the_same_tree_parent(string keyType) =>
-        VerifyCheckbox(1,keyType,true,0,"shared",exactScope:true,globalDictionary:true,alternateDictionary:true);
+    [InlineData(0,"string")]
+    [InlineData(0,"int32")]
+    [InlineData(0,"int64")]
+    [InlineData(1,"string")]
+    [InlineData(1,"int32")]
+    [InlineData(1,"int64")]
+    public Task Stored_checkbox_global_exact_alternate_keeps_the_same_tree_parent(int dictionaryStorage,string keyType) =>
+        VerifyCheckbox(1,keyType,true,dictionaryStorage,"shared",exactScope:true,globalDictionary:true,alternateDictionary:true);
 
     /// <summary>非冗余复选使用全局备用页自身的项目、角色、固定筛选和自树业务父键。</summary>
     [Theory]
@@ -538,7 +541,8 @@ public sealed class CascadeTreeSourceParentTests
                 AddTag(74,"标签甲",catalog.YzProjectId,treeKey:root);
                 if(text)AddTag(75,"去掉空格的不同键",catalog.YzProjectId,treeKey:leafId.Trim());
             }
-            if(alternateDictionary&&!alternateLiveScope)
+            var usesGlobalSql=alternateDictionary&&checkbox.Definition.DerivedName;
+            if(usesGlobalSql)
                 runtime.Transport.QueryRows=ReadGlobalCheckboxRows;
             if(alternateLiveScope)
             {
@@ -595,7 +599,7 @@ public sealed class CascadeTreeSourceParentTests
                 return true;
             });
             Assert.Contains("lock:CheckboxTreeParentTree",runtime.Reads);
-            if(alternateDictionary&&!alternateLiveScope)
+            if(usesGlobalSql)
                 Assert.Contains(runtime.Transport.Commands,sql=>sql.Contains(" FROM `checkbox_tree_parent_tag` b",StringComparison.Ordinal)&&
                     (sql.Contains("FOR SHARE",StringComparison.Ordinal)||sql.Contains("FOR UPDATE",StringComparison.Ordinal)));
             else Assert.Contains("lock:CheckboxTreeParentTag",runtime.Reads);
@@ -970,11 +974,14 @@ public sealed class CascadeTreeSourceParentTests
 
     /// <summary>全局精确备用页与表级字典共用发布自树父级和名称副本。</summary>
     [Theory]
-    [InlineData("string")]
-    [InlineData("int32")]
-    [InlineData("int64")]
-    public Task Stored_multiselect_global_exact_alternate_keeps_the_same_tree_parent(string keyType) =>
-        VerifyMultiSelect(1, 0, keyType, "shared", exactScope:true, globalDictionary:true, alternateStoredDictionary:true);
+    [InlineData(0,"string")]
+    [InlineData(0,"int32")]
+    [InlineData(0,"int64")]
+    [InlineData(1,"string")]
+    [InlineData(1,"int32")]
+    [InlineData(1,"int64")]
+    public Task Stored_multiselect_global_exact_alternate_keeps_the_same_tree_parent(int dictionaryStorage,string keyType) =>
+        VerifyMultiSelect(1,dictionaryStorage,keyType,"shared",exactScope:true,globalDictionary:true,alternateStoredDictionary:true);
 
     /// <summary>非冗余业务页实时读取实际备用字典的自树键及其独立固定条件。</summary>
     [Theory]

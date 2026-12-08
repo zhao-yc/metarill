@@ -111,7 +111,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         // 全局精确自树的备用页只承担请求权限，维护用表级页重证同父范围和同一物理名称。
         bool SharesGlobalTreePage(PageMetadata sourcePage)
         {
-            if(!exactNonRedundant||GlobalCrossTableTarget.Declared(source)||value.Id!=original.Id||!storage.IsPhysical(value)||
+            if(!GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page)||
+                GlobalCrossTableTarget.Declared(source)||value.Id!=original.Id||!storage.IsPhysical(value)||
                 MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(catalog,target,page,checkbox:true,allowExact:true) is null)
                 return false;
             var alternate=GlobalMultipleRelationTarget.RequireCachedSelectionPage(catalog,source,relation,target,sourcePage);
