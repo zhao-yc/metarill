@@ -275,7 +275,28 @@ internal static class RelationPropagationCompilation
                     if(parentId is not null)fields.Add((page.Id,parentId));
                 }
             }
-            if(!definition.Multiple)continue;
+            if(!definition.Multiple)
+            {
+                if(definition.ScopedSinglePageId is { } baseline&&
+                    model.Catalog.ConfigTables.Single(table=>table.Id==definition.TargetTableId) is {} dictionary&&
+                    GlobalCrossTableTarget.Declared(dictionary))
+                {
+                    var owner=model.Catalog.ConfigTables.Single(table=>table.Id==definition.SourceTableId);
+                    var foreign=model.Catalog.ConfigColumns.Single(column=>column.Id==definition.ForeignColumnId);
+                    var proof=GlobalSingleRelationTarget.RequireCached(model.Catalog,owner,foreign,dictionary);
+                    if(proof.AlternateCachePageIds.Count>0)
+                    {
+                        // 保留实际覆盖和所有参与共用名称副本的字典证明，宿主重启时复核范围。
+                        foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id))
+                            fields.Add((page.Id,foreign.Id));
+                        var dictionaries=proof.AlternateCachePageIds.Append(baseline).ToHashSet(StringComparer.Ordinal);
+                        listPages.UnionWith(dictionaries);
+                        fields.UnionWith(model.Catalog.ConfigPageColumns.Where(field=>dictionaries.Contains(field.ConfigPageId))
+                            .Select(field=>(field.ConfigPageId,field.ConfigColumnId)));
+                    }
+                }
+                continue;
+            }
             var source=model.Tables.Single(table=>table.Source.Id==definition.SourceTableId);
             var relation=source.Columns.Single(column=>column.Source.Id==definition.ForeignColumnId);
             if(relation.Source.ControlKind=="MultiSelectPage")

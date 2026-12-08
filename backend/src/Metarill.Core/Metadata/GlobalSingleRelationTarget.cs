@@ -52,6 +52,9 @@ public sealed record GlobalSingleRelationPlan(PageMetadata Page,ColumnMetadata N
 
     /// <summary>同一实体有多个有效单选目标时，每个来源页包括默认页都必须冻结实际选择。</summary>
     public bool UsesSelectionPageScope { get; internal init; }
+
+    /// <summary>已证明共用表级名称副本的备用发布页，重载维护目录时保留其范围。</summary>
+    public IReadOnlyList<string> AlternateCachePageIds { get; internal init; } = [];
 }
 
 /// <summary>普通单值全局关系的静态证明，目标和页面必须来自同一明确发布目录。</summary>
@@ -181,6 +184,9 @@ public static class GlobalSingleRelationTarget
         if(foreign.ControlKind=="List")
         {
             using var document=JsonDocument.Parse(overlay!);
+            var pageId=ProjectScopedSingleRelationTarget.ListPageId(catalog,sourcePage,foreign);
+            if(pageId.Length>0&&pageId!=plan.Page.Id)
+                plan=RequireSource(catalog,owner,foreign,target,true,sourcePage:sourcePage,sharedCascade:sharedCascade);
             if(!MatchesPublishedPage(document.RootElement,target,plan.Page))
                 throw new InvalidOperationException("全局下拉名称覆盖必须使用原发布页和目标表。");
             field=ReadValue(document.RootElement,"nameField");
@@ -190,6 +196,8 @@ public static class GlobalSingleRelationTarget
             var linkedPage=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
             var original=SelectionControlDetail.Resolve(foreign.ControlDetail,null,linkedPage);
             var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,linkedPage);
+            if(effective.PageId.Length>0&&effective.PageId!=plan.Page.Id)
+                plan=RequireSource(catalog,owner,foreign,target,true,sourcePage:sourcePage,sharedCascade:sharedCascade);
             if(effective.PageId.Length>0&&effective.PageId!=plan.Page.Id||!original.MatchesTarget(foreign,effective,target))
                 throw new InvalidOperationException("全局单选名称覆盖必须使用原发布页和目标表。");
             field=effective.NameField;
@@ -415,34 +423,26 @@ public static class GlobalSingleRelationTarget
             pages.SingleOrDefault(item=>item.Id==baseline);
         var pageId=baseline;
         var independentPages=false;
+        IReadOnlyList<string> alternateCachePages=[];
         if(fixedList)
         {
             // 非冗余读取可使用实际来源页；没有实际页的读取与持久副本需要唯一固定目标。
             if(new[]{declaredPage,linkedPage}.Any(id=>id.Length>0&&!pages.Any(page=>page.Id==id)))
                 throw new InvalidOperationException("下拉的原关联页及配置页必须属于同一全局目标表。");
-            var selected=ProjectScopedSingleRelationTarget.CachedListSourcePages(catalog,owner,foreign)
-                .Select(page=>ProjectScopedSingleRelationTarget.ListPageId(catalog,page,foreign))
-                .Distinct(StringComparer.Ordinal).ToArray();
-            independentPages=selected.Length>1;
-            if(independentPages&&(cacheControl||owner.IsRongyu!=0||sourcePage is null))
-                throw new InvalidOperationException("不同来源页的全局下拉需要实际非冗余来源页；物理名称副本必须使用同一目标页。");
-            pageId=independentPages?ProjectScopedSingleRelationTarget.ListPageId(catalog,sourcePage!,foreign):
-                selected.SingleOrDefault()??baseline;
+            var selections=ProjectScopedSingleRelationTarget.CachedListSourcePages(catalog,owner,foreign)
+                .ToDictionary(page=>page.Id,page=>ProjectScopedSingleRelationTarget.ListPageId(catalog,page,foreign),StringComparer.Ordinal);
+            pageId=SelectPublishedPage(selections);
         }
         else if(!projectParent&&foreign.ControlKind=="SelectPage"&&baseline.Length>0)
         {
-            // 原页面的非空覆盖只允许同一实体；持久名称副本必须始终使用同一字典页。
+            // 原页面的非空覆盖只允许同一实体；备用字典先校验与持久名称副本的范围等价。
             var selections=catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id).ToDictionary(page=>page.Id,page=>
                 SelectionControlDetail.Resolve(foreign.ControlDetail,catalog.ConfigPageColumns
                     .SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==foreign.Id)
                     ?.Extra.GetValueOrDefault("controlDetail").ToString(),linkedPage).PageId,StringComparer.Ordinal);
-            var selected=selections.Values.Distinct(StringComparer.Ordinal).ToArray();
-            if(selected.Append(baseline).Any(id=>!pages.Any(candidate=>candidate.Id==id)))
+            if(selections.Values.Append(baseline).Any(id=>!pages.Any(candidate=>candidate.Id==id)))
                 throw new InvalidOperationException("全局单选覆盖须使用同一实体的已发布目标页。");
-            independentPages=selected.Length>1;
-            if(independentPages&&(cacheControl||owner.IsRongyu!=0||sourcePage is null))
-                throw new InvalidOperationException("不同来源页的全局单选需要实际非冗余来源页；物理名称副本必须使用同一目标页。");
-            pageId=sourcePage is null?selected.SingleOrDefault()??baseline:selections.GetValueOrDefault(sourcePage.Id,baseline);
+            pageId=SelectPublishedPage(selections);
         }
         var alternateListPage=fixedList&&(independentPages||pageId.Length>0&&(pageId!=baseline||
             declaredPage.Length>0&&linkedPage.Length>0&&declaredPage!=linkedPage));
@@ -504,10 +504,7 @@ public static class GlobalSingleRelationTarget
         // 精确页的实际树父证明同时固定字典项目，角色值仍由各请求按实际页面取得。
         var exactTreeProject=exactSingle&&fixedParent is {SelfTreeBusinessParent:true};
         // 跨表业务键沿真实发布父路径，并继续执行字典的行项目条件和精确权限。
-        var exactCrossProject=exactSingle&&fixedParent is {Global:false}&&
-            GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page)&&
-            ((fixedParent.StoredCrossInt32Key??fixedParent.LogicalAlternateKey(catalog,target))?.LogicalType is "int32" or "string"||
-                GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page));
+        var exactCrossProject=exactSingle&&IsProjectBoundCrossBusinessParent(catalog,target,page,fixedParent);
         usesListPageScope|=(exactTreeProject||exactCrossProject)&&foreign.ControlKind=="List";
         var sourceParent=sourcePage is not null&&usesListPageScope
             ?fixedParent?.SingleSource(catalog,owner,foreign,sourcePage)
@@ -646,11 +643,110 @@ public static class GlobalSingleRelationTarget
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
             FixedListPage=fixedListPage||exactListProject||foreign.ControlKind=="List"&&
                 (exactCrossProject||cachedCrossOverride||scopedExactProject||realtimeNameOverride),
-            UsesSelectionPageScope=usesSelectionPageScope};
+            UsesSelectionPageScope=usesSelectionPageScope,AlternateCachePageIds=alternateCachePages};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             throw new NotSupportedException("全局冗余单选要求有固定数据范围的已发布type=1目标页。");
         return plan;
+
+        string SelectPublishedPage(IReadOnlyDictionary<string,string> selections)
+        {
+            var choices=selections.Values.Distinct(StringComparer.Ordinal).ToArray();
+            independentPages=choices.Length>1;
+            // 只读总览沿用唯一的业务下拉目标，单选仍按自己的实际来源页解析。
+            if(!independentPages)
+                return fixedList||sourcePage is null?choices.SingleOrDefault()??baseline:selections.GetValueOrDefault(sourcePage.Id,baseline);
+
+            if(cacheControl&&owner.IsRongyu==1&&!GlobalCrossTableTarget.Declared(owner)&&baselinePage is not null&&
+                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,baselinePage))
+            {
+                RequireEquivalentCacheDictionaries(catalog,foreign,target,baselinePage,selections,Value("nameField"),resolving);
+                alternateCachePages=choices.Where(id=>id!=baseline).Order(StringComparer.Ordinal).ToArray();
+                // 请求按当前实际页面编译，缓存计划无来源页时继续冻结表级字典。
+                return sourcePage is null?baseline:selections.GetValueOrDefault(sourcePage.Id,baseline);
+            }
+            if(cacheControl||owner.IsRongyu!=0||sourcePage is null)
+                throw new InvalidOperationException(fixedList
+                    ?"不同来源页的全局下拉需要实际非冗余来源页；物理名称副本必须使用同一目标页。"
+                    :"不同来源页的全局单选需要实际非冗余来源页；物理名称副本必须使用同一目标页。");
+            return selections.GetValueOrDefault(sourcePage.Id,baseline);
+        }
+    }
+
+    /// <summary>兼容已有的整数和文本祖先，字典页还须独立限定实际项目。</summary>
+    private static bool IsProjectBoundCrossBusinessParent(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
+        MultiTargetParentScope? parent)=>
+        parent is {Global:false}&&GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page)&&
+        ((parent.StoredCrossInt32Key??parent.LogicalAlternateKey(catalog,target))?.LogicalType is "int32" or "string"||
+            GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page));
+
+    /// <summary>同一名称副本的备用页须使用等价条件、同一授权字段及相同的字典下游来源。</summary>
+    private static void RequireEquivalentCacheDictionaries(MetadataCatalog catalog,ColumnMetadata foreign,TableMetadata target,
+        PageMetadata baseline,IReadOnlyDictionary<string,string> selections,string configuredName,ISet<string>? resolving)
+    {
+        var columns=RelationStorageColumns.ForTable(catalog,target);
+        var types=columns.ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.OrdinalIgnoreCase);
+        var definition=FixedConditionPlan.Compile(baseline.WhereSql,types.Keys);
+        var name=SelectionControlDetail.BindDisplayField(foreign.ControlKind,configuredName.Length==0?"name":configuredName,types.Keys);
+        var match=ExactDataManageValues.Field(baseline.Extra.GetValueOrDefault("exactDataManageMatchField").ToString());
+        var baselineParent=RequireParent(baseline);
+        var label=columns.SingleOrDefault(column=>column.ColumnName==name)??throw Invalid();
+        if(!ExposesLabel(baseline))throw Invalid();
+        var dependencies=columns.Where(column=>definition.Fields.Contains(column.ColumnName)||
+            column.ColumnName==name||column.ColumnName==match).ToArray();
+        var pathControls=columns.Where(column=>column.ControlKind=="CascadeTree"&&dependencies.Any(field=>
+            CrossTableStorageColumns.ContainsPathField(column,field.ColumnName))).ToArray();
+        var joinedFields=dependencies.Where(column=>column.Extra.GetValueOrDefault("isJoinColumn").ToString() is "1" or "True")
+            .Select(column=>column.Extra.GetValueOrDefault("columnFullName").ToString().Split('.')[0]).ToHashSet(StringComparer.Ordinal);
+        var nestedControls=columns.Where(column=>column.ControlKind is "List" or "SelectPage"&&
+            (joinedFields.Contains(column.ColumnName)||column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
+                joinedFields.Contains(column.ColumnName[..^3]))).ToArray();
+
+        foreach(var (sourceId,targetId) in selections)
+        {
+            var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==targetId&&item.ConfigTableId==target.Id)??throw Invalid();
+            var overlay=PageControl(sourceId,foreign.Id);
+            if(!JavaWhitespace.IsBlank(overlay))
+            {
+                using var parsed=JsonDocument.Parse(overlay);
+                if(!MatchesPublishedPage(parsed.RootElement,target,page))throw Invalid();
+                var display=ReadValue(parsed.RootElement,"nameField");
+                if(page.Id!=baseline.Id&&display.Length>0&&
+                    !display.Equals(name,SelectionControlDetail.DisplayComparison(foreign.ControlKind)))throw Invalid();
+            }
+            if(page.Id==baseline.Id)continue;
+            var parent=RequireParent(page);
+            if(!ExposesLabel(page)||page.YzAdminTypeId!=baseline.YzAdminTypeId||
+                PageKind(page)!=PageKind(baseline)||
+                ExactDataManageValues.Field(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString())!=match||
+                parent.Parent.Id!=baselineParent.Parent.Id||parent.Logical!=baselineParent.Logical||
+                !parent.AdditionalTargets.Prepend(parent).Select(scope=>scope.Target.Id).SequenceEqual(
+                    baselineParent.AdditionalTargets.Prepend(baselineParent).Select(scope=>scope.Target.Id),StringComparer.Ordinal)||
+                !definition.HasEquivalentTerms(FixedConditionPlan.Compile(page.WhereSql,types.Keys),types)||
+                pathControls.Any(column=>!CrossTableStorageColumns.KeepsDefinition(
+                    EffectivePath(baseline.Id,column),EffectivePath(page.Id,column)))||
+                nestedControls.Any(column=>PageControl(baseline.Id,column.Id)!=PageControl(page.Id,column.Id)))
+                throw Invalid();
+        }
+
+        MultiTargetParentScope RequireParent(PageMetadata page)
+        {
+            if(!GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page)||
+                GlobalCrossTableTarget.ExactSingleParent(catalog,target,page,resolving) is not {} parent||
+                !IsProjectBoundCrossBusinessParent(catalog,target,page,parent))
+                throw Invalid();
+            return parent;
+        }
+
+        static string PageKind(PageMetadata page)=>page.Extra.GetValueOrDefault("type").ToString() is {Length:>0} kind?kind:"0";
+        bool ExposesLabel(PageMetadata page)=>catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&
+            field.ConfigColumnId==label.Id&&(field.IsVisibleInGrid()||field.IsVisibleInEdit()));
+        string PageControl(string pageId,string columnId)=>catalog.ConfigPageColumns
+            .SingleOrDefault(field=>field.ConfigPageId==pageId&&field.ConfigColumnId==columnId)?
+            .Extra.GetValueOrDefault("controlDetail").ToString()??"";
+        string EffectivePath(string pageId,ColumnMetadata column)=>
+            PageControl(pageId,column.Id) is {Length:>0} detail&&!JavaWhitespace.IsBlank(detail)?detail:column.ControlDetail;
+        static InvalidOperationException Invalid()=>new("冗余单值关系的备用字典须发布同一业务父键、名称及等价的项目和精确范围。");
     }
 
     /// <summary>父表及固定页必须属于当前目录，项目列必须真实存在，维护与业务均按当前已验证项目读取。</summary>

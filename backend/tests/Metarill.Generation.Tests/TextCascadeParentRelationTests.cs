@@ -686,6 +686,168 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
+    /// <summary>下拉和选档引用各自的发布页，冗余副本继续使用同一范围的默认字典。</summary>
+    [Theory]
+    [InlineData(0,0,false)]
+    [InlineData(0,1,false)]
+    [InlineData(1,0,false)]
+    [InlineData(1,1,false)]
+    [InlineData(0,0,true)]
+    [InlineData(0,1,true)]
+    [InlineData(1,0,true)]
+    [InlineData(1,1,true)]
+    public async Task Alternate_global_cross_single_dictionary_uses_the_source_page(int sourceStorage,int targetStorage,bool textParent)
+    {
+        var catalog=AlternateGlobalCrossSingleCatalog(sourceStorage,targetStorage,textParent);
+        var model=GenerationModel.Create(catalog,"Example.AlternateGlobalCrossSingle");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var pages=source.Pages.OrderBy(page=>page.Source.Id,StringComparer.Ordinal).ToArray();
+        Assert.Equal(new[]{"201","202"},pages.Select(page=>page.Source.Id));
+        for(var index=0;index<pages.Length;index++)
+        {
+            var relations=RelationCompilation.ForPage(model,pages[index],true,forExcel:true)
+                .OrderBy(relation=>relation.SourceColumn.Source.Id,StringComparer.Ordinal).ToArray();
+            Assert.Equal(new[]{"81"+index,"82"+index},relations.Select(relation=>relation.TargetPage.Source.Id));
+            Assert.All(relations,relation=>Assert.True(ControlRenderer.RelationContext(pages[index],relation,false).SameParent));
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-alternate-cross-single");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            var published=await PublishedReadCatalog(directory,maintenanceOnly:sourceStorage==1);
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            foreach(var (column,defaultPage,alternatePage) in new[]{("700","810","811"),("702","820","821")})
+            {
+                Assert.Contains($"ResolveExactDataManage(\"{defaultPage}\", \"list\", \"real_name\")",service);
+                Assert.Contains($"ResolveExactDataManage(\"{alternatePage}\", \"list\", \"real_name\")",service);
+                Assert.Contains($"ImportRelation201_{column}Async",service);
+                Assert.Contains($"ImportRelation202_{column}Async",service);
+            }
+            Assert.Contains("Export201Async",service);
+            Assert.Contains("Export202Async",service);
+            Assert.Contains("PageImportError.MissingOverwriteKey",service);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            string[] names=["listitem_name","singleitem_name"];
+            if(sourceStorage==0)
+            {
+                for(var index=0;index<pages.Length;index++)
+                {
+                    var page=pages[index];
+                    var targets=NonRedundantReadCompilation.ProjectSingleTargets(model,source,page,names);
+                    Assert.Equal(new[]{"81"+index,"82"+index},targets.Select(target=>target.PageId).Order(StringComparer.Ordinal));
+                    var read=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",names,[],
+                        NonRedundantCrossTableCompilation.Bindings(model,source,page),targets);
+                    VerifyStages(read.GetType().GetProperty("MySql",flags)!.GetValue(read)!,index+1);
+                }
+            }
+            else
+            {
+                var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+                Assert.Equal(new[]{"810","820"},derived.Where(binding=>binding.ScopedSinglePageId is not null)
+                    .Select(binding=>binding.ScopedSinglePageId).Order(StringComparer.Ordinal));
+                var ordinary=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+                var maintenance=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                    published,ordinary,derived,MixedRelationPropagationCompilation.Excluded(model));
+                Assert.Contains("business_key",maintenance.MixedTargetKeys("textrel_country"));
+                var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",flags)!.GetValue(maintenance));
+                var plan=plans["2"]!;
+                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                VerifyStages(plan.GetType().GetProperty("Read")!.GetValue(plan)!,1);
+            }
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+
+            void VerifyStages(object read,int expected)
+            {
+                var from=Assert.IsType<string>(read.GetType().GetProperty("From",flags)!.GetValue(read));
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(read.GetType().GetProperty("Constants",flags)!.GetValue(read));
+                foreach(var name in names)
+                {
+                    var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,[name]));
+                    var uses=System.Text.RegularExpressions.Regex.Matches(from+expression,@"\.\x60option_stage\x60\s*=\s*@(?<parameter>\w+)");
+                    Assert.NotEmpty(uses);
+                    Assert.All(uses,term=>Assert.Equal(expected,Convert.ToInt32(constants[term.Groups["parameter"].Value])));
+                }
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>只允许备用页共用已证明的名称副本，范围、精确权限以及显示值的变更都会阻止发布。</summary>
+    [Theory]
+    [InlineData("811","condition")]
+    [InlineData("821","condition")]
+    [InlineData("811","exact")]
+    [InlineData("821","exact")]
+    [InlineData("811","display")]
+    [InlineData("821","display")]
+    public void Alternate_global_cross_single_dictionary_rejects_different_cache_scope(string alternateId,string changed)
+    {
+        var catalog=AlternateGlobalCrossSingleCatalog(1,0,true);
+        var alternate=catalog.ConfigPages.Single(page=>page.Id==alternateId);
+        if(changed=="condition")alternate.WhereSql=alternate.WhereSql.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        if(changed=="exact")alternate.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("id");
+        if(changed=="display")
+        {
+            var columnId=alternateId=="811"?"700":"702";
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="202"&&field.ConfigColumnId==columnId)
+                .Extra["controlDetail"]=JsonSerializer.SerializeToElement(new{pageId=alternateId,nameField="id"});
+        }
+        var model=GenerationModel.Create(catalog,"Example.AlternateGlobalCrossMismatch");
+        var page=model.Tables.Single(table=>table.Source.Id=="2").Pages.Single(item=>item.Source.Id=="202");
+        Assert.Contains("备用字典",Assert.Throws<InvalidOperationException>(()=>
+            RelationCompilation.ForPage(model,page,true,forExcel:true)).Message);
+    }
+
+    /// <summary>两个原业务页分别选择各自实际的全局精确字典页。</summary>
+    private static MetadataCatalog AlternateGlobalCrossSingleCatalog(int sourceStorage,int targetStorage,bool textParent)
+    {
+        var catalog=SingleChoiceCrossParentCatalog("OnlyNew","list",sourceStorage,targetStorage,textParent);
+        if(sourceStorage==1&&targetStorage==1)
+        {
+            // V8 项目含非冗余实体时，List 才以页面覆盖选择固定候选字典。
+            catalog.ConfigTables.Add(new(){Id="91",TableName="textrel_live_note",YzProjectId=catalog.YzProjectId,IsRongyu=0});
+            catalog.ConfigColumns.AddRange([
+                new(){Id="9101",ConfigTableId="91",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+                new(){Id="9102",ConfigTableId="91",ColumnName="yz_project_id",LogicalType="int64"}
+            ]);
+        }
+        CopyPage("201","202");
+        var source=catalog.ConfigPages.Single(page=>page.Id=="202");
+        source.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        source.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
+        foreach(var (targetId,fieldId) in new[]{("81","700"),("82","702")})
+        {
+            var original=CopyPage(targetId+"0",targetId+"1");
+            catalog.ConfigColumns.Add(new(){Id=targetId+"19",ConfigTableId=targetId,YzProjectId=catalog.YzProjectId,
+                ColumnName="option_stage",LogicalType="int32"});
+            original.WhereSql+=" AND option_stage=1";
+            catalog.ConfigPages.Single(page=>page.Id==targetId+"1").WhereSql+=sourceStorage==0?" AND option_stage=2":" AND option_stage=01";
+            ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+            var binding=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="202"&&field.ConfigColumnId==fieldId);
+            binding.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new{pageId=targetId+"1"});
+        }
+        return catalog;
+
+        PageMetadata CopyPage(string id,string alternateId)
+        {
+            var original=catalog.ConfigPages.Single(page=>page.Id==id);
+            var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(original))!;
+            alternate.Id=alternateId;
+            catalog.ConfigPages.Add(alternate);
+            foreach(var mapping in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==id).ToArray())
+            {
+                var field=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(mapping))!;
+                field.Id=alternateId+field.ConfigColumnId;
+                field.ConfigPageId=alternateId;
+                catalog.ConfigPageColumns.Add(field);
+            }
+            return original;
+        }
+    }
+
     /// <summary>字典改用真实主键父范围时，来源的 INT 业务键不能被透传过去。</summary>
     [Theory]
     [InlineData(0)]

@@ -129,7 +129,8 @@ public static class GenerationMetadataPublisher
             var flags=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
             // 固定全局多选发布后仍按真实 type=2 重新验证字典资格。
             if((multiProof.ContainsKey(page.Id)||staticMultiPages?.Contains(page.Id)==true||globalR0Pages.Contains(page.Id)||labelPages.Contains(page.Id)||
-                nestedPages.Contains(page.Id)||exactListPages.Contains(page.Id))&&page.Extra.TryGetValue("type",out var kind))
+                nestedPages.Contains(page.Id)||exactListPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)&&
+                page.Extra.TryGetValue("type",out var kind))
                 flags["type"]=kind.Clone();
             if((nestedPages.Contains(page.Id)||labelPages.Contains(page.Id)||exactListPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)&&
                 page.Extra.TryGetValue("exactDataManageMatchField",out var exact))
