@@ -26,12 +26,13 @@ internal static class YzpCutoverWriteCommand
         Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> MetadataBackfills,
         IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> CopyPickerRebindings,
         IReadOnlyList<Row> CustomPickerSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> CustomPickerRebindings,
-        IReadOnlyList<RealmRow> RealmProjectBackfills, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> FileRelationBackfills)
+        IReadOnlyList<RealmRow> RealmProjectBackfills, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> FileRelationBackfills,
+        IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> TemplatePickerRebindings)
     {
         public bool Empty => Menus.Count == 0 && Owners.Count == 0 && Grants.Count == 0 &&
             ProjectVersion is null && WorkbenchSeeds.Count == 0 && MetadataBackfills.Count == 0 && CopyPickerRebindings.Count == 0 &&
             CustomPickerSeeds.Count == 0 && CustomPickerRebindings.Count == 0 && RealmProjectBackfills.Count == 0 &&
-            FileRelationBackfills.Count == 0;
+            FileRelationBackfills.Count == 0 && TemplatePickerRebindings.Count == 0;
     }
     internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
         string PublishedSha256, bool SwitchTemplateVersion, bool BackfillLegacyMetadata, Pending Changes,
@@ -184,7 +185,8 @@ internal static class YzpCutoverWriteCommand
             MissingInserts(plan.CustomPickerSeeds, current, "自定义页面所属后台种子"),
             ComparePicker(plan.CustomPickerBindings, current, "自定义页面菜单选择配置"),
             CompareRealmProjects(plan.Project, current.RealmRows ?? []),
-            YzpCutoverFileRelations.Compare(current.FileRows ?? []));
+            YzpCutoverFileRelations.Compare(current.FileRows ?? []),
+            ComparePicker(plan.TemplatePickerBindings, current, "项目模板版本下拉配置"));
     }
 
     /// <summary>账号与角色只从当前活动后台补齐兼容项目列。已有值与后台不一致时保留原值并停止。</summary>
@@ -234,6 +236,7 @@ internal static class YzpCutoverWriteCommand
 
         static bool Same(string field, object? actual, object? expected) => Equals(actual, expected) ||
             field is ("where_sql" or "control_detail" or "column_length") && expected is "" && actual is null ||
+            field is ("link_config_table_id" or "link_config_page_id") && expected is null && actual is "" ||
             field == "control_detail" && actual is string text && expected is string json && SamePickerJson(text, json);
     }
 

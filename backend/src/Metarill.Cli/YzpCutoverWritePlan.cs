@@ -41,6 +41,7 @@ internal sealed partial class YzpCutoverWritePlan
     internal IReadOnlyList<Row> WorkbenchSeeds { get; init; } = [];
     internal IReadOnlyList<PickerBinding> CopyPickerBindings { get; init; } = [];
     internal IReadOnlyList<PickerBinding> CustomPickerBindings { get; init; } = [];
+    internal IReadOnlyList<PickerBinding> TemplatePickerBindings { get; init; } = [];
     internal IReadOnlyList<Row> CustomPickerSeeds { get; init; } = [];
 
     internal static YzpCutoverWritePlan Read(byte[] snapshot, byte[] conversion, byte[] published, bool switchTemplateVersion = false,
@@ -196,6 +197,7 @@ internal sealed partial class YzpCutoverWritePlan
             WorkbenchSeeds = workbench is null ? [] : BuildWorkbenchSeeds(catalog, workbench),
             CopyPickerBindings = picker!,
             CustomPickerBindings = customPicker?.Bindings ?? [],
+            TemplatePickerBindings = switchTemplateVersion && plan.YzProjectId == PlatformProjectId ? ResolveTemplatePicker(root, catalog) : [],
             CustomPickerSeeds = customPicker is null ? [] :
                 [.. SeedRows(catalog, "config_column", [customPicker.AdminColumn]),
                  .. SeedRows(catalog, "config_page_column", [customPicker.AdminField])],

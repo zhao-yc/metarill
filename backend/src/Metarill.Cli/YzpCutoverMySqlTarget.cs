@@ -87,6 +87,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             RestorePickerSnapshotProjection(liveSource, plan.Source, plan.CopyPickerBindings[0].Target);
         }
         if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerFamiliesAsync(token);
+        if (plan.TemplatePickerBindings.Count != 0) await RequireTemplatePickerAsync(token);
         RestorePageActionSnapshotProjection(liveSource, plan.Owners);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
@@ -100,7 +101,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         var metadata = plan.LegacyColumnTypes is not null ? await ReadLegacyMetadataAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
         var projections = plan.WorkbenchSeeds.Concat(plan.CustomPickerSeeds).Concat(plan.Menus).Concat(plan.Owners)
-            .Concat(plan.CopyPickerBindings.Concat(plan.CustomPickerBindings).Select(binding => binding.Target)).GroupBy(row => (row.Table, row.Id));
+            .Concat(plan.CopyPickerBindings.Concat(plan.CustomPickerBindings).Concat(plan.TemplatePickerBindings).Select(binding => binding.Target))
+            .GroupBy(row => (row.Table, row.Id));
         foreach (var group in projections)
         {
             var (table, id) = group.Key;
@@ -395,6 +397,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         foreach (var binding in changes.CopyPickerRebindings.Concat(changes.CustomPickerRebindings))
             await WriteBackfillAsync(binding, token);
+        foreach (var binding in changes.TemplatePickerRebindings)
+            await WriteBackfillAsync(binding, token, preserveUpdateTime: true);
         if (changes.ProjectVersion is { } template)
         {
             // 只赋值模板列，旧值用二进制文本比较，避免长标识被转成浮点数。
@@ -406,6 +410,17 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     }
 
     public Task CommitAsync(CancellationToken token) => transaction.CommitAsync(token);
+
+    /// <summary>版本下拉只允许原项目页的一列和一个活动页字段，写入前和回读时都核对。</summary>
+    private async Task RequireTemplatePickerAsync(CancellationToken token)
+    {
+        await RequirePickerFamilyAsync("项目模板版本", "SELECT id FROM config_column " +
+            "WHERE CAST(config_table_id AS BINARY) = CAST(@p0 AS BINARY) AND BINARY column_name = @p1 AND delete_no IS NULL",
+            [Id(TemplateVersionCatalog.VersionColumnId)], optional: false, token, TemplateVersionCatalog.ProjectTableId, "yz_yzp_version_id");
+        await RequirePickerFamilyAsync("项目模板版本", "SELECT id FROM config_page_column " +
+            "WHERE CAST(config_page_id AS BINARY) = CAST(@p0 AS BINARY) AND CAST(config_column_id AS BINARY) = CAST(@p1 AS BINARY) AND delete_no IS NULL",
+            [Id(ProjectVersionFieldId)], optional: false, token, ProjectVersionPageId, TemplateVersionCatalog.VersionColumnId);
+    }
 
     private async Task InsertAsync(string table, long id, IReadOnlyDictionary<string, object?> values, CancellationToken token)
     {

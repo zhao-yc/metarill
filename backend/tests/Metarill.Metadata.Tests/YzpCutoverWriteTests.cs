@@ -763,7 +763,8 @@ public sealed partial class YzpCutoverWriteTests
             foreach (var binding in changes.CopyPickerRebindings.Take(SkipLastPickerBinding ?
                 changes.CopyPickerRebindings.Count - 1 : changes.CopyPickerRebindings.Count)
                 .Concat(changes.CustomPickerRebindings.Take(SkipLastCustomPickerBinding ?
-                    changes.CustomPickerRebindings.Count - 1 : changes.CustomPickerRebindings.Count)))
+                    changes.CustomPickerRebindings.Count - 1 : changes.CustomPickerRebindings.Count))
+                .Concat(changes.TemplatePickerRebindings))
             {
                 Write();
                 var row = workingRows[(binding.Table, Id(binding.Id))];
