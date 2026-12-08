@@ -17,6 +17,9 @@ public sealed class YzpCutoverSchemaTests
     private static readonly Lazy<TableSchema[]> PublishedFileTables = new(() =>
         MySqlSchemaPlanner.Compile(PlatformModel(), LegacyDatabase).Tables.Where(table => table.Name.StartsWith("yz_file_", StringComparison.Ordinal)).ToArray());
 
+    private static readonly Lazy<TableSchema> PublishedLoginAuditTable = new(() =>
+        MySqlSchemaPlanner.Compile(PlatformModel(), LegacyDatabase).Tables.Single(table => table.Name == "yz_manager_log"));
+
     /// <summary>用实际发布模型编译差异。旧表及其额外业务字段不进入变更清单。</summary>
     [Fact]
     public void Legacy_snapshot_reports_only_the_known_foundation_gaps()
@@ -431,6 +434,22 @@ public sealed class YzpCutoverSchemaTests
                 Assert.Contains(new YzpCutoverSchemaCommand.Change("widenColumn", table, column, "datetime", "datetime(6)"), changes);
     }
 
+    /// <summary>老库缺登录日志表时按随包定义补建，现有主键不兼容时阻止升级。</summary>
+    [Fact]
+    public void Legacy_login_audit_preview_creates_missing_table_and_rejects_invalid_primary_key()
+    {
+        var legacy = Legacy();
+        var physical = PlatformModel();
+        var missing = Snapshot(legacy.Schema.Tables.Where(table => table.Name != "yz_manager_log").ToArray());
+        var plan = YzpCutoverSchemaCommand.Build(missing, physical);
+        Assert.Contains(new("createTable", "yz_manager_log", null, null, null), plan.Changes);
+
+        var invalid = Snapshot(legacy.Schema.Tables.Select(table => table.Name == "yz_manager_log"
+            ? table with { Columns = table.Columns.Select(column => column.Name == "id" ? column with { StoreType = "int" } : column).ToArray() }
+            : table).ToArray());
+        Assert.Contains("yz_manager_log", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(invalid, physical)).Message);
+    }
+
     /// <summary>旧库没有文件表时直接按发行结构建表，有旧表时只补明确的列。</summary>
     [Fact]
     public void Legacy_file_structure_supports_both_preexisting_tables_and_new_installation()
@@ -460,6 +479,7 @@ public sealed class YzpCutoverSchemaTests
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true),
             new("permission_values", "longtext", true)),
         RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),
+        PublishedLoginAuditTable.Value,
         RowTable("config_column", new ColumnSchema("config_table_id", "bigint", true), new("yz_project_id", "bigint", true),
             new("is_copy", "varchar(50)", true), new("control_width", "varchar(50)", true),
             new("link_config_table_id", "bigint", true), new("link_config_page_id", "bigint", true),

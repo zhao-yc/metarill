@@ -30,11 +30,14 @@ public static partial class YzpCutoverSchema
         ("config_table", "sql"), ("config_table", "sql_grid"), ("config_table", "sql_more"), ("config_table", "where_sql"),
         ("yz_role_permission", "permission_values"),
     ];
-    private static readonly (string Table, string[] Columns)[] FileColumns =
+    private const string LoginAuditTable = "yz_manager_log";
+    private static readonly (string Table, string[] Columns)[] CompatibilityColumns =
     [
         ("yz_file_library", ["name", "content_type", "size", "storage_key", "owner_id", "sha256", "upload_expires_at", "insert_user_name", "update_user_name"]),
         ("yz_file_library_folder", ["parent_folder_id", "owner_id", "insert_user_name", "update_user_name"]),
         ("yz_file_ref", ["page_id", "record_id", "field_name", "insert_user_name", "update_user_name"]),
+        (LoginAuditTable, ["name", "detail", "ip", "yz_manager_id", "yz_manager_name", "action_type", "execute_result",
+            "delete_no", "insert_time", "update_time"]),
     ];
     private static readonly (string Table, string[] Columns)[] CutoverColumns =
     [
@@ -59,7 +62,7 @@ public static partial class YzpCutoverSchema
 
     public static IReadOnlyList<string> TableNames { get; } = Array.AsReadOnly<string>(
         ["config_first_menu", "config_second_menu", .. CutoverColumns.Select(item => item.Table),
-            .. FoundationTables, .. FileColumns.Select(item => item.Table)]);
+            .. FoundationTables, .. CompatibilityColumns.Select(item => item.Table)]);
 
     public sealed record Change(string Kind, string Table, string? Column, string? From, string? To);
     public sealed record Inspection(string Database, string SnapshotFingerprint, string PlatformSchemaFingerprint, IReadOnlyList<Change> Changes);
@@ -107,27 +110,34 @@ public static partial class YzpCutoverSchema
             desired.Add(expected);
             statements.AddRange(difference);
         }
-        foreach (var (table, columns) in FileColumns)
+        foreach (var (table, columns) in CompatibilityColumns)
         {
             var model = models[table];
+            var description = table == LoginAuditTable ? "登录审计" : "文件库";
             if (actualTables.TryGetValue(table, out var existing) && existing.Name != table)
-                throw new InvalidOperationException($"物理表 {existing.Name} 与文件库表 {table} 存在大小写冲突。");
-            // 已有文件继续保留原列。新别名先可空，避免结构应用时用空值或默认值代替原资产。
+                throw new InvalidOperationException($"物理表 {existing.Name} 与{description}表 {table} 存在大小写冲突。");
+            if (table == LoginAuditTable && existing is not null &&
+                (RequiredColumn(existing, "id") is not { StoreType: "bigint", PrimaryKey: true, Nullable: false, Generated: false } ||
+                    existing.Columns.Count(column => column.PrimaryKey) != 1))
+                throw new InvalidOperationException($"旧登录审计表 {table} 需要保留唯一的 BIGINT 主键 id。");
+            // 兼容旧表的历史文件和审计数据。新增列先允许空值，旧列的合法扩宽在统一步骤完成。
             var target = existing is null ? model : new TableSchema(table, columns.Select(column =>
             {
                 var expected = RequiredColumn(model, column);
                 var stored = existing.Columns.SingleOrDefault(candidate => candidate.Name == column);
                 if (stored is null) return expected with { Nullable = true };
-                var expandable = AuditNameColumns.Contains(column) || (table, column) == LegacyFileDisplayName;
-                if (stored.Generated || stored.PrimaryKey || stored.StoreType != expected.StoreType &&
-                    !(expandable && TryVarcharLength(stored.StoreType, out _) && TryVarcharLength(expected.StoreType, out _)))
-                    throw new InvalidOperationException($"文件库字段 {table}.{column} 与发布模型有差异，需先核对。");
+                var expandableText = (AuditNameColumns.Contains(column) || (table, column) == LegacyFileDisplayName) &&
+                    TryVarcharLength(stored.StoreType, out _) && TryVarcharLength(expected.StoreType, out _);
+                var expandableTime = IsCutoverDateTime(table, column) &&
+                    DatetimePrecision(stored.StoreType) >= 0 && DatetimePrecision(expected.StoreType) >= 0;
+                if (stored.Generated || stored.PrimaryKey || stored.StoreType != expected.StoreType && !expandableText && !expandableTime)
+                    throw new InvalidOperationException($"{description}字段 {table}.{column} 与发布模型有差异，需先核对。");
                 return stored;
             }).ToArray());
             foreach (var change in Compare(target))
             {
                 if (change.Kind != (existing is null ? "createTable" : "addColumn"))
-                    throw new InvalidOperationException($"文件库表 {table} 需要单独核对已有结构。");
+                    throw new InvalidOperationException($"{description}表 {table} 需要单独核对已有结构。");
                 changes.Add(new(change.Kind, table, change.Column, null,
                     change.Column is null ? null : RequiredColumn(target, change.Column).StoreType));
                 statements.Add(change);

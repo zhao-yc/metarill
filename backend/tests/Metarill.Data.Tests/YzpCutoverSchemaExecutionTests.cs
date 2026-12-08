@@ -225,6 +225,29 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
     }
 
+    /// <summary>接管保留原失败日志的审计值和列属性，并补齐当前写入依赖的字段。</summary>
+    [Fact]
+    public async Task Yzp_cutover_preserves_existing_login_audit_and_upgrades_its_write_shape()
+    {
+        var fixture = new CutoverFixture();
+        fixture.UseLegacyLoginAuditShape();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var changes = review.Plan.Changes.Where(change => change.Table == "yz_manager_log").ToArray();
+        var additions = Assert.Single(changes, change => change.Kind == "addColumn");
+        Assert.Equal("execute_result", additions.Column);
+        foreach (var field in new[] { "delete_no", "insert_time", "update_time" })
+        {
+            var change = Assert.Single(changes, change => change.Column == field);
+            Assert.Equal($"ALTER TABLE `yz_manager_log` MODIFY COLUMN `{field}` datetime(6) DEFAULT NULL", change.Sql);
+        }
+        Assert.Equal(4, changes.Length);
+        Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
+        Assert.Contains("`legacy_detail` text", fixture.Definition("yz_manager_log"));
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
     /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
     [Fact]
     public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
@@ -456,7 +479,39 @@ public sealed partial class DescendingIndexSchemaTests
             AddButtonType(textButtonType);
             AddPlatformReferences(textPlatformReferences);
             AddFileTables(legacyFileSchema);
+            AddLoginAuditTable();
             AddColumnOptions(integerColumnOptions);
+        }
+
+        private void AddLoginAuditTable()
+        {
+            Published.ConfigTables.Add(new() { Id = "yz_manager_log", TableName = "yz_manager_log" });
+            Field("yz_manager_log", "id", "int64", required: true);
+            foreach (var (column, logicalType, length, physicalType) in new[]
+            {
+                ("name", "string", "200", "varchar(200)"), ("detail", "string", "longtext", "longtext"),
+                ("ip", "string", "50", "varchar(50)"), ("yz_manager_name", "string", "50", "varchar(50)"),
+                ("yz_manager_id", "int64", "", "bigint"), ("action_type", "int32", "", "int"),
+                ("execute_result", "int32", "", "int"),
+                ("delete_no", "datetime", "", "datetime(6)"), ("insert_time", "datetime", "", "datetime(6)"),
+                ("update_time", "datetime", "", "datetime(6)")
+            })
+            {
+                Field("yz_manager_log", column, logicalType, length: length);
+                tables["yz_manager_log"].Add(new(column, physicalType));
+            }
+        }
+
+        internal void UseLegacyLoginAuditShape()
+        {
+            var fields = tables["yz_manager_log"];
+            fields.RemoveAll(column => column.Name is "delete_no" or "insert_time" or "update_time" or "execute_result");
+            foreach (var column in new[] { "delete_no", "insert_time", "update_time" })
+            {
+                fields.Add(new(column, "datetime", ExplicitNullDefault: true));
+                legacyAuditTimeColumns.Add(("yz_manager_log", column));
+            }
+            fields.Add(new("legacy_detail", "text"));
         }
 
         private void AddFileTables(bool legacy)

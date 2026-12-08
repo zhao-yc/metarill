@@ -11,7 +11,7 @@ public static partial class YzpCutoverSchema
     [
         "config_button", "config_child", "config_column", "config_index", "config_index_column", "config_page",
         "config_page_column", "config_table", "yz_admin_type", "yz_file_library", "yz_file_library_folder", "yz_file_ref",
-        "yz_manager", "yz_role", "yz_role_permission",
+        "yz_manager", "yz_role", "yz_role_permission", LoginAuditTable,
     ];
 
     /// <summary>账号登录时间窗和密码修改时间同样按旧库的固定字段接管。</summary>
