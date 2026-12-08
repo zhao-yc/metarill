@@ -227,11 +227,16 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
                 return CompatibilityButtonPolicy.DetailLayoutNavigation(id);
             }, cancellationToken);
         }
-        // 索引管理沿用原打开入口的空标识及失效表回执，项目归属仍由统一导航守卫核验。
-        var opensIndexes = action.Operation == "indexes";
-        if (opensIndexes && string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException("配置表ID不能为空");
+        // 按原工作台区分空标识；项目归属仍由统一导航守卫核验。
+        var missingTableIdMessage = action.Operation switch
+        {
+            "indexes" => "配置表ID不能为空",
+            "joins" => ConfigurationActionsBusiness.TableNotFound,
+            _ => null
+        };
+        if (missingTableIdMessage is not null && string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException(missingTableIdMessage);
         var entity = await RequireRowAsync(action.EntityTable, CompatibilityButtonPolicy.RequireId(entityId ?? ""), cancellationToken,
-            originalMissingMessage: opensIndexes ? ConfigurationActionsBusiness.TableNotFound : null);
+            originalMissingMessage: missingTableIdMessage is null ? null : ConfigurationActionsBusiness.TableNotFound);
         // 关联配置表也重新读库；实体自身项目正确不代表其关联主键可信。
         Dictionary<string, object?>? parent = null;
         if (action.EntityTable is "config_page" or "config_column") parent = await RequireRowAsync("config_table", CompatibilityButtonPolicy.RequireId(SqlRowStore.Text(entity, "config_table_id")), cancellationToken);

@@ -9,6 +9,9 @@ namespace Metarill.Api.Tests;
 
 public sealed class JoinColumnWorkbenchHttpTests
 {
+    private const string Open = "/api/admin/custom/config_table/add_join_columns";
+    private const string Execute = "/api/admin/sys/config_button/execute";
+    private const string OpenButton = "2062356006758912000";
     private const string Candidates = "/api/admin/custom/config_table/join_column_candidates";
     private const string Save = "/api/admin/custom/config_table/save_join_columns";
     private const long Source = 9007199254742101;
@@ -18,6 +21,35 @@ public sealed class JoinColumnWorkbenchHttpTests
     private const long Relation = 9007199254742111;
     private const long First = 9007199254742112;
     private const long Second = 9007199254742113;
+
+    /// <summary>原按钮和直调入口都用已保存的活动表打开工作台，失效来源返回原提示。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Opening_join_workbench_uses_original_table_response(bool central) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            fixture.Add("config_button", ("id", long.Parse(OpenButton)), ("config_page_id", 6191083005411328L),
+                ("action_type", 1), ("sql", Open[4..]), ("yz_project_id", long.Parse(fixture.PlatformProject)));
+            fixture.Provider.AcquireLease = _ => new PlatformWebRealmTestHost.OfflineButtonLease();
+
+            Task<JsonElement> Navigate(string? target) => central
+                ? Post(client, fixture.Token, Execute, new { buttonId = OpenButton, entityId = target })
+                : Post(client, fixture.Token, target is null ? Open : Open + "?id=" + Uri.EscapeDataString(target), null);
+
+            foreach (var invalid in new[] { null, " ", Deleted.ToString(), (Source + 98).ToString() })
+                AssertError(await Navigate(invalid), "配置表不存在");
+            AssertError(await Navigate("not-a-record"), "请先保存对象，标识不能为空或无效。");
+            AssertError(await Navigate(Foreign.ToString()), "无权执行此操作。");
+            var result = await Navigate(Source.ToString());
+            Assert.Equal(200, result.GetProperty("code").GetInt32());
+            var data = result.GetProperty("data");
+            Assert.Equal("path", data.GetProperty("type").GetString());
+            Assert.Equal("/pages/custom/add_join_columns?config_table_id=" + Source, data.GetProperty("path").GetString());
+            Assert.DoesNotContain(fixture.Provider.Commands, sql =>
+                sql.StartsWith("INSERT INTO ", StringComparison.Ordinal) || sql.StartsWith("UPDATE ", StringComparison.Ordinal));
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>空请求保留表标识提示，缺失表、软删表及其他项目同样按当前项目拒绝。</summary>
     [Fact]
