@@ -11,17 +11,20 @@ namespace Metarill.Generation.Tests;
 public sealed class CrossTableExcelApplicationPreparationTests
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    /// <summary>八组所有权/ID/物理结构固定且每组带实际导入导出；元数据原对象不被修改。</summary>
+    /// <summary>八组矩阵通过公开完整包检查；旧准备流程关闭操作的基底仍保留相同物理结构。</summary>
     [Fact]
-    public void Matrix_has_one_realm_eight_sources_and_only_known_pending_excel_gaps()
+    public void Matrix_has_one_realm_eight_sources_and_no_publication_gaps()
     {
         var catalog=CrossTableExcelNativePreparation.Catalog();var before=JsonSerializer.Serialize(catalog,Json);
         var proof=CrossTableExcelApplicationPreparer.RequireCurrent(catalog,CrossTableExcelNativePreparation.RootNamespace);
         Assert.Equal(32,catalog.ConfigTables.Count);Assert.Equal(32,catalog.ConfigPages.Count);Assert.Equal(8,catalog.ConfigPages.Count(page=>page.IsImport==1));Assert.Equal(8,catalog.ConfigColumns.Count(column=>column.ControlKind=="FileLibrary"));
-        Assert.Equal(44,FreshInstallConfiguration.ExpectedFullTableCount(catalog));Assert.NotEmpty(proof.Gaps);Assert.Empty(GenerationCapabilityAudit.Collect(GenerationModel.Create(proof.Baseline,CrossTableExcelNativePreparation.RootNamespace)));
+        Assert.Equal(44,FreshInstallConfiguration.ExpectedFullTableCount(catalog));
+        Assert.Empty(proof.Gaps);
+        Assert.Empty(GenerationCapabilityAudit.Collect(GenerationModel.Create(proof.Baseline,CrossTableExcelNativePreparation.RootNamespace)));
+        Assert.DoesNotContain(proof.Baseline.ConfigPages, page => page.IsImport == 1 || page.IsExport == 1);
         Assert.Equal(MySqlSchemaPlanner.Fingerprint(MySqlSchemaPlanner.Compile(catalog,"offline")),MySqlSchemaPlanner.Fingerprint(MySqlSchemaPlanner.Compile(proof.Baseline,"offline")));
+        new FrontendPackager().Validate(catalog);
         Assert.Equal(before,JsonSerializer.Serialize(catalog,Json));
-        Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
     }
     /// <summary>业务JSON标记不豁免其它坏链/身份归属/自定义控件/外部菜单；失败不创建输出。</summary>
     [Theory][InlineData("bad-chain")][InlineData("target-project")][InlineData("custom")][InlineData("external-menu")]
@@ -53,11 +56,12 @@ public sealed class CrossTableExcelApplicationPreparationTests
         {
             var result=new CrossTableExcelApplicationPreparer().Prepare(catalog,output,CrossTableExcelNativePreparation.RootNamespace,source);
             var repeated=Path.Combine(root,"repeated");new CrossTableExcelApplicationPreparer().Prepare(catalog,repeated,CrossTableExcelNativePreparation.RootNamespace,source);
-            Assert.Equal(Snapshot(output),Snapshot(repeated));Assert.NotEmpty(result.RedactedPaths);Assert.NotEmpty(result.BackendGaps);
+            Assert.Equal(Snapshot(output),Snapshot(repeated));Assert.NotEmpty(result.RedactedPaths);Assert.Empty(result.BackendGaps);
             Assert.Throws<NotSupportedException>(()=>((IList<string>)result.Files).Add("未知文件"));
             Assert.False(File.Exists(Path.Combine(output,".metarill-package.json")));
             using var marker=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,CrossTableExcelApplicationPreparer.Marker)));
             var state=marker.RootElement;Assert.False(state.GetProperty("readyForPublication").GetBoolean());Assert.Equal("web-database-v1",state.GetProperty("authenticationProfile").GetString());
+            Assert.Empty(state.GetProperty("backendGaps").EnumerateArray());
             Assert.Equal(result.MetadataSha256,state.GetProperty("metadataSha256").GetString());
             foreach(var file in state.GetProperty("files").EnumerateArray())Assert.Equal(file.GetProperty("sha256").GetString(),Hash(File.ReadAllBytes(CSharpGenerator.SafePath(output,file.GetProperty("path").GetString()!))));
             var bytes=File.ReadAllBytes(Path.Combine(output,"backend/metadata/project.json"));Assert.Equal(Hash(bytes),state.GetProperty("securityCatalogSha256").GetString());
@@ -72,8 +76,22 @@ public sealed class CrossTableExcelApplicationPreparationTests
             var baseline=CrossTableExcelApplicationPreparer.RequireCurrent(actual,CrossTableExcelNativePreparation.RootNamespace).Baseline;
             var target=Path.Combine(root,"ordinary-target");new ApplicationPackager().Create(baseline,target,CrossTableExcelNativePreparation.RootNamespace,source);
             var targetBefore=Snapshot(target);
-            Assert.ThrowsAny<Exception>(()=>new LocalGenerationUpdater().Preview(target,output,["generate-project-config","sync-runtime","generate-all-page"]));
+            var updater = new LocalGenerationUpdater();
+            string[] actions = ["generate-project-config", "sync-runtime", "generate-all-page"];
+            var rejected = Assert.Throws<InvalidOperationException>(() => updater.Preview(target, output, actions));
+            Assert.Contains(".metarill-package.json", rejected.Message, StringComparison.Ordinal);
             Assert.Equal(targetBefore,Snapshot(target));
+            // 同一份八模型元数据走公开打包器时有正式清单，也能作为普通更新候选。
+            var publishedRoot = Path.Combine(root, "published");
+            var published = new ApplicationPackager().Create(actual, publishedRoot, CrossTableExcelNativePreparation.RootNamespace, source);
+            Assert.Equal(ApplicationPackageMode.FullApplication, published.Mode);
+            Assert.True(published.FrontendIncluded);
+            Assert.Equal(result.MetadataSha256, published.MetadataSha256);
+            Assert.False(File.Exists(Path.Combine(publishedRoot, CrossTableExcelApplicationPreparer.Marker)));
+            using var publicMarker = JsonDocument.Parse(File.ReadAllText(Path.Combine(publishedRoot, ".metarill-package.json")));
+            Assert.Equal("web-database-v1", publicMarker.RootElement.GetProperty("authenticationProfile").GetString());
+            Assert.True(updater.Preview(target, publishedRoot, actions).CanApply);
+            Assert.Equal(targetBefore, Snapshot(target));
             var generated=Path.Combine(output,"backend/generated");
             foreach(var file in Directory.GetFiles(Path.Combine(generated,"frontend/pages"),"*.vue",SearchOption.AllDirectories))
                 Assert.Equal(Text(file),Text(Path.Combine(output,"frontend/pages",Path.GetRelativePath(Path.Combine(generated,"frontend/pages"),file))));
@@ -104,7 +122,6 @@ public sealed class CrossTableExcelApplicationPreparationTests
             await File.AppendAllTextAsync(hand,"\n// 验收准备必须保护的手写扩展。\n");var retained=await File.ReadAllBytesAsync(hand);
             new CSharpGenerator().Generate(actual,generated,CrossTableExcelNativePreparation.RootNamespace);Assert.Equal(retained,await File.ReadAllBytesAsync(hand));
             Assert.Throws<InvalidOperationException>(()=>new CrossTableExcelApplicationPreparer().Prepare(catalog,output,CrossTableExcelNativePreparation.RootNamespace,source));Assert.Equal(retained,await File.ReadAllBytesAsync(hand));
-            Assert.Throws<InvalidOperationException>(()=>new ApplicationPackager().Create(actual,Path.Combine(root,"not-published"),CrossTableExcelNativePreparation.RootNamespace,source));Assert.False(Directory.Exists(Path.Combine(root,"not-published")));
         }
         finally{if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }
