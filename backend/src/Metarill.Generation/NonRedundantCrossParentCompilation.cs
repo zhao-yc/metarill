@@ -56,10 +56,12 @@ internal static class NonRedundantCrossParentCompilation
 
     /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
     internal static bool SharesInt32Parent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage)
+        TableModel target,PageModel targetPage,bool allowGlobalStoredSingleSource=false)
     {
-        if(source.IsGlobal||target.IsGlobal&&!IsGlobalSparseInt32Dictionary(model,target,targetPage)&&
-            StoredInt32Dictionary(model,target,targetPage) is null)return false;
+        var globalSparseDictionary=IsGlobalSparseInt32Dictionary(model,target,targetPage);
+        if(source.IsGlobal&&!(allowGlobalStoredSingleSource&&globalSparseDictionary&&
+            GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,source.Source))||
+            target.IsGlobal&&!globalSparseDictionary&&StoredInt32Dictionary(model,target,targetPage) is null)return false;
         var sourceIdentity=Identity(source,sourcePage);
         return sourceIdentity is not null&&sourceIdentity==Identity(target,targetPage);
 

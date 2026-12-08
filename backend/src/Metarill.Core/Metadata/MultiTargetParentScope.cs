@@ -473,9 +473,13 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
         var projectMultiSource=projectSource&&relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase";
-        var globalProjectChoiceSource=!Global&&globalDictionary&&!GlobalCrossTableTarget.Declared(source)&&
-            source.YzProjectId==catalog.YzProjectId&&(single&&relation.ControlKind is ("List" or "SelectPage")||
-                relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase"));
+        // 全局冗余单值来源只有逐页限定实际项目，才能与精确字典共享已存的 INT 祖先。
+        var projectBoundGlobalSingle=single&&relation.ControlKind is ("List" or "SelectPage")&&
+            targetTable is {IsRongyu:0}&&GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source);
+        var globalProjectChoiceSource=!Global&&globalDictionary&&source.YzProjectId==catalog.YzProjectId&&
+            (projectBoundGlobalSingle||!GlobalCrossTableTarget.Declared(source)&&
+                (single&&relation.ControlKind is ("List" or "SelectPage")||
+                    relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase")));
         var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalProjectChoiceSource)&&
             Logical&&targetTable is {IsRongyu:0}&&LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate
             ?alternate:null;

@@ -565,10 +565,29 @@ public sealed class TextCascadeParentRelationTests
     [InlineData(0,1,true)]
     [InlineData(1,0,true)]
     [InlineData(1,1,true)]
-    public async Task Global_cross_business_parent_scopes_original_single_choices(int sourceStorage,int targetStorage,bool textParent)
+    public Task Global_cross_business_parent_scopes_original_single_choices(int sourceStorage,int targetStorage,bool textParent)=>
+        VerifyGlobalCrossBusinessParentSingleChoices(sourceStorage,targetStorage,textParent,globalSource:false);
+
+    /// <summary>全局来源的原下拉与选档沿持久业务父和实际行项目编译完整包。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Global_stored_single_shares_cross_business_parent(bool textParent)=>
+        VerifyGlobalCrossBusinessParentSingleChoices(1,0,textParent,globalSource:true);
+
+    /// <summary>同一全局冗余业务来源可以追加并沿原列表导出。</summary>
+    [Fact]
+    public Task Global_stored_single_int32_source_appends_and_exports_list()=>
+        VerifyGlobalCrossBusinessParentSingleChoices(1,0,textParent:false,globalSource:true,append:true);
+
+    private static async Task VerifyGlobalCrossBusinessParentSingleChoices(int sourceStorage,int targetStorage,bool textParent,
+        bool globalSource,bool append=false)
     {
-        var catalog=SingleChoiceCrossParentCatalog(sourceStorage==0?"OnlyNew":"OverWriteByFirstColumn",
-            sourceStorage==0?"list":"edit",sourceStorage,targetStorage,textParent);
+        var overwrite=sourceStorage==1&&!append;
+        var catalog=SingleChoiceCrossParentCatalog(overwrite?"OverWriteByFirstColumn":"OnlyNew",
+            overwrite?"edit":"list",sourceStorage,targetStorage,textParent);
+        // 来源记录也限定实际项目，字典精确权限依然只作用于字典页。
+        if(globalSource)UseGlobalSingleSource(catalog);
         ConfigureProjectGlobalExactMultiDictionary(catalog,"81");
         ConfigureProjectGlobalExactMultiDictionary(catalog,"82");
         var model=GenerationModel.Create(catalog,"Example.GlobalCrossSingleChoices");
@@ -614,7 +633,7 @@ public sealed class TextCascadeParentRelationTests
             var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
             Assert.Contains(":parent_id=\"parent_id\"",detail);
             Assert.Contains("Export201Async",service);
-            Assert.Equal(sourceStorage==1,service.Contains("PageImportError.MissingOverwriteKey",StringComparison.Ordinal));
+            Assert.Equal(overwrite,service.Contains("PageImportError.MissingOverwriteKey",StringComparison.Ordinal));
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
@@ -640,6 +659,9 @@ public sealed class TextCascadeParentRelationTests
                 sql=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
             }
             var from=Assert.IsType<string>(sql.GetType().GetProperty("From",flags)!.GetValue(sql));
+            if(globalSource)
+                Assert.Contains("b.`yz_project_id`=@project_scope_number",
+                    Assert.IsType<string>(sql.GetType().GetProperty("Scope",flags)!.GetValue(sql)));
             if(targetStorage==1)Assert.DoesNotContain("single_parent_",from);
             var expressions=names.Select(name=>Assert.IsType<string>(sql.GetType().GetMethod("Expression",flags)!.Invoke(sql,[name])));
             var query=from+string.Join("\n",expressions);
@@ -905,6 +927,34 @@ public sealed class TextCascadeParentRelationTests
             Assert.True(error is NotSupportedException or InvalidOperationException,error.Message);
             Assert.Contains("父",error.Message);
         }
+    }
+
+    /// <summary>全局冗余来源漏掉实际项目范围时，不能编译候选或名称回填。</summary>
+    [Theory]
+    [InlineData("700","81")]
+    [InlineData("702","82")]
+    public void Global_stored_single_int32_source_requires_project_scope(string fieldId,string targetId)
+    {
+        var catalog=SingleChoiceCrossParentCatalog("OnlyNew","list",sourceStorage:1);
+        UseGlobalSingleSource(catalog);
+        ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.WhereSql="country_id=@parent_id";
+        var source=catalog.ConfigTables.Single(item=>item.Id=="2");
+        var target=catalog.ConfigTables.Single(item=>item.Id==targetId);
+        var field=catalog.ConfigColumns.Single(item=>item.Id==fieldId);
+        var error=Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCached(catalog,source,field,target));
+        Assert.Contains("父",error.Message);
+    }
+
+    /// <summary>发布全局业务来源，但保留由当前身份限定的实际行项目。</summary>
+    private static void UseGlobalSingleSource(MetadataCatalog catalog)
+    {
+        var source=catalog.ConfigTables.Single(table=>table.Id=="2");
+        source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        if(!page.WhereSql.Contains("yz_project_id=@current_yz_project_id",StringComparison.Ordinal))
+            page.WhereSql="yz_project_id=@current_yz_project_id AND "+page.WhereSql;
     }
 
     /// <summary>为原下拉与单选发布使用同一项目内业务祖先的独立字典。</summary>
