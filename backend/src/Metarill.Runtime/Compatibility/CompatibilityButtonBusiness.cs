@@ -227,7 +227,11 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
                 return CompatibilityButtonPolicy.DetailLayoutNavigation(id);
             }, cancellationToken);
         }
-        var entity = await RequireRowAsync(action.EntityTable, CompatibilityButtonPolicy.RequireId(entityId ?? ""), cancellationToken);
+        // 索引管理沿用原打开入口的空标识及失效表回执，项目归属仍由统一导航守卫核验。
+        var opensIndexes = action.Operation == "indexes";
+        if (opensIndexes && string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException("配置表ID不能为空");
+        var entity = await RequireRowAsync(action.EntityTable, CompatibilityButtonPolicy.RequireId(entityId ?? ""), cancellationToken,
+            originalMissingMessage: opensIndexes ? ConfigurationActionsBusiness.TableNotFound : null);
         // 关联配置表也重新读库；实体自身项目正确不代表其关联主键可信。
         Dictionary<string, object?>? parent = null;
         if (action.EntityTable is "config_page" or "config_column") parent = await RequireRowAsync("config_table", CompatibilityButtonPolicy.RequireId(SqlRowStore.Text(entity, "config_table_id")), cancellationToken);
@@ -248,6 +252,12 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     }
 
     /// <summary>基础设施查询只使用明确主键，逻辑删除记录由仓储自动排除。</summary>
-    private async Task<Dictionary<string, object?>> RequireRowAsync(string table, string id, CancellationToken cancellationToken) =>
-        (await store.ReadAsync(table, new Dictionary<string, object?> { ["id"] = long.Parse(id) }, cancellationToken)).SingleOrDefault() ?? throw new InvalidOperationException("按钮或配置对象不存在，可能已被删除。");
+    private async Task<Dictionary<string, object?>> RequireRowAsync(string table, string id, CancellationToken cancellationToken,
+        string? originalMissingMessage = null)
+    {
+        var row = (await store.ReadAsync(table, new Dictionary<string, object?> { ["id"] = long.Parse(id) }, cancellationToken)).SingleOrDefault();
+        if (row is not null) return row;
+        if (originalMissingMessage is not null) throw new BusinessRuleException(originalMissingMessage);
+        throw new InvalidOperationException("按钮或配置对象不存在，可能已被删除。");
+    }
 }

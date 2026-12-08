@@ -11,6 +11,9 @@ public sealed class IndexWorkbenchHttpTests
     private const string SnapshotRoute = "/api/admin/custom/config_table/index_config";
     private const string SaveRoute = "/api/admin/custom/config_table/save_indexes";
     private const string DeleteRoute = "/api/admin/custom/config_table/delete_index";
+    private const string OpenRoute = "/api/admin/custom/config_table/config_indexes";
+    private const string Execute = "/api/admin/sys/config_button/execute";
+    private const string OpenButton = "2076978804953321472";
     private const long Table = 9007199254744100;
     private const long Index = 9007199254744101;
     private const long FirstField = 9007199254744102;
@@ -18,6 +21,55 @@ public sealed class IndexWorkbenchHttpTests
     private const long FirstColumn = 9007199254744104;
     private const long SecondColumn = 9007199254744105;
     private static readonly DateTime OldAudit = new(2020, 1, 2);
+
+    /// <summary>从原直调或中央按钮打开索引工作台时，保留来源提示和正常导航。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Opening_workbench_preserves_original_source_messages_and_path(bool central) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var leases = new List<PlatformWebRealmTestHost.OfflineButtonLease>();
+            fixture.Provider.AcquireLease = _ =>
+            {
+                var lease = new PlatformWebRealmTestHost.OfflineButtonLease();
+                leases.Add(lease);
+                return lease;
+            };
+            fixture.Add("config_button", ("id", long.Parse(OpenButton)), ("config_page_id", 6191083005411328L),
+                ("action_type", 1), ("sql", OpenRoute[4..]), ("yz_project_id", long.Parse(fixture.PlatformProject)));
+            const string deleted = "9007199254744106";
+            const string foreign = "9007199254744108";
+            fixture.Add("config_table", ("id", long.Parse(deleted)), ("yz_project_id", long.Parse(fixture.PlatformProject)),
+                ("delete_no", OldAudit));
+            fixture.Add("config_table", ("id", long.Parse(foreign)), ("yz_project_id", 9007199254744109L));
+
+            Task<JsonElement> Open(string id) => central
+                ? Post(client, fixture.Token, Execute, new { buttonId = OpenButton, entityId = id })
+                : Post(client, fixture.Token, OpenRoute + "?id=" + Uri.EscapeDataString(id), null);
+
+            async Task CheckFailure(string id, string message)
+            {
+                var result = await Open(id);
+                Assert.Equal(500, result.GetProperty("code").GetInt32());
+                Assert.Equal(message, result.GetProperty("msg").GetString());
+                Assert.Equal(JsonValueKind.Null, result.GetProperty("data").ValueKind);
+            }
+
+            await CheckFailure("", "配置表ID不能为空");
+            await CheckFailure(" ", "配置表ID不能为空");
+            await CheckFailure(deleted, "配置表不存在");
+            await CheckFailure("9007199254744107", "配置表不存在");
+            await CheckFailure(foreign, "无权执行此操作。");
+            var navigation = Data(await Open(Table.ToString()));
+            Assert.Equal("path", navigation.GetProperty("type").GetString());
+            Assert.Equal("/pages/custom/config_indexes?config_table_id=" + Table, navigation.GetProperty("path").GetString());
+            Assert.Equal(2, leases.Count);
+            Assert.All(leases, lease => Assert.True(lease.Released));
+            Assert.DoesNotContain(fixture.Provider.Commands, sql =>
+                sql.StartsWith("INSERT INTO ", StringComparison.Ordinal) || sql.StartsWith("UPDATE ", StringComparison.Ordinal));
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>原索引工作台三个动作均把无正文或空标识作为页面业务错误。</summary>
     [Theory]
