@@ -767,9 +767,25 @@ public sealed class TextCascadeParentRelationTests
     [InlineData(0,1,true)]
     [InlineData(1,0,true)]
     [InlineData(1,1,true)]
-    public async Task Alternate_global_cross_single_dictionary_uses_the_source_page(int sourceStorage,int targetStorage,bool textParent)
+    public Task Alternate_global_cross_single_dictionary_uses_the_source_page(int sourceStorage,int targetStorage,bool textParent)=>
+        VerifyAlternateGlobalCrossSingles(sourceStorage,targetStorage,textParent,globalSource:false);
+
+    /// <summary>全局业务页按本行项目限定来源，并按实际页选择同父全局备用字典。</summary>
+    [Theory]
+    [InlineData(0,0,false)]
+    [InlineData(0,1,false)]
+    [InlineData(1,0,false)]
+    [InlineData(1,1,false)]
+    [InlineData(0,0,true)]
+    [InlineData(0,1,true)]
+    [InlineData(1,0,true)]
+    [InlineData(1,1,true)]
+    public Task Global_source_uses_alternate_single_cross_dictionary(int sourceStorage,int targetStorage,bool textParent)=>
+        VerifyAlternateGlobalCrossSingles(sourceStorage,targetStorage,textParent,globalSource:true);
+
+    private static async Task VerifyAlternateGlobalCrossSingles(int sourceStorage,int targetStorage,bool textParent,bool globalSource)
     {
-        var catalog=AlternateGlobalCrossSingleCatalog(sourceStorage,targetStorage,textParent);
+        var catalog=AlternateGlobalCrossSingleCatalog(sourceStorage,targetStorage,textParent,globalSource);
         var model=GenerationModel.Create(catalog,"Example.AlternateGlobalCrossSingle");
         var source=model.Tables.Single(table=>table.Source.Id=="2");
         var pages=source.Pages.OrderBy(page=>page.Source.Id,StringComparer.Ordinal).ToArray();
@@ -833,6 +849,9 @@ public sealed class TextCascadeParentRelationTests
             void VerifyStages(object read,int expected)
             {
                 var from=Assert.IsType<string>(read.GetType().GetProperty("From",flags)!.GetValue(read));
+                if(globalSource)
+                    Assert.Contains("b.`yz_project_id`=@project_scope_number",
+                        Assert.IsType<string>(read.GetType().GetProperty("Scope",flags)!.GetValue(read)));
                 var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(read.GetType().GetProperty("Constants",flags)!.GetValue(read));
                 foreach(var name in names)
                 {
@@ -872,10 +891,29 @@ public sealed class TextCascadeParentRelationTests
             RelationCompilation.ForPage(model,page,true,forExcel:true)).Message);
     }
 
+    /// <summary>全局冗余来源只能使用项目条件一致且真实发布的备用页。</summary>
+    [Theory]
+    [InlineData("811","condition")]
+    [InlineData("821","exact")]
+    [InlineData("821","source-project")]
+    public void Global_source_rejects_different_alternate_single_scope(string alternateId,string changed)
+    {
+        var catalog=AlternateGlobalCrossSingleCatalog(1,0,true,globalSource:true);
+        var alternate=catalog.ConfigPages.Single(page=>page.Id==alternateId);
+        if(changed=="condition")alternate.WhereSql=alternate.WhereSql.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        if(changed=="exact")alternate.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("id");
+        if(changed=="source-project")
+            catalog.ConfigPages.Single(page=>page.Id=="202").WhereSql="country_id=@parent_id";
+        var error=Assert.Throws<InvalidOperationException>(()=>GenerationModel.Create(catalog,"Example.GlobalAlternateMismatch"));
+        Assert.Contains(changed=="source-project"?"物理名称副本":"备用字典",error.Message);
+    }
+
     /// <summary>两个原业务页分别选择各自实际的全局精确字典页。</summary>
-    private static MetadataCatalog AlternateGlobalCrossSingleCatalog(int sourceStorage,int targetStorage,bool textParent)
+    private static MetadataCatalog AlternateGlobalCrossSingleCatalog(int sourceStorage,int targetStorage,bool textParent,
+        bool globalSource=false)
     {
         var catalog=SingleChoiceCrossParentCatalog("OnlyNew","list",sourceStorage,targetStorage,textParent);
+        if(globalSource)UseGlobalSingleSource(catalog);
         if(sourceStorage==1&&targetStorage==1)
         {
             // V8 项目含非冗余实体时，List 才以页面覆盖选择固定候选字典。

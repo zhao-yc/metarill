@@ -292,7 +292,8 @@ public static class GlobalSingleRelationTarget
             GlobalCachedRelationSource.RequireCachedSingleSource(catalog,owner,foreign);
             if(project is not null&&owner.Id==target.Id)
                 throw new NotSupportedException("带行项目列的全局缓存要求独立目标表。");
-            var proof=RequirePublishedTarget(catalog,owner,foreign,target,resolving,allowScopedRowProject:true,cacheControl:true);
+            var proof=RequirePublishedTarget(catalog,owner,foreign,target,resolving,allowScopedRowProject:true,
+                cacheControl:true,sourcePage:sourcePage);
             if(project is not null&&!proof.RequiresScopedCache&&!LegacyPlatformCommerce.HasContractProjectReference(owner))
                 GlobalCachedRelationSource.RequireSingle(catalog,owner,foreign);
             return proof;
@@ -657,8 +658,9 @@ public static class GlobalSingleRelationTarget
             if(!independentPages)
                 return fixedList||sourcePage is null?choices.SingleOrDefault()??baseline:selections.GetValueOrDefault(sourcePage.Id,baseline);
 
-            if(cacheControl&&owner.IsRongyu==1&&!GlobalCrossTableTarget.Declared(owner)&&baselinePage is not null&&
-                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,baselinePage))
+            if(cacheControl&&owner.IsRongyu==1&&baselinePage is not null&&
+                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,baselinePage)&&
+                (!GlobalCrossTableTarget.Declared(owner)||GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,owner)))
             {
                 RequireEquivalentCacheDictionaries(catalog,foreign,target,baselinePage,selections,Value("nameField"),resolving);
                 alternateCachePages=choices.Where(id=>id!=baseline).Order(StringComparer.Ordinal).ToArray();

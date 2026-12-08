@@ -6,7 +6,11 @@ using Metarill.Data.Relations;
 namespace Metarill.Generation;
 
 internal sealed record GlobalCachedSourceBinding(TableModel Source,ColumnModel Foreign,TableModel Target,PageModel Page,ColumnModel Name,
-    ColumnModel? Cache,bool ScopedSingle=false,bool FixedPhysicalConstantPage=false);
+    ColumnModel? Cache,bool ScopedSingle=false,bool FixedPhysicalConstantPage=false)
+{
+    /// <summary>共用物理名称副本的备用页已与默认字典核对项目、业务父路径、条件及名称。</summary>
+    internal IReadOnlyList<string> AlternateCachePageIds { get; init; }=[];
+}
 
 /// <summary>验证全局R1下拉及原单选的固定目标页。仅显示业务名称的关系需要物理副本。</summary>
 internal static class GlobalCachedSourceCompilation
@@ -78,7 +82,8 @@ internal static class GlobalCachedSourceCompilation
             }
             var binding=new GlobalCachedSourceBinding(table,foreign,target,
                 target.Pages.Single(page=>page.Source.Id==single.Page.Id),
-                target.Columns.Single(column=>column.Source.Id==single.Name.Id),cache,single.RequiresScopedCache,single.FixedPhysicalConstantPage);
+                target.Columns.Single(column=>column.Source.Id==single.Name.Id),cache,single.RequiresScopedCache,single.FixedPhysicalConstantPage)
+                {AlternateCachePageIds=single.AlternateCachePageIds};
             foreach(var field in model.Catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Source.Id))
                 RequireSameTarget(model,binding,field);
             result.Add(binding);
@@ -134,7 +139,8 @@ internal static class GlobalCachedSourceCompilation
                 var sourcePage=binding.Source.Pages.Single(page=>page.Source.Id==field.ConfigPageId);
                 var proof=GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,binding.Source.Source,
                     foreign.Source,binding.Target.Source,sourcePage.Source);
-                if(proof.Page.Id==binding.Page.Source.Id)return;
+                if(proof.Page.Id==binding.Page.Source.Id||
+                    binding.AlternateCachePageIds.Contains(proof.Page.Id,StringComparer.Ordinal))return;
             }
         }
 
@@ -142,6 +148,9 @@ internal static class GlobalCachedSourceCompilation
         {
             var baseline=SelectionControlDefinition.Resolve(foreign,null) with{PageId=binding.Page.Source.Id};
             var effective=SelectionControlDefinition.Resolve(foreign,field);
+            // 实际选档页仍由生成入口授权。范围等价的备用页共用原名称副本。
+            if(binding.AlternateCachePageIds.Contains(effective.PageId,StringComparer.Ordinal))
+                effective=effective with{PageId=baseline.PageId};
             using var document=JsonDocument.Parse(overlay);
             var definition=document.RootElement;
             bool Matches(string key,string expected)=>!definition.TryGetProperty(key,out var value)||
