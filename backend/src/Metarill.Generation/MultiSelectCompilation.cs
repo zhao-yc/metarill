@@ -201,10 +201,14 @@ internal static class MultiSelectCompilation
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
             // 冗余回填沿默认页，实时读取沿实际页。两种模式均须校验实际候选页的业务父键。
             var unsupportedParentOverride=pageOverride&&!liveProjectStoredDictionary&&!cachedDictionaryOverride;
-            // 两端非冗余时，备用页已经独立证明同一文本祖先，实时读写可绑定该页的条件。
-            if(sharedTextParent is not null&&unsupportedParentOverride&&
-                (functionForm||table.Source.IsRongyu!=0||target.Source.IsRongyu!=0||table.IsGlobal||target.IsGlobal))
-                return Gap("共用文本父键的多选需沿用表级候选页。");
+            if(sharedTextParent is not null&&unsupportedParentOverride)
+            {
+                // 非冗余备用页可绑定已经证明的同一文本父键。全局字典还须保留实际精确权限及物理项目范围。
+                var liveSparseCrossParentDictionary=!functionForm&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!table.IsGlobal&&
+                    (!target.IsGlobal||exactTarget is not null&&
+                        GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source));
+                if(!liveSparseCrossParentDictionary)return Gap("共用文本父键的多选需沿用表级候选页。");
+            }
             if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余 INT 字典需沿用表级发布的物理字段和已证明的候选条件。");

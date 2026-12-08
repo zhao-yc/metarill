@@ -901,6 +901,79 @@ public sealed class TextCascadeParentRelationTests
         Assert.Contains("业务键",result.Reason);
     }
 
+    /// <summary>项目内业务记录借全局精确字典选择多值时，两页必须各自证明同一个跨表文本父键。</summary>
+    [Theory]
+    [InlineData("OnlyNew", "list", false)]
+    [InlineData("OnlyNew", "list", true)]
+    [InlineData("OverWriteByFirstColumn", "edit", true)]
+    public async Task Project_sparse_multi_keeps_cross_parent_with_global_exact_dictionary(string import,string export,bool alternate)
+    {
+        var catalog=AlternateCrossMultiCatalog(0,false,import,export,0);
+        catalog.ConfigTables.Single(table=>table.Id=="83").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        foreach(var dictionary in catalog.ConfigPages.Where(page=>page.ConfigTableId=="83"))
+            dictionary.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");
+        catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
+        if(!alternate)
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704").Extra.Remove("controlDetail");
+
+        var model=GenerationModel.Create(catalog,"Example.ProjectSparseGlobalExactMulti");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var result=MultiSelectCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="704"));
+        Assert.True(result.Definition is {SameParent:true,LogicalSourceParent:true,SharedTextParent:not null,ExactTarget:not null},result.Reason);
+        Assert.Equal(alternate?"831":"830",result.Definition.TargetPage.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(!alternate)return;
+
+        Assert.True(result.Definition.UsesTargetPageScope);
+        var crosses=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        var targets=NonRedundantReadCompilation.ProjectMultiTargets(model,source,page);
+        var expected=NamePredicate(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-sparse-global-exact-alternate-multi");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            Assert.Equal(expected,NamePredicate(await PublishedReadCatalog(directory)));
+            var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
+            Assert.Contains("textrel_multiitem-list-831.vue",detail);
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("CompileExactMultiLabel(\"83\",\"831\",\"name\"",service);
+            Assert.Contains("multiExactAuthorization.ResolveExactDataManage(\"831\", \"list\", \"real_name\")",service);
+            Assert.Contains("multiImportExactAuthorization.ResolveExactDataManage(\"831\", \"list\", \"real_name\")",service);
+            Assert.Contains("targetParentId=LogicalParentId201(parentId)",service);
+            Assert.Contains("ImportMulti201_704Async",service);
+            Assert.Contains("Export201Async",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        // 字典表和文本祖先都不变，移除实际备用页的项目边界仍须拒绝生成。
+        var overridePage=catalog.ConfigPages.Single(candidate=>candidate.Id=="831");
+        overridePage.WhereSql=overridePage.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
+        var unscoped=GenerationModel.Create(catalog,model.Namespace);
+        var owner=unscoped.Tables.Single(table=>table.Source.Id=="2");
+        Assert.Null(MultiSelectCompilation.Resolve(unscoped,owner,Assert.Single(owner.Pages),owner.Columns.Single(column=>column.Source.Id=="704")).Definition);
+
+        string NamePredicate(MetadataCatalog published)
+        {
+            var plan=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",["multiitem_names"],[],crosses,[],targets);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var mysql=plan.GetType().GetProperty("MySql",flags)!.GetValue(plan)!;
+            var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                mysql.GetType().GetProperty("ArrayNamePredicates",flags)!.GetValue(mysql));
+            var predicate=predicates["multiitem_names"];
+            Assert.Contains("multi_value.`yz_project_id`",predicate);
+            Assert.True(System.Text.RegularExpressions.Regex.Matches(predicate,"`business_key`").Count>=2,predicate);
+            var stage=System.Text.RegularExpressions.Regex.Match(predicate,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+            Assert.True(stage.Success,predicate);
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                mysql.GetType().GetProperty("Constants",flags)!.GetValue(mysql));
+            Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            return predicate;
+        }
+    }
+
     /// <summary>冗余业务页的同范围备用字典沿实际页面保存，名称回填继续从默认发布页读取。</summary>
     [Theory]
     [InlineData(false,false,"OnlyNew","list")]
