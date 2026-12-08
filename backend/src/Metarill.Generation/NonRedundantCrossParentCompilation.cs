@@ -54,14 +54,26 @@ internal static class NonRedundantCrossParentCompilation
         target.IsGlobal&&target.Source.IsRongyu==0&&
         GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,page.Source)&&UsesInt32Parent(model,target,page);
 
+    /// <summary>全局非冗余业务页必须按真实项目列限定来源记录，才可共用字典业务父键。</summary>
+    internal static bool HasProjectBoundGlobalSource(GenerationModel model,TableModel table,PageModel page)=>
+        NonRedundantReadCompilation.HasGlobalRowProject(table)&&
+        page.Source.Extra.GetValueOrDefault("type").ToString() is ("" or "0")&&
+        GlobalCrossTableTarget.HasExplicitPageProjectScope(model.Catalog,table.Source,page.Source);
+
+    /// <summary>精确全局字典仍须证明实际项目。冗余来源只有全部发布页都限定项目时才支持同父名称副本。</summary>
+    private static bool AllowsGlobalSingleSource(GenerationModel model,TableModel source,PageModel sourcePage,
+        TableModel target,PageModel targetPage)=>
+        GlobalCrossTableTarget.HasExactSingleProjectScope(model.Catalog,target.Source,targetPage.Source)&&
+        (HasProjectBoundGlobalSource(model,source,sourcePage)||target.Source.IsRongyu==0&&
+            GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,source.Source));
+
     /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
     internal static bool SharesInt32Parent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage,bool allowGlobalStoredSingleSource=false)
+        TableModel target,PageModel targetPage,bool allowGlobalSingleSource=false)
     {
-        var globalSparseDictionary=IsGlobalSparseInt32Dictionary(model,target,targetPage);
-        if(source.IsGlobal&&!(allowGlobalStoredSingleSource&&globalSparseDictionary&&
-            GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,source.Source))||
-            target.IsGlobal&&!globalSparseDictionary&&StoredInt32Dictionary(model,target,targetPage) is null)return false;
+        if(source.IsGlobal&&!(allowGlobalSingleSource&&AllowsGlobalSingleSource(model,source,sourcePage,target,targetPage))||
+            target.IsGlobal&&!IsGlobalSparseInt32Dictionary(model,target,targetPage)&&
+            StoredInt32Dictionary(model,target,targetPage) is null)return false;
         var sourceIdentity=Identity(source,sourcePage);
         return sourceIdentity is not null&&sourceIdentity==Identity(target,targetPage);
 
@@ -82,13 +94,14 @@ internal static class NonRedundantCrossParentCompilation
     /// <summary>验证稀疏来源与目标共用同一发布祖先路径及文本键，目标可以物理保存父键。</summary>
     internal static ColumnModel? CommonTextParent(GenerationModel model,TableModel source,PageModel sourcePage,
         TableModel target,PageModel targetPage,bool allowStoredTarget=false,bool allowGlobalTarget=false,
-        bool allowCompoundSource=false)
+        bool allowCompoundSource=false,bool allowGlobalSingleSource=false)
     {
         // 全局冗余精确字典可与稀疏来源共用文本业务键，项目范围由实际发布页证明。
         var globalScope=allowGlobalTarget&&(target.Source.IsRongyu==0
             ?SelectionPageRenderer.Enabled(targetPage)||GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source)
             :GlobalCrossTableTarget.HasExactStoredTextParent(model.Catalog,target.Source,targetPage.Source));
-        if(source.Source.IsRongyu!=0||target.Source.IsRongyu!=0&&(!allowStoredTarget||target.Source.IsRongyu!=1)||source.IsGlobal||
+        if(source.Source.IsRongyu!=0||target.Source.IsRongyu!=0&&(!allowStoredTarget||target.Source.IsRongyu!=1)||
+            source.IsGlobal&&!(allowGlobalSingleSource&&AllowsGlobalSingleSource(model,source,sourcePage,target,targetPage))||
             target.IsGlobal&&!globalScope||
             source.Source.YzProjectId!=model.Catalog.YzProjectId||target.Source.YzProjectId!=model.Catalog.YzProjectId||
             sourcePage.Source.YzProjectId!=model.Catalog.YzProjectId||targetPage.Source.YzProjectId!=model.Catalog.YzProjectId)

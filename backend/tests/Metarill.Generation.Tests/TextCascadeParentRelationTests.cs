@@ -578,16 +578,34 @@ public sealed class TextCascadeParentRelationTests
     /// <summary>同一全局冗余业务来源可以追加并沿原列表导出。</summary>
     [Fact]
     public Task Global_stored_single_int32_source_appends_and_exports_list()=>
-        VerifyGlobalCrossBusinessParentSingleChoices(1,0,textParent:false,globalSource:true,append:true);
+        VerifyGlobalCrossBusinessParentSingleChoices(1,0,textParent:false,globalSource:true,overwriteMode:false);
+
+    /// <summary>全局非冗余来源在本项目范围内共用跨表业务父键并实时回显原单值名称。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(0,true)]
+    [InlineData(1,false)]
+    [InlineData(1,true)]
+    public Task Global_sparse_single_shares_cross_business_parent(int targetStorage,bool textParent)=>
+        VerifyGlobalCrossBusinessParentSingleChoices(0,targetStorage,textParent,globalSource:true);
+
+    /// <summary>全局非冗余来源自己的精确权限和两种字典范围分别用于原首列覆盖和详情导出。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,true)]
+    public Task Global_sparse_single_preserves_source_exact_scope(int targetStorage,bool textParent)=>
+        VerifyGlobalCrossBusinessParentSingleChoices(0,targetStorage,textParent,globalSource:true,overwriteMode:true,exactSource:true);
 
     private static async Task VerifyGlobalCrossBusinessParentSingleChoices(int sourceStorage,int targetStorage,bool textParent,
-        bool globalSource,bool append=false)
+        bool globalSource,bool? overwriteMode=null,bool exactSource=false)
     {
-        var overwrite=sourceStorage==1&&!append;
+        var overwrite=overwriteMode??sourceStorage==1;
         var catalog=SingleChoiceCrossParentCatalog(overwrite?"OverWriteByFirstColumn":"OnlyNew",
             overwrite?"edit":"list",sourceStorage,targetStorage,textParent);
-        // 来源记录也限定实际项目，字典精确权限依然只作用于字典页。
+        // 来源记录也限定实际项目；精确业务范围和候选字典范围由各自页面授权。
         if(globalSource)UseGlobalSingleSource(catalog);
+        if(exactSource)catalog.ConfigPages.Single(item=>item.Id=="201").Extra["exactDataManageMatchField"]=
+            JsonSerializer.SerializeToElement("name");
         ConfigureProjectGlobalExactMultiDictionary(catalog,"81");
         ConfigureProjectGlobalExactMultiDictionary(catalog,"82");
         var model=GenerationModel.Create(catalog,"Example.GlobalCrossSingleChoices");
@@ -633,6 +651,12 @@ public sealed class TextCascadeParentRelationTests
             var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
             Assert.Contains(":parent_id=\"parent_id\"",detail);
             Assert.Contains("Export201Async",service);
+            if(exactSource)
+            {
+                Assert.Contains("CompileGlobalExactSingleCandidate(\"2\",\"201\"",service);
+                Assert.Contains("projectBusinessRows:true",service);
+                Assert.Contains("ResolveExactDataManage(\"201\"",service);
+            }
             Assert.Equal(overwrite,service.Contains("PageImportError.MissingOverwriteKey",StringComparison.Ordinal));
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
         }
@@ -644,7 +668,10 @@ public sealed class TextCascadeParentRelationTests
             if(sourceStorage==0)
             {
                 Assert.Equal(2,targets.Count);
-                var read=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",names,[],crosses,targets);
+                var read=exactSource
+                    ?Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+                        published,"2","201",names,["country_id"],targets,crosses,null,projectBusinessRows:true)
+                    :Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",names,[],crosses,targets);
                 sql=read.GetType().GetProperty("MySql",flags)!.GetValue(read)!;
             }
             else
@@ -660,8 +687,11 @@ public sealed class TextCascadeParentRelationTests
             }
             var from=Assert.IsType<string>(sql.GetType().GetProperty("From",flags)!.GetValue(sql));
             if(globalSource)
-                Assert.Contains("b.`yz_project_id`=@project_scope_number",
-                    Assert.IsType<string>(sql.GetType().GetProperty("Scope",flags)!.GetValue(sql)));
+            {
+                var scope=Assert.IsType<string>(sql.GetType().GetProperty("Scope",flags)!.GetValue(sql));
+                Assert.Contains("b.`yz_project_id`",scope);
+                Assert.Contains("@project_scope",scope);
+            }
             if(targetStorage==1)Assert.DoesNotContain("single_parent_",from);
             var expressions=names.Select(name=>Assert.IsType<string>(sql.GetType().GetMethod("Expression",flags)!.Invoke(sql,[name])));
             var query=from+string.Join("\n",expressions);
@@ -926,6 +956,32 @@ public sealed class TextCascadeParentRelationTests
             Assert.NotNull(error);
             Assert.True(error is NotSupportedException or InvalidOperationException,error.Message);
             Assert.Contains("父",error.Message);
+        }
+    }
+
+    /// <summary>全局非冗余页漏掉实际项目后，不能以同一业务父键访问项目字典。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_sparse_single_does_not_inherit_project_scope_from_dictionary(bool textParent)
+    {
+        var catalog=SingleChoiceCrossParentCatalog("OnlyNew","list",textParent:textParent);
+        UseGlobalSingleSource(catalog);
+        ConfigureProjectGlobalExactMultiDictionary(catalog,"81");
+        ConfigureProjectGlobalExactMultiDictionary(catalog,"82");
+        catalog.ConfigPages.Single(item=>item.Id=="201").WhereSql="country_id=@parent_id";
+        var model=GenerationModel.Create(catalog,"Example.UnscopedGlobalCrossSingle");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        if(textParent)
+        {
+            var control=source.Columns.Single(column=>column.Source.Id=="25");
+            Assert.Null(CrossTableReadCompilation.Resolve(model,source,page,control).Definition);
+        }
+        else
+        {
+            var error=Assert.Throws<NotSupportedException>(()=>RelationCompilation.ForPage(model,page,true,forExcel:true));
+            Assert.Contains("跨表 INT 父键",error.Message);
         }
     }
 

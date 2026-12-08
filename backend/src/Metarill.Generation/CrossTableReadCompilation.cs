@@ -138,7 +138,8 @@ internal static class CrossTableReadCompilation
             var globalTextDictionary=table.Source.IsRongyu==0&&(SelectionPageRenderer.Enabled(page)||
                 table.IsGlobal&&GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,table.Source,page.Source));
             var globalTextSource=plan.HasTextKeys&&table.IsGlobal&&
-                GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,table.Source);
+                (NonRedundantCrossParentCompilation.HasProjectBoundGlobalSource(model,table,page)||
+                    GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,table.Source));
             if(plan.HasTextKeys&&(model.Catalog.DatabaseProvider!="mysql"||table.Source.IsView!=0||
                 table.IsGlobal&&!globalTextDictionary&&!globalTextSource||
                 result.Any(level=>level.Target.Source.IsView!=0)||
