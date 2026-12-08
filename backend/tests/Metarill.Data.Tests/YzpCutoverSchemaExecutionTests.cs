@@ -29,6 +29,58 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, fixture.Provider.Locks);
     }
 
+    /// <summary>菜单接管前检在目标事务核对物理父列、页面地址容量及菜单树索引。</summary>
+    [Theory]
+    [InlineData("ready", null)]
+    [InlineData("text-parent", "parent_menu_id")]
+    [InlineData("short-url", "config_menu")]
+    [InlineData("missing-index", "config_menu")]
+    [InlineData("wrong-index-order", "ix_menu_parent")]
+    public async Task Yzp_cutover_refuses_a_nonconforming_menu_table_before_writes(string shape, string? blockedObject)
+    {
+        var provider = new RecordingProvider { PhysicalName = "config_menu", TableExists = true };
+        provider.RelatedColumns["parent_menu_id"] = shape == "text-parent" ? "varchar(50)" : "bigint";
+        provider.RelatedColumns["navigate_url"] = shape == "short-url" ? "varchar(100)" : "varchar(500)";
+        provider.RelatedColumns["sort_no"] = "int";
+        string[] order = ["parent_menu_id", "sort_no"];
+        provider.ReadSchema = (sql, _) =>
+        {
+            if (!sql.StartsWith("SHOW INDEX FROM ", StringComparison.Ordinal)) return null;
+            var result = new DataTable();
+            foreach (var name in new[] { "Key_name", "Non_unique", "Seq_in_index", "Column_name", "Collation", "Sub_part", "Index_type", "Visible" })
+                result.Columns.Add(name, typeof(object));
+            result.Rows.Add("PRIMARY", 0, 1, "id", "A", DBNull.Value, "BTREE", "YES");
+            if (shape == "missing-index") return result.CreateDataReader();
+            var indexColumns = shape == "wrong-index-order" ? order.Reverse().ToArray() : order;
+            for (var i = 0; i < indexColumns.Length; i++)
+                result.Rows.Add("ix_menu_parent", 1, i + 1, indexColumns[i], "A", DBNull.Value, "BTREE", "YES");
+            return result.CreateDataReader();
+        };
+        DatabaseSchema expected = new("direction_offline",
+        [
+            new("config_menu", [new("id", "bigint", false, true), new("parent_menu_id", "bigint", true),
+                new("navigate_url", "varchar(500)", true), new("sort_no", "int", true)],
+                Indexes: [new("ix_menu_parent", false, order)])
+        ]);
+
+        using var session = Session(provider);
+        await using var connection = provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        var service = new SchemaService(session);
+        if (blockedObject is null)
+            await service.VerifyYzpCutoverFoundationsAsync(transaction, expected, default);
+        else
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => service.VerifyYzpCutoverFoundationsAsync(transaction, expected, default));
+            Assert.Contains(blockedObject, failure.Message, StringComparison.Ordinal);
+        }
+        Assert.Equal(1, provider.Begins);
+        Assert.Equal(0, provider.Ddl);
+        Assert.Equal(0, provider.Commits);
+    }
+
     /// <summary>已有任务表仍需与发布模型一致，缺列或幂等键错误时在接管事务写入前拒绝。</summary>
     [Theory]
     [InlineData("ready")]

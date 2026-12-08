@@ -18,11 +18,12 @@ namespace Metarill.Cli;
 internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
     DbTransaction transaction, MySqlDatabaseProvider provider, SchemaService schemas, string settingsPath, bool lockRows) : ITargetTransaction
 {
-    private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table",
+    private static readonly string[] TargetTables = ["config_custom_page", YzpCutoverSchema.MenuTable, "config_page", "config_table",
         YzpCutoverSchema.AccountTable, YzpCutoverSchema.RoleTable, YzpCutoverSchema.RolePermissionTable];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
     private const string SecurityCatalogResource = "Metarill.Cli.CutoverSecurityCatalog.json";
+    private const string PlatformCatalogResource = "Metarill.Cli.CutoverPlatformCatalog.json";
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
     [
         ("config_column.logical_type",
@@ -67,6 +68,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
                 await RequireWritableTableAsync(table, token);
             if (plan.SwitchTemplateVersion) unavailableRuntimeTables = await ReadUnavailableRuntimeTablesAsync(token);
+            else await schemas.VerifyYzpCutoverFoundationsAsync(transaction, new(connection.Database, [PublishedMenuSchema()]), token);
             await RequireWorkbenchColumnsAsync(token);
             if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerStorageAsync(token);
             verifiedTables = true;
@@ -147,7 +149,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         return unavailable;
     }
 
-    /// <summary>账号、角色、会话、Agent 和登录审计的预期结构来自随包模型，项目目录不能改写这些定义。</summary>
+    /// <summary>切换所需结构来自随包模型，项目目录不能改写这些定义。</summary>
     internal static DatabaseSchema TemplateSwitchSchema(string project, string database)
     {
         using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(SecurityCatalogResource) ??
@@ -161,7 +163,18 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         var webSession = securityTables.Single(table => table.Name == YzpCutoverSchema.WebSessionTable);
         var loginAudit = securityTables.Single(table => table.Name == YzpCutoverSchema.LoginAuditTable);
         var agent = MySqlSchemaPlanner.Compile(AgentFoundationCatalog.ForApplication(new MetadataCatalog { YzProjectId = project }), database);
-        return agent with { Tables = [account, role, rolePermission, webSession, .. agent.Tables, loginAudit] };
+        return agent with { Tables = [PublishedMenuSchema(), account, role, rolePermission, webSession, .. agent.Tables, loginAudit] };
+    }
+
+    /// <summary>菜单迁移和模板切换共用同一份平台菜单列及索引定义。</summary>
+    private static TableSchema PublishedMenuSchema()
+    {
+        using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(PlatformCatalogResource) ??
+            throw new InvalidOperationException("当前 CLI 缺少单表菜单的发布模型。");
+        var platform = JsonSerializer.Deserialize<MetadataCatalog>(stream, YzpCutoverDataCommand.Json) ??
+            throw new InvalidOperationException("当前 CLI 的平台发布模型为空。");
+        var menu = platform.ConfigTables.Single(table => table.TableName == YzpCutoverSchema.MenuTable);
+        return MySqlSchemaPlanner.CompileTable(platform, menu);
     }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
