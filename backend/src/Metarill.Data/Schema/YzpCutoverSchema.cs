@@ -11,13 +11,14 @@ public static partial class YzpCutoverSchema
     private static readonly string[] AuditNameColumns =
         ["insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name"];
     private static readonly (string Table, string Column) LegacyFileDisplayName = ("yz_file_library", "name");
-    // V8 的短配置列按随包模型扩宽，列名与实际用途绑定。
+    // V8 的短配置列和账号锁定 IP 按随包模型扩宽，列名与实际用途绑定。
     private static readonly HashSet<(string Table, string Column)> ConfigurationVarcharColumns =
     [
         ("config_button", "confirm_msg"), ("config_column", "align"), ("config_column", "column_full_name"),
         ("config_column", "column_length"), ("config_column", "column_type"), ("config_column", "match_type"),
         ("config_page", "export_method"), ("config_page_column", "description"), ("config_page_column", "developer_remarks"),
         ("config_page_column", "hint"), ("config_page_column", "match_type"),
+        ("yz_manager", "lock_ip"),
     ];
     // 旧 V8 建表中的条件、脚本和角色授权文档按当前发布模型核对文本容量。
     private static readonly HashSet<(string Table, string Column)> ConfigurationTextColumns =

@@ -92,15 +92,15 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains($"{tableName}.{columnName}", Assert.Throws<InvalidOperationException>(() => YzpCutoverSchemaCommand.Build(missing, physical)).Message);
     }
 
-    /// <summary>原 YZP 库保留足够的容量，旧 Metarill 模型中的五个短列按实际发布值扩宽。</summary>
+    /// <summary>配置文本和账号锁定地址按发布模型扩宽，容量足够的列直接复用。</summary>
     [Fact]
-    public void Configuration_text_capacity_preserves_yzp_and_repairs_narrow_metarill_columns()
+    public void Varchar_capacity_preserves_compatible_yzp_and_repairs_legacy_widths()
     {
         var fields = new Dictionary<(string Table, string Column), string>
         {
             [("config_button", "confirm_msg")] = "varchar(100)", [("config_column", "column_full_name")] = "varchar(200)",
             [("config_page_column", "hint")] = "varchar(100)", [("config_page_column", "description")] = "varchar(500)",
-            [("config_page_column", "developer_remarks")] = "varchar(500)",
+            [("config_page_column", "developer_remarks")] = "varchar(500)", [("yz_manager", "lock_ip")] = "varchar(50)",
         };
         var physical = PlatformModel();
         var legacy = Legacy();
@@ -110,12 +110,13 @@ public sealed class YzpCutoverSchemaTests
         var previous = Snapshot(legacy.Schema.Tables.Select(table => table with
         {
             Columns = table.Columns.Select(column => fields.ContainsKey((table.Name, column.Name))
-                ? column with { StoreType = "varchar(50)" } : column).ToArray(),
+                ? column with { StoreType = column.Name == "lock_ip" ? "varchar(1)" : "varchar(50)" } : column).ToArray(),
         }).ToArray());
         var repairs = YzpCutoverSchemaCommand.Build(previous, physical).Changes
             .Where(change => change.Column is not null && fields.ContainsKey((change.Table, change.Column))).ToArray();
         Assert.Equal(fields.Count, repairs.Length);
-        Assert.All(repairs, change => Assert.Equal(new("widenColumn", change.Table, change.Column, "varchar(50)",
+        Assert.All(repairs, change => Assert.Equal(new("widenColumn", change.Table, change.Column,
+            change.Column == "lock_ip" ? "varchar(1)" : "varchar(50)",
             fields[(change.Table, change.Column!)]), change));
     }
 
@@ -450,6 +451,7 @@ public sealed class YzpCutoverSchemaTests
         RowTable("yz_admin_type", new ColumnSchema("yz_project_id", "bigint", true), new("insert_user_name", "varchar(100)", true),
             new("update_user_name", "varchar(100)", true)),
         RowTable("yz_manager", new ColumnSchema("password", "varchar(50)", true), new("legacy_notes", "varchar(200)", true),
+            new("lock_ip", "varchar(50)", true),
             new("yz_project_id", "bigint", true), new("appearance_theme_key", "varchar(16)", true),
             new("ding_userid", "varchar(50)", true), new("ding_unionid", "varchar(50)", true)),
         RowTable("yz_manager_devices", new ColumnSchema("yz_manager_id", "bigint", true), new("token", "varchar(500)", true)),

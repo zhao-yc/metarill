@@ -148,8 +148,15 @@ public sealed partial class DescendingIndexSchemaTests
         var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
         var review = await service.PreviewYzpCutoverAsync(fixture.Published);
         var options = review.Plan.Changes.Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
-        Assert.Equal(6, options.Length);
-        Assert.All(options, change => Assert.Contains("varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT '原配置选项'", change.Sql));
+        Assert.Contains(options, change => change.Table == "yz_manager" && change.Column == "lock_ip" &&
+            change.Sql.Contains("varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT '原配置选项'",
+                StringComparison.Ordinal));
+        Assert.Equal(7, options.Length);
+        Assert.All(options, change =>
+        {
+            Assert.Contains("varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", change.Sql);
+            Assert.EndsWith("COMMENT '原配置选项'", change.Sql);
+        });
         Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
     }
@@ -378,6 +385,7 @@ public sealed partial class DescendingIndexSchemaTests
             tables["config_custom_page"].Add(new("is_query", "int", false, Default: "0"));
             tables["yz_manager"].Add(new("password", "varchar(50)", false, "utf8mb4", "utf8mb4_bin", "old", "旧列"));
             tables["yz_manager"].Add(new("legacy_note", "varchar(50)", Comment: "legacy retained, )"));
+            tables["yz_manager"].Add(new("lock_ip", "varchar(50)"));
 
             foreach (var table in Foundations.Concat(["config_page", "config_child", "config_button", "config_table", "config_custom_page", "yz_role_permission", "yz_manager", "yz_role",
                 "config_column", "config_page_column", "config_index", "config_index_column", "yz_admin_type",
@@ -393,6 +401,7 @@ public sealed partial class DescendingIndexSchemaTests
                 Field("yz_role_permission", column, "int64");
             Field("yz_role_permission", "permission_values", "string", length: "longtext");
             Field("yz_manager", "password", "string", length: "255");
+            Field("yz_manager", "lock_ip", "string", length: "50");
             foreach (var table in new[] { "yz_manager", "yz_role", "yz_role_permission" })
             {
                 Field(table, "yz_project_id", "int64");
@@ -529,6 +538,10 @@ public sealed partial class DescendingIndexSchemaTests
                 legacyConfigurationCapacityColumns.Add((table, column));
             }
             tables["config_column"].Add(new("legacy_label", "varchar(100)", Charset: "utf8mb4", Collation: "utf8mb4_bin"));
+            var manager = tables["yz_manager"];
+            manager[manager.FindIndex(column => column.Name == "lock_ip")] =
+                new("lock_ip", "varchar(1)", Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "原配置选项", ExplicitNullDefault: true);
+            legacyConfigurationCapacityColumns.Add(("yz_manager", "lock_ip"));
         }
 
         /// <summary>复刻 V8 的纯当前时间默认和显式 NULL，另外覆盖已经过部分升级的精度。</summary>
