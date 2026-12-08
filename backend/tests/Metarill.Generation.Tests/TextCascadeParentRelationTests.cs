@@ -1060,11 +1060,87 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
-    /// <summary>默认及备用字典都发布物理项目列、角色匹配字段和逻辑文本父键。</summary>
-    private static void ConfigureProjectGlobalExactMultiDictionary(MetadataCatalog catalog)
+    /// <summary>同范围备用页供原复选读取及写入，名称副本仍使用表级发布页。</summary>
+    [Theory]
+    [InlineData("OnlyNew", "list", false)]
+    [InlineData("OnlyNew", "list", true)]
+    [InlineData("OverWriteByFirstColumn", "edit", true)]
+    public async Task Project_stored_checkbox_uses_equivalent_global_exact_dictionary(string import,string export,bool alternate)
     {
-        catalog.ConfigTables.Single(table=>table.Id=="83").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-        foreach(var dictionary in catalog.ConfigPages.Where(page=>page.ConfigTableId=="83"))
+        var catalog=AlternateCrossMultiCatalog(1,false,import,export,0,checkbox:true);
+        ConfigureProjectGlobalExactMultiDictionary(catalog,"84");
+        if(!alternate)
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="706").Extra.Remove("controlDetail");
+
+        var model=GenerationModel.Create(catalog,"Example.ProjectStoredGlobalExactCheckbox");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var result=DatabaseCheckboxCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="706"));
+        Assert.True(result.Definition is {SharedTextParent:not null,ExactTarget:not null},result.Reason);
+        Assert.Equal(alternate?"841":"840",result.Definition.NameTargetPage?.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(!alternate)return;
+
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+        var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+        Assert.Contains(derived,binding=>binding.ForeignColumnId=="706"&&binding.CacheColumnId=="707");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-global-exact-alternate-checkbox");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            var frozen=await PublishedReadCatalog(directory,maintenanceOnly:true);
+            var owner=frozen.ConfigTables.Single(table=>table.Id=="2");
+            var target=frozen.ConfigTables.Single(table=>table.Id=="84");
+            var foreign=frozen.ConfigColumns.Single(column=>column.Id=="706");
+            Assert.Equal("840",GlobalMultipleRelationTarget.RequireCached(frozen,owner,foreign,target).Page.Id);
+            var maintenance=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                frozen,physical,derived,MixedRelationPropagationCompilation.Excluded(model));
+            Assert.Contains("textrel_checkitem",maintenance.MixedTargets);
+            Assert.Contains("checkitem_names",maintenance.MixedSourceColumns["textrel_source"]);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",flags)!.GetValue(maintenance));
+            var plan=plans["2"]!;
+            Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+            var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,["checkitem_names"]));
+            Assert.Contains("b.`country_id`",expression);
+            Assert.Contains("multi_value.`yz_project_id`",expression);
+            Assert.Contains("multi_value.`option_stage`",expression);
+
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("RequirePagePermission(\"841\",\"list\")",service);
+            Assert.Contains("checkboxExactAuthorization.ResolveExactDataManage(\"841\", \"list\", \"real_name\")",service);
+            Assert.Contains("DerivedCheckboxRows201_706Async(entity.CountryId",service);
+            Assert.Contains("ImportCheckbox201_706Async",service);
+            Assert.Contains("DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))",service);
+            Assert.Contains("Export201Async",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        var dictionary=catalog.ConfigPages.Single(candidate=>candidate.Id=="841");
+        dictionary.WhereSql=dictionary.WhereSql.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        AssertRejected();
+        dictionary.WhereSql=dictionary.WhereSql.Replace("option_stage=2","option_stage=01",StringComparison.Ordinal);
+        dictionary.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("id");
+        AssertRejected();
+
+        void AssertRejected()
+        {
+            var mismatch=GenerationModel.Create(catalog,model.Namespace);
+            var owner=mismatch.Tables.Single(table=>table.Source.Id=="2");
+            var rejected=DatabaseCheckboxCompilation.Resolve(mismatch,owner,Assert.Single(owner.Pages),owner.Columns.Single(column=>column.Source.Id=="706"));
+            Assert.Null(rejected.Definition);
+            Assert.Contains("同一名称、同一父键及相同范围",rejected.Reason);
+        }
+    }
+
+    /// <summary>默认及备用字典都发布物理项目列、角色匹配字段和逻辑文本父键。</summary>
+    private static void ConfigureProjectGlobalExactMultiDictionary(MetadataCatalog catalog,string targetId="83")
+    {
+        catalog.ConfigTables.Single(table=>table.Id==targetId).Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        foreach(var dictionary in catalog.ConfigPages.Where(page=>page.ConfigTableId==targetId))
             dictionary.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");
         catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
     }
@@ -1189,7 +1265,7 @@ public sealed class TextCascadeParentRelationTests
     }
 
     /// <summary>相同的跨表父路径用于两种来源模式，冗余来源的备用页沿用默认页的缓存范围。</summary>
-    private static MetadataCatalog AlternateCrossMultiCatalog(int storage,bool int32,string import,string export,int targetStorage=1)
+    private static MetadataCatalog AlternateCrossMultiCatalog(int storage,bool int32,string import,string export,int targetStorage=1,bool checkbox=false)
     {
         var catalog=int32?Int32MultipleChoiceCatalog(import,export,targetStorage,sourceStorage:storage):Catalog(storage,import,export);
         if(!int32)
@@ -1198,10 +1274,11 @@ public sealed class TextCascadeParentRelationTests
                 ScopeTarget(catalog,id);
                 catalog.ConfigTables.Single(table=>table.Id==id).IsRongyu=targetStorage;
             }
-        var defaultPage=catalog.ConfigPages.Single(page=>page.Id=="830");
+        var targetId=checkbox?"84":"83";
+        var defaultPage=catalog.ConfigPages.Single(page=>page.Id==targetId+"0");
         var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(defaultPage))!;
-        alternate.Id="831";
-        catalog.ConfigColumns.Add(new(){Id="8319",ConfigTableId="83",YzProjectId=catalog.YzProjectId,
+        alternate.Id=targetId+"1";
+        catalog.ConfigColumns.Add(new(){Id=targetId+"19",ConfigTableId=targetId,YzProjectId=catalog.YzProjectId,
             ColumnName="option_stage",LogicalType="int32"});
         defaultPage.WhereSql+=" AND option_stage=1";
         alternate.WhereSql+=storage==0?" AND option_stage=2":" AND option_stage=01";
@@ -1209,12 +1286,13 @@ public sealed class TextCascadeParentRelationTests
         foreach(var original in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==defaultPage.Id).ToArray())
         {
             var field=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(original))!;
-            field.Id="831"+field.ConfigColumnId;
+            field.Id=alternate.Id+field.ConfigColumnId;
             field.ConfigPageId=alternate.Id;
             catalog.ConfigPageColumns.Add(field);
         }
-        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704");
-        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"831"}""");
+        var sourceFieldId=checkbox?"706":"704";
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==sourceFieldId);
+        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new {pageId=alternate.Id});
         settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         return catalog;
     }

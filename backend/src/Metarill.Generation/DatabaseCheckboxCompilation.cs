@@ -180,6 +180,7 @@ internal static class DatabaseCheckboxCompilation
             var publishedGlobalScalarNames=false;
             var storedExactPage=false;
             var globalPageOverride=false;
+            var cachedGlobalPageOverride=false;
             string? globalConditions=null;
             string? baselineGlobalConditions=null;
             if(target.IsGlobal&&!functionForm)
@@ -189,9 +190,14 @@ internal static class DatabaseCheckboxCompilation
                 globalPageOverride=definition.PageId.Length>0&&definition.PageId!=proof.Page.Id;
                 if(globalPageOverride||table.Source.IsRongyu==0&&definition.NameField!=baseline.NameField)
                 {
-                    if(table.Source.IsRongyu!=0)
-                        return Gap("全局复选的物理名称副本必须沿用固定关系。");
-                    proof=GlobalMultipleRelationTarget.RequirePage(model.Catalog,table.Source,source.Source,target.Source,page.Source);
+                    cachedGlobalPageOverride=table.Source.IsRongyu==1&&globalPageOverride;
+                    if(cachedGlobalPageOverride)
+                    {
+                        if(table.IsGlobal||definition.NameField!=baseline.NameField)
+                            return Gap("全局复选的物理名称副本必须沿用固定关系。");
+                        proof=GlobalMultipleRelationTarget.RequireCachedSelectionPage(model.Catalog,table.Source,source.Source,target.Source,page.Source);
+                    }
+                    else proof=GlobalMultipleRelationTarget.RequirePage(model.Catalog,table.Source,source.Source,target.Source,page.Source);
                     if((definition.PageId.Length>0&&definition.PageId!=proof.Page.Id)||definition.NameField!=proof.Name.ColumnName)
                         return Gap("全局复选的目标页或名称与实际来源配置不一致。");
                 }
@@ -253,7 +259,7 @@ internal static class DatabaseCheckboxCompilation
             if(functionForm&&explicitPage.Length>0&&namePage is null)return Gap("功能表复选的显式目标页未在实际目标表发布。");
             var exactTarget=namePage is null?null:ExactDataManageCompilation.Resolve(model,target,namePage);
             var nonRedundantGlobalPhysicalParent=scopedGlobalParentPage&&target.Source.IsRongyu==0;
-            var fixedPage=baseline.PageId.Length>0?baseline.PageId:linkedPage;
+            var fixedPage=baseline.PageId.Length>0?baseline.PageId:cachedGlobalPageOverride?defaultGlobalPage!.Source.Id:linkedPage;
             if(!functionForm&&table.Source.IsRongyu==1&&idLabel!=(baseline.NameField=="id")&&
                 (explicitPage!=fixedPage||!SameConditions(baseline.WhereSql,definition.WhereSql,namePage)))
                 return Gap("主键与名称显示页须沿用表级名称副本的固定候选范围。");
@@ -332,6 +338,13 @@ internal static class DatabaseCheckboxCompilation
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
+            // 备用页负责当前请求；原缓存和传播仍能从表级页重建同一字典范围。
+            if(cachedGlobalPageOverride&&(sharedTextParent is null||exactTarget is null||defaultGlobalPage is null||namePage is null||
+                !MultiSelectCompilation.EquivalentCacheDictionary(model,target,defaultGlobalPage,namePage,name,
+                    baseline.WhereSql,definition.WhereSql,exactTarget)||
+                SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
+                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)!=sharedTextParent))
+                return Gap("冗余复选要求备用字典发布同一名称、同一父键及相同范围。");
             var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
                 ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
             var functionStoredParent = functionForm && namePage is not null
@@ -346,7 +359,7 @@ internal static class DatabaseCheckboxCompilation
                 return Gap("冗余复选字典必须与来源共用实际发布的 INT 父键和物理候选范围。");
             // 文本父键沿已证明祖先比较，非冗余字典的名称联接沿同一发布页独立验证。
             if(sharedTextParent is not null&&(name.Type!="string?"&&!scalarLabel||
-                explicitPage!=fixedPage||target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
+                explicitPage!=fixedPage&&!cachedGlobalPageOverride||target.Source.IsRongyu!=0&&(derived||FixedPageConditionCompilation.HasLogicalFields(namePage!)||
                     exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))))
                 return Gap("共用文本父键的复选需要表级发布的标量名称和已证明的页面条件。");
             var ordinaryCompoundParent=!sharedInt32CrossParent&&!sharedSelfTreeParent&&!functionForm&&!table.IsGlobal&&exactTarget is null&&namePage is {} actualTarget&&

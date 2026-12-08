@@ -35,15 +35,16 @@ public static class GlobalMultipleRelationTarget
     /// <summary>冻结物理 R1 名称计划。来源必须有真实项目范围，全局来源另核对实际发布页。</summary>
     public static GlobalMultipleRelationPlan RequireCached(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target)=>RequireSource(catalog,owner,foreign,target,true);
 
-    /// <summary>冗余多选的备用页只用于当前候选和写入，须从真实来源页重证项目内的全局精确字典。</summary>
+    /// <summary>冗余多值控件的备用页只用于当前候选和写入，须从真实来源页重证项目内的全局精确字典。</summary>
     public static GlobalMultipleRelationPlan RequireCachedSelectionPage(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata sourcePage)
     {
-        if(foreign.ControlKind!="MultiSelectPage"||target.IsRongyu!=0||!IsPublishedSourcePage(catalog,owner,sourcePage))
-            throw new NotSupportedException("全局冗余多选的备用页要求已发布来源和实际非冗余字典。");
+        if(foreign.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")||target.IsRongyu!=0||
+            !IsPublishedSourcePage(catalog,owner,sourcePage))
+            throw new NotSupportedException("全局冗余多值控件的备用页要求已发布来源和实际非冗余字典。");
         var selected=RequireSource(catalog,owner,foreign,target,cached:true,sourcePage:sourcePage);
         if(!GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selected.Page))
-            throw new NotSupportedException("全局冗余多选的备用字典须声明精确权限和物理项目范围。");
+            throw new NotSupportedException("全局冗余多值控件的备用字典须声明精确权限和物理项目范围。");
         return selected;
     }
 

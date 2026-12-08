@@ -174,8 +174,8 @@ internal static class MultiSelectCompilation
             if (cachedDictionaryOverride)
             {
                 // 两页即使写了相同父条件，也须分别证明与来源共用同一条业务父路径。
-                if (changedName || primary is null ||
-                    !EquivalentCacheDictionary(model,target,primary,targetPage,name,root,effective,
+                if (changedName || primary is null || !SelectionPageRenderer.Enabled(primary) ||
+                    !EquivalentCacheDictionary(model,target,primary,targetPage,name,root.WhereSql,effective.WhereSql,
                         globalExactTextDictionary?exactTarget:null) ||
                     storedCrossName && !NonRedundantReads.ShareProjectMultiCrossName(
                         model.Catalog,target.Source,primary.Source,targetPage.Source,name.Source.ColumnName) ||
@@ -460,12 +460,11 @@ internal static class MultiSelectCompilation
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException) { return Gap("配置或范围无法安全编译：" + error.Message); }
     }
 
-    /// <summary>备用弹窗沿实际页面授权，表级名称回填仍用默认页，两边必须发布同列及等价的固定范围。</summary>
-    private static bool EquivalentCacheDictionary(GenerationModel model, TableModel target, PageModel primary, PageModel alternate,
-        ColumnModel label, SelectionControlDetail root, SelectionControlDetail effective, ExactDataManageModel? alternateExact)
+    /// <summary>备用字典与表级字典必须发布同一名称、相同固定范围及相同联接，才能共用物理副本。</summary>
+    internal static bool EquivalentCacheDictionary(GenerationModel model, TableModel target, PageModel primary, PageModel alternate,
+        ColumnModel label, string? primaryCondition, string? alternateCondition, ExactDataManageModel? alternateExact)
     {
-        if (!SelectionPageRenderer.Enabled(primary) ||
-            primary.Source.YzAdminTypeId != alternate.Source.YzAdminTypeId ||
+        if (primary.Source.YzAdminTypeId != alternate.Source.YzAdminTypeId ||
             !primary.Readable.Any(column => column.Source.Id == label.Source.Id) ||
             target.Source.IsRongyu == 1 && GenerationModel.Enabled(label.Source.Extra,"isJoinColumn") &&
                 !ProjectScopedSingleRelationTarget.PublishesStoredLabel(model.Catalog, target.Source, primary.Source, label.Source))
@@ -485,7 +484,7 @@ internal static class MultiSelectCompilation
         var types = target.Columns.ToDictionary(column => column.Source.ColumnName, column => column.Source.LogicalType,
             StringComparer.OrdinalIgnoreCase);
         if (!FixedConditionSqlPlan.HaveEquivalentConditions(primary.Source.WhereSql, alternate.Source.WhereSql, types, null) ||
-            !FixedConditionSqlPlan.HaveEquivalentConditions(root.WhereSql, effective.WhereSql, types, primary.Source.WhereSql))
+            !FixedConditionSqlPlan.HaveEquivalentConditions(primaryCondition, alternateCondition, types, primary.Source.WhereSql))
             return false;
         if (target.Source.IsRongyu == 1) return true;
 
