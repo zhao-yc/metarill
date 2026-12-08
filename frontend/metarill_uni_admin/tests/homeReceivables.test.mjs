@@ -68,7 +68,7 @@ test('汇总金额缺少字段时保留顶部待回款合计，隐藏底部合�
 	assert.equal(f.component.computed.hasReceivablesTotals.call(f.page), false)
 })
 
-test('分期默认收起，同名合同独立收展，重新进入清单恢复默认状态', () => {
+test('返回首页仍显示原清单和分期展开状态，刷新页面重新取数', () => {
 	const f = fixture()
 	const first = { projectContractId: '合同1', contractName: '同名合同', plans: [{ id: '1' }, { id: '2' }] }
 	const second = { projectContractId: '合同2', contractName: '同名合同', plans: [{ id: '3' }, { id: '4' }] }
@@ -82,29 +82,35 @@ test('分期默认收起，同名合同独立收展，重新进入清单恢复�
 	f.page.toggleReceivable(first)
 	assert.equal(f.page.isReceivableExpanded(first), false)
 	f.page.toggleReceivable(first)
-	f.page.leaveHome()
-	f.page.enterHome()
-	assert.equal(f.page.isReceivableExpanded(first), false)
+	f.setVisible(false)
+	f.setVisible(true)
+	assert.equal(f.requests.length, 1)
+	assert.equal(f.page.receivables[0], first)
+	assert.equal(f.page.isReceivableExpanded(first), true)
+	const refreshed = fixture()
+	refreshed.setVisible(true)
+	assert.equal(refreshed.requests.length, 1)
+	assert.equal(refreshed.page.isReceivableExpanded(first), false)
 	assert.equal(f.page.receivableContext({ projectCustomerName: '客户一' }), '客户一')
 	assert.equal(f.page.receivableSchedule(first, true), '均未设置日期')
 	assert.equal(f.page.receivableSchedule({ plannedPayDate: '2026-12-01', dueStatus: '已逾期' }, true), '最早 2026-12-01 · 已逾期')
 })
 
-test('空关键词搜索立即隐藏，迟到的清单响应不能恢复显示', () => {
+test('空关键词搜索立即隐藏，清单可接收响应但不会恢复显示', () => {
 	const f = fixture()
 	f.page.enterHome()
 	f.page.doSearch()
 	assert.equal(f.page.showReceivables, false)
 	assert.equal(f.requests.length, 1)
 	f.finish(0)
-	assert.equal(f.page.receivablesAllowed, null)
+	assert.equal(f.page.receivablesAllowed, true)
 	assert.equal(f.page.showReceivables, false)
 	f.page.keyword = ''
 	f.page.doSearch()
 	assert.equal(f.page.showReceivables, false)
 })
 
-test('有关键词搜索失败也不恢复，离开再进入会重置并刷新', () => {
+test('有关键词搜索失败也不恢复，离开再进入复用原清单', () => {
 	const f = fixture()
 	f.page.enterHome()
 	f.finish(0)
@@ -119,22 +125,41 @@ test('有关键词搜索失败也不恢复，离开再进入会重置并刷新',
 	f.component.watch.homeVisible.handler.call(f.page, true)
 	assert.equal(f.page.showReceivables, true)
 	assert.equal(f.page.keyword, '')
-	assert.equal(f.requests.length, 3)
+	assert.equal(f.page.receivables.length, 1)
+	assert.equal(f.requests.length, 2)
 })
 
-test('返回首页后旧搜索结果和旧清单都不能覆盖新请求', () => {
+test('首笔清单请求在首页隐藏时完成，返回时复用，已离开的搜索丢弃', () => {
 	const f = fixture()
 	f.page.enterHome()
 	f.page.keyword = '合同'
 	f.page.doSearch()
-	f.page.leaveHome()
-	f.page.enterHome()
+	f.setVisible(false)
 	f.finish(0)
 	f.finish(1, { code: 200, data: { configTables: [{ id: '旧结果' }] } })
 	assert.equal(f.page.hasSearched, false)
-	assert.equal(f.page.receivables.length, 0)
-	f.finish(2)
 	assert.equal(f.page.receivables.length, 1)
+	f.setVisible(true)
+	assert.equal(f.page.showReceivables, true)
+	assert.equal(f.page.receivablesLoading, false)
+	assert.equal(f.requests.length, 2)
+})
+
+test('清单正在切页时往返首页，等待原请求并保留服务端页码', () => {
+	const f = fixture()
+	f.setVisible(true)
+	f.finish(0)
+	f.page.changeReceivablesPage({ current: 2 })
+	f.setVisible(false)
+	f.setVisible(true)
+	assert.equal(f.requests.length, 2)
+	assert.equal(f.page.receivablesLoading, true)
+	f.finish(1, { code: 200, data: { records: [{ projectContractId: '合同2' }], total: 11, totalPlans: 13, ...f.totals, pageNo: 2 } })
+	f.setVisible(false)
+	f.setVisible(true)
+	assert.equal(f.requests.length, 2)
+	assert.equal(f.page.receivablesPageNo, 2)
+	assert.equal(f.page.receivables[0].projectContractId, '合同2')
 })
 
 test('从搜索结果打开配置表再返回，保留关键词、结果和高亮，不重发请求', () => {
@@ -165,6 +190,7 @@ test('从搜索结果打开配置表再返回，保留关键词、结果和高�
 test('无结果的搜索可以保留，提交空关键词后再返回会恢复待回款清单', () => {
 	const f = fixture()
 	f.setVisible(true)
+	f.finish(0)
 	f.page.keyword = '无匹配'
 	f.page.doSearch()
 	f.finish(1, { code: 200, data: { configTables: [], configPages: [] } })
@@ -180,7 +206,8 @@ test('无结果的搜索可以保留，提交空关键词后再返回会恢复�
 	f.setVisible(false)
 	f.setVisible(true)
 	assert.equal(f.page.showReceivables, true)
-	assert.equal(f.requests[2].url, '/admin/custom/index/pending_receivables_by_contract')
+	assert.equal(f.requests.length, 2)
+	assert.equal(f.page.receivables.length, 1)
 })
 
 test('切换会话、设备或项目都清空旧结果和行高亮', () => {
@@ -236,11 +263,21 @@ test('无权限隐藏清单，网络失败只显示局部重试，重试可恢�
 	f.finish(0, { code: 500, msg: '权限不足', map: { permissionDenied: true } })
 	assert.equal(f.page.receivablesAllowed, false)
 	assert.equal(f.page.receivables.length, 0)
-	f.page.enterHome()
+	f.setVisible(false)
+	f.setVisible(true)
+	assert.equal(f.page.receivablesAllowed, false)
+	assert.equal(f.requests.length, 1)
+	f.storage.loginStateId = '新会话'
+	f.setVisible(false)
+	f.setVisible(true)
 	f.requests[1].fail({ errMsg: '网络失败' })
 	f.requests[1].complete()
 	assert.match(f.page.receivablesError, /重试/)
 	assert.equal(f.page.receivablesLoading, false)
+	f.setVisible(false)
+	f.setVisible(true)
+	assert.match(f.page.receivablesError, /重试/)
+	assert.equal(f.requests.length, 2)
 	f.page.loadReceivables()
 	f.finish(2)
 	assert.equal(f.page.receivablesError, '')

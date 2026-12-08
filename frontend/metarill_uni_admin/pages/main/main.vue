@@ -253,9 +253,10 @@ export default {
 	},
 	beforeUnmount() {
 		this.leaveHome();
+		this.receivablesRequestVersion++;
 	},
 	methods: {
-		/** 搜索结果只在当前登录会话、设备和项目内复用。 */
+		/** 搜索结果和清单只在当前登录会话、设备和项目内复用。 */
 		getHomeContext() {
 			const params = uni.getStorageSync('sysParams') || {};
 			return JSON.stringify([
@@ -264,20 +265,22 @@ export default {
 				String(params.yzProjectId ?? '')
 			]);
 		},
-		/** 同一上下文返回时保留已完成的搜索，其余情况恢复待回款清单。 */
+		/** 同一上下文返回时复用搜索或清单，刷新页面或切换上下文时才重新加载清单。 */
 		enterHome() {
 			this.ensureGenerationAssistant().resume(task => task.action !== 'generate-single-page' && task.action !== 'generate-table-pages');
 			yzp.resumeScopedGenerationAssistant?.();
 			this.searchRequestVersion++;
 			const context = this.getHomeContext();
-			if (this.homeContext === context && this.hasSearched) return;
-			this.homeContext = context;
+			const sameContext = this.homeContext === context;
+			if (sameContext && this.hasSearched) return;
 			this.keyword = '';
 			this.hasSearched = false;
 			this.configTables = [];
 			this.configPages = [];
 			this.clicked_id = '';
 			this.showReceivables = true;
+			if (sameContext) return;
+			this.homeContext = context;
 			this.receivablesAllowed = null;
 			this.receivables = [];
 			this.receivablesTotal = 0;
@@ -286,23 +289,19 @@ export default {
 			this.receivablesAmounts = null;
 			this.loadReceivables(1);
 		},
-		/** 离开时递增版本，旧请求即使随后完成也不能更新首页。 */
+		/** 暂离首页时取消搜索回调，清单请求继续完成，避免返回时重复查询。 */
 		leaveHome() {
 			this.generationAssistant?.stop();
 			this.generationAssistant = null;
 			this.searchRequestVersion++;
-			this.receivablesRequestVersion++;
-			this.showReceivables = false;
-			this.receivablesLoading = false;
 		},
 		/** 清单请求使用局部加载状态，首页搜索始终可用。 */
 		loadReceivables(pageNo = 1) {
-			if (!this.homeVisible || !this.showReceivables) return;
+			const context = this.homeContext;
+			if (!this.homeVisible || !this.showReceivables || context !== this.getHomeContext()) return;
 			const version = ++this.receivablesRequestVersion;
-			const context = this.getHomeContext();
 			let hasResponse = false;
-			const isCurrent = () => this.homeVisible && this.showReceivables && version === this.receivablesRequestVersion &&
-				context === this.getHomeContext();
+			const isCurrent = () => version === this.receivablesRequestVersion && context === this.getHomeContext();
 			this.receivablesPageNo = pageNo;
 			this.receivablesLoading = true;
 			this.receivablesError = '';
@@ -312,6 +311,7 @@ export default {
 				data: { pageNo, pageSize: this.receivablesPageSize },
 				sendSessionId: true,
 				showLoading: false,
+				isCurrent,
 				success: (res) => {
 					if (!isCurrent()) return;
 					hasResponse = true;
@@ -354,7 +354,7 @@ export default {
 		changeReceivablesPage(event) {
 			this.loadReceivables(event.current);
 		},
-		/** 每次进入清单默认收起，仅记录用户主动展开的合同，桌面和窄屏共用。 */
+		/** 初次加载时默认收起，返回时保留用户主动展开的合同，桌面和窄屏共用。 */
 		isReceivableExpanded(item) {
 			return this.expandedReceivableIds.includes(item.projectContractId);
 		},
@@ -386,8 +386,6 @@ export default {
 			var that = this;
 			// 搜索动作发生即隐藏，与关键词、请求成功与否相互独立。
 			this.showReceivables = false;
-			this.receivablesRequestVersion++;
-			this.receivablesLoading = false;
 			const searchVersion = ++this.searchRequestVersion;
 			if (utils.isBlank(this.keyword)) {
 				that.hasSearched = false;
