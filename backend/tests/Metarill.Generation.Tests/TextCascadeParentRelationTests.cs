@@ -575,6 +575,15 @@ public sealed class TextCascadeParentRelationTests
     public Task Global_stored_single_shares_cross_business_parent(bool textParent)=>
         VerifyGlobalCrossBusinessParentSingleChoices(1,0,textParent,globalSource:true);
 
+    /// <summary>全局冗余业务与冗余精确字典都使用实际存储的跨表业务父键。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public Task Global_stored_single_uses_stored_cross_business_dictionary(bool textParent,bool overwrite)=>
+        VerifyGlobalCrossBusinessParentSingleChoices(1,1,textParent,globalSource:true,overwriteMode:overwrite);
+
     /// <summary>同一全局冗余业务来源可以追加并沿原列表导出。</summary>
     [Fact]
     public Task Global_stored_single_int32_source_appends_and_exports_list()=>
@@ -695,6 +704,16 @@ public sealed class TextCascadeParentRelationTests
             if(targetStorage==1)Assert.DoesNotContain("single_parent_",from);
             var expressions=names.Select(name=>Assert.IsType<string>(sql.GetType().GetMethod("Expression",flags)!.Invoke(sql,[name])));
             var query=from+string.Join("\n",expressions);
+            if(sourceStorage==1&&targetStorage==1)
+            {
+                Assert.Contains("stored_cache_",from);
+                Assert.All(new[]{"textrel_listitem","textrel_singleitem"},tableName=>
+                {
+                    var alias=System.Text.RegularExpressions.Regex.Match(from,"JOIN `"+tableName+"` (?<alias>[a-z0-9_]+)");
+                    Assert.True(alias.Success);
+                    Assert.Contains(alias.Groups["alias"].Value+".`yz_project_id`=@project_scope_number",from);
+                });
+            }
             Assert.Contains("`business_key`",query);
             Assert.Contains("`yz_project_id`",query);
             return query;
@@ -987,11 +1006,13 @@ public sealed class TextCascadeParentRelationTests
 
     /// <summary>全局冗余来源漏掉实际项目范围时，不能编译候选或名称回填。</summary>
     [Theory]
-    [InlineData("700","81")]
-    [InlineData("702","82")]
-    public void Global_stored_single_int32_source_requires_project_scope(string fieldId,string targetId)
+    [InlineData("700","81",0)]
+    [InlineData("702","82",0)]
+    [InlineData("700","81",1)]
+    [InlineData("702","82",1)]
+    public void Global_stored_single_int32_source_requires_project_scope(string fieldId,string targetId,int targetStorage)
     {
-        var catalog=SingleChoiceCrossParentCatalog("OnlyNew","list",sourceStorage:1);
+        var catalog=SingleChoiceCrossParentCatalog("OnlyNew","list",sourceStorage:1,targetStorage:targetStorage);
         UseGlobalSingleSource(catalog);
         ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
         var page=catalog.ConfigPages.Single(item=>item.Id=="201");

@@ -2017,12 +2017,16 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?SingleSourceParentValue(table,owner,binding,cacheOwner):null;
             // 反查需要从最终写回的根表出发，保存中间记录及逻辑父表达式引用的祖先别名。
             var sourceFrom=owner==rootAlias&&sourceParent is null?null:" FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins);
-            var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true);
+            var globalStoredBusiness=IsExactGlobalStoredBusinessParent(target,page,parent);
+            // 物理字典的账号范围会跳过项目项；名称联接须在写入副本前核对真实字典行项目。
+            var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true,
+                projectScopedCross:globalStoredBusiness);
             singleCachePages[alias]=page;
             if(GlobalCrossTableTarget.Declared(target))publishedTreeIntermediatePages[alias]=page;
-            var globalStoredBusiness=IsExactGlobalStoredBusinessParent(target,page,parent);
             var physicalExact=globalStoredBusiness||ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,foreign.ControlKind);
-            var storedPath=parent is {Logical:false}?StoredBusinessCacheParent(table,binding!,target,page,parent,allowInt32:true):null;
+            var storedPath=parent is {Logical:false}
+                ?StoredBusinessCacheParent(table,binding!,target,page,parent,allowInt32:true,allowGlobalSingleSource:globalStoredBusiness)
+                :null;
             // 共用冗余业务父路径已独立验证，页面固定条件与全部父列分别约束可见性。
             var visible=storedPath is not null
                 ?PhysicalAccountCacheCondition(target,alias,page,cacheOwner,parent!.Target,allowFixedOnly:true,
@@ -2074,13 +2078,19 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>缓存要求来源和字典的全部已发布物理父列使用同一业务祖先。</summary>
         private RedundantSharedParentPlan? StoredBusinessCacheParent(TableMetadata source,MultiSourceParent binding,
-            TableMetadata target,PageMetadata page,MultiTargetParentScope parent,bool allowInt32=false)
+            TableMetadata target,PageMetadata page,MultiTargetParentScope parent,bool allowInt32=false,bool allowGlobalSingleSource=false)
         {
             // 精确且按项目发布的全局字典可用物理跨表父键，完整层位仍由下方重新证明。
             var globalDictionary=GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page)||
                 allowInt32&&parent.StoredCrossInt32Key is not null&&GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page);
             if(source.IsRongyu!=1||target.IsRongyu!=1||parent.Logical||parent.Global||
-                GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)&&!globalDictionary)return null;
+                GlobalCrossTableTarget.Declared(target)&&!globalDictionary)return null;
+            if(GlobalCrossTableTarget.Declared(source))
+            {
+                if(!allowGlobalSingleSource)return null;
+                if(!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source))
+                    throw new InvalidOperationException("全局单值名称副本要求每个来源页限定实际项目。");
+            }
             var sourceFields=binding.AdditionalColumns.Prepend(binding.Column).ToArray();
             var targetFields=parent.AdditionalTargets.Select(scope=>scope.Target).Prepend(parent.Target).ToArray();
             var int32Key=allowInt32&&(parent.StoredCrossInt32Key is not null||

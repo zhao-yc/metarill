@@ -474,8 +474,8 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
         var projectMultiSource=projectSource&&relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase";
         // 全局冗余单值来源只有逐页限定实际项目，才能与精确字典共享已存的 INT 祖先。
-        var projectBoundGlobalSingle=single&&relation.ControlKind is ("List" or "SelectPage")&&
-            targetTable is {IsRongyu:0}&&GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source);
+        var projectBoundGlobalSingle=globalDictionary&&single&&relation.ControlKind is ("List" or "SelectPage")&&
+            GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source);
         var globalProjectChoiceSource=!Global&&globalDictionary&&source.YzProjectId==catalog.YzProjectId&&
             (projectBoundGlobalSingle||!GlobalCrossTableTarget.Declared(source)&&
                 (single&&relation.ControlKind is ("List" or "SelectPage")||
@@ -483,7 +483,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalProjectChoiceSource)&&
             Logical&&targetTable is {IsRongyu:0}&&LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate
             ?alternate:null;
-        // 全局字典的 INT 祖先已从发布页取得；普通冗余来源还须逐页核对存储槽。
+        // 全局字典从发布页取得 INT 祖先，冗余来源继续逐页核对实际存储槽。
         var globalStoredChoiceSource=globalProjectChoiceSource&&!Logical&&targetTable is {IsRongyu:1}&&StoredCrossInt32Key is not null;
         var storedCrossParent=sparseCrossKey??(source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalStoredChoiceSource)
             ?StoredCrossInt32Key:null);

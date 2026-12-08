@@ -246,8 +246,10 @@ internal static class RelationCompilation
             var accountParent=SharedRedundantParentCompilation.HasAccountPath(model,target,targetPage);
             var exactGlobalDictionary=GlobalCrossTableTarget.HasExactSingleProjectScope(model.Catalog,target.Source,targetPage.Source);
             var globalSparseSingleSource=exactGlobalDictionary&&owner.IsGlobal&&owner.Source.IsRongyu==0;
+            var globalStoredSingleSource=exactGlobalDictionary&&owner.IsGlobal&&
+                GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,owner.Source);
             var storedInt32Target=owner.Source.IsRongyu is (0 or 1)&&target.Source.IsRongyu==1&&
-                (!owner.IsGlobal||globalSparseSingleSource)&&
+                (!owner.IsGlobal||globalSparseSingleSource||globalStoredSingleSource)&&
                 (!target.IsGlobal||exactGlobalDictionary&&fixedParent?.StoredCrossInt32Key is not null)&&
                 NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage);
             var targetParents = targetPage.Scopes.Concat(scopes).Where(scope => scope.Source == "parent")
@@ -267,7 +269,8 @@ internal static class RelationCompilation
                 CrossTableReadCompilation.TextSourceParent(model,owner,page) is not null)
             {
                 sharedTextParent=textParent??SharedRedundantParentCompilation.CommonTextParent(model,owner,page,target,targetPage,
-                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:exactGlobalDictionary)??
+                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:exactGlobalDictionary,
+                    allowGlobalStoredSingleSource:globalStoredSingleSource)??
                     NonRedundantCrossParentCompilation.CommonTextParent(model,owner,page,target,targetPage,
                         allowStoredTarget:true,allowGlobalTarget:exactGlobalDictionary,allowCompoundSource:true,
                         allowGlobalSingleSource:globalSparseSingleSource);
@@ -368,10 +371,8 @@ internal static class RelationCompilation
             var sameParentTable=sourceParents is [var sourceParent]&&targetParents is [var targetParent]&&
                 sourceParent.Source.Id==targetParent.Source.Id;
             // 替代业务键不能仅凭父表相同就沿用同一个父参数。
-            var globalStoredInt32Source=owner.IsGlobal&&exactGlobalDictionary&&target.Source.IsRongyu==0&&
-                GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,owner.Source);
             var sharedInt32CrossParent=sameParentTable&&owner.Source.IsRongyu is (0 or 1)&&
-                (!owner.IsGlobal||globalStoredInt32Source||globalSparseSingleSource)&&(!target.IsGlobal||exactGlobalDictionary)&&
+                (!owner.IsGlobal||globalStoredSingleSource||globalSparseSingleSource)&&(!target.IsGlobal||exactGlobalDictionary)&&
                 target.Source.IsRongyu is (0 or 1)&&
                 (storedInt32Target||NonRedundantCrossParentCompilation.UsesInt32Parent(model,owner,page)||
                     target.Source.IsRongyu==0&&NonRedundantCrossParentCompilation.UsesInt32Parent(model,target,targetPage));
@@ -381,7 +382,7 @@ internal static class RelationCompilation
                 scopes.Any(scope=>scope.Source=="parent"&&(storedInt32Parent?!targetPage.Scopes.Contains(scope):
                     fixedParent?.HasTarget(scope.Column.Source.Id,logicalOnly:true)!=true))||
                 !NonRedundantCrossParentCompilation.SharesInt32Parent(model,owner,page,target,targetPage,
-                    allowGlobalSingleSource:globalStoredInt32Source||globalSparseSingleSource)))
+                    allowGlobalSingleSource:globalStoredSingleSource||globalSparseSingleSource)))
                 throw new NotSupportedException("原单值关联的来源和目标必须共用同一发布的跨表 INT 父键。");
             // 稀疏槽虽占物理列，页面父键仍沿级联读取。只有普通物理外键才能进入复合物理父级证明。
             var compoundSource=projectParentScope&&!sharedInt32CrossParent&&sameParentTable&&sourceKeys.Length>1&&

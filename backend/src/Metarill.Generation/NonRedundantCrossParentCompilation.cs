@@ -64,7 +64,7 @@ internal static class NonRedundantCrossParentCompilation
     private static bool AllowsGlobalSingleSource(GenerationModel model,TableModel source,PageModel sourcePage,
         TableModel target,PageModel targetPage)=>
         GlobalCrossTableTarget.HasExactSingleProjectScope(model.Catalog,target.Source,targetPage.Source)&&
-        (HasProjectBoundGlobalSource(model,source,sourcePage)||target.Source.IsRongyu==0&&
+        (HasProjectBoundGlobalSource(model,source,sourcePage)||
             GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,source.Source));
 
     /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
