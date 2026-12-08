@@ -496,12 +496,15 @@ public sealed class SharedRedundantParentGenerationTests
             Assert.Contains("ImportRelation900_9024Async",service);
             Assert.Contains("DerivedOptionsRows900_9024Async(request.ParentId,groupLookupTargetId.Key",service);
             Assert.Contains("targetParent.ToString(),actor,cancellationToken,locking:true",service);
+            if(!cachedConsumer)Assert.Contains("ReadPlan900.BindAccount(actor)",service);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var serviceType=assembly.GetType(ns+".Generated.Services.CandidateConsumerService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(serviceType.TypeHandle);
             var plan=(Metarill.Data.Queries.NonRedundantReadPlan)serviceType.GetField("DerivedOptionsPlan900_9024",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
             var paths=(Metarill.Data.Queries.RedundantSharedParentPlan[])serviceType.GetField("OptionsAccountParentScope900_9024",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
-            await AccountParentCandidateProbe.VerifyAsync(plan,paths,catalog.YzProjectId,global,logicalType);
+            var namePlan=cachedConsumer?null:Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                serviceType.GetField("ReadPlan900",BindingFlags.Static|BindingFlags.NonPublic)?.GetValue(null));
+            await AccountParentCandidateProbe.VerifyAsync(plan,paths,catalog.YzProjectId,global,logicalType,namePlan);
             Assert.Empty(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,ns)));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,Path.GetDirectoryName(directory)!);}

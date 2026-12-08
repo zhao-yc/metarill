@@ -19,7 +19,7 @@ namespace Metarill.Generation.Tests;
 internal static class AccountParentCandidateProbe
 {
     internal static async Task VerifyAsync(NonRedundantReadPlan plan,IReadOnlyList<RedundantSharedParentPlan> paths,
-        string projectId,bool global,string codeType)
+        string projectId,bool global,string codeType,NonRedundantReadPlan? namePlan)
     {
         const long storeId=9007199254740993L;
         const long parentId=9007199254742000L;
@@ -97,6 +97,25 @@ internal static class AccountParentCandidateProbe
             Assert.Equal(provider.Code,provider.Commands[^1].Values["filter_1"]);
             return true;
         });
+
+        if(namePlan is not null)
+        {
+            // 读取已存外键名称也必须验证完整祖先和账号，不能只证明选档接口受限。
+            Assert.Equal(codeType,namePlan.OutputTypes["lookup_target_code"]);
+            var names=new CaptureProvider(provider.Code,recordId,_=>new DataTable());
+            using var nameSession=new DatabaseSession(new(){ExpectedDatabase="offline"},null,names);
+            var nameReader=new NonRedundantReader(nameSession);
+            Assert.True(namePlan.RequiresAccount);
+            Assert.Throws<UnauthorizedAccessException>(()=>namePlan.BindAccount(actor with{StoreId=null}));
+            Assert.Equal(0,names.Opens);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>nameReader.RowsAsync(namePlan,[],[],10,projectId:projectId));
+            Assert.Empty(names.Commands);
+            await nameReader.RowsAsync(namePlan.BindAccount(actor),[],[],10,projectId:projectId);
+            var command=Assert.Single(names.Commands);
+            Assert.Contains("BINARY CAST(b.lookup_place_id AS CHAR)",command.Sql);
+            Assert.Contains(".place_id AS CHAR)",command.Sql);
+            CheckAncestors(command);
+        }
 
         void CheckCandidate(Captured command)
         {

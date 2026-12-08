@@ -74,12 +74,24 @@ public static class RedundantSharedParentScopeSql
     internal static FixedConditionSqlPlan.Clause Render(IDatabaseProvider provider,IReadOnlyList<RedundantSharedParentPlan> paths,
         RuntimeActor actor,string prefix,Func<string,string> sourceColumn,bool locking)
     {
-        ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(actor);
+        return RenderScope(provider,paths,actor,prefix,sourceColumn,locking,"");
+    }
+
+    /// <summary>实时名称和候选共用同一祖先谓词，静态读取计划在运行时绑定实际账号。</summary>
+    internal static FixedConditionSqlPlan.Clause RenderReadScope(IDatabaseProvider provider,IReadOnlyList<RedundantSharedParentPlan> paths,
+        string prefix,Func<string,string> sourceColumn,string readLock) =>
+        RenderScope(provider,paths,null,prefix,sourceColumn,locking:false,readLock);
+
+    private static FixedConditionSqlPlan.Clause RenderScope(IDatabaseProvider provider,IReadOnlyList<RedundantSharedParentPlan> paths,
+        RuntimeActor? actor,string prefix,Func<string,string> sourceColumn,bool locking,string readLock)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
         MetadataValidation.RequireIdentifier(prefix);
         if(provider.Name!="mysql")throw new NotSupportedException("冗余跨表账号父范围尚未完成该数据库适配。");
-        if(!long.TryParse(actor.ProjectId,NumberStyles.None,CultureInfo.InvariantCulture,out var project)||
-            project<=0||actor.ProjectId!=project.ToString(CultureInfo.InvariantCulture))
+        var project=0L;
+        if(actor is not null&&(!long.TryParse(actor.ProjectId,NumberStyles.None,CultureInfo.InvariantCulture,out project)||
+            project<=0||actor.ProjectId!=project.ToString(CultureInfo.InvariantCulture)))
             throw new UnauthorizedAccessException("当前项目身份无效。");
 
         var predicates=new List<string>();
@@ -116,49 +128,60 @@ public static class RedundantSharedParentScopeSql
                 correlated.Add(level.TextKey?TextCascadeTreeSql.HasTextKey(keyField):keyField+">0");
                 if(level.ProjectType is not null)
                 {
-                    parameters.Add(key+"_project",level.ProjectType=="string"?actor.ProjectId:(object)project);
-                    correlated.Add(Field(index,"yz_project_id")+"="+provider.ParameterPlaceholder(key+"_project"));
+                    var projectKey=level.ProjectType=="string"?"project_scope_text":"project_scope_number";
+                    if(actor is not null)
+                    {
+                        projectKey=key+"_project";
+                        parameters.Add(projectKey,level.ProjectType=="string"?actor.ProjectId:(object)project);
+                    }
+                    correlated.Add(Field(index,"yz_project_id")+"="+provider.ParameterPlaceholder(projectKey));
                 }
                 if(level.SoftDelete)correlated.Add(Field(index,"delete_no")+" IS NULL");
                 if(level.RecursiveCandidate is { } recursive)
-                    correlated.Add(RecursiveScope(provider,recursive,Field(index,"id"),actor,project,key,locking,parameters));
+                    correlated.Add(RecursiveScope(provider,recursive,Field(index,"id"),actor,project,key,locking,readLock,parameters));
                 else if(level.Condition is { } condition)
-                    AddCondition(condition.BindAccount(actor),key+"_scope");
+                    AddCondition(condition,key+"_scope");
                 if(level.ListScope is { } list)
-                    AddCondition(list.BindAccount(actor),key+"_list");
+                    AddCondition(list.Sql,key+"_list");
 
                 void AddCondition(FixedConditionSqlPlan condition,string prefix)
                 {
-                    var clause=condition.RenderConstants(provider,prefix,column=>Field(index,column));
+                    var clause=actor is null
+                        ?condition.RenderAccountProjection(provider,prefix,column=>Field(index,column))
+                        :condition.BindAccount(actor).RenderConstants(provider,prefix,column=>Field(index,column));
                     correlated.Add(clause.Sql);
                     foreach(var parameter in clause.Parameters)parameters.Add(parameter.Key,parameter.Value);
                 }
             }
             var sql=from.Append(" WHERE ").AppendJoin(" AND ",correlated).ToString();
-            predicates.Add("EXISTS ("+(locking?provider.BuildSelectForUpdate(sql):sql)+")");
+            predicates.Add("EXISTS ("+(locking?provider.BuildSelectForUpdate(sql):sql+readLock)+")");
         }
         return new(string.Join(" AND ",predicates),parameters);
     }
 
     /// <summary>在实际父节点上应用现有递归候选计划。写入同时锁定物理父和内层级联行。</summary>
     private static string RecursiveScope(IDatabaseProvider provider,NonRedundantReadPlan recursive,string parentKey,
-        RuntimeActor actor,long project,string key,bool locking,Dictionary<string,object?> parameters)
+        RuntimeActor? actor,long project,string key,bool locking,string readLock,Dictionary<string,object?> parameters)
     {
-        var plan=recursive.BindAccount(actor).MySql;
-        if(plan.RequiresPublishedProjectIdentity&&plan.ProjectId!=actor.ProjectId)
+        var plan=(actor is null?recursive:recursive.BindAccount(actor)).MySql;
+        if(actor is not null&&plan.RequiresPublishedProjectIdentity&&plan.ProjectId!=actor.ProjectId)
             throw new UnauthorizedAccessException("当前身份不属于已发布的全局候选项目。");
-        var constants=new Dictionary<string,object?>(plan.Constants,StringComparer.Ordinal)
+        var constants=new Dictionary<string,object?>(StringComparer.Ordinal);
+        plan.CopyParametersTo(constants);
+        if(actor is not null)
         {
-            ["project_scope_number"]=project,
-            ["project_scope_text"]=actor.ProjectId
-        };
+            constants["project_scope_number"]=project;
+            constants["project_scope_text"]=actor.ProjectId;
+        }
         var scope=plan.Scope.Length==0?"":" AND "+plan.Scope;
         // 外层已经以排他锁保护物理父，递归子查询以共享锁读取其余依赖的当前值。
         var sql="SELECT 1"+plan.From+" WHERE "+plan.Expression("id")+"="+parentKey+scope+
-            (locking?" FOR SHARE":"");
+            (locking?" FOR SHARE":readLock);
         return "EXISTS ("+Regex.Replace(sql,@"@([A-Za-z_][A-Za-z0-9_]*)",match=>
         {
             var name=match.Groups[1].Value;
+            if(actor is null&&name is ("project_scope_number" or "project_scope_text"))
+                return match.Value;
             if(!constants.TryGetValue(name,out var value))
                 throw new InvalidOperationException("递归父范围中存在未绑定的固定参数。");
             var parameter=key+"_recursive_"+name;

@@ -233,6 +233,9 @@ public static partial class MySqlNonRedundantReadCompiler
             var pageCondition=FixedConditionPlan.Compile(page.WhereSql,members.Keys);
             var terms=pageCondition.Terms.Concat(control.Terms).ToArray();
             var global=GlobalCrossTableTarget.Declared(target);
+            // 已发布的冗余级联父槽可能没有普通外键声明，实时名称应复用候选实际验证的整条父链。
+            var candidatePath=source.IsRongyu==0&&!global&&sourceParentId is not null&&cacheOwner is null&&!trackReverse
+                ?StoredCandidateParentPath(target,page,pageCondition,control):null;
             MultiTargetParentScope? parent;
             if(global)
             {
@@ -252,7 +255,9 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             else
             {
-                parent=ProjectStoredListParent(source,relation,target,page,pageCondition,control);
+                parent=candidatePath is not null
+                    ?new(tables[candidatePath.Levels[^1].TableId],Column(target,candidatePath.ColumnName),false)
+                    :ProjectStoredListParent(source,relation,target,page,pageCondition,control);
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
@@ -287,6 +292,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page):null;
             if (terms.Any(term=>!GlobalPhysicalRelationValue.IsScalar(storage[target.Id],target,Column(target,term.Field))&&
                 !(storedFilters?.Contains(term.Field)==true&&pageCondition.Terms.Contains(term))&&
+                !(candidatePath is not null&&term.Field==candidatePath.ColumnName&&pageCondition.Terms.Contains(term)&&
+                    UsesListParentParameter(term))&&
                 !(parent is {Logical:false}&&(!parent.Global||parent.SelfTreeBusinessParent)&&parent.HasTarget(Column(target,term.Field).Id)&&
                     term.Values is [{Kind:FixedConditionValueKind.Variable,Text:var variable}]&&MultiTargetParentScope.IsParameter(variable)&&
                     MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,Column(target,term.Field),parent.Parent,page) is not null)&&
@@ -327,7 +334,15 @@ public static partial class MySqlNonRedundantReadCompiler
             if (parent is not null&&parentSource is not null&&!pageScopeApplied)
             {
                 var sourceParent=SingleSourceParentValue(source,owner,parentSource);
-                if(sharedTextParent||sharedInt32Parent)
+                if(candidatePath is not null)
+                {
+                    Use(target,parent.Target);
+                    Touch(targetAlias,parent.Target.ColumnName);
+                    var targetParent=targetAlias+"."+Q(parent.Target.ColumnName);
+                    validity.Add(SameSingleParent(targetParent,sourceParent));
+                    validity.Add(StoredCandidateParentVisibility(candidatePath,targetParent,prefix));
+                }
+                else if(sharedTextParent||sharedInt32Parent)
                 {
                     // 来源已验证此祖先，目标物理列比较原业务键即可复用同一祖先和账号范围。
                     Use(target,parent.Target);
@@ -351,6 +366,46 @@ public static partial class MySqlNonRedundantReadCompiler
                 Touch(targetAlias,field);
                 return targetAlias+"."+Q(field);
             }
+        }
+
+        /// <summary>仅认领页面参数绑定的主键级联槽，并通过和整数候选相同的发布证明。</summary>
+        private RedundantSharedParentPlan? StoredCandidateParentPath(TableMetadata target,PageMetadata page,
+            FixedConditionPlan pageCondition,FixedConditionPlan control)
+        {
+            if(pageCondition.Terms.Where(UsesListParentParameter).ToArray() is not
+                [{Comparison:FixedConditionComparison.Equal,Values:[_]} term]||
+                control.Terms.Any(UsesListParentParameter)||
+                !columns[target.Id].Values.Any(column=>column.ControlKind=="CascadeTree"&&
+                    CrossTableStorageColumns.ContainsPathField(column,term.Field)))return null;
+            var field=Column(target,term.Field);
+            var path=RedundantSharedParents.Compile(catalog,target.Id,page.Id).GetValueOrDefault(field.Id);
+            return path is not null&&path.Levels[^1].AlternateKey is null&&path.Levels.Any(level=>level.RequiresCurrentScope)&&
+                path.Levels.All(level=>level.FormScope is null&&level.ListRecord is null)?path:null;
+        }
+
+        /// <summary>按实际账号和当前项目验证祖先，并将祖先条件纳入查询的物理依赖。</summary>
+        private string StoredCandidateParentVisibility(RedundantSharedParentPlan path,string targetParent,string prefix)
+        {
+            var clause=RedundantSharedParentScopeSql.RenderReadScope(new MySqlDatabaseProvider(),[path],
+                prefix+"_parent",_=>targetParent,PublishedJoinLock);
+            foreach(var parameter in clause.Parameters)crossConstants.Add(parameter.Key,parameter.Value);
+            foreach(var level in path.Levels)
+            {
+                var table=tables[level.TableId];
+                cascadeLabelPages.Add(level.PageId);
+                Use(table,Column(table,level.KeyColumn));
+                if(level.Parent is not null)Use(table,Column(table,level.Parent));
+                if(level.ProjectType is not null)Use(table,Column(table,"yz_project_id"));
+                if(level.SoftDelete)Use(table,Column(table,"delete_no"));
+                var condition=FixedConditionPlan.Compile(level.ConditionDefinition,columns[table.Id].Keys);
+                foreach(var field in condition.Fields)Use(table,Column(table,field));
+                if(level.RecursiveCandidate is not { } recursive)continue;
+                scopedGlobalCrossTarget|=recursive.MySql.RequiresPublishedProjectIdentity;
+                cascadeLabelPages.UnionWith(recursive.MySql.CascadeLabelPages);
+                foreach(var reference in recursive.MySql.PhysicalReferences)
+                    references.TryAdd((reference.Table,reference.Column.Name),reference);
+            }
+            return clause.Sql;
         }
 
         /// <summary>项目内冗余字典的单值联接使用原候选页的物理父范围。</summary>
