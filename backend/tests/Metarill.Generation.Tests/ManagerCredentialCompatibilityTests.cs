@@ -88,8 +88,15 @@ public sealed class ManagerCredentialCompatibilityTests
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-manager-builder");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            Directory.CreateDirectory(Path.Combine(directory,"scripts"));Directory.CreateDirectory(Path.Combine(directory,"backend/metadata"));var root=SourceRoot();
-            File.Copy(Path.Combine(root,"scripts/build-platform-metadata.mjs"),Path.Combine(directory,"scripts/build-platform-metadata.mjs"));
+            var root = SourceRoot();
+            Directory.CreateDirectory(Path.Combine(directory, "backend", "metadata"));
+            // 重建在独立目录导入原菜单转换脚本，使用同一发布输入检查凭据和后台配置。
+            foreach (var relative in new[] { "scripts/build-platform-metadata.mjs", "tools/metadata/yzp-legacy-menu.mjs" })
+            {
+                var target = Path.Combine(directory, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(Path.Combine(root, relative), target);
+            }
             foreach(var file in new[]{"platform.json","platform-source.json","platform-schema-reference.json","identifiers.json","demo.json"})File.Copy(Path.Combine(root,"backend/metadata",file),Path.Combine(directory,"backend/metadata",file));
             var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("NODE_HOST_PATH")??"node"){WorkingDirectory=directory,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};start.ArgumentList.Add(Path.Combine(directory,"scripts/build-platform-metadata.mjs"));
             using var process=Process.Start(start)!;var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));await process.WaitForExitAsync(timeout.Token);Assert.True(process.ExitCode==0,await stdout+await stderr);
