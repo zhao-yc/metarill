@@ -47,16 +47,12 @@ public sealed class FileMetadataContext
                    where field.ConfigColumnId==column.Id&&InProject(field)&&field.IsVisibleInEdit()
                    join page in catalog.ConfigPages on field.ConfigPageId equals page.Id
                    where page.ConfigTableId==table.Id&&InProject(page)
-                   select (page,Writable:PageUpdatePolicy.CanUpdate(page)&&!Enabled(field,"isReadOnly"))).ToArray();
+                   select (page,Writable:PageUpdatePolicy.CanUpdate(page)&&field.IsWritableInEdit())).ToArray();
         return pages.Length==0?null:(column,pages);
 
         // 旧目录可省略项目字段。显式不同的项目不能借当前目录取得附件权限。
         bool InProject(MetadataRecord item)=>string.IsNullOrWhiteSpace(item.YzProjectId)||item.YzProjectId==catalog.YzProjectId;
     }
-
-    /// <summary>保留原元数据的布尔及整数开关。</summary>
-    private static bool Enabled(PageColumnMetadata field,string key)=>field.Extra.TryGetValue(key,out var value)&&
-        (value.ValueKind==JsonValueKind.True||value.ToString()=="1");
 
     /// <summary>初始化时固定来源并拒绝重复归属，防止同一页面被不同项目解释。</summary>
     public FileMetadataContext(IReadOnlyList<MetadataCatalog> catalogs)

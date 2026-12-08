@@ -396,13 +396,14 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
             var column = catalog.ConfigColumns.SingleOrDefault(c => c.Id == id && c.ControlKind.Equals("FileLibrary", StringComparison.OrdinalIgnoreCase));
             if (column is null) continue;
             var table=catalog.ConfigTables.Single(candidate=>candidate.Id==column.ConfigTableId);
+            if (table.IsView == 1) continue;
             if(table.IsFunctionTable==1)
             {
                 if(registry.FunctionFileField(catalog,table,id) is {} form&&
                     form.Pages.Any(binding=>binding.Writable&&CanUseFilePage(binding.Page,"update")))return form.Column;
                 continue;
             }
-            foreach (var field in catalog.ConfigPageColumns.Where(f => f.ConfigColumnId == id && f.IsVisibleInEdit()))
+            foreach (var field in catalog.ConfigPageColumns.Where(f => f.ConfigColumnId == id && f.IsWritableInEdit()))
             {
                 var page = catalog.ConfigPages.Single(p => p.Id == field.ConfigPageId);
                 if (page.ConfigTableId != column.ConfigTableId) throw new UnauthorizedAccessException("文件字段与页面所属表不一致。");

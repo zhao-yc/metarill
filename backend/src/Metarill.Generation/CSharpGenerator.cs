@@ -254,7 +254,7 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                 // 功能表无业务读取回执，候选及表单规则只绑定实际生成的详情字段。
                 var readable = pageColumns.Where(c => !c.IsLayoutOnly && (isFunction
                     ? Has(c, f => f.IsVisibleInEdit()) : c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()) || ShowsJoinDisplay(c) || PlatformCustomerHistory.IsStoredPaymentLabel(table, page, c))).ToArray();
-                var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => f.IsVisibleInEdit() && !Enabled(f.Extra, "isReadOnly"))).ToArray();
+                var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => f.IsWritableInEdit())).ToArray();
                 var search = columns.Where(c => Has(c, f => f.IsListFilterEnabled())).ToArray();
                 var sortable = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSort") || Enabled(c.Source.Extra, "isSort"))).ToArray();
                 // 功能表的原入口是无实体详情。条件和排序由下拉的真实目标页承担。

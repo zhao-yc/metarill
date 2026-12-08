@@ -619,6 +619,84 @@ public sealed class FileCommandFactoryTests
     private const string SizeLimitError = "文件大小超过字段限制";
     private const string SuffixLimitError = "文件后缀不在字段允许范围内";
 
+    /// <summary>只读子页仍可预览已有附件。同一业务列的可编辑页面继续使用原上传动作。</summary>
+    [Theory]
+    [InlineData("true", false, false)]
+    [InlineData("1", false, false)]
+    [InlineData("\"1\"", true, false)]
+    [InlineData("0", false, true)]
+    public async Task Published_read_only_child_attachment_can_preview_but_cannot_reconcile_from_that_page(
+        string readOnly, bool hasEditablePage, bool isView)
+    {
+        const long parentId = 61, recordId = 71, fileId = 81;
+        var parent = new TableMetadata { Id = "30", TableName = "readonly_file_parent", YzProjectId = "1" };
+        var source = new TableMetadata { Id = "10", TableName = "readonly_file_child", YzProjectId = "1", IsView = isView ? 1 : 0 };
+        var child = new PageMetadata { Id = "20", ConfigTableId = source.Id, YzProjectId = "1", YzAdminTypeId = "3",
+            WhereSql = "parent_id=@parent_id" };
+        var field = new ColumnMetadata { Id = "14", ConfigTableId = source.Id, YzProjectId = "1",
+            ColumnName = "attachments", LogicalType = "string", ControlKind = "FileLibrary" };
+        using var flag = JsonDocument.Parse(readOnly);
+        var catalog = new MetadataCatalog
+        {
+            YzProjectId = "1", ConfigTables = [parent, source], YzAdminTypes = [new() { Id = "3", YzProjectId = "1" }],
+            ConfigPages = [child, new() { Id = "31", ConfigTableId = parent.Id, YzProjectId = "1", YzAdminTypeId = "3" }],
+            ConfigColumns =
+            [
+                field,
+                new() { Id = "11", ConfigTableId = source.Id, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+                new() { Id = "12", ConfigTableId = source.Id, ColumnName = "yz_project_id", LogicalType = "int64" },
+                new() { Id = "13", ConfigTableId = source.Id, ColumnName = "parent_id", LogicalType = "int64", LinkConfigTableId = parent.Id },
+                new() { Id = "32", ConfigTableId = parent.Id, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+                new() { Id = "33", ConfigTableId = parent.Id, ColumnName = "yz_project_id", LogicalType = "int64" }
+            ],
+            ConfigPageColumns = [new() { Id = "24", ConfigPageId = child.Id, ConfigColumnId = field.Id,
+                IsShow = 0, Extra = { ["isReadOnly"] = flag.RootElement.Clone() } }],
+            ConfigChildren = [JsonSerializer.SerializeToElement(new { id = "36", parentConfigPageId = "31", childConfigPageId = child.Id })]
+        };
+        if (hasEditablePage)
+        {
+            catalog.ConfigPages.Add(new() { Id = "21", ConfigTableId = source.Id, YzProjectId = "1", YzAdminTypeId = "3" });
+            catalog.ConfigPageColumns.Add(new() { Id = "25", ConfigPageId = "21", ConfigColumnId = field.Id });
+        }
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(
+            Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json")), JsonDefaults.Options)!;
+        var registry = new FileMetadataContext([catalog]);
+        var actor = new RuntimeActor(12, "测试", false, "1", "3");
+        var authorization = new JoinedFileAuthorization(actor, true, pageId: child.Id, parentPageId: hasEditablePage ? "21" : null);
+        var writes = new List<string>();
+        var provider = new Provider
+        {
+            Write = command => { writes.Add(command.CommandText); return 1; },
+            Read = command => command.CommandText.Contains("FROM `yz_file_ref`", StringComparison.Ordinal)
+                ? Row(("record_id", recordId), ("field_name", field.ColumnName))
+                : Row(("id", recordId), ("yz_project_id", 1L), ("attachments", "[\"81\"]"), ("parent_id", parentId)),
+            Scalar = command =>
+            {
+                Assert.Contains("FROM `readonly_file_parent`", command.CommandText);
+                Assert.Equal(parentId, command.Parameters["parent_id"].Value);
+                return parentId;
+            }
+        };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var store = new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure));
+        var files = new FileLibraryService(store, registry, new SnowflakeIdGenerator(29), authorization, new());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => files.SynchronizeReferencesAsync(new(child.Id, source.Id,
+            field.Id, source.TableName, recordId.ToString(), parentId.ToString(), field.ColumnName, [fileId.ToString()])));
+        Assert.Equal(0, provider.Commands);
+        var request = new FileUploadRequest("sample.txt", null, 3, field.Id);
+        if (hasEditablePage)
+        {
+            Assert.True((await files.PlanUploadAsync(request)).FileId > 0);
+            Assert.StartsWith("INSERT INTO `yz_file_library`", Assert.Single(writes));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => files.PlanUploadAsync(request));
+            Assert.Empty(writes);
+        }
+        Assert.True(await FileReferenceReadAuthorization.CanReadAsync(store, registry, authorization, fileId, actor, default));
+    }
+
     /// <summary>上传计划按原文件控件的默认和显式大小、后缀校验，服务器上限仍然优先。</summary>
     [Theory]
     [InlineData("", true, 100, 50, 0, "plan.txt", null)]
