@@ -84,22 +84,30 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
     public void Snapshot_projection_replays_only_the_planned_original_picker_values()
     {
         var (source, conversion, published) = Fixture();
+        var original = source["configPages"]!.AsArray().Single(row => (string?)row!["id"] == "2092484830187962370")!;
+        original["isEdit"] = 0;
+        original["isNotGenerateDetailPage"] = 0;
         var snapshot = Bytes(source);
         var plan = Read(snapshot, PlanBytes(conversion, snapshot), Bytes(published));
         var actual = new Dictionary<string, object?>
         {
             ["id"] = "2092484830187962370", ["configTableId"] = "2200000000000000281",
             ["isNew"] = 0, ["isUpdate"] = 0, ["isDelete"] = 0, ["isCopy"] = 1,
+            ["isEdit"] = 1, ["isNotGenerateDetailPage"] = 1,
         };
         var data = new Dictionary<string, object> { ["configPages"] = new List<Dictionary<string, object?>> { actual } };
         YzpCutoverMySqlTarget.RestorePickerSnapshotProjection(data, plan.Source, plan.CopyPickerBindings[0].Target);
         Assert.Equal("1670722093885591553", Assert.IsType<JsonElement>(actual["configTableId"]).GetString());
         Assert.Equal(1, Assert.IsType<JsonElement>(actual["isNew"]).GetInt32());
         Assert.Equal(1, actual["isCopy"]);
+        Assert.Equal(0, Assert.IsType<JsonElement>(actual["isEdit"]).GetInt32());
+        Assert.Equal(0, Assert.IsType<JsonElement>(actual["isNotGenerateDetailPage"]).GetInt32());
 
         actual["configTableId"] = "101";
+        actual["isEdit"] = 2;
         YzpCutoverMySqlTarget.RestorePickerSnapshotProjection(data, plan.Source, plan.CopyPickerBindings[0].Target);
         Assert.Equal("101", actual["configTableId"]);
+        Assert.Equal(2, actual["isEdit"]);
     }
 
     private static void InstallLegacyPicker(YzpCutoverWritePlan plan, YzpCutoverWriteTests.MemoryTarget target)

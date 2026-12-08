@@ -264,6 +264,36 @@ public sealed partial class YzpCutoverWriteTests
         }
     }
 
+    /// <summary>页面动作开关一致仍需保留普通页类型、列表查看入口和详情文件。</summary>
+    [Theory]
+    [InlineData("type", "type", 0, 1)]
+    [InlineData("type", "type", 0, 2)]
+    [InlineData("isEdit", "is_edit", 0, 1)]
+    [InlineData("isEdit", "is_edit", 1, 0)]
+    [InlineData("isEdit", "is_edit", null, 1)]
+    [InlineData("isNotGenerateDetailPage", "is_not_generate_detail_page", 0, 1)]
+    [InlineData("isNotGenerateDetailPage", "is_not_generate_detail_page", 1, 0)]
+    public void Publication_preserves_the_original_standard_page_entry(string key, string field, int? original, int released)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        source["configPages"]![1]![key] = JsonValue.Create(original);
+        var publishedPage = published["configPages"]![1]!;
+        publishedPage[key] = released;
+        var sourceBytes = Bytes(source.ToJsonString());
+        var plan = Conversion(sourceBytes);
+        var mismatch = Bytes(published.ToJsonString());
+        var review = CheckPublication(sourceBytes, plan, mismatch);
+        Assert.Equal(new PublicationIssue("page", "105", "legacy-page-entry-changed", OriginalTargetId: "103", Action: field),
+            Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(sourceBytes, plan, mismatch));
+
+        publishedPage[key] = JsonValue.Create(original);
+        var matched = Bytes(published.ToJsonString());
+        Assert.True(CheckPublication(sourceBytes, plan, matched).PublicationAligned);
+        Assert.DoesNotContain(Read(sourceBytes, plan, matched).Owners, row => row.Id == 105 && row.Values.ContainsKey(field));
+    }
+
     [Fact]
     public void Publication_lists_all_missing_menu_ids_without_exposing_names_and_blocks_write()
     {

@@ -135,7 +135,10 @@ internal sealed partial class YzpCutoverWritePlan
                      (table.IsFunctionTable == 1) != (oldTable.TryGetProperty("isFunctionTable", out var function) && function.ToString() == "1"))
                 issues.Add(new("page", id, "table-changed", OriginalTargetId: tableId));
             else
+            {
+                CompareStandardPageEntry(oldPages[id], standard);
                 ComparePageActions(owner, oldPages[id], standard, legacyCanTransfer: table.IsFunctionTable != 1);
+            }
         }
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
@@ -144,6 +147,27 @@ internal sealed partial class YzpCutoverWritePlan
                 .ThenBy(issue => issue.Action, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
+
+        // 列表点开详情与修改权限分别配置，选择页类型和详情文件也必须与原入口对应。
+        void CompareStandardPageEntry(JsonElement old, PageMetadata publishedPage)
+        {
+            if (old.TryGetProperty("type", out _))
+            {
+                var publishedType = int.TryParse(publishedPage.Extra.GetValueOrDefault("type").ToString(), out var kind) ? kind : 0;
+                if ((LegacyPageActionValue(old, "type") ?? 0) != publishedType)
+                    Changed("type");
+            }
+
+            if (old.TryGetProperty("isEdit", out _) &&
+                (LegacyPageActionValue(old, "isEdit") == 1) != publishedPage.AllowsListDetail())
+                Changed("is_edit");
+            if (old.TryGetProperty("isNotGenerateDetailPage", out _) &&
+                (LegacyPageActionValue(old, "isNotGenerateDetailPage") != 1) != MetadataFormDefault.EmitsDetail(publishedPage))
+                Changed("is_not_generate_detail_page");
+
+            void Changed(string field) => issues.Add(new("page", publishedPage.Id, "legacy-page-entry-changed",
+                OriginalTargetId: publishedPage.ConfigTableId, Action: field));
+        }
 
         // 已采集开关按旧页面的实际动作核对，角色未显式授予该动作也可能通过全权或管理员使用。
         void ComparePageActions(Owner owner, JsonElement old, PageMetadata? publishedPage = null, bool legacyCanTransfer = false)

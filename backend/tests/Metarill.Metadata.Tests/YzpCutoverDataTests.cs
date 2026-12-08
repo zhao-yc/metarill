@@ -75,7 +75,10 @@ public sealed class YzpCutoverDataTests
             Assert.DoesNotContain("token", query.Sql);
             Assert.DoesNotContain("yz_manager", query.Sql);
         });
-        Assert.Contains("config_first_menu WHERE delete_no IS NULL", queries.Single(query => query.Property == "configPages").Sql);
+        var pages = queries.Single(query => query.Property == "configPages");
+        Assert.Contains("config_first_menu WHERE delete_no IS NULL", pages.Sql);
+        Assert.Contains("is_edit", pages.Fields);
+        Assert.Contains("is_not_generate_detail_page", pages.Fields);
         Assert.Contains("config_first_menu_id", queries.Single(query => query.Property == "configTables").Fields);
         Assert.Contains("CAST(t.parent_config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", queries.Single(query => query.Property == "configChildren").Sql);
         Assert.Contains("CAST(t.yz_role_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM yz_role WHERE delete_no IS NULL",
@@ -92,8 +95,8 @@ public sealed class YzpCutoverDataTests
         var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configPages");
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
-        table.Rows.Add(9007199254740993L, "", "9007199254740995", "", 0, 1, 1, 0, "list", 0, "");
-        table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740995L, "", 0, 1, 1, 0, "list", 0, "");
+        table.Rows.Add(9007199254740993L, "", "9007199254740995", "", 0, 1, 1, 0, "list", 0, "", 1, 0);
+        table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740995L, "", 0, 1, 1, 0, "list", 0, "", 1, 0);
         await using var reader = table.CreateDataReader();
         var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
         Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
@@ -111,7 +114,7 @@ public sealed class YzpCutoverDataTests
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
         table.Rows.Add(9007199254740993L, "9007199254740994", 9007199254740995L,
-            DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite");
+            DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite", DBNull.Value, (byte)1);
         await using var reader = table.CreateDataReader();
         using var result = JsonDocument.Parse(JsonSerializer.Serialize(await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default)));
         var row = Assert.Single(result.RootElement.EnumerateArray());
@@ -123,5 +126,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(0, row.GetProperty("isCopy").GetInt32());
         Assert.Equal(JsonValueKind.Null, row.GetProperty("isDelete").ValueKind);
         Assert.Equal("overwrite", row.GetProperty("importMethod").GetString());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("isEdit").ValueKind);
+        Assert.Equal(1, row.GetProperty("isNotGenerateDetailPage").GetInt32());
     }
 }

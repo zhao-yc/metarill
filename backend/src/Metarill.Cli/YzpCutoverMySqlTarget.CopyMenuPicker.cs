@@ -45,6 +45,8 @@ internal sealed partial class YzpCutoverMySqlTarget
         Restore("isNew", "is_new");
         Restore("isUpdate", "is_update");
         Restore("isDelete", "is_delete");
+        Restore("isEdit", "is_edit");
+        Restore("isNotGenerateDetailPage", "is_not_generate_detail_page");
 
         void Restore(string property, string column)
         {
