@@ -1,9 +1,12 @@
+using System.Data.Common;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Runtime.Agent;
 using Metarill.Runtime.Compatibility;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace Metarill.Api.Controllers;
 
@@ -28,9 +31,21 @@ public sealed class LegacyCopyTableController(CompatibilityButtonBusiness button
                 throw new ArgumentException("复制表缺少明确的选择标识。");
             return CompatibilityButtonPolicy.RequireId(values[0].Value.GetString()!);
         }
-        await buttons.CopyTableAsync(new(Required("fromYzProjectId"), Required("fromConfigTableId"),
-            Required("toYzProjectId"), Required("toConfigFirstMenuId")), token);
-        return R<object>.Success();
+        var request = new ConfigurationCopyTableRequest(Required("fromYzProjectId"), Required("fromConfigTableId"),
+            Required("toYzProjectId"), Required("toConfigFirstMenuId"));
+        try
+        {
+            await buttons.CopyTableAsync(request, token);
+            return R<object>.Success();
+        }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            (error is DbException or RecordWriteRejectedException { Operation: RecordMutationOperation.Create }))
+        {
+            // 复制事务已退出，原页面只显示可重试提示，详细故障留在服务端。
+            context.RequestServices.GetRequiredService<ILogger<LegacyCopyTableController>>()
+                .LogError(error, "复制表写入失败，追踪标识 {TraceId}", context.TraceIdentifier);
+            return R<object>.Error("复制表失败，请稍后重试");
+        }
     }
 
     [HttpPost("/api/admin/auto/copy_table/" + PlatformTableCopy.PageId + "/findNameIdFromYzProject" + PlatformTableCopy.FromProjectFieldId)]
