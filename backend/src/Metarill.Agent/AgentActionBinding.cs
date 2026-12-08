@@ -116,7 +116,7 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         if (!await ValidateRecordIfPresentAsync(Button, Access!, Reader!, id, parent, context, authorization))
             throw new UnauthorizedAccessException("业务记录不存在或无权访问。");
     }
-    /// <summary>使用当前请求的真实生成 Service。仅在范围查询无结果时返回 false，授权和读取异常沿用既有处理。</summary>
+    /// <summary>使用当前请求的真实生成 Service。父或子范围无匹配时返回 false，真实查询故障继续传播。</summary>
     internal static async Task<bool> ValidateRecordIfPresentAsync(AgentPublishedButton button, GeneratedPageAccessAttribute access,
         MethodInfo reader, long id, string? parent, HttpContext context, IRuntimeAuthorization authorization)
     {
@@ -125,9 +125,12 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         if (services.Length != 1 || services[0] is null) throw new InvalidOperationException("业务动作要求唯一的已发布生成Service。");
         Task task;
         try { task = (Task)reader.Invoke(services[0], [id, parent, button.Id, authorization.RequireActor(), context.RequestAborted])!; }
+        catch (TargetInvocationException error) when (error.InnerException is RecordParentScopeException)
+        { return false; }
         catch (TargetInvocationException error) when (error.InnerException is UnauthorizedAccessException or SecurityException)
         { throw new UnauthorizedAccessException("业务记录未授权。"); }
         try { await task; }
+        catch (RecordParentScopeException) { return false; }
         catch (SecurityException) { throw new UnauthorizedAccessException("业务记录未授权。"); }
         var record=task.GetType().GetProperty("Result")?.GetValue(task);
         if (record is null) return false;

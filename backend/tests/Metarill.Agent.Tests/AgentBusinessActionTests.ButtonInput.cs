@@ -156,6 +156,38 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(0, fixture.Authorization.PageChecks);
     }
 
+    /// <summary>原普通子页按钮和输入弹窗对父字典无结果使用同一个记录范围提示。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Web_child_button_uses_original_scope_message_for_missing_parent(bool dialog, bool faultedTask)
+    {
+        using var fixture = new Fixture(dialog ? "dialog-parent" : "parent");
+        fixture.Authorization.AllowPage = true;
+        fixture.Reader.ReadFailure = new RecordParentScopeException("原发布父字典不可读");
+        fixture.Reader.FaultedTask = faultedTask;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, [handler]);
+        var context = fixture.Context("Preview");
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993", ParentId: dialog ? "901" : null);
+        if (!dialog) context.Request.QueryString = QueryString.Create("parentId", "901");
+        Task Invoke() => dialog ? executor.PrepareInputAsync(request, context) : executor.ExecuteAsync(request, context);
+
+        var denial = await Assert.ThrowsAsync<BusinessRuleException>(Invoke);
+        Assert.Equal("当前记录不存在或无权限", denial.Message);
+        Assert.Equal("901", fixture.Reader.Parent);
+
+        var otherError = new InvalidOperationException("原查询失败");
+        fixture.Reader.ReadFailure = otherError;
+        fixture.Reader.FaultedTask = true;
+        Assert.Same(otherError, await Assert.ThrowsAsync<InvalidOperationException>(Invoke));
+        Assert.Equal(0, handler.PreviewCalls);
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+    }
+
     [Fact]
     public async Task Parent_queries_cannot_change_root_and_dialog_request_contracts()
     {

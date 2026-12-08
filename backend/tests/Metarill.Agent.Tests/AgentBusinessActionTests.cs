@@ -271,6 +271,43 @@ namespace Metarill.Agent.Tests
             await new AgentTaskMiddleware(_ => { calls++; return Task.CompletedTask; }).InvokeAsync(context);
             Assert.Equal(expected, context.Response.StatusCode); Assert.Equal(0, calls); Assert.Empty(memory.Provider.Rows.GetValueOrDefault("sys_agent_task") ?? []);
         }
+
+        /// <summary>父范围无匹配时，显式业务动作与子记录无匹配使用同一未执行回执。</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Agent_action_rejects_missing_parent_before_lease_and_task(bool faultedTask)
+        {
+            using var memory = new PrincipalRealmFixture();
+            var tasks = new AgentTaskStore(memory.Store, memory.Ids, new());
+            using var fixture = new Fixture("parent", tasks: tasks);
+            fixture.Reader.ReadFailure = new RecordParentScopeException("原发布父字典不可读");
+            fixture.Reader.FaultedTask = faultedTask;
+            var context = fixture.Context("Preview");
+            context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(
+                new(fixture.Authorization.RequireActor(), new HashSet<string>(), 1, 2), "agent", 2);
+            context.Request.Headers["X-Yzp-Agent-Capability"] = "action:fixture.preview";
+            context.Request.Headers["X-Yzp-Agent-Request-Id"] = Guid.NewGuid().ToString("D");
+            context.Request.Body = new MemoryStream("""{"recordKey":7,"parentId":"901"}"""u8.ToArray());
+            context.Response.Body = new MemoryStream();
+            var calls = 0;
+
+            await new AgentTaskMiddleware(_ => { calls++; return Task.CompletedTask; }).InvokeAsync(context);
+
+            Assert.Equal(403, context.Response.StatusCode);
+            context.Response.Body.Position = 0;
+            using var response = await JsonDocument.ParseAsync(context.Response.Body);
+            var error = response.RootElement.GetProperty("map").GetProperty("agentError");
+            Assert.Equal("YZP_CAPABILITY_DENIED", error.GetProperty("code").GetString());
+            Assert.Equal("not_applied", error.GetProperty("outcome").GetString());
+            Assert.Equal("fix_request", error.GetProperty("recovery").GetString());
+            Assert.DoesNotContain("原发布父字典不可读", response.RootElement.GetRawText());
+            Assert.Equal("901", fixture.Reader.Parent);
+            Assert.Equal(0, calls);
+            Assert.Equal(0, fixture.Guard.Calls);
+            Assert.Empty(memory.Provider.Rows.GetValueOrDefault("sys_agent_task") ?? []);
+        }
+
         [Theory]
         [InlineData(true, true)]
         [InlineData(true, false)]
@@ -663,8 +700,15 @@ namespace Metarill.Agent.Tests
     {
         internal readonly ActionFixtureEntity Row=new();
         internal long Id; internal string? Parent, Button; internal RuntimeActor? Actor; internal int Calls; internal bool Visible = true, Deny;
+        internal Exception? ReadFailure;
+        internal bool FaultedTask;
         public Task<ActionFixtureEntity?> ReadButtonRecord21Async(long id, string? parent, string button, RuntimeActor actor, CancellationToken cancellationToken)
-        { Calls++; Id = id; Parent = parent; Button = button; Actor = actor; if (Deny) throw new SecurityException("真实记录拒绝"); return Task.FromResult(Visible ? Row : null); }
+        {
+            Calls++; Id = id; Parent = parent; Button = button; Actor = actor;
+            if (Deny) throw new SecurityException("真实记录拒绝");
+            if (ReadFailure is { } error) return FaultedTask ? Task.FromException<ActionFixtureEntity?>(error) : throw error;
+            return Task.FromResult(Visible ? Row : null);
+        }
     }
     public sealed class ActionFixtureEntity : IGeneratedRuleDisplay
     {
