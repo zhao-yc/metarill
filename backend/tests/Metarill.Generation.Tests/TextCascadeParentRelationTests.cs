@@ -909,10 +909,7 @@ public sealed class TextCascadeParentRelationTests
     public async Task Project_sparse_multi_keeps_cross_parent_with_global_exact_dictionary(string import,string export,bool alternate)
     {
         var catalog=AlternateCrossMultiCatalog(0,false,import,export,0);
-        catalog.ConfigTables.Single(table=>table.Id=="83").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-        foreach(var dictionary in catalog.ConfigPages.Where(page=>page.ConfigTableId=="83"))
-            dictionary.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");
-        catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
+        ConfigureProjectGlobalExactMultiDictionary(catalog);
         if(!alternate)
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704").Extra.Remove("controlDetail");
 
@@ -972,6 +969,104 @@ public sealed class TextCascadeParentRelationTests
             Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value]));
             return predicate;
         }
+    }
+
+    /// <summary>冗余来源在固定范围等价时可用全局精确备用页，并从默认发布页维护名称。</summary>
+    [Theory]
+    [InlineData("OnlyNew", "list", false)]
+    [InlineData("OnlyNew", "list", true)]
+    [InlineData("OverWriteByFirstColumn", "edit", true)]
+    public async Task Project_stored_multi_uses_equivalent_global_exact_dictionary(string import,string export,bool alternate)
+    {
+        var catalog=AlternateCrossMultiCatalog(1,false,import,export,0);
+        ConfigureProjectGlobalExactMultiDictionary(catalog);
+        if(!alternate)
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="704").Extra.Remove("controlDetail");
+
+        var model=GenerationModel.Create(catalog,"Example.ProjectStoredGlobalExactMulti");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var field=source.Columns.Single(column=>column.Source.Id=="704");
+        var selection=MultiSelectCompilation.Resolve(model,source,page,field);
+        Assert.True(selection.Definition is {SameParent:true,LogicalSourceParent:false,SharedTextParent:not null,ExactTarget:not null},selection.Reason);
+        Assert.Equal(alternate?"831":"830",selection.Definition.TargetPage.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(!alternate)return;
+
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+        var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+        Assert.Contains(derived,binding=>binding.ForeignColumnId==field.Source.Id&&binding.CacheColumnId=="705");
+        var expected=CacheExpression(MixedRelationPropagationCompilation.ForModel(model));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-global-exact-alternate-multi");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            var frozen=await PublishedReadCatalog(directory,maintenanceOnly:true);
+            var cacheOwner=frozen.ConfigTables.Single(table=>table.Id=="2");
+            var cacheTarget=frozen.ConfigTables.Single(table=>table.Id=="83");
+            var foreign=frozen.ConfigColumns.Single(column=>column.Id=="704");
+            Assert.Equal("830",GlobalMultipleRelationTarget.RequireCached(frozen,cacheOwner,foreign,cacheTarget).Page.Id);
+            var published=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                frozen,physical,derived,MixedRelationPropagationCompilation.Excluded(model));
+            Assert.Equal(expected,CacheExpression(published));
+            var detail=await File.ReadAllTextAsync(Path.Combine(directory,"frontend/pages/yzp/textrel_source-detail-201.vue"));
+            Assert.Contains("textrel_multiitem-list-831.vue",detail);
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains("multiExactAuthorization.ResolveExactDataManage(\"831\", \"list\", \"real_name\")",service);
+            Assert.Contains("multiImportExactAuthorization.ResolveExactDataManage(\"831\", \"list\", \"real_name\")",service);
+            Assert.Contains("targetParentId=SharedR1ParentKey201(parentId)",service);
+            Assert.Contains("Export201Async",service);
+            Assert.Contains("entity.MultiitemNames",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        var actual=catalog.ConfigPages.Single(candidate=>candidate.Id=="831");
+        var equivalent=actual.WhereSql;
+        actual.WhereSql=equivalent.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        AssertRejected();
+        actual.WhereSql=equivalent;
+        actual.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("id");
+        AssertRejected();
+
+        void AssertRejected()
+        {
+            var mismatch=GenerationModel.Create(catalog,model.Namespace);
+            var owner=mismatch.Tables.Single(table=>table.Source.Id=="2");
+            var resolved=MultiSelectCompilation.Resolve(mismatch,owner,Assert.Single(owner.Pages),owner.Columns.Single(column=>column.Source.Id==field.Source.Id));
+            Assert.Null(resolved.Definition);
+            Assert.Contains("同一名称、同一父键及相同范围",resolved.Reason);
+        }
+
+        static string CacheExpression(Metarill.Data.Relations.RelationMaintenanceCatalog published)
+        {
+            Assert.Contains("textrel_multiitem",published.MixedTargets);
+            Assert.Contains("multiitem_names",published.MixedSourceColumns["textrel_source"]);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",flags)!.GetValue(published));
+            var plan=plans["2"]!;
+            Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+            var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,["multiitem_names"]));
+            Assert.Contains("b.`country_id`",expression);
+            Assert.Contains("multi_value.`yz_project_id`",expression);
+            var stage=System.Text.RegularExpressions.Regex.Match(expression,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+            Assert.True(stage.Success,expression);
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                read.GetType().GetProperty("Constants",flags)!.GetValue(read));
+            Assert.Equal(1,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            return expression;
+        }
+    }
+
+    /// <summary>默认及备用字典都发布物理项目列、角色匹配字段和逻辑文本父键。</summary>
+    private static void ConfigureProjectGlobalExactMultiDictionary(MetadataCatalog catalog)
+    {
+        catalog.ConfigTables.Single(table=>table.Id=="83").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        foreach(var dictionary in catalog.ConfigPages.Where(page=>page.ConfigTableId=="83"))
+            dictionary.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");
+        catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
     }
 
     /// <summary>冗余业务页的同范围备用字典沿实际页面保存，名称回填继续从默认发布页读取。</summary>

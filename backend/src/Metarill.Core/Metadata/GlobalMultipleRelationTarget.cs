@@ -27,14 +27,30 @@ public static class GlobalMultipleRelationTarget
         TableMetadata target,PageMetadata sourcePage)
     {
         if(foreign.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")||target.IsRongyu is not(0 or 1)||
-            sourcePage.ConfigTableId!=owner.Id||sourcePage.YzProjectId!=catalog.YzProjectId||
-            !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(page=>page.Id==sourcePage.Id),sourcePage))
+            !IsPublishedSourcePage(catalog,owner,sourcePage))
             throw new NotSupportedException("全局多值页面覆盖要求当前项目的非冗余来源和实际字典发布页。");
         return RequireSource(catalog,owner,foreign,target,cached:false,sourcePage:sourcePage);
     }
 
     /// <summary>冻结物理 R1 名称计划。来源必须有真实项目范围，全局来源另核对实际发布页。</summary>
     public static GlobalMultipleRelationPlan RequireCached(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target)=>RequireSource(catalog,owner,foreign,target,true);
+
+    /// <summary>冗余多选的备用页只用于当前候选和写入，须从真实来源页重证项目内的全局精确字典。</summary>
+    public static GlobalMultipleRelationPlan RequireCachedSelectionPage(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata sourcePage)
+    {
+        if(foreign.ControlKind!="MultiSelectPage"||target.IsRongyu!=0||!IsPublishedSourcePage(catalog,owner,sourcePage))
+            throw new NotSupportedException("全局冗余多选的备用页要求已发布来源和实际非冗余字典。");
+        var selected=RequireSource(catalog,owner,foreign,target,cached:true,sourcePage:sourcePage);
+        if(!GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selected.Page))
+            throw new NotSupportedException("全局冗余多选的备用字典须声明精确权限和物理项目范围。");
+        return selected;
+    }
+
+    /// <summary>页级覆盖只能以当前发布目录中的实际来源页为依据。</summary>
+    private static bool IsPublishedSourcePage(MetadataCatalog catalog,TableMetadata owner,PageMetadata page)=>
+        page.ConfigTableId==owner.Id&&page.YzProjectId==catalog.YzProjectId&&
+        ReferenceEquals(catalog.ConfigPages.SingleOrDefault(candidate=>candidate.Id==page.Id),page);
 
     /// <summary>原多选的名称副本只从同一表级字典页读值，备用字段必须由实际来源页和目标投影共同证明。</summary>
     public static GlobalMultipleRelationPlan RequireCachedName(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
