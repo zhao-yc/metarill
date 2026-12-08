@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -275,6 +276,82 @@ public sealed class IndexWorkbenchHttpTests
             Assert.Empty(cleared.GetProperty("indexes").EnumerateArray());
             Assert.NotEqual(revision, cleared.GetProperty("revision").GetString());
         });
+
+    /// <summary>读取异常只返回原工作台可展示的查询重试提示，恢复读取仍拿到相同版本。</summary>
+    [Fact]
+    public Task Index_snapshot_returns_operation_message_for_storage_failure() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var revision = await ReadVersion(client, fixture.Token);
+            fixture.Provider.BeforeRead = sql =>
+            {
+                if (sql.Contains("FROM `config_index_column`", StringComparison.Ordinal))
+                    throw new IndexStorageFailure();
+            };
+
+            var failed = await Post(client, fixture.Token, SnapshotRoute, new { configTableId = Table.ToString() });
+            AssertStorageFailure(failed, "索引配置读取失败，请稍后重试");
+
+            fixture.Provider.BeforeRead = null;
+            Assert.Equal(revision, await ReadVersion(client, fixture.Token));
+            Assert.DoesNotContain(fixture.Provider.Commands, sql =>
+                sql.StartsWith("UPDATE ", StringComparison.Ordinal) || sql.StartsWith("INSERT ", StringComparison.Ordinal));
+        });
+
+    /// <summary>第二笔索引成员写入失败时，整批恢复并允许原版本和原请求重试。</summary>
+    [Theory]
+    [InlineData(SaveRoute, "索引配置保存失败，请稍后重试")]
+    [InlineData(DeleteRoute, "索引配置删除失败，请稍后重试")]
+    public Task Index_mutation_returns_operation_message_after_storage_rollback(string route, string message) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var revision = await ReadVersion(client, fixture.Token);
+            var originalIndex = JsonSerializer.Serialize(fixture.Provider.Rows["config_index"]);
+            var originalFields = JsonSerializer.Serialize(fixture.Provider.Rows["config_index_column"]);
+            var saving = route == SaveRoute;
+            object body = saving ? Payload(revision, changed: true) : new { indexId = Index.ToString() };
+            var writes = 0;
+            var firstWasWritten = false;
+            fixture.Provider.BeforeWrite = sql =>
+            {
+                if (!sql.StartsWith("UPDATE `config_index_column`", StringComparison.Ordinal) ||
+                    ++writes != 2)
+                    return;
+                var fields = fixture.Provider.Rows["config_index_column"];
+                firstWasWritten = saving
+                    ? fields.Any(row => Equals(row.GetValueOrDefault("sort_direction"), "DESC"))
+                    : fields.Any(row => row.GetValueOrDefault("delete_no") is not null);
+                throw new IndexStorageFailure();
+            };
+
+            var failed = await Post(client, fixture.Token, route, body);
+            AssertStorageFailure(failed, message);
+            Assert.Equal(2, writes);
+            Assert.True(firstWasWritten);
+            Assert.Equal(originalIndex, JsonSerializer.Serialize(fixture.Provider.Rows["config_index"]));
+            Assert.Equal(originalFields, JsonSerializer.Serialize(fixture.Provider.Rows["config_index_column"]));
+            Assert.Equal(revision, await ReadVersion(client, fixture.Token));
+
+            fixture.Provider.BeforeWrite = null;
+            var retried = await Post(client, fixture.Token, route, body);
+            Assert.Equal(200, retried.GetProperty("code").GetInt32());
+            Assert.NotEqual(revision, await ReadVersion(client, fixture.Token));
+        });
+
+    private static void AssertStorageFailure(JsonElement failed, string message)
+    {
+        Assert.Equal(500, failed.GetProperty("code").GetInt32());
+        Assert.Equal(message, failed.GetProperty("msg").GetString());
+        Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+        Assert.DoesNotContain(IndexStorageFailure.Diagnostic, failed.GetRawText());
+    }
+
+    private sealed class IndexStorageFailure() : DbException(Diagnostic)
+    {
+        internal const string Diagnostic = "索引工作台离线驱动诊断";
+    }
 
     /// <summary>用户保存全量同值表单时保留物理字段、原审计及原版本，无需数据库报告等值更新。</summary>
     [Fact]
