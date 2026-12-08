@@ -984,6 +984,14 @@ public sealed class CascadeTreeSourceParentTests
     public Task Live_multiselect_alternate_stored_dictionary_uses_its_own_tree_scope(string keyType) =>
         VerifyMultiSelect(0, 1, keyType, "ordinary", alternateStoredDictionary:true);
 
+    /// <summary>非冗余原多选使用全局备用页独立发布的同一业务树父范围。</summary>
+    [Theory]
+    [InlineData("string")]
+    [InlineData("int32")]
+    [InlineData("int64")]
+    public Task Live_multiselect_global_exact_alternate_keeps_the_same_tree_parent(string keyType) =>
+        VerifyMultiSelect(0,1,keyType,"shared",exactScope:true,globalDictionary:true,alternateStoredDictionary:true);
+
     private static async Task VerifyMultiSelect(int sourceStorage,int targetStorage,string keyType,string treeScope,
         bool accountScoped=false,bool exactScope=false,bool storedFilter=false,bool globalDictionary=false,bool globalSource=false,
         bool alternateStoredDictionary=false)
@@ -1004,7 +1012,7 @@ public sealed class CascadeTreeSourceParentTests
         page.WhereSql+=" AND tree_id=@parent_id";
         page.Extra.Remove("type");
         page.IsNew=page.IsSave=page.IsImport=page.IsExport=1;
-        if(alternateGlobalCache)
+        if(alternateStoredDictionary&&globalDictionary)
         {
             page.Extra["importMethod"]=JsonSerializer.SerializeToElement(keyType=="int64"?"OverWriteByFirstColumn":"OnlyNew");
             if(keyType=="int64")page.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
@@ -1106,9 +1114,11 @@ public sealed class CascadeTreeSourceParentTests
                 if(alternateLiveScope)
                 {
                     SeedTag(fixture,79,leaf);
+                    var existingPredicate=fixture.AdditionalFixedPredicate;
                     fixture.AdditionalFixedPredicate=(type,sql,values)=>
                     {
-                        if(!sql.Contains("`option_stage`",StringComparison.Ordinal))return null;
+                        if(!sql.Contains("`option_stage`",StringComparison.Ordinal))
+                            return existingPredicate?.Invoke(type,sql,values);
                         Assert.Equal("CheckboxTreeParentTag",type.Name);
                         var stage=Convert.ToInt32(Assert.Single(values).Value,CultureInfo.InvariantCulture);
                         Assert.Equal(2,stage);
@@ -1235,6 +1245,16 @@ public sealed class CascadeTreeSourceParentTests
                     var gap=MultiSelectCompilation.Resolve(rejected,source,source.Pages.Single(),source.Columns.Single(item=>item.Source.Id=="28"));
                     Assert.Null(gap.Definition);
                     Assert.Contains("同一名称、同一父键及相同范围",gap.Reason);
+                    targetPage.WhereSql=originalConditions;
+                }
+                if(alternateLiveScope&&globalDictionary&&text)
+                {
+                    var originalConditions=targetPage.WhereSql;
+                    targetPage.WhereSql="tree_id=@parent_id AND option_stage=2";
+                    var rejected=GenerationModel.Create(catalog,ns);
+                    var source=rejected.Tables.Single(item=>item.Source.Id=="2");
+                    Assert.Null(MultiSelectCompilation.Resolve(rejected,source,source.Pages.Single(),
+                        source.Columns.Single(item=>item.Source.Id=="28")).Definition);
                     targetPage.WhereSql=originalConditions;
                 }
                 // 树选择位本身不可兼作这条物理角色范围的匹配列。

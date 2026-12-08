@@ -195,7 +195,8 @@ internal static class MultiSelectCompilation
                 NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog, target.Source, targetPage.Source);
             // 备用页仍须独立证明共用的树节点键和祖先，非冗余来源按实际字典条件读取。
             var sharedSelfTreeParent=globalExactTreeParent??(!functionForm&&
-                (!pageOverride||cachedDictionaryOverride||liveProjectStoredDictionary||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
+                (!pageOverride||cachedDictionaryOverride||liveProjectStoredDictionary||
+                    table.Source.IsRongyu==0&&(target.Source.IsRongyu==0||target.IsGlobal&&exactTarget is not null))&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null);
             var scoped=sharedSelfTreeParent is null&&storedInt32Parent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
