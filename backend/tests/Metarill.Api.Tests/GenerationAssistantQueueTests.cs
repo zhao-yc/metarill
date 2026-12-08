@@ -284,7 +284,7 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         var execution = new InlineButtonGuard();
         using var services = new ServiceCollection().AddSingleton(projects).BuildServiceProvider();
         context.RequestServices = services;
-        var compatibility = new CompatibilityButtonBusiness(fixture.Store, auth, fixture.Registry, null!, execution);
+        var compatibility = new CompatibilityButtonBusiness(fixture.Store, auth, fixture.Registry, null!, execution, null!);
         var buttons = new OriginalBusinessButtonExecutor(null!, auth, services, null!, [], execution);
         var controller = new CompatibilityButtonController(compatibility, buttons)
         { ControllerContext = new ControllerContext { HttpContext = context } };
@@ -384,7 +384,7 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity, "web", null);
         var auth = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, fixture.Registry);
         var execution = new InlineButtonGuard();
-        var compatibility = new CompatibilityButtonBusiness(fixture.Store, auth, fixture.Registry, null!, execution);
+        var compatibility = new CompatibilityButtonBusiness(fixture.Store, auth, fixture.Registry, null!, execution, null!);
         var buttons = new OriginalBusinessButtonExecutor(null!, auth, services, null!, [], execution);
         var controller = new CompatibilityButtonController(compatibility, buttons) { ControllerContext = new() { HttpContext = context } };
         var assistant = new GenerationAssistantController(queue, metadata, fixture.Registry, auth, fixture.OAuth, null!, null!, null!, requests)

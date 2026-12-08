@@ -239,7 +239,8 @@ app.Use(async(context,next)=>
     {
         if(context.Response.HasStarted)throw;
         context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Metarill.Api").LogError(exception,"操作失败，追踪标识 {TraceId}",context.TraceIdentifier);
-        context.Response.StatusCode=200;await context.Response.WriteAsJsonAsync(R<object>.Error("操作失败，请查看服务端日志。"),context.RequestAborted);
+        var message = exception is DetailLayoutStorageException layout ? layout.Message : "操作失败，请查看服务端日志。";
+        context.Response.StatusCode=200;await context.Response.WriteAsJsonAsync(R<object>.Error(message),context.RequestAborted);
     }
 });
 app.UseFrontendRuntimeConfiguration(() => builder.Configuration.GetValue("Metarill:Agent:Enabled", true));

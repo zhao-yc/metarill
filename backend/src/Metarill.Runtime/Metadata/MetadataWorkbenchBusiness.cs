@@ -1,5 +1,6 @@
 using Metarill.Core.Metadata;
 using Metarill.Core.Contracts;
+using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -21,6 +22,12 @@ public sealed class MetadataLayoutInputException:InvalidOperationException
 }
 
 public sealed class MetadataRevisionConflictException() : InvalidOperationException("版本冲突：页面或字段配置已变化，请刷新后重试。");
+
+/// <summary>只标记详情布局的存储异常，网页可返回固定提示，宿主仍保留原异常链。</summary>
+public sealed class DetailLayoutStorageException : Exception
+{
+    internal DetailLayoutStorageException(DbException error) : base("详情布局读写失败，请稍后重试", error) { }
+}
 /// <summary>字段工作台用原业务回执区分权限拒绝与当前项目中未找到字段，保护真实归属。</summary>
 public sealed class FieldWorkbenchAccessException(bool fieldMissing = false) : UnauthorizedAccessException("无权查看或维护当前表的字段配置")
 {
@@ -39,31 +46,62 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
         Dictionary<string, object?> Table, List<Dictionary<string, object?>> Columns, List<Dictionary<string, object?>> Fields);
     private sealed record TableScope(Dictionary<string, object?> Project, Dictionary<string, object?> Table, List<Dictionary<string, object?>> Columns);
 
-    /// <summary>取得页面布局完整快照，读取也采用相同聚合锁顺序，避免版本与字段跨代。</summary>
+    /// <summary>布局、字段和版本从同一只读快照取值。</summary>
     public Task<object> DetailLayoutSnapshotAsync(JsonElement request, CancellationToken cancellationToken = default)
     {
         var pageId=ParseLayoutInput(()=>{MetadataWorkbenchRules.Object(request,"pageId");return MetadataWorkbenchRules.Id(request,"pageId");});
-        return InMetadataTransactionAsync(async () => BuildLayoutSnapshot(await ReadPageScopeAsync(pageId, cancellationToken)), cancellationToken);
+        return ReadDetailLayoutAsync(pageId, cancellationToken);
+    }
+
+    /// <summary>原布局按钮跳转前使用与编辑器一致的聚合校验，快照本身由编辑器重新读取。</summary>
+    internal Task ValidateDetailLayoutOpenAsync(long pageId, CancellationToken cancellationToken) =>
+        ReadDetailLayoutAsync(pageId, cancellationToken);
+
+    private Task<object> ReadDetailLayoutAsync(long pageId, CancellationToken token)
+    {
+        RequireDetailLayoutAccess(writing: false);
+        return RunDetailLayoutStorageAsync(() => store.Session.InReadSnapshotAsync(async () =>
+            BuildLayoutSnapshot(await ReadPageScopeAsync(pageId, token, locking: false, pageUnavailable: MissingLayoutPage)),
+            token));
     }
 
     /// <summary>保存显式布局和完整字段归属，缺失字段、跨页字段或版本冲突均整体拒绝。</summary>
     public Task<object> SaveDetailLayoutAsync(JsonElement request, CancellationToken cancellationToken = default)
     {
         var input=ParseLayoutInput(()=>MetadataWorkbenchRules.LayoutSave(request));
-        return InMetadataTransactionAsync(async () =>
+        var actor = RequireDetailLayoutAccess(writing: true);
+        return RunDetailLayoutStorageAsync(() => store.Session.InTransactionAsync(async () =>
         {
-            var scope = await ReadPageScopeAsync(input.PageId, cancellationToken);
+            var scope = await ReadPageScopeAsync(input.PageId, cancellationToken, pageUnavailable: MissingLayoutPage);
             RequireRevision(input.Revision, PageRevision(scope));
             var currentIds = scope.Fields.Select(row => SqlRowStore.Id(row)).ToHashSet();
             if (!currentIds.SetEquals(input.Fields.Keys)) throw new InvalidOperationException("布局字段必须完整且属于当前页面，请刷新后重试。");
-            var actor = authorization.RequireAdministrator();
             foreach (var field in scope.Fields)
                 if(await store.UpdateAsync("config_page_column",SqlRowStore.Id(field),Audit(new(){["detail_group_key"]=input.Fields[SqlRowStore.Id(field)]},actor),cancellationToken)!=1)
                     throw new InvalidOperationException("详情布局字段已变化，请刷新后重试。");
             if(await store.UpdateAsync("config_page",input.PageId,Audit(new(){["detail_layout"]=JsonSerializer.Serialize(input.Layout,JsonDefaults.Options)},actor),cancellationToken)!=1)
                 throw new InvalidOperationException("详情布局页面已变化，请刷新后重试。");
-            return BuildLayoutSnapshot(await ReadPageScopeAsync(input.PageId, cancellationToken));
-        }, cancellationToken);
+            return BuildLayoutSnapshot(await ReadPageScopeAsync(input.PageId, cancellationToken, pageUnavailable: MissingLayoutPage));
+        }, cancellationToken));
+    }
+
+    /// <summary>已登录的网页账号使用布局读写专属提示，管理员判定仍基于宿主建立的身份。</summary>
+    internal RuntimeActor RequireDetailLayoutAccess(bool writing)
+    {
+        var identity = authorization.RequireIdentity();
+        if (identity.GrantId is null && !identity.Actor.IsAdministrator)
+            throw new BusinessRuleException(writing
+                ? "详情布局需要页面与页面字段配置的更新权限" : "详情布局需要页面与页面字段配置的查询权限");
+        return authorization.RequireAdministrator();
+    }
+
+    private static BusinessRuleException MissingLayoutPage() => new("配置页面不存在或已删除");
+
+    /// <summary>等读取或保存事务结束后再转译数据库异常，其他校验、冲突和取消继续由原入口处理。</summary>
+    private static async Task<object> RunDetailLayoutStorageAsync(Func<Task<object>> execute)
+    {
+        try { return await execute(); }
+        catch (DbException error) { throw new DetailLayoutStorageException(error); }
     }
 
     /// <summary>只包装纯输入解析，数据库操作和提交异常不能被重新分类为参数前检失败。</summary>
@@ -241,10 +279,14 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
     { authorization.RequireAdministrator(); return store.Session.InTransactionAsync(operation, cancellationToken); }
 
     /// <summary>每条聚合先锁当前项目行，锁定身份来自服务端认证上下文。</summary>
-    private async Task<Dictionary<string, object?>> LockProjectAsync(CancellationToken cancellationToken, Func<Exception>? unavailable = null)
+    private Task<Dictionary<string, object?>> LockProjectAsync(CancellationToken cancellationToken, Func<Exception>? unavailable = null) =>
+        ReadProjectAsync(true, cancellationToken, unavailable);
+
+    private async Task<Dictionary<string, object?>> ReadProjectAsync(bool locking, CancellationToken token, Func<Exception>? unavailable = null)
     {
         var actor = authorization.RequireAdministrator();
-        var rows = await store.ReadForUpdateAsync("yz_project", new Dictionary<string, object?> { ["id"] = MetadataWorkbenchRules.ParseId(actor.ProjectId) }, cancellationToken);
+        var filters = new Dictionary<string, object?> { ["id"] = MetadataWorkbenchRules.ParseId(actor.ProjectId) };
+        var rows = locking ? await store.ReadForUpdateAsync("yz_project", filters, token) : await store.ReadAsync("yz_project", filters, token);
         return rows.SingleOrDefault() ?? throw (unavailable?.Invoke() ?? new UnauthorizedAccessException("当前项目不存在。"));
     }
     /// <summary>按项目归属读取真实原记录，不能用客户端关联标识替换所有权。</summary>
@@ -256,17 +298,26 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
         var rows = locking ? await store.ReadForUpdateAsync(table, filters, cancellationToken) : await store.ReadAsync(table, filters, cancellationToken);
         return rows.SingleOrDefault() ?? throw (unavailable?.Invoke() ?? new InvalidOperationException("记录不存在或不属于当前项目。"));
     }
-    /// <summary>页面、物理表、页面字段和原列全部核验归属，并锁住参与版本的原记录。</summary>
-    private async Task<PageScope> ReadPageScopeAsync(long pageId, CancellationToken cancellationToken)
+    /// <summary>页面、物理表、页面字段和原列共用归属校验，按调用方指定的事务方式读取。</summary>
+    private async Task<PageScope> ReadPageScopeAsync(long pageId, CancellationToken token, bool locking = true,
+        Func<Exception>? pageUnavailable = null)
     {
-        var project = await LockProjectAsync(cancellationToken);
-        var page = await FindOwnedRowAsync("config_page", pageId, true, cancellationToken);
-        var table = await FindOwnedRowAsync("config_table", SqlRowStore.Id(page, "config_table_id"), true, cancellationToken);
-        var columns = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?> { ["config_table_id"] = SqlRowStore.Id(table) }, cancellationToken);
-        var fields = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?> { ["config_page_id"] = pageId }, cancellationToken);
-        var ownedColumns = columns.Where(row => SqlRowStore.Text(row, "yz_project_id") == authorization.RequireActor().ProjectId).Select(row => SqlRowStore.Id(row)).ToHashSet();
-        if (fields.Any(row => SqlRowStore.Text(row, "yz_project_id") != authorization.RequireActor().ProjectId || !ownedColumns.Contains(SqlRowStore.Id(row, "config_column_id")))) throw new InvalidOperationException("页面字段的表或项目引用不一致。");
+        var project = await ReadProjectAsync(locking, token);
+        var page = await FindOwnedRowAsync("config_page", pageId, locking, token, pageUnavailable);
+        var table = await FindOwnedRowAsync("config_table", SqlRowStore.Id(page, "config_table_id"), locking, token);
+        var columns = await ReadChildrenAsync("config_column", "config_table_id", SqlRowStore.Id(table));
+        var fields = await ReadChildrenAsync("config_page_column", "config_page_id", pageId);
+        var projectId = authorization.RequireActor().ProjectId;
+        var ownedColumns = columns.Where(row => SqlRowStore.Text(row, "yz_project_id") == projectId).Select(row => SqlRowStore.Id(row)).ToHashSet();
+        if (fields.Any(row => SqlRowStore.Text(row, "yz_project_id") != projectId || !ownedColumns.Contains(SqlRowStore.Id(row, "config_column_id"))))
+            throw new InvalidOperationException("页面字段的表或项目引用不一致。");
         return new(project, page, table, columns, fields);
+
+        Task<List<Dictionary<string, object?>>> ReadChildrenAsync(string childTable, string key, long id)
+        {
+            var filter = new Dictionary<string, object?> { [key] = id };
+            return locking ? store.ReadForUpdateAsync(childTable, filter, token) : store.ReadAsync(childTable, filter, token);
+        }
     }
     /// <summary>锁定排序聚合并拒绝混入归属不一致的元数据。</summary>
     private async Task<TableScope> ReadTableScopeAsync(long tableId, CancellationToken cancellationToken, Func<Exception>? unavailable = null)
@@ -291,7 +342,16 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
     private static string Hash(IEnumerable<Dictionary<string, object?>> rows) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(rows.Select(row => row.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value)), JsonDefaults.Options)))).ToLowerInvariant();
     /// <summary>未配置布局沿用常显；已持久化的错误布局必须显式报错。</summary>
     private static DetailLayoutDefinition ReadLayout(Dictionary<string, object?> page)
-    { var raw = SqlRowStore.Text(page, "detail_layout"); if (string.IsNullOrWhiteSpace(raw)) return new(1, "none", []); using var document = JsonDocument.Parse(raw); return MetadataWorkbenchRules.Layout(document.RootElement); }
+    {
+        var raw = SqlRowStore.Text(page, "detail_layout");
+        if (string.IsNullOrWhiteSpace(raw)) return new(1, "none", []);
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            return MetadataWorkbenchRules.Layout(document.RootElement);
+        }
+        catch (JsonException) { throw new BusinessRuleException("详情布局 JSON 格式无效"); }
+    }
     /// <summary>详情布局只返回设计元数据，不读取业务表数据。</summary>
     private static object BuildLayoutSnapshot(PageScope scope)
     {

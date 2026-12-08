@@ -147,7 +147,10 @@ public sealed class CompatibilityGatewayIntegrationTests
         var context=new DefaultHttpContext();var actor=new RuntimeActor(8001,"测试管理员",administrator,project??registry.Platform.YzProjectId,registry.Platform.YzAdminTypes[0].Id);
         context.Items[typeof(AuthenticatedIdentity)]=new AuthenticatedIdentity(actor,new HashSet<string>(),1,null);
         var session=new DatabaseSession(options);var store=new SqlRowStore(session,registry.Platform);var auth=new HttpRuntimeAuthorization(new HttpContextAccessor{HttpContext=context},registry);var ids=new SnowflakeIdGenerator(855);
-        return new(store,auth,registry,new ConfigurationActionsBusiness(store,registry,new MetadataRepository(store,registry),auth,ids,new ConfigurationMutationObserver(store,registry,ids)),new DatabaseButtonExecutionGuard(_=>session));
+        var observer = new ConfigurationMutationObserver(store, registry, ids);
+        return new(store, auth, registry,
+            new ConfigurationActionsBusiness(store, registry, new MetadataRepository(store, registry), auth, ids, observer),
+            new DatabaseButtonExecutionGuard(_ => session), new MetadataWorkbenchBusiness(store, auth, registry, ids, observer));
     }
     [GatewayIntegrationFact]
     public async Task Registered_button_and_legacy_alias_resolve_same_database_object()

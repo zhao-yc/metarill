@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Core.Persistence;
@@ -39,7 +40,7 @@ public static class CompatibilityButtonPolicy
         ["/admin/custom/config_page/batch_create_columns"] = new("", "config_page", "batch"),
         ["/admin/custom/config_page/config_columns_sort"] = new("", "config_page", "sort"),
         ["/admin/custom/config_page/to_config_table"] = new("", "config_page", "table"),
-        ["/admin/custom/config_page/detail_layout"] = new("", "config_page", "layout"),
+        [CompatibilityButtonBusiness.DetailLayoutRoute] = new("", "config_page", "layout"),
         ["/admin/custom/config_page/generate_all"] = new("", "config_page", "generatePage"),
         ["/admin/custom/config_column/add_column_to_db"] = new("", "config_column", "addColumn"),
         ["/admin/custom/config_column/modify_column_to_db"] = new("", "config_column", "modifyColumn"),
@@ -90,7 +91,7 @@ public static class CompatibilityButtonPolicy
             "joins" => new("path", "/pages/custom/add_join_columns?" + tableQuery),
             "batch" => new("path", "/pages/custom/batch_create_columns?" + tableQuery),
             "fields" => new("path", "/pages/custom/config_page_columns?" + Query("config_page_id", entityId)),
-            "layout" => new("path", "/pages/custom/page_detail_layout?" + Query("pageId", entityId)),
+            "layout" => DetailLayoutNavigation(entityId),
             "table" => new("path", "/pages/yzp/config_table-detail-6191083005411328?" + Query("id", tableId)),
             "schema" => new("path", "/pages/custom/schema_sync?" + Query("projectId", actor.ProjectId) + (tableId.Length == 0 ? "" : "&" + Query("tableId", tableId))),
             "createTable" or "dropTable" or "addColumn" or "modifyColumn" or "dropColumn" => new("path",
@@ -103,16 +104,25 @@ public static class CompatibilityButtonPolicy
         };
     }
 
+    internal static CompatibilityButtonResult DetailLayoutNavigation(string pageId) =>
+        new("path", "/pages/custom/page_detail_layout?pageId=" + Uri.EscapeDataString(pageId));
+
     /// <summary>只接受正整数主键，不把路径、表达式或空主键传播到数据库查询。</summary>
     public static string RequireId(string value) => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id.ToString(CultureInfo.InvariantCulture) : throw new InvalidOperationException("请先保存对象，标识不能为空或无效。");
 }
 
 /// <summary>兼容旧按钮网关；数据库按钮和关联实体均在服务端重新读取，不执行客户端提交的实体。</summary>
-public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAuthorization authorization, MetadataRegistry registry, ConfigurationActionsBusiness configurationActions,IBusinessButtonExecutionGuard execution)
+public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAuthorization authorization, MetadataRegistry registry,
+    ConfigurationActionsBusiness configurationActions, IBusinessButtonExecutionGuard execution, MetadataWorkbenchBusiness layouts)
 {
     /// <summary>按钮 ID 是唯一动作入口，客户端只允许提供待核验的实体 ID。</summary>
     public async Task<CompatibilityButtonResult> ExecuteAsync(string buttonId, string? entityId, CancellationToken cancellationToken = default)
     {
+        // 普通账号只从已发布目录选择固定拒绝提示，不查询请求指向的按钮或配置记录。
+        if (!authorization.RequireActor().IsAdministrator && registry.Platform.ConfigButtons.Any(button =>
+            button.TryGetProperty("id", out var id) && id.ToString() == buttonId &&
+            button.TryGetProperty("sql", out var route) && route.ToString() == DetailLayoutRoute))
+            layouts.RequireDetailLayoutAccess(writing: false);
         var actor = authorization.RequireAdministrator();
         var button = await RequireRowAsync("config_button", CompatibilityButtonPolicy.RequireId(buttonId), cancellationToken);
         return await ExecuteRegisteredAsync(actor, button, entityId, cancellationToken);
@@ -122,6 +132,7 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     public const string ClearControlDetailButtonId = "2040725488384864258";
     public const string CustomPageMenuButtonId = "2122980145554919424";
     public const string CustomPageMenuRoute = "/admin/custom/config_custom_page/create_menu";
+    internal const string DetailLayoutRoute = "/admin/custom/config_page/detail_layout";
 
     /// <summary>原详情按钮和兼容别名使用相同的登记、固定执行租约和菜单事务。</summary>
     public async Task<CompatibilityButtonResult> CreateCustomPageMenuAsync(string? pageId, string? directory,
@@ -171,7 +182,7 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     /// <summary>首页旧接口别名同样必须对应数据库已登记按钮，不能借接口别名执行任意路由。</summary>
     public async Task<CompatibilityButtonResult> ExecuteLegacyAsync(string registeredRoute, string? entityId, CancellationToken cancellationToken = default)
     {
-        var actor = authorization.RequireAdministrator();
+        var actor = registeredRoute == DetailLayoutRoute ? layouts.RequireDetailLayoutAccess(writing: false) : authorization.RequireAdministrator();
         var buttons = await store.ReadAsync("config_button", new Dictionary<string, object?> { ["yz_project_id"] = long.Parse(registry.Platform.YzProjectId), ["sql"] = registeredRoute }, cancellationToken);
         if (buttons.Count == 0) throw new InvalidOperationException("该按钮动作未登记或尚未移植，未执行任何操作。");
         var button = buttons.OrderBy(b => SqlRowStore.Id(b)).First();
@@ -182,6 +193,17 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     private async Task<CompatibilityButtonResult> ExecuteRegisteredAsync(RuntimeActor actor, IReadOnlyDictionary<string, object?> button, string? entityId, CancellationToken cancellationToken)
     {
         var action = CompatibilityButtonPolicy.RequireAction(actor, registry, button);
+        if (action.Operation == "layout")
+        {
+            if (string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException("请先保存页面再配置详情布局");
+            var id = CompatibilityButtonPolicy.RequireId(entityId);
+            // 布局导航与编辑器共用只读快照校验，成功后才返回原路径。
+            return await execution.ExecuteAsync(registry.Platform.YzProjectId, SqlRowStore.Text(button, "id"), async () =>
+            {
+                await layouts.ValidateDetailLayoutOpenAsync(long.Parse(id, CultureInfo.InvariantCulture), cancellationToken);
+                return CompatibilityButtonPolicy.DetailLayoutNavigation(id);
+            }, cancellationToken);
+        }
         var entity = await RequireRowAsync(action.EntityTable, CompatibilityButtonPolicy.RequireId(entityId ?? ""), cancellationToken);
         // 关联配置表也重新读库；实体自身项目正确不代表其关联主键可信。
         Dictionary<string, object?>? parent = null;
