@@ -250,12 +250,16 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
         return InMetadataTransactionAsync(async () =>
         {
             await LockProjectAsync(cancellationToken);
-            var first = await FindOwnedRowAsync("config_column", patches[0].Id, true, cancellationToken);
-            var tableId = SqlRowStore.Id(first, "config_table_id");
+            var tableId = await ReadSortFieldTableAsync(patches[0].Id, cancellationToken);
             var scope = await ReadTableScopeAsync(tableId, cancellationToken);
             RequireRevision(revision, TableRevision(scope));
             var ids = scope.Columns.Select(row => SqlRowStore.Id(row)).ToHashSet();
-            if (patches.Any(patch => !ids.Contains(patch.Id))) throw new InvalidOperationException("不能跨表或项目批量修改字段顺序。");
+            if (patches.FirstOrDefault(patch => !ids.Contains(patch.Id)) is { } invalid)
+            {
+                // 仅在当前项目区分失效字段与同项目其他表的字段，归属校验通过前不写入。
+                await ReadSortFieldTableAsync(invalid.Id, cancellationToken);
+                throw new InvalidOperationException("只能排序同一表的字段");
+            }
             var actor = authorization.RequireAdministrator();
             var projectId = SqlRowStore.Id(scope.Project);
             // OrderBy 是稳定排序，同号保持工作台提交顺序。数据库只保存规范序号。
@@ -271,6 +275,16 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             var next = await ReadTableScopeAsync(tableId, cancellationToken);
             return new MetadataRowsSnapshot(ColumnRows(next), TableRevision(next));
         }, cancellationToken);
+    }
+
+    /// <summary>按当前项目读取排序字段，逻辑删除及跨项目记录与缺失记录共用原回执。</summary>
+    private async Task<long> ReadSortFieldTableAsync(long fieldId, CancellationToken token)
+    {
+        var field = await FindOwnedRowAsync("config_column", fieldId, true, token,
+            () => new InvalidOperationException(FormattableString.Invariant($"排序字段不存在：{fieldId}")));
+        var tableId = SqlRowStore.Id(field, "config_table_id");
+        if (tableId <= 0) throw new InvalidOperationException("排序字段缺少所属表");
+        return tableId;
     }
 
     /// <summary>在打开数据库事务前拒绝非管理员入口。
@@ -450,26 +464,42 @@ internal static class MetadataWorkbenchRules
         }
         return new(id, revision, definition, result);
     }
-    /// <summary>页面字段批量使用固定标志白名单。</summary>
-    internal static IReadOnlyList<MetadataPatch> PageFieldPatches(JsonElement request) => Patches(request, false);
-    /// <summary>字段排序只接受ID和整数顺序。</summary>
-    internal static IReadOnlyList<MetadataPatch> ColumnOrderPatches(JsonElement request) => Patches(request, true);
-    /// <summary>逐项校验后构造独立补丁，不修改原始请求对象。</summary>
-    private static IReadOnlyList<MetadataPatch> Patches(JsonElement request, bool orderOnly)
+    /// <summary>字段排序只接受 ID 和整数顺序，按原工作台区分整批和单项输入问题。</summary>
+    internal static IReadOnlyList<MetadataPatch> ColumnOrderPatches(JsonElement request)
+    {
+        if (request.ValueKind == JsonValueKind.Null || request.ValueKind == JsonValueKind.Array && request.GetArrayLength() == 0)
+            throw new InvalidOperationException("字段排序列表不能为空");
+        if (request.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("批量修改必须是非空数组。");
+        var result = new List<MetadataPatch>();
+        var ids = new HashSet<long>();
+        const string requiredFields = "每个排序字段必须提供 ID 和排序号";
+        foreach (var row in request.EnumerateArray())
+        {
+            if (row.ValueKind == JsonValueKind.Null) throw new InvalidOperationException(requiredFields);
+            Object(row, "id", "sortNo");
+            if (MissingId(row, "id") || !row.TryGetProperty("sortNo", out var value) || value.ValueKind == JsonValueKind.Null)
+                throw new InvalidOperationException(requiredFields);
+            var id = Id(row, "id");
+            if (!ids.Add(id)) throw new InvalidOperationException(FormattableString.Invariant($"字段排序 ID 重复：{id}"));
+            if (value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number) ||
+                !int.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sort))
+                throw new InvalidOperationException("排序必须是有效32位整数，不能省略或清空。");
+            result.Add(new(id, new Dictionary<string, object?> { ["sort_no"] = sort }));
+        }
+        return result;
+    }
+
+    /// <summary>页面字段批量按固定标志白名单构造独立补丁，不修改原始请求对象。</summary>
+    internal static IReadOnlyList<MetadataPatch> PageFieldPatches(JsonElement request)
     {
         if (request.ValueKind != JsonValueKind.Array || request.GetArrayLength() == 0) throw new InvalidOperationException("批量修改必须是非空数组。");
         var result = new List<MetadataPatch>(); var ids = new HashSet<long>();
         foreach (var row in request.EnumerateArray())
         {
-            Object(row, orderOnly ? ["id", "sortNo"] : ["id", "detailGroupKey", .. PageFlags.Keys]);
+            Object(row, ["id", "detailGroupKey", .. PageFlags.Keys]);
             var id = Id(row, "id"); if (!ids.Add(id)) throw new InvalidOperationException("批量标识不能重复。");
             var values = new Dictionary<string, object?>(StringComparer.Ordinal);
-            if (orderOnly)
-            {
-                if (!row.TryGetProperty("sortNo", out var value) || value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number) || !int.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sort)) throw new InvalidOperationException("排序必须是有效32位整数，不能省略或清空。");
-                values["sort_no"] = sort;
-            }
-            else foreach (var property in row.EnumerateObject())
+            foreach (var property in row.EnumerateObject())
             {
                 if (property.Name == "id") continue;
                 if (property.Name == "detailGroupKey") { values["detail_group_key"] = Text(row, property.Name); continue; }

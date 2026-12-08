@@ -48,10 +48,25 @@ public sealed class MaterializedDerivedApiMySqlTests
         Assert.Equal(prior,await f.Snapshot());
         MaterializedDerivedApiFixture.Data(await f.Post(MaterializedDerivedApiFixture.ColumnRoute+"/update?parentId="+table,new{id=second.ToString(CultureInfo.InvariantCulture),columnName="renamed_beta"}));
         await AssertField(f,field,page,second);
-        // 排序工作台是原直接更新旁路，仍要同步每个活动页面字段缓存。
-        var order=await f.Get("/admin/custom/index/config_columns?configTableId="+table);
-        using(var request=new HttpRequestMessage(HttpMethod.Post,"/api/admin/custom/index/save_config_columns")){request.Headers.Add("X-Metarill-Metadata-Revision",order.GetProperty("map").GetProperty("revision").GetString());request.Content=JsonContent.Create(new[]{new{id=second.ToString(CultureInfo.InvariantCulture),sortNo=777}});using var response=await f.Client.SendAsync(request);MaterializedDerivedApiFixture.Data(await MaterializedDerivedApiFixture.Body(response));}
-        Assert.Equal(777,Convert.ToInt32((await f.Row("config_page_column",field))["config_column_sort_no"],CultureInfo.InvariantCulture));await AssertField(f,field,page,second);
+        // 按原工作台提交完整列表；把目标字段移到首位后应保存规范值，并同步活动页面字段缓存。
+        var order = await f.Get("/admin/custom/index/config_columns?configTableId=" + table);
+        var secondId = second.ToString(CultureInfo.InvariantCulture);
+        var changes = MaterializedDerivedApiFixture.Data(order).EnumerateArray().Select(row =>
+        {
+            var id = row.GetProperty("id").GetString();
+            return new { id, sortNo = id == secondId ? int.MinValue : row.GetProperty("sortNo").GetInt32() };
+        }).ToArray();
+        using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/admin/custom/index/save_config_columns"))
+        {
+            request.Headers.Add("X-Metarill-Metadata-Revision", order.GetProperty("map").GetProperty("revision").GetString());
+            request.Content = JsonContent.Create(changes);
+            using var response = await f.Client.SendAsync(request);
+            var sorted = MaterializedDerivedApiFixture.Data(await MaterializedDerivedApiFixture.Body(response));
+            Assert.Equal(secondId, sorted[0].GetProperty("id").GetString());
+            Assert.Equal(10, sorted[0].GetProperty("sortNo").GetInt32());
+        }
+        Assert.Equal(10, Convert.ToInt32((await f.Row("config_page_column", field))["config_column_sort_no"], CultureInfo.InvariantCulture));
+        await AssertField(f, field, page, second);
         // 原前端实际通过发布按钮ID进入网关；客户端不能自选动作路由。
         var button=(await f.Store.ReadAsync("config_button",new Dictionary<string,object?>{{"yz_project_id",long.Parse(f.Registry.Platform.YzProjectId,CultureInfo.InvariantCulture)},{"config_page_id",6191175925956608L},{"sql","/admin/custom/config_page/copy_page"}})).Single();
         var copied=MaterializedDerivedApiFixture.Data(await f.Post("/admin/sys/config_button/execute",new{buttonId=SqlRowStore.Id(button).ToString(CultureInfo.InvariantCulture),entityId=page.ToString(CultureInfo.InvariantCulture)}));
