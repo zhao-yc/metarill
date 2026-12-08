@@ -197,6 +197,34 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
     }
 
+    /// <summary>旧账号和角色聚合的时间列按微秒接管，原默认及注释保持，执行后重复预览无变更。</summary>
+    [Fact]
+    public async Task Yzp_cutover_widens_security_datetime_columns_and_preserves_null_defaults()
+    {
+        var fixture = new CutoverFixture();
+        var accountState = new[] { "edit_pwd_time", "last_login_time", "login_rise_time", "login_stop_time", "validity_time" };
+        var audit = new[] { "insert_time", "update_time", "delete_no" };
+        var fields = new[] { "yz_manager", "yz_role", "yz_role_permission" }
+            .SelectMany(table => audit.Select(column => (Table: table, Column: column)))
+            .Concat(accountState.Select(column => (Table: "yz_manager", Column: column))).ToArray();
+        fixture.AddLegacySecurityTimes(fields);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var repairs = review.Plan.Changes.Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
+        Assert.Equal(fields.Length, repairs.Length);
+        foreach (var (table, column) in fields)
+        {
+            var repair = Assert.Single(repairs, change => change.Table == table && change.Column == column);
+            Assert.Equal($"ALTER TABLE `{table}` MODIFY COLUMN `{column}` datetime(6) DEFAULT NULL COMMENT '原安全时间'", repair.Sql);
+        }
+
+        Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
+        foreach (var (table, column) in fields)
+            Assert.Contains($"`{column}` datetime(6) DEFAULT NULL COMMENT '原安全时间'", fixture.Definition(table));
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
     /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
     [Fact]
     public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
@@ -563,6 +591,17 @@ public sealed partial class DescendingIndexSchemaTests
                 Field(table, column.Name, "datetime");
                 tables[table].Add(column);
                 legacyAuditTimeColumns.Add((table, column.Name));
+            }
+        }
+
+        /// <summary>复刻旧账号时间窗和角色授权审计列的显式空值定义。</summary>
+        internal void AddLegacySecurityTimes(IEnumerable<(string Table, string Column)> fields)
+        {
+            foreach (var (table, column) in fields)
+            {
+                Field(table, column, "datetime");
+                tables[table].Add(new(column, "datetime", Comment: "原安全时间", ExplicitNullDefault: true));
+                legacyAuditTimeColumns.Add((table, column));
             }
         }
 

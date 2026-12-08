@@ -6,20 +6,24 @@ namespace Metarill.Data.Schema;
 
 public static partial class YzpCutoverSchema
 {
-    // 原 V8 建表源中的审计时间，范围限定在已核对的 12 张旧表。
+    // 原 V8 建表源中已核对的审计时间表，按固定字段扩容。
     private static readonly HashSet<string> AuditTimeTables =
     [
         "config_button", "config_child", "config_column", "config_index", "config_index_column", "config_page",
         "config_page_column", "config_table", "yz_admin_type", "yz_file_library", "yz_file_library_folder", "yz_file_ref",
+        "yz_manager", "yz_role", "yz_role_permission",
     ];
 
-    private static bool IsAuditTime(string name) => name is "insert_time" or "update_time" or "delete_no";
+    /// <summary>账号登录时间窗和密码修改时间同样按旧库的固定字段接管。</summary>
+    private static bool IsCutoverDateTime(string table, string column) =>
+        (AuditTimeTables.Contains(table) && column is ("insert_time" or "update_time" or "delete_no")) ||
+        (table == "yz_manager" && column is ("edit_pwd_time" or "last_login_time" or "login_rise_time" or "login_stop_time" or "validity_time"));
 
     private static int DatetimePrecision(string type) => type == "datetime" ? 0 :
         MetadataColumnTypePolicy.TryTemporalPhysicalType(type, out var family, out var precision) && family == "datetime" ? precision : -1;
 
-    /// <summary>只提升审计列的 DATETIME 精度，保留隐式空值和原自动填时行为。</summary>
-    private static ColumnSchema? ExpandAuditTime(TableSchema table, ColumnSchema published)
+    /// <summary>只提升已确认旧时间列的 DATETIME 精度，保留隐式空值和原自动填时行为。</summary>
+    private static ColumnSchema? ExpandLegacyDateTime(TableSchema table, ColumnSchema published)
     {
         var stored = table.Columns.SingleOrDefault(column => column.Name == published.Name);
         if (stored is null) return null;

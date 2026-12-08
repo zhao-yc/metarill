@@ -222,9 +222,9 @@ public static partial class YzpCutoverSchema
                 .Select(column => ExpandVarchar(existing, column, required: true)).OfType<ColumnSchema>();
             var configurationText = model.Columns.Where(column => ConfigurationTextColumns.Contains((target.Name, column.Name)))
                 .Select(column => ExpandConfigurationText(existing, column)).OfType<ColumnSchema>();
-            var auditTimes = model.Columns.Where(column => AuditTimeTables.Contains(target.Name) && IsAuditTime(column.Name))
-                .Select(column => ExpandAuditTime(existing, column)).OfType<ColumnSchema>();
-            List<ColumnSchema> widths = [.. optionalVarchars, .. configurationOptions, .. configurationText, .. auditTimes];
+            var legacyTimes = model.Columns.Where(column => IsCutoverDateTime(target.Name, column.Name))
+                .Select(column => ExpandLegacyDateTime(existing, column)).OfType<ColumnSchema>();
+            List<ColumnSchema> widths = [.. optionalVarchars, .. configurationOptions, .. configurationText, .. legacyTimes];
             if (existing.Name == manager.Name && currentLength < targetLength) widths.Add(desiredPassword);
             if (widths.Count == 0) continue;
             AddColumnWidenings(existing, target, widths);

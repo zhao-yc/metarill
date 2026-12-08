@@ -407,6 +407,30 @@ public sealed class YzpCutoverSchemaTests
         Assert.Contains(new("addColumn", "yz_manager", "ding_unionid", null, "varchar(50)"), review.Changes);
     }
 
+    /// <summary>以真正的随包结构验证账号时间窗和角色授权的目标精度，已经升级的列无需再次规划。</summary>
+    [Fact]
+    public void Legacy_security_datetime_preview_matches_published_precision()
+    {
+        var physical = PlatformModel();
+        var legacy = Legacy();
+        var audit = new[] { "insert_time", "update_time", "delete_no" };
+        var fields = new Dictionary<string, string[]>
+        {
+            ["yz_manager"] = [.. audit, "edit_pwd_time", "last_login_time", "login_rise_time", "login_stop_time", "validity_time"],
+            ["yz_role"] = audit,
+            ["yz_role_permission"] = audit
+        };
+        var source = Snapshot(legacy.Schema.Tables.Select(table => fields.TryGetValue(table.Name, out var columns)
+            ? table with { Columns = [.. table.Columns, .. columns.Select(column => new ColumnSchema(column,
+                column == "last_login_time" ? "datetime(6)" : "datetime", true))] } : table).ToArray());
+        var changes = YzpCutoverSchemaCommand.Build(source, physical).Changes
+            .Where(change => change.Kind == "widenColumn" && change.Column != "password").ToArray();
+        Assert.Equal(13, changes.Length);
+        foreach (var (table, columns) in fields)
+            foreach (var column in columns.Where(column => column != "last_login_time"))
+                Assert.Contains(new YzpCutoverSchemaCommand.Change("widenColumn", table, column, "datetime", "datetime(6)"), changes);
+    }
+
     /// <summary>旧库没有文件表时直接按发行结构建表，有旧表时只补明确的列。</summary>
     [Fact]
     public void Legacy_file_structure_supports_both_preexisting_tables_and_new_installation()
