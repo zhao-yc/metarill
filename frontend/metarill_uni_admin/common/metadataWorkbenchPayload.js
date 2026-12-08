@@ -16,11 +16,11 @@ export function createMetadataWorkbenchRequests(request, readIdentity) {
  const isCurrent = () => !closed && readIdentity() === identity;
  return {
   isCurrent,
-  close() {
+  close(abortPending = true) {
    closed = true;
    const previous = active;
    active = null;
-   previous?.task?.abort?.();
+   if (abortPending) previous?.task?.abort?.();
   },
   run(options) {
    if (active || !isCurrent()) return;

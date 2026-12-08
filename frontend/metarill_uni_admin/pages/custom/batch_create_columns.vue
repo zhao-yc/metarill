@@ -64,15 +64,20 @@
 
 <script>
 import yzp from '@/common/yzp';
+import { readWorkbenchIdentity } from '@/common/menuWorkbench';
+
+const readFieldIdentity = () => readWorkbenchIdentity(key => uni.getStorageSync(key));
+
+function initialFieldWorkbenchState() {
+	return { config_table_id: '', value: '', revision: 0, previewRevision: -1, previewVersion: 0, preview: null, previewing: false,
+		saving: false, savedRevision: -1, savedResult: null, error: '', disposed: false, previewTask: null,
+		columns: [], columnsLoading: false, columnsError: '', columnsVersion: 0, columnsTask: null, search: '',
+		selectedColumn: null, references: null, referencesLoading: false, referencesError: '', referencesVersion: 0, referencesTask: null,
+		focusedRow: 0, inputFocus: false, selectionStart: -1, selectionEnd: -1 };
+}
 
 export default {
-	data() {
-		return { config_table_id: '', value: '', revision: 0, previewRevision: -1, previewVersion: 0, preview: null, previewing: false,
-			saving: false, savedRevision: -1, savedResult: null, error: '', disposed: false, previewTask: null,
-			columns: [], columnsLoading: false, columnsError: '', columnsVersion: 0, columnsTask: null, search: '',
-			selectedColumn: null, references: null, referencesLoading: false, referencesError: '', referencesVersion: 0, referencesTask: null,
-			focusedRow: 0, inputFocus: false, selectionStart: -1, selectionEnd: -1 };
-	},
+	data: initialFieldWorkbenchState,
 	computed: {
 		lineCount() { return this.value ? this.value.split(/\r?\n/).length : 0; },
 		isJsonInput() { return this.value.trimStart().startsWith('['); },
@@ -82,14 +87,29 @@ export default {
 		canSave() { return !!this.config_table_id && !!this.preview && this.preview.valid === true && this.preview.rows.length > 0 && this.previewFresh && this.savedRevision !== this.revision && !this.previewing && !this.saving && !this.disposed; },
 		filteredColumns() { const query = this.search.trim().toLowerCase(); return this.columns.filter(item => !query || String(item.name || '').toLowerCase().includes(query) || String(item.columnName || '').toLowerCase().includes(query)); }
 	},
-	onLoad(options) { this.config_table_id = options.config_table_id || ''; if (this.config_table_id) this.loadColumns(); },
-	onUnload() {
-		// 页面卸载后只取消读取；保存请求的结果可能已经生效，不能主动重发。
-		this.disposed = true;
-		this.previewVersion++; this.columnsVersion++; this.referencesVersion++;
-		[this.previewTask, this.columnsTask, this.referencesTask].forEach(task => { if (task && task.abort) task.abort(); });
+	onLoad(options) {
+		this.closeFieldWorkbench();
+		Object.assign(this, initialFieldWorkbenchState());
+		this.config_table_id = String(options?.config_table_id || '');
+		this._fieldScope = { identity: readFieldIdentity(), tableId: this.config_table_id };
+		if (this.config_table_id) this.loadColumns();
 	},
+	onUnload() { this.closeFieldWorkbench(); },
 	methods: {
+		/** 关闭或重开只取消读取，已发出的保存不重发，旧回执不能更新新工作台。 */
+		closeFieldWorkbench() {
+			this.disposed = true;
+			this._fieldScope = null;
+			for (const task of [this.previewTask, this.columnsTask, this.referencesTask]) task?.abort?.();
+		},
+		/** 通过预检的原文只允许在打开它的会话、设备、项目和配置表中保存。 */
+		requireFieldContext() {
+			if (this.disposed || !this._fieldScope) return false;
+			if (this._fieldScope.tableId === this.config_table_id && this._fieldScope.identity === readFieldIdentity()) return true;
+			this.previewRevision = -1;
+			this.error = '登录状态或项目上下文已变化，请重新打开字段配置。';
+			return false;
+		},
 		/** 编辑原文立即废弃预检授权，迟到响应不得恢复可保存状态。 */
 		onInput(event) {
 			if (this.saving) return;
@@ -99,18 +119,27 @@ export default {
 		},
 		/** 统一表单请求，不弹通用对话框，让错误与用户输入一起保留。 */
 		request(url, data, callbacks) {
-			let handled = false;
-			return yzp.request({ url, data, method: 'POST', sendSessionId: true, showLoading: false, showError: false,
-				header: { 'content-type': 'application/x-www-form-urlencoded' }, ...callbacks,
-				// 页面自己也核对时效，不能依赖底层传输永远遵守扩展守卫协议。
-				success: res => { handled = true; if (callbacks.isCurrent()) callbacks.success(res); },
-				fail: res => { handled = true; if (callbacks.isCurrent()) callbacks.fail(res); },
-				complete: res => {
-					// 公共封装可能拦截空响应或登录异常，仍需收尾界面并保留可恢复提示。
-					if (!handled && callbacks.isCurrent()) callbacks.fail({ errMsg: '未收到可用的业务响应' });
-					callbacks.complete(res);
-				}
+			const scope = this._fieldScope;
+			const samePage = () => !!scope && this._fieldScope === scope && !this.disposed && this.config_table_id === scope.tableId;
+			let handled = false, completed = false;
+			const isCurrent = () => !completed && samePage() && scope.identity === readFieldIdentity() && callbacks.isCurrent();
+			const complete = res => {
+				if (completed) return;
+				const needsFeedback = !handled && isCurrent();
+				completed = true;
+				if (!samePage()) return;
+				if (needsFeedback) callbacks.fail({ errMsg: '未收到可用的业务响应' });
+				callbacks.complete(res);
+			};
+			const task = yzp.request({ url, data, method: 'POST', sendSessionId: true, showLoading: false, showError: false,
+				header: { 'content-type': 'application/x-www-form-urlencoded' }, isCurrent,
+				success: res => { if (isCurrent()) { handled = true; callbacks.success(res); } },
+				fail: res => { if (isCurrent()) { handled = true; callbacks.fail(res); } },
+				complete
 			});
+			// 登录跳转前未发出任务时，没有传输回调可以结束加载状态。
+			if (!task) complete();
+			return task;
 		},
 		/** 容错仅用于展示；没有明确 valid=true 的服务端结果绝不允许保存。 */
 		normalizePreview(value) {
@@ -120,7 +149,7 @@ export default {
 		},
 		/** 以当前输入快照预检；输入、下一次请求或页面卸载均会使响应失效。 */
 		previewFields() {
-			if (!this.canPreview) return;
+			if (!this.requireFieldContext() || !this.canPreview) return;
 			const version = ++this.previewVersion, revision = this.revision;
 			this.previewing = true; this.error = ''; this.previewRevision = -1;
 			this.previewTask = this.request('/admin/custom/index/preview_batch_create_columns', { config_table_id: this.config_table_id, content: this.value }, {
@@ -136,7 +165,7 @@ export default {
 		},
 		/** 只提交经过当前预检的原文；保存期间锁住输入和重复点击。 */
 		save() {
-			if (!this.canSave) return;
+			if (!this.requireFieldContext() || !this.canSave) return;
 			const revision = this.revision;
 			this.saving = true; this.error = '';
 			this.request('/admin/custom/index/save_batch_create_columns', { config_table_id: this.config_table_id, content: this.value }, {
@@ -158,7 +187,8 @@ export default {
 		},
 		/** 错误行映射到原文选择区域；JSON 使用解析项序号，避免假称物理行号。 */
 		locateRow(rowNumber) {
-			if (!this.previewFresh || this.saving) return;
+			if (!this.previewFresh || this.saving || !this.requireFieldContext()) return;
+			const scope = this._fieldScope;
 			this.focusedRow = Number(rowNumber); this.inputFocus = false;
 			if (this.isJsonInput) {
 				// JSON 的数组项可能跨多行，只定位对应解析行，不猜测原文偏移。
@@ -169,12 +199,12 @@ export default {
 			const start = lines.slice(0, Math.max(0, this.focusedRow - 1)).reduce((sum, line) => sum + line.length + 1, 0);
 			this.selectionStart = start;
 			this.selectionEnd = start + (lines[this.focusedRow - 1] || '').replace(/\r$/, '').length;
-			this.$nextTick(() => { if (!this.disposed) this.inputFocus = true; });
+			this.$nextTick(() => { if (scope === this._fieldScope && scope.identity === readFieldIdentity()) this.inputFocus = true; });
 			uni.pageScrollTo({ selector: '#field-source', duration: 200 });
 		},
 		/** 从服务端读取本表已有字段，失败时明确提示旧列表可能过期。 */
 		loadColumns() {
-			if (!this.config_table_id || this.disposed) return;
+			if (!this.config_table_id || !this.requireFieldContext()) return;
 			const version = ++this.columnsVersion;
 			this.columnsLoading = true; this.columnsError = '';
 			this.columnsTask = this.request('/admin/custom/config_column/workbench_columns', { config_table_id: this.config_table_id }, {
@@ -186,7 +216,8 @@ export default {
 		},
 		/** 切换字段先清空旧引用，通过请求序号隔离迟到结果。 */
 		loadReferences(column) {
-			if (!column || !column.id || this.disposed) return;
+			if (!column || !column.id || !this.requireFieldContext()) return;
+			const scope = this._fieldScope;
 			const version = ++this.referencesVersion;
 			this.selectedColumn = column; this.references = null; this.referencesLoading = true; this.referencesError = '';
 			if (this.referencesTask && this.referencesTask.abort) this.referencesTask.abort();
@@ -199,7 +230,10 @@ export default {
 				fail: () => { this.referencesError = '无法读取字段引用，请检查网络后重试。'; },
 				complete: () => { if (!this.disposed && version === this.referencesVersion) this.referencesLoading = false; }
 			});
-			this.$nextTick(() => { if (!this.disposed) uni.pageScrollTo({ selector: '#field-references', duration: 200 }); });
+			this.$nextTick(() => {
+				if (scope === this._fieldScope && scope.identity === readFieldIdentity())
+					uni.pageScrollTo({ selector: '#field-references', duration: 200 });
+			});
 		},
 		/** 收起引用时使在途请求失效，避免旧区域再次出现。 */
 		closeReferences() { this.referencesVersion++; this.selectedColumn = null; this.references = null; this.referencesLoading = false; if (this.referencesTask && this.referencesTask.abort) this.referencesTask.abort(); }

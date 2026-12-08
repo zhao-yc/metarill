@@ -58,6 +58,9 @@
 
 <script>
 	import yzp from "@/common/yzp";
+	import { createMetadataWorkbenchRequests } from '@/common/metadataWorkbenchPayload';
+	import { readWorkbenchIdentity } from '@/common/menuWorkbench';
+
 	export default {
 		data() {
 			return {
@@ -91,35 +94,57 @@
 			}
 		},
 		onLoad: function(e) {
-			this.config_table_id = e.config_table_id;
+			this.closeJoinWorkbench();
+			this.config_table_id = String(e?.config_table_id || '');
+			this.detail = { groups: [] };
+			this.selectedMap = {};
+			this.activeSourceColumnId = '';
+			this.loading = false;
+			this.saving = false;
+			this._joinRequests = createMetadataWorkbenchRequests(options => yzp.request(options),
+				() => readWorkbenchIdentity(key => uni.getStorageSync(key)));
 			this.loadCandidates();
 		},
+		onUnload() { this.closeJoinWorkbench(); },
 		methods: {
+			// 读取可以取消。已发出的保存继续由后端完成，离开后只废弃网页回执。
+			closeJoinWorkbench() {
+				this._joinConfirmation = null;
+				this._joinRequests?.close(!this.saving);
+				this._joinRequests = null;
+			},
+			requireJoinContext() {
+				if (this._joinRequests?.isCurrent()) return true;
+				yzp.showErrorModal('登录状态或项目上下文已变化，请重新打开联接字段。');
+				return false;
+			},
 			// 加载候选项时清空已选状态，避免刷新后提交旧字段。
 			loadCandidates: function() {
-				var that = this;
+				if (this.loading || this.saving || !this.config_table_id || !this.requireJoinContext()) return;
+				this._joinConfirmation = null;
+				this.selectedMap = {};
+				this.detail = { groups: [] };
 				this.loading = true;
-				yzp.request({
+				this._joinRequests.run({
 					url: '/admin/custom/config_table/join_column_candidates',
 					sendSessionId: true,
 					data: {
 						configTableId: this.config_table_id
 					},
 					method: "POST",
-					success: function(res) {
+					success: res => {
 						if (res.code == 200) {
-							that.detail = res.data || {
-								groups: []
-							};
-							that.selectedMap = {};
-							that.ensureActiveGroup();
+							if (res.data?.configTableId !== this.config_table_id || !Array.isArray(res.data.groups)) {
+								yzp.showErrorModal('返回的联接候选与当前配置表不一致，请刷新后重试。');
+								return;
+							}
+							this.detail = res.data;
+							this.ensureActiveGroup();
 						} else {
 							yzp.showErrorModal(res.msg);
 						}
 					},
-					complete: function() {
-						that.loading = false;
-					}
+					complete: () => { this.loading = false; }
 				})
 			},
 			selectionKey: function(group, field) {
@@ -179,6 +204,7 @@
 			},
 			// 通过整体替换对象触发响应式更新，兼容 H5 运行时。
 			toggleField: function(group, field) {
+				if (this.loading || this.saving) return;
 				var key = this.selectionKey(group, field);
 				var nextMap = Object.assign({}, this.selectedMap);
 				if (nextMap[key]) {
@@ -192,6 +218,7 @@
 				this.selectedMap = nextMap;
 			},
 			toggleGroup: function(group) {
+				if (this.loading || this.saving) return;
 				var nextMap = Object.assign({}, this.selectedMap);
 				var isAllSelected = this.isGroupAllSelected(group);
 				for (var i = 0; i < group.fields.length; i++) {
@@ -217,8 +244,8 @@
 				return result;
 			},
 			save: function() {
-				var that = this;
-				var selections = this.getSelections();
+				if (this.loading || this.saving || this._joinConfirmation || !this.requireJoinContext()) return;
+				const selections = this.getSelections();
 				if (selections.length == 0) {
 					uni.showToast({
 						title: '请先选择字段',
@@ -227,20 +254,27 @@
 					return;
 				}
 
+				const scope = this._joinRequests;
+				const candidate = this.detail;
+				const selection = JSON.stringify(selections);
+				const tableId = this.config_table_id;
+				const confirmation = {};
+				this._joinConfirmation = confirmation;
 				uni.showModal({
 					title: "确认添加",
 					content: "将添加 " + selections.length + " 个联接字段",
-					success(modalRes) {
-						if (!modalRes.confirm) {
-							return;
-						}
-						that.saving = true;
-						yzp.request({
+					success: modalRes => {
+						if (this._joinConfirmation !== confirmation) return;
+						this._joinConfirmation = null;
+						if (!modalRes.confirm || !scope.isCurrent() || candidate !== this.detail ||
+							tableId !== this.config_table_id || selection !== JSON.stringify(this.getSelections())) return;
+						this.saving = true;
+						scope.run({
 							url: '/admin/custom/config_table/save_join_columns',
 							sendSessionId: true,
 							data: {
-								configTableId: that.config_table_id,
-								selections: selections
+								configTableId: tableId,
+								selections
 							},
 							method: "POST",
 							success: function(res) {
@@ -251,10 +285,11 @@
 									yzp.showErrorModal(res.msg);
 								}
 							},
-							complete: function() {
-								that.saving = false;
-							}
+							complete: () => { this.saving = false; }
 						})
+					},
+					complete: () => {
+						if (this._joinConfirmation === confirmation) this._joinConfirmation = null;
 					}
 				})
 			}
