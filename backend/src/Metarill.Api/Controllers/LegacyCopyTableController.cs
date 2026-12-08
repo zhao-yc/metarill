@@ -3,6 +3,7 @@ using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
+using Metarill.Data;
 using Metarill.Runtime.Agent;
 using Metarill.Runtime.Compatibility;
 using Microsoft.AspNetCore.Mvc;
@@ -38,10 +39,10 @@ public sealed class LegacyCopyTableController(CompatibilityButtonBusiness button
             await buttons.CopyTableAsync(request, token);
             return R<object>.Success();
         }
-        catch (Exception error) when (!token.IsCancellationRequested &&
+        catch (Exception error) when (!token.IsCancellationRequested && DatabaseSession.WasRolledBackBeforeCommit(error) &&
             (error is DbException or RecordWriteRejectedException { Operation: RecordMutationOperation.Create }))
         {
-            // 复制事务已退出，原页面只显示可重试提示，详细故障留在服务端。
+            // 确认提交前已回滚才提示重试，避免把未确认的复制结果当成失败重做。
             context.RequestServices.GetRequiredService<ILogger<LegacyCopyTableController>>()
                 .LogError(error, "复制表写入失败，追踪标识 {TraceId}", context.TraceIdentifier);
             return R<object>.Error("复制表失败，请稍后重试");

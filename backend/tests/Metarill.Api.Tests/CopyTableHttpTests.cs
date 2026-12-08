@@ -100,6 +100,47 @@ public sealed class CopyTableHttpTests
             Assert.All(leases, lease => Assert.True(lease.Released));
         }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
+    /// <summary>提交无回执或回滚故障时，原入口不能把未确认的结果提示为可以重试。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task Original_copy_table_uses_generic_error_when_rollback_is_unconfirmed(bool central, bool commitFailure) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            var leases = Seed(fixture);
+            var failureObserved = 0;
+            if (commitFailure)
+            {
+                fixture.Provider.BeforeCommit = () =>
+                {
+                    var copied = Assert.Single(CopiedTables(fixture));
+                    Assert.Equal(2, CopiedFields(fixture, SqlRowStore.Id(copied)).Length);
+                    failureObserved++;
+                    throw new CopyStorageFailure();
+                };
+            }
+            else
+            {
+                var fieldInserts = 0;
+                fixture.Provider.ReturnsZeroWithoutWriting = sql =>
+                    sql.StartsWith("INSERT INTO `config_column` ", StringComparison.Ordinal) && ++fieldInserts == 2;
+                fixture.Provider.BeforeRollback = () =>
+                {
+                    var copied = Assert.Single(CopiedTables(fixture));
+                    Assert.Single(CopiedFields(fixture, SqlRowStore.Id(copied)));
+                    failureObserved++;
+                    throw new CopyStorageFailure();
+                };
+            }
+
+            var failed = await Post(client, fixture, central);
+            Error(failed, "操作失败，请查看服务端日志。");
+            Assert.Equal(1, failureObserved);
+            Assert.True(Assert.Single(leases).Released);
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
+
     private static List<PlatformWebRealmTestHost.OfflineButtonLease> Seed(PrincipalRealmFixture fixture)
     {
         var leases = new List<PlatformWebRealmTestHost.OfflineButtonLease>();
