@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Security;
@@ -17,10 +18,12 @@ using Microsoft.Extensions.Options;
 namespace Metarill.Runtime.Agent;
 
 /// <summary>显式动作只绑定MVC真实DTO与生成器发布的实体读取入口，拒绝任意回调或客户端范围。</summary>
-internal sealed record AgentActionBinding(AgentPublishedButton Button, Type BodyType, PropertyInfo? RecordProperty,
-    string? RecordBinding, string RecordName, PropertyInfo? ParentProperty, string? ParentBinding, string ParentName,
+internal sealed record AgentActionBinding(AgentPublishedButton Button, Type BodyType, AgentActionBinding.IdentifierBinding? Record,
+    AgentActionBinding.IdentifierBinding? Parent,
     GeneratedPageAccessAttribute? Access, MethodInfo? Reader)
 {
+    internal sealed record IdentifierBinding(string Name, string Source, Type ValueType, PropertyInfo? Property = null);
+
     /// <summary>只收录唯一POST、严格对象请求和同路径按钮；不按方法名猜测业务能力。</summary>
     public static IndexedCapability? Compile(ControllerActionDescriptor action, AgentHostCatalog catalog,
         IReadOnlyList<ControllerActionDescriptor> registered)
@@ -38,13 +41,13 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         var bodies = parameters.Where(parameter => parameter.BindingInfo?.BindingSource == BindingSource.Body).ToArray();
         if (bodies.Length != 1 || !TypedRequest(bodies[0].ParameterType)) return null;
         var body = bodies[0]; var schema = AgentJsonSchema.Create(body.ParameterType);
-        var bindings = new List<(string Name, string Binding, PropertyInfo? Property)>();
+        var bindings = new List<IdentifierBinding>();
         foreach (var property in body.ParameterType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (property.GetMethod is null || property.SetMethod?.IsPublic != true || property.GetIndexParameters().Length != 0
                 || property.GetCustomAttribute<JsonIgnoreAttribute>()?.Condition == JsonIgnoreCondition.Always) continue;
             var name = property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? JsonNamingPolicy.CamelCase.ConvertName(property.Name);
-            bindings.Add((name, "body", property));
+            bindings.Add(new(name, "body", property.PropertyType, property));
         }
         var published = new List<AgentCapabilityParameter> { new(body.Name, "body", true, schema) };
         foreach (var parameter in parameters.Where(parameter => parameter != body))
@@ -53,23 +56,22 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
             var kind = source == BindingSource.Path ? "path" : source == BindingSource.Query ? "query" : null;
             if (kind is null || !ScalarIdentifier(parameter.ParameterType)) return null;
             var name = parameter.BindingInfo?.BinderModelName ?? parameter.Name;
-            bindings.Add((name, kind, null));
+            bindings.Add(new(name, kind, parameter.ParameterType));
             published.Add(new(name, kind, kind == "path" || name == "parentId" && button.Page.RequiresParent, AgentJsonSchema.Create(parameter.ParameterType)));
         }
         var record = bindings.Where(binding => binding.Name == declaration.RecordIdField).ToArray();
         var parent = bindings.Where(binding => binding.Name == "parentId").ToArray();
         if (record.Length > 1 || parent.Length > 1 || !button.Page.IsFunctionTable && (record.Length != 1 || string.IsNullOrWhiteSpace(declaration.RecordIdField))
             || button.Page.RequiresParent && parent.Length != 1) return null;
-        if (record.Any(binding => binding.Property is not null && !ScalarIdentifier(binding.Property.PropertyType))
-            || parent.Any(binding => binding.Property is not null && !ScalarIdentifier(binding.Property.PropertyType))) return null;
+        if (record.Any(binding => !ScalarIdentifier(binding.ValueType))
+            || parent.Any(binding => !ScalarIdentifier(binding.ValueType))) return null;
         if(!TryRecordAccess(button,registered,out var access,out var reader))return null;
         var recordSource = record.SingleOrDefault(); var parentSource = parent.SingleOrDefault();
         var required = schema.GetValueOrDefault("required") is IEnumerable<string> existing ? existing.ToList() : [];
-        if (!button.Page.IsFunctionTable && recordSource.Binding == "body") required.Add(declaration.RecordIdField);
-        if (button.Page.RequiresParent && parentSource.Binding == "body") required.Add("parentId");
+        if (!button.Page.IsFunctionTable && recordSource?.Source == "body") required.Add(declaration.RecordIdField);
+        if (button.Page.RequiresParent && parentSource?.Source == "body") required.Add("parentId");
         if (required.Count > 0) schema["required"] = required.Distinct(StringComparer.Ordinal).ToArray();
-        var binding = new AgentActionBinding(button, body.ParameterType, recordSource.Property, recordSource.Binding, declaration.RecordIdField,
-            parentSource.Property, parentSource.Binding, "parentId", access, reader);
+        var binding = new AgentActionBinding(button, body.ParameterType, recordSource, parentSource, access, reader);
         var descriptor = new AgentCapability("action:" + declaration.Id, declaration.Name, declaration.Description, "action", path, "POST",
             button.Page.Id, button.Id, button.ConfirmationRequired, button.ConfirmationMessage, published.AsReadOnly(), schema,
             AgentJsonSchema.Create(ReturnType(action.MethodInfo.ReturnType)));
@@ -105,13 +107,13 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         object value;
         try { value = JsonSerializer.Deserialize(body.Span, BodyType, options) ?? throw InvalidRequest(); }
         catch (JsonException) { throw InvalidRequest(); }
-        var parent = ReadValue(context, value, ParentProperty, ParentBinding, ParentName, options);
+        var parent = ReadValue(context, value, Parent, options);
         // JSON DTO 保留文本父键原值。其他绑定仍拒绝 MVC 可能转换为空的参数。
         if (Button.Page.RequiresParent &&
-            (JavaWhitespace.IsBlank(parent) || ParentBinding != "body" && string.IsNullOrWhiteSpace(parent)))
+            (JavaWhitespace.IsBlank(parent) || Parent?.Source != "body" && string.IsNullOrWhiteSpace(parent)))
             throw InvalidRequest();
         if (Button.Page.IsFunctionTable) return;
-        var raw = ReadValue(context, value, RecordProperty, RecordBinding, RecordName, options);
+        var raw = ReadValue(context, value, Record, options, recordId: true);
         if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0) throw InvalidRequest();
         if (!await ValidateRecordIfPresentAsync(Button, Access!, Reader!, id, parent, context, authorization))
             throw new UnauthorizedAccessException("业务记录不存在或无权访问。");
@@ -139,20 +141,38 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         return true;
     }
     /// <summary>拒绝多值/冲突来源，DTO使用实际JSON绑定名，不能校验一条记录后执行另一条。</summary>
-    private static string? ReadValue(HttpContext context, object body, PropertyInfo? property, string? binding, string name, JsonSerializerOptions options)
+    private static string? ReadValue(HttpContext context, object body, IdentifierBinding? binding,
+        JsonSerializerOptions options, bool recordId = false)
     {
+        if (binding is null) return null;
+        var (name, source, declaredType, property) = binding;
         object? value = null;
-        if (binding == "body")
+        if (source == "body")
         {
             if (property is null || options.GetTypeInfo(body.GetType()).Properties.Count(field => field.Name == name && field.AttributeProvider is PropertyInfo info && info == property && field.Set is not null) != 1) throw InvalidRequest();
-            value = property.GetValue(body);
+            return property.GetValue(body) is { } bound ? Convert.ToString(bound, CultureInfo.InvariantCulture) : null;
         }
-        else if (binding == "path") value = context.Request.RouteValues.GetValueOrDefault(name);
-        else if (binding == "query")
+        if (source == "path") value = context.Request.RouteValues.GetValueOrDefault(name);
+        else if (source == "query")
         {
             var values = context.Request.Query[name]; if (values.Count > 1) throw InvalidRequest(); value = values.Count == 1 ? values[0] : null;
         }
-        return value is null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+        if (value is null) return null;
+        var text = Convert.ToString(value, CultureInfo.InvariantCulture)!;
+        var nullable = Nullable.GetUnderlyingType(declaredType);
+        var type = nullable ?? declaredType;
+        if (type == typeof(string)) return text;
+        if (nullable is not null && string.IsNullOrWhiteSpace(text)) return null;
+        if (recordId && !long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _)) throw InvalidRequest();
+        // MVC 对查询和路径整数使用不变区域性的类型转换器。范围校验消费转换后的值，保留实际位宽。
+        try
+        {
+            return Convert.ToString(TypeDescriptor.GetConverter(type).ConvertFrom(null, CultureInfo.InvariantCulture, text), CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) when (error is ArgumentException or FormatException or OverflowException)
+        {
+            throw InvalidRequest();
+        }
     }
     /// <summary>记录与父标识只接受现有整数/字符串协议，不把复杂对象转成标识。</summary>
     private static bool ScalarIdentifier(Type type) => (Nullable.GetUnderlyingType(type) ?? type) is var actual && (actual == typeof(string) || actual == typeof(long) || actual == typeof(int));

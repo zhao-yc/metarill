@@ -127,6 +127,71 @@ namespace Metarill.Agent.Tests
             Assert.Equal(0, fixture.Reader.Calls);
         }
 
+        /// <summary>控制器声明的整数宽度在读取记录、申请租约和登记任务前验证。</summary>
+        [Theory]
+        [InlineData("TypedQuery", "2147483648", "901")]
+        [InlineData("TypedQuery", "7", "2147483648")]
+        [InlineData("TypedRoute", "9007199254740993", "2147483648")]
+        public async Task Typed_action_key_overflow_is_rejected_before_ledger(string method, string id, string parent)
+        {
+            using var memory = new PrincipalRealmFixture();
+            var tasks = new AgentTaskStore(memory.Store, memory.Ids, new());
+            using var fixture = new Fixture("parent", tasks: tasks);
+            var (context, capability) = TypedActionContext(fixture, method, id, parent);
+            context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(
+                new(fixture.Authorization.RequireActor(), new HashSet<string>(), 1, 2), "agent", 2);
+            context.Request.Headers["X-Yzp-Agent-Capability"] = capability;
+            context.Request.Headers["X-Yzp-Agent-Request-Id"] = Guid.NewGuid().ToString("D");
+            context.Request.Body = new MemoryStream("{}"u8.ToArray());
+            context.Response.Body = new MemoryStream();
+            var calls = 0;
+
+            await new AgentTaskMiddleware(async current =>
+            {
+                calls++;
+                await current.Response.WriteAsJsonAsync(R<object>.Success(), JsonDefaults.Options);
+            }).InvokeAsync(context);
+
+            Assert.Equal(400, context.Response.StatusCode);
+            context.Response.Body.Position = 0;
+            using var response = await JsonDocument.ParseAsync(context.Response.Body);
+            var error = response.RootElement.GetProperty("map").GetProperty("agentError");
+            Assert.Equal("YZP_INVALID_ACTION_REQUEST", error.GetProperty("code").GetString());
+            Assert.Equal("not_applied", error.GetProperty("outcome").GetString());
+            Assert.Equal(0, fixture.Reader.Calls);
+            Assert.Equal(0, fixture.Guard.Calls);
+            Assert.Equal(0, calls);
+            Assert.Empty(memory.Provider.Rows.GetValueOrDefault("sys_agent_task") ?? []);
+        }
+
+        /// <summary>整数路径和查询参数按 MVC 实际绑定值校验，原字符串参数仍保留原文。</summary>
+        [Theory]
+        [InlineData("TypedQuery", "0007", " 000901 ", 7L)]
+        [InlineData("TypedRoute", "9007199254740993", "+901", 9007199254740993L)]
+        public async Task Scope_reader_uses_the_bound_integer_parent(string method, string id, string parent, long expectedId)
+        {
+            using var fixture = new Fixture("parent");
+            var (context, capability) = TypedActionContext(fixture, method, id, parent);
+
+            await fixture.Catalog.ValidateActionInvocationAsync(capability, context, "{}"u8.ToArray());
+
+            Assert.Equal(expectedId, fixture.Reader.Id);
+            Assert.Equal("901", fixture.Reader.Parent);
+        }
+
+        private static (DefaultHttpContext Context, string Capability) TypedActionContext(Fixture fixture, string method, string id, string parent)
+        {
+            var context = fixture.Context(method);
+            if (method == "TypedQuery")
+            {
+                context.Request.QueryString = QueryString.Create("key", id).Add("parentId", parent);
+                return (context, "action:fixture.typed-query");
+            }
+            context.Request.RouteValues["key"] = id;
+            context.Request.RouteValues["parentId"] = parent;
+            return (context, "action:fixture.typed-route");
+        }
+
         [Theory]
         [InlineData("{}")]
         [InlineData("{\"recordKey\":0}")]
@@ -238,6 +303,7 @@ namespace Metarill.Agent.Tests
             });
             await middleware.InvokeAsync(context);
             Assert.Equal(1, calls); Assert.Equal(1, fixture.Reader.Calls); Assert.Equal(1,fixture.Guard.Calls);Assert.Equal(1,fixture.Guard.Released);
+            Assert.Null(fixture.Reader.Parent);
             var task = await tasks.GetAsync(fixture.Authorization.RequireActor(), requestId); Assert.Equal("succeeded", task.Status); Assert.Equal(capability, task.CapabilityId); Assert.Equal(7L, task.ResultId);
             // 内存传输只验证台账调用次序/结果，唯一索引和真实并发去重仍由实库套件验收。
         }
@@ -639,7 +705,7 @@ namespace Metarill.Agent.Tests
                     Metadata.ConfigPageColumns.Add(new(){Id="17",ConfigPageId="21",ConfigColumnId="16",IsEdit=1,YzProjectId="100"});
                 if (variant == "unsupported-readonly-expression") Metadata.ConfigPages[0].Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("amount.toFixed(2)");
                 if(readOnly is not null)Metadata.ConfigPages[0].Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(readOnly);
-                foreach (var (id, method, confirm) in new[] { ("31", "preview", 0), ("32", "complete", 1), ("33", "query", 0), ("34", "raw", 0), ("35", "ambiguous", 0) })
+                foreach (var (id, method, confirm) in new[] { ("31", "preview", 0), ("32", "complete", 1), ("33", "query", 0), ("34", "raw", 0), ("35", "ambiguous", 0), ("36", "typed-query", 0), ("37", "typed-route/{key}/{parentId}", 0) })
                     Metadata.ConfigButtons.Add(JsonSerializer.SerializeToElement(new { id, configPageId = "21", configTableId = variant == "wrong-table" ? "12" : "11", yzProjectId = variant == "wrong-project" ? "200" : "100",
                         actionType = variant == "not-business" ? 0 : 1, sql = "/admin/custom/agent-fixture/" + (variant == "wrong-path" ? "missing" : method), isNeedConfirm = confirm, confirmMsg = "确认处理？",
                         visibleRuleJson=rule??"", visibleScheme = variant == "unknown-visibility" ? "OnlyDeve" : variant is "writable" or "unsupported-readonly-expression" ? "VisibleWhenWritable" : "Normal" }));
@@ -748,6 +814,10 @@ namespace Metarill.Agent.Tests
         public R<string> Complete([FromBody] ActionFixtureRequest request) => R<string>.Success();
         [HttpPost("query"), AgentAction("fixture.query", "查询绑定", "33", RecordIdField = "key")]
         public R<string> Query([FromBody] ActionQueryRequest request, [FromQuery(Name = "key")] string record, [FromQuery] string? parentId) => R<string>.Success();
+        [HttpPost("typed-query"), AgentAction("fixture.typed-query", "整数查询绑定", "36", RecordIdField = "key")]
+        public R<string> TypedQuery([FromBody] ActionQueryRequest request, [FromQuery(Name = "key")] int record, [FromQuery] int? parentId) => R<string>.Success();
+        [HttpPost("typed-route/{key}/{parentId}"), AgentAction("fixture.typed-route", "整数路径绑定", "37", RecordIdField = "key")]
+        public R<string> TypedRoute([FromBody] ActionQueryRequest request, [FromRoute(Name = "key")] long record, [FromRoute] int parentId) => R<string>.Success();
         [HttpPost("raw"), AgentAction("fixture.raw", "开放正文应拒绝", "34")]
         public R<string> Raw([FromBody] JsonElement request) => R<string>.Success();
         [HttpPost("ambiguous"), AgentAction("fixture.ambiguous", "歧义应拒绝", "35", RecordIdField = "recordKey")]
