@@ -193,14 +193,24 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     private async Task<CompatibilityButtonResult> ExecuteRegisteredAsync(RuntimeActor actor, IReadOnlyDictionary<string, object?> button, string? entityId, CancellationToken cancellationToken)
     {
         var action = CompatibilityButtonPolicy.RequireAction(actor, registry, button);
-        if (action.Operation == "copyPage")
+        if (action.Operation is "copyPage" or "createPage" or "createMenu")
         {
-            if (string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException("页面ID不能为空");
+            if (string.IsNullOrWhiteSpace(entityId)) throw new BusinessRuleException(action.Operation switch
+            {
+                "copyPage" => "页面ID不能为空",
+                "createPage" => ConfigurationActionsBusiness.TableNotFound,
+                _ => ConfigurationActionsBusiness.PageNotFound
+            });
             var id = CompatibilityButtonPolicy.RequireId(entityId);
-            // 复制事务按当前项目查找并锁定源页，避免在动作之前用未限定项目的查询判定是否存在。
+            // 写入事务只按当前项目查找并锁定源配置，沿用同一按钮租约及领域回执。
             return await execution.ExecuteAsync(registry.Platform.YzProjectId, SqlRowStore.Text(button, "id"), async () =>
             {
-                var receipt = await configurationActions.CopyPageAsync(id, cancellationToken);
+                var receipt = action.Operation switch
+                {
+                    "copyPage" => await configurationActions.CopyPageAsync(id, cancellationToken),
+                    "createPage" => await configurationActions.CreatePageAsync(id, cancellationToken),
+                    _ => await configurationActions.CreateMenuAsync(id, cancellationToken)
+                };
                 return new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId, Configuration: receipt);
             }, cancellationToken);
         }
@@ -220,16 +230,8 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
         Dictionary<string, object?>? parent = null;
         if (action.EntityTable is "config_page" or "config_column") parent = await RequireRowAsync("config_table", CompatibilityButtonPolicy.RequireId(SqlRowStore.Text(entity, "config_table_id")), cancellationToken);
         // 原中央入口及旧直调别名使用同一真实按钮键，导航动作也保持原执行互斥边界。
-        return await execution.ExecuteAsync(registry.Platform.YzProjectId,SqlRowStore.Text(button,"id"),async()=>
-        {
-            var result = CompatibilityButtonPolicy.Resolve(actor, action, entity, parent);
-            if (action.Operation is not ("createPage" or "createMenu")) return result;
-            var id = SqlRowStore.Text(entity, "id");
-            var receipt = action.Operation == "createPage"
-                ? await configurationActions.CreatePageAsync(id, cancellationToken)
-                : await configurationActions.CreateMenuAsync(id, cancellationToken);
-            return result with { Configuration = receipt };
-        },cancellationToken);
+        return await execution.ExecuteAsync(registry.Platform.YzProjectId, SqlRowStore.Text(button, "id"),
+            () => Task.FromResult(CompatibilityButtonPolicy.Resolve(actor, action, entity, parent)), cancellationToken);
     }
 
     /// <summary>基础设施查询只使用明确主键，逻辑删除记录由仓储自动排除。</summary>

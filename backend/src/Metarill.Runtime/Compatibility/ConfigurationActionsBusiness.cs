@@ -19,13 +19,14 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
     HttpRuntimeAuthorization authorization, IIdGenerator ids, ConfigurationMutationObserver observer)
 {
     public const string DefaultMenuDirectoryName = "页面";
+    internal const string TableNotFound = "配置表不存在";
+    internal const string PageNotFound = "配置页面不存在";
     private sealed record PageScope(Dictionary<string,object?> Page, Dictionary<string,object?> Table, List<Dictionary<string,object?>> Columns);
 
     /// <summary>只复制源页出向的主子关系，子页仍指原目标；入向关系和权限记录保持原状。</summary>
     public Task<ConfigurationActionReceipt> CopyPageAsync(string sourceId, CancellationToken cancellationToken = default) => InProjectAsync(async actor =>
     {
-        var scope = await LockPageAsync(Parse(sourceId), actor, cancellationToken,
-            static () => new BusinessRuleException("配置页面不存在"));
+        var scope = await LockPageAsync(Parse(sourceId), actor, cancellationToken);
         await ValidatePageReferences(scope.Page, scope.Table, actor, cancellationToken);
         var source = scope.Page; var pageId = ids.NextId(); var name = CopyName(SqlRowStore.Text(source,"name"));
         var fields = await LockedRows("config_page_column","config_page_id",SqlRowStore.Id(source),actor,cancellationToken);
@@ -80,7 +81,8 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
     /// <summary>沿用表创建页面规则，仅增加页面元数据与字段，不创建数据库视图或执行DDL。</summary>
     public Task<ConfigurationActionReceipt> CreatePageAsync(string tableId, CancellationToken cancellationToken = default) => InProjectAsync(async actor =>
     {
-        var table=await Owned("config_table",Parse(tableId),actor,true,cancellationToken);
+        var table = await Owned("config_table", Parse(tableId), actor, true, cancellationToken,
+            static () => new BusinessRuleException(TableNotFound));
         var columns = await Columns(table, actor, cancellationToken);
         var admin=await RequireAdminType(table,actor,cancellationToken);MetadataValidation.RequireIdentifier(SqlRowStore.Text(table,"table_name"));
         var id=ids.NextId(); var values=NewValues(id,actor);
@@ -143,12 +145,12 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
         },cancellationToken);
     }
     /// <summary>项目锁建立后重新查归属，再按表→页顺序取得当前读锁。</summary>
-    private async Task<PageScope> LockPageAsync(long pageId, RuntimeActor actor, CancellationToken cancellationToken,
-        Func<Exception>? pageUnavailable = null)
+    private async Task<PageScope> LockPageAsync(long pageId, RuntimeActor actor, CancellationToken cancellationToken)
     {
-        var page=await Owned("config_page",pageId,actor,false,cancellationToken,pageUnavailable);
+        static BusinessRuleException PageUnavailable() => new(PageNotFound);
+        var page=await Owned("config_page",pageId,actor,false,cancellationToken,PageUnavailable);
         var table=await Owned("config_table",SqlRowStore.Id(page,"config_table_id"),actor,true,cancellationToken);
-        page=await Owned("config_page",pageId,actor,true,cancellationToken,pageUnavailable);
+        page=await Owned("config_page",pageId,actor,true,cancellationToken,PageUnavailable);
         if(SqlRowStore.Id(page,"config_table_id")!=SqlRowStore.Id(table))throw new InvalidOperationException("页面所属表已变化，请重试。");
         return new(page,table,await Columns(table,actor,cancellationToken));
     }

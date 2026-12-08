@@ -176,3 +176,13 @@ YZP V8 基类要求单条删除恰好影响一条记录，生成控制器保留�
 2026-12-08，对照 YZP V8 `66ce0752` 的 `ConfigPageController.copy_page`。实际平台 HTTP 使用离线存储覆盖原表单、旧直调 JSON 和中央按钮、长字符串 ID、缺失或已删除记录、项目归属、管理员拒绝以及末笔写入失败后重试。正式 Web 和 MySQL 复验后置。
 
 平台 API 48 项、按钮兼容 25 项、原前端按钮处理器 8 项通过，均无跳过。
+
+## 原从配置表建页与创建菜单的来源回执
+
+原 `POST /api/admin/custom/config_table/create_page` 缺少可用配置表时返回「配置表不存在」，原 `POST /api/admin/custom/config_page/create_menu` 缺少可用页面时返回「配置页面不存在」。原直调和中央按钮保持 HTTP 200、业务码 500。空标识、已删除记录和当前项目找不到的记录都走对应提示，非空但格式非法的标识仍按现有规则拒绝。
+
+建页在同一事务保存页面及初始字段，字段审计写入失败时一并回滚。创建菜单在同一事务核对当前页面及后台，默认根和叶项同进同退，已创建的页面入口继续复用。成功回执仍供原页面刷新及菜单更新。
+
+2026-12-08，对照 YZP V8 `66ce0752` 的 `ConfigPageServiceImpl.createFromTable`、`GlobalExceptionHandler` 与 `ConfigPageController.create_menu`。基线三个定向用例复现已发布按钮回到通用提示的差异。修复用实际平台 HTTP 管线和离线存储验证原表单、中央调用、软删除、项目归属、末笔失败回滚及重试。正式 Web 和 MySQL 验收后置。
+
+平台 API 53 项、按钮兼容 25 项、菜单工作台 37 项及原前端按钮处理器 8 项均通过，无跳过。
