@@ -8,6 +8,26 @@ export function columnOrderPatchPayload(rows) {
  return rows.map(row=>Object.fromEntries(['id','sortNo'].filter(key=>Object.prototype.hasOwnProperty.call(row,key)).map(key=>[key,row[key]])));
 }
 
+/** 两份白名单载荷使用同一序列化顺序，便于识别提交后新增的编辑。 */
+export function metadataWorkbenchDraftChanged(submitted, draft) {
+ return JSON.stringify(submitted) !== JSON.stringify(draft);
+}
+
+/** 保存期间有新编辑时保留整份草稿。只从字段身份齐全的回执接受新的并发版本。 */
+export function metadataWorkbenchSaveResult(response, submitted, draft) {
+ if (!metadataWorkbenchDraftChanged(submitted, draft)) return { hasPendingEdits: false };
+
+ const revision = response.map?.revision;
+ const rows = response.data;
+ const ids = new Set(submitted.map(row => row.id));
+ if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
+     !Array.isArray(rows) || ids.size !== submitted.length ||
+     rows.length !== ids.size || !rows.every(row => ids.delete(row?.id))) {
+  return { hasPendingEdits: true };
+ }
+ return { hasPendingEdits: true, revision };
+}
+
 /** 一份工作台快照只服务打开它的登录和项目，上个实例的回执由请求层在全局提示前拦截。 */
 export function createMetadataWorkbenchRequests(request, readIdentity) {
  const identity = readIdentity();

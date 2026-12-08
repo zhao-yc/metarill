@@ -74,7 +74,7 @@
 
 <script>
 	import yzp from "@/common/yzp";
-	import { createMetadataWorkbenchRequests, pageFieldPatchPayload } from '@/common/metadataWorkbenchPayload';
+	import { createMetadataWorkbenchRequests, metadataWorkbenchSaveResult, pageFieldPatchPayload } from '@/common/metadataWorkbenchPayload';
 	import { readWorkbenchIdentity } from '@/common/menuWorkbench';
 	export default {
 		data() {
@@ -196,19 +196,22 @@
 				}
 				// 并发版本来自本次读取快照；缺失时禁止覆盖服务端配置。
 				if (!this.revision) { yzp.showErrorModal('请重新进入此页面读取最新配置后保存'); return; }
+				const submitted = pageFieldPatchPayload(this.list);
 				this._fieldRequests.run({
 					url: '/admin/custom/index/save_config_page_columns',
 					sendSessionId: true,
-					data: pageFieldPatchPayload(this.list),
+					data: submitted,
 					header: { 'X-Metarill-Metadata-Revision': this.revision },
 					method: "POST",
-					success: function(res) {
-						if (res.code == 200) {
-							yzp.showSuccessToast();
-							uni.navigateBack();
-						} else {
-							yzp.showErrorModal(res.msg);
+					success: res => {
+						if (res.code != 200) { yzp.showErrorModal(res.msg); return; }
+						const saved = metadataWorkbenchSaveResult(res, submitted, pageFieldPatchPayload(this.list));
+						if (saved.hasPendingEdits) {
+							if (!saved.revision) { yzp.showErrorModal('无法核对保存回执，当前编辑已保留。'); return; }
+							this.revision = saved.revision;
 						}
+						yzp.showSuccessToast();
+						if (!saved.hasPendingEdits) uni.navigateBack();
 					},
 				})
 			},

@@ -38,6 +38,7 @@ const workbenches=[
 ];
 const revision='a'.repeat(64);
 const row={id:'9007199254742009',sortNo:'10',isInEdit:0,isImportant:1};
+const nextRevision='b'.repeat(64);
 
 function settle(request,response) {
  request.success(response);
@@ -73,6 +74,54 @@ test('列权限批量保存冲突时保留勾选、版本和当前页面', async
  assert.equal(instance.list[0].isInEdit, 1);
  assert.equal(instance.revision, revision);
 });
+
+for (const [page, query] of workbenches) {
+ const field = page === 'config_page_columns' ? 'isInEdit' : 'sortNo';
+ const firstValue = page === 'config_page_columns' ? 1 : '300';
+ const latestValue = page === 'config_page_columns' ? 0 : '250';
+
+ test(page + ' 保存期间的新编辑保留，用成功回执的版本再次提交', async () => {
+  const { definition, instance, requests, errors, toasts, navigation } = await mountWorkbench(page);
+  definition.onLoad.call(instance, { [query]: '42' });
+  const second = { ...row, id: '9007199254742010', sortNo: '200' };
+  settle(requests[0], { code: 200, data: [{ ...row }, second], map: { revision } });
+  instance.list[0][field] = firstValue;
+  instance.save();
+  instance.list[0][field] = latestValue;
+  const savedRows = [{ ...second, sortNo: 10 }, { ...row, [field]: firstValue, sortNo: 20 }];
+  settle(requests[1], { code: 200, data: savedRows, map: { revision: nextRevision } });
+  assert.deepEqual(navigation, []);
+  assert.deepEqual(errors, []);
+  assert.equal(instance.revision, nextRevision);
+  assert.equal(instance.list[0][field], latestValue);
+  assert.equal(instance.list[1].sortNo, '200');
+  assert.equal(requests[1].data[0][field], firstValue);
+
+  instance.save();
+  assert.equal(requests[2].header['X-Metarill-Metadata-Revision'], nextRevision);
+  assert.equal(requests[2].data[0][field], latestValue);
+  settle(requests[2], { code: 200, data: savedRows, map: { revision: 'c'.repeat(64) } });
+  assert.deepEqual(navigation, ['返回']);
+  assert.equal(toasts.length, 2);
+ });
+
+ test(page + ' 保存回执缺版本或字段不符时保留后续草稿', async () => {
+  const { definition, instance, requests, errors, toasts, navigation } = await mountWorkbench(page);
+  definition.onLoad.call(instance, { [query]: '42' });
+  settle(requests[0], { code: 200, data: [{ ...row }], map: { revision } });
+  instance.save();
+  instance.list[0][field] = firstValue;
+  settle(requests[1], { code: 200, data: [{ ...row }], map: {} });
+  instance.save();
+  instance.list[0][field] = latestValue;
+  settle(requests[2], { code: 200, data: [{ ...row, id: '9007199254742010' }], map: { revision: nextRevision } });
+  assert.deepEqual(navigation, []);
+  assert.deepEqual(toasts, []);
+  assert.equal(instance.revision, revision);
+  assert.equal(instance.list[0][field], latestValue);
+  assert.equal(errors.length, 2);
+ });
+}
 
 for(const [page,query]of workbenches) {
  test(page+' 项目已切换时不载入旧读取，守卫也阻止旧登录提示',async()=>{

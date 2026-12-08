@@ -59,6 +59,43 @@ test('原排序页只提交变化项，成功后刷新，身份变化拒绝旧�
   assert.match(errors.at(-1), /项目上下文已变化/)
 })
 
+test('菜单排序保存期间继续编辑，后续提交采用前一笔已写入的旧值', async () => {
+  const calls = [], events = []
+  let returns = 0
+  const uni = { getStorageSync: key => key === 'loginStateId' ? 'web-login-a' : null,
+    $emit: (...args) => events.push(args), navigateBack() { returns++ } }
+  const yzp = { request(options) { calls.push(options); return { abort() {} } },
+    showErrorModal: message => assert.fail(message), showSuccessToast() {} }
+  const { instance: page, options } = await view('../pages/custom/config_columns_sort.vue', { ...menus, ...columns, uni, yzp })
+  page.getOpenerEventChannel = () => ({ emit: (...args) => events.push(args) })
+  options.onLoad.call(page, { first_menu_id: root, project_id: project, admin_type_id: admin })
+  const firstId = '9007199254747998', secondId = '9007199254747999'
+  calls[0].success({ code: 200, data: [{ id: firstId, name: '菜单一', sortNo: null },
+    { id: secondId, name: '菜单二', sortNo: 3 }] })
+  await new Promise(resolve => setImmediate(resolve))
+  page.list[0].sortNo = '10'
+  const first = page.save()
+  page.list[0].sortNo = '20'
+  page.list[1].sortNo = '30'
+  calls[1].success({ code: 200, data: { projectId: project, adminTypeId: admin } })
+  await first
+  assert.equal(returns, 0)
+  assert.equal(page.list[0].sortNo, '20')
+  assert.equal(page.list[0].previousSortNo, 10)
+  assert.equal(page.list[1].sortNo, '30')
+  assert.equal(page.list[1].previousSortNo, 3)
+
+  const second = page.save()
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[2].data)), [
+    { id: firstId, previousSortNo: 10, sortNo: '20' },
+    { id: secondId, previousSortNo: 3, sortNo: '30' }
+  ])
+  calls[2].success({ code: 200, data: { projectId: project, adminTypeId: admin } })
+  await second
+  assert.equal(returns, 1)
+  assert.deepEqual(events.map(event => event[0]), ['onChange', 'onMenuConfigurationChanged', 'onChange', 'onMenuConfigurationChanged'])
+})
+
 test('工作台打开原菜单排序，返回更新快照并保留一级菜单输入', async () => {
   const calls = [], nav = []
   const { instance: panel } = await view('../components/yzp-menu-workbench/yzp-menu-workbench.vue', {

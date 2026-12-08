@@ -24,7 +24,7 @@
 
 <script>
 	import yzp from "@/common/yzp";
-	import { columnOrderPatchPayload, createMetadataWorkbenchRequests } from '@/common/metadataWorkbenchPayload';
+	import { columnOrderPatchPayload, createMetadataWorkbenchRequests, metadataWorkbenchDraftChanged, metadataWorkbenchSaveResult } from '@/common/metadataWorkbenchPayload';
 	import { MENU_SORT_API, menuSortQuery, createWorkbenchRequestLane, readWorkbenchIdentity } from '@/common/menuWorkbench';
 
 	export default {
@@ -113,14 +113,22 @@
 					uni.navigateBack();
 					return;
 				}
+				const submitted = columnOrderPatchPayload(this.list);
 				this.savingSort = true;
 				try {
 					const result = await this._menuSortLane.run(menuSortQuery(this._menuSortScope, 'save'), changes);
 					if (!result.current) return;
+					const hasPendingEdits = metadataWorkbenchDraftChanged(submitted, columnOrderPatchPayload(this.list));
+					// 服务器保存请求值，更新下一次比较的旧值，保留用户这期间输入的新排序。
+					const savedSort = new Map(changes.map(change => [change.id, Number(change.sortNo)]));
+					for (const item of this.list) {
+						const sortNo = savedSort.get(item.id);
+						if (sortNo !== undefined) item.previousSortNo = sortNo;
+					}
 					this.getOpenerEventChannel?.()?.emit('onChange');
 					if (result.data) uni.$emit('onMenuConfigurationChanged', result.data);
 					yzp.showSuccessToast();
-					uni.navigateBack();
+					if (!hasPendingEdits) uni.navigateBack();
 				} catch (error) { yzp.showErrorModal(error.message); }
 				finally { this.savingSort = false; }
 			},
@@ -136,21 +144,24 @@
 				}
 				// 列排序继续使用 Metarill 的并发版本和精确排序补丁。
 				if (!this.revision) { yzp.showErrorModal('请重新进入此页面读取最新配置后保存'); return; }
+				const submitted = columnOrderPatchPayload(this.list);
 				this.savingSort = true;
 				this._columnRequests.run({
 					url: '/admin/custom/index/save_config_columns',
 					sendSessionId: true,
-					data: columnOrderPatchPayload(this.list),
+					data: submitted,
 					header: { 'X-Metarill-Metadata-Revision': this.revision },
 					method: "POST",
 					complete: () => { this.savingSort = false; },
-					success: function(res) {
-						if (res.code == 200) {
-							yzp.showSuccessToast();
-							uni.navigateBack();
-						} else {
-							yzp.showErrorModal(res.msg);
+					success: res => {
+						if (res.code != 200) { yzp.showErrorModal(res.msg); return; }
+						const saved = metadataWorkbenchSaveResult(res, submitted, columnOrderPatchPayload(this.list));
+						if (saved.hasPendingEdits) {
+							if (!saved.revision) { yzp.showErrorModal('无法核对保存回执，当前编辑已保留。'); return; }
+							this.revision = saved.revision;
 						}
+						yzp.showSuccessToast();
+						if (!saved.hasPendingEdits) uni.navigateBack();
 					},
 				})
 			}
