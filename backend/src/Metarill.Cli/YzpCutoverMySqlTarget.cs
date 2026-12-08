@@ -6,6 +6,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Schema;
+using Metarill.Runtime.Security;
 using MySqlConnector;
 using static Metarill.Cli.YzpCutoverFileObjects;
 using static Metarill.Cli.YzpCutoverWriteCommand;
@@ -20,6 +21,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
+    private static readonly string[] WebSessionColumns =
+        ["account_id", ProjectAccountAccessProof.Column, "delete_no", "expires_at", "grant_id", "insert_time", "kind", "project_id", "token_hash"];
     internal static IReadOnlyList<(string Field, string Sql)> LegacyMetadataChecks { get; } = Array.AsReadOnly<(string, string)>(
     [
         ("config_column.logical_type",
@@ -48,7 +51,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     ]);
     private readonly SnowflakeIdGenerator ids = new();
     private bool verifiedTables;
-    private bool loginAuditReady;
+    private IReadOnlyList<string>? unavailableRuntimeTables;
     private bool checkingLegacyAttachments;
     private string LockClause => lockRows ? " FOR UPDATE" : "";
 
@@ -63,7 +66,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             if (plan.SwitchTemplateVersion) tables = tables.Append("yz_project");
             foreach (var table in tables.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
                 await RequireWritableTableAsync(table, token);
-            if (plan.SwitchTemplateVersion) loginAuditReady = await ReadLoginAuditReadyAsync(token);
+            if (plan.SwitchTemplateVersion) unavailableRuntimeTables = await ReadUnavailableRuntimeTablesAsync(token);
             await RequireWorkbenchColumnsAsync(token);
             if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerStorageAsync(token);
             verifiedTables = true;
@@ -109,7 +112,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             found.Add((table, id), values);
         }
         return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token),
-            await ReadLegacyFileRelationsAsync(token), attachments, loginAuditReady);
+            await ReadLegacyFileRelationsAsync(token), attachments, unavailableRuntimeTables);
     }
 
     /// <summary>在目标事务内持有已核验表的元数据锁，并确认接管所需的单列主键。</summary>
@@ -123,21 +126,31 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
     }
 
-    /// <summary>零行查询解析审计列并持锁，无需读取历史登录记录。缺表或缺列留给切换预检说明。</summary>
-    private async Task<bool> ReadLoginAuditReadyAsync(CancellationToken token)
+    /// <summary>以零行查询核对登录、会话及 Agent 基础表并持有元数据锁，不读取历史认证记录。</summary>
+    private async Task<IReadOnlyList<string>> ReadUnavailableRuntimeTablesAsync(CancellationToken token)
     {
-        var table = YzpCutoverSchema.LoginAuditTable;
-        try
+        var unavailable = new List<string>();
+        foreach (var table in YzpCutoverSchema.RuntimeFoundationTables.Append(YzpCutoverSchema.LoginAuditTable))
         {
-            await RequireWritableTableAsync(table, token);
-            await using var probe = Command($"SELECT {Columns(YzpCutoverSchema.LoginAuditColumns)} FROM {Q(table)} LIMIT 0");
-            _ = await probe.ExecuteScalarAsync(token);
-            return true;
+            try
+            {
+                await RequireWritableTableAsync(table, token);
+                IReadOnlyList<string>? columns = table switch
+                {
+                    YzpCutoverSchema.WebSessionTable => WebSessionColumns,
+                    YzpCutoverSchema.LoginAuditTable => YzpCutoverSchema.LoginAuditColumns,
+                    _ => null
+                };
+                if (columns is null) continue;
+                await using var probe = Command($"SELECT {Columns(columns)} FROM {Q(table)} LIMIT 0");
+                _ = await probe.ExecuteScalarAsync(token);
+            }
+            catch (MySqlException error) when (error.ErrorCode is MySqlErrorCode.BadFieldError or MySqlErrorCode.NoSuchTable)
+            {
+                unavailable.Add(table);
+            }
         }
-        catch (MySqlException error) when (error.ErrorCode is MySqlErrorCode.BadFieldError or MySqlErrorCode.NoSuchTable)
-        {
-            return false;
-        }
+        return unavailable;
     }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>

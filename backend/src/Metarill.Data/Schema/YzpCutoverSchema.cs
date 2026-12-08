@@ -7,7 +7,10 @@ namespace Metarill.Data.Schema;
 /// <summary>固定旧 YZP 接管结构。离线预检和现场执行使用同一组表、字段及兼容规则。</summary>
 public static partial class YzpCutoverSchema
 {
-    private static readonly string[] FoundationTables = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
+    internal const string WebSessionTable = "sys_session";
+    internal static IReadOnlyList<string> RuntimeFoundationTables { get; } = Array.AsReadOnly<string>(
+        [WebSessionTable, "sys_agent_grant", "sys_agent_task"]);
+    private static readonly string[] FoundationTables = ["config_menu", .. RuntimeFoundationTables];
     private static readonly string[] AuditNameColumns =
         ["insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name"];
     private static readonly (string Table, string Column) LegacyFileDisplayName = ("yz_file_library", "name");

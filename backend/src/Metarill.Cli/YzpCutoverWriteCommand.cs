@@ -19,7 +19,7 @@ internal static class YzpCutoverWriteCommand
     internal sealed record State(IReadOnlyDictionary<(string Table, long Id), Dictionary<string, object?>> Rows,
         IReadOnlyList<FoundGrant> Grants, ProjectTemplate? Template = null, YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata = null,
         IReadOnlyList<RealmRow>? RealmRows = null, IReadOnlyList<YzpCutoverFileRelations.FileRow>? FileRows = null,
-        ReadyInventory? AttachmentInventory = null, bool LoginAuditReady = false);
+        ReadyInventory? AttachmentInventory = null, IReadOnlyList<string>? UnavailableRuntimeTables = null);
     internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
     internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants,
         Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> MetadataBackfills,
@@ -164,8 +164,13 @@ internal static class YzpCutoverWriteCommand
                 throw new InvalidOperationException($"角色 {found.Grant.Role} 存在不同、重复或已删除的目标授权，请人工核对。");
         }
         var templateChange = plan.SwitchTemplateVersion ? CompareTemplate(plan.Project, current.Template) : null;
-        if (plan.SwitchTemplateVersion && !current.LoginAuditReady)
-            throw new InvalidOperationException("登录失败日志表 yz_manager_log 或接管所需字段缺失，请先完成结构接管再切换 C# 模板版本。");
+        if (plan.SwitchTemplateVersion)
+        {
+            var unavailable = current.UnavailableRuntimeTables ??
+                throw new InvalidOperationException("缺少 C# 运行时基础结构的核验结果，未切换模板版本。");
+            if (unavailable.Count != 0)
+                throw new InvalidOperationException($"C# 运行时基础表或必需字段缺失（{string.Join("、", unavailable)}），请先完成结构接管再切换模板版本。");
+        }
 
         return new(menus, owners, plan.Grants.Where(grant => !matched.Contains(Key(grant))).ToArray(), templateChange, seeds,
             plan.LegacyColumnTypes is null ? [] : YzpCutoverLegacyMetadata.Compare(plan.Project, plan.LegacyColumnTypes, current.LegacyMetadata),
