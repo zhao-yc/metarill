@@ -3291,6 +3291,12 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("MultiCheckBoxDatabase", 2, "mcp_delete", false, "bigint", "control")]
     [InlineData("MultiCheckBoxDatabase", 2, "retarget", false, "bigint", "table")]
     [InlineData("MultiCheckBoxDatabase", 2, "mcp_hide", false, "bigint", "cleared")]
+    [InlineData("List", 0, "dictionary_parent", false, "text")]
+    [InlineData("SelectPage", 1, "dictionary_parent", false, "text")]
+    [InlineData("MultiSelectPage", 2, "dictionary_parent", false, "text")]
+    [InlineData("MultiCheckBoxDatabase", 2, "dictionary_parent", false, "text")]
+    [InlineData("List", 0, "dictionary_other_parent", false, "bigint")]
+    [InlineData("MultiCheckBoxDatabase", 2, "dictionary_other_parent", true, "bigint")]
     public async Task Function_details_preserve_a_unique_published_parent(string kind, int pageType, string edit,
         bool globalDictionary = true, string parentKey = "int", string bindingMode = "page")
     {
@@ -3388,6 +3394,36 @@ public sealed partial class ConfigurationMaterializedValueTests
         var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
         var mcp = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        if (edit is "dictionary_parent" or "dictionary_other_parent")
+        {
+            f.Get("config_page", 32)["exact_data_manage_match_field"] = "";
+            var replacingWithRealParent = edit == "dictionary_other_parent";
+            f.Add("config_column", Row(("id", 97L), ("config_table_id", 11L), ("yz_project_id", 1L),
+                ("column_name", "next_parent_id"), ("logical_type", "int64"), ("column_type", "bigint"),
+                ("link_config_table_id", replacingWithRealParent ? 12L : null)));
+            await SaveDictionary("yz_project_id=@current_yz_project_id AND country_id=@parentId AND name='启用'");
+            var originalSnapshot = f.Snapshot();
+            const string alternate = "yz_project_id=@current_yz_project_id AND next_parent_id=@parent_id";
+            var conflict = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveDictionary(alternate));
+            Assert.Contains("功能表页面 30", conflict.Message);
+            Assert.Contains((string)source["column_name"]!, conflict.Message);
+            Assert.Contains("字典页 32", conflict.Message);
+            Assert.Equal(originalSnapshot, f.Snapshot());
+
+            if (replacingWithRealParent)
+            {
+                // 同一个功能页已有与新字典父表对应的唯一输入时可以切换。
+                f.Add("config_column", Row(("id", 98L), ("config_table_id", 10L), ("yz_project_id", 1L),
+                    ("column_name", "office_id"), ("logical_type", "int64"), ("column_type", "bigint"),
+                    ("link_config_table_id", 12L)));
+                f.Add("config_page_column", Row(("id", 99L), ("config_page_id", 30L), ("config_column_id", 98L),
+                    ("yz_project_id", 1L), ("is_in_edit", 1)));
+                await SaveDictionary(alternate);
+                Assert.Equal(alternate, f.Get("config_page", 32)["where_sql"]);
+            }
+            return;
+        }
+
         var before = f.Snapshot();
         if (bindingMode == "cleared")
         {
@@ -3415,6 +3451,20 @@ public sealed partial class ConfigurationMaterializedValueTests
             new { id = "40", isInEdit = 0 },
             new { id = "43", isInEdit = 0 }
         }), page.Revision);
+
+        Task SaveDictionary(string where) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = f.Get("config_page", 32);
+            var patch = Row(("where_sql", where));
+            var updated = new Dictionary<string, object?>(original) { ["where_sql"] = where };
+            var editor = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6191173858623488").Id;
+            await guard.BeforeWriteAsync(new(editor, "config_page", RecordMutationOperation.Update, 32,
+                f.Authorization.RequireAdministrator(), original, updated, patch.Keys.ToHashSet(StringComparer.Ordinal),
+                f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", 32, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", 32, patch));
+            return true;
+        });
 
         async Task Change()
         {

@@ -124,6 +124,43 @@ internal static class ConfigurationFunctionFormRules
         }
     }
 
+    /// <summary>编辑字典页时按实际控件配置保护仍在使用的功能表父值，允许切换到已有唯一输入的其它父级。</summary>
+    internal static void RequireDictionaryPageParents(MetadataCatalog previous, MetadataCatalog updated, TableMetadata target,
+        PageMetadata originalPage, PageMetadata candidate)
+    {
+        var forms = previous.ConfigTables.Where(table => table.IsFunctionTable == 1).Select(table => table.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var pages = previous.ConfigPages.Where(page => forms.Contains(page.ConfigTableId) && MetadataFormDefault.EmitsDetail(page))
+            .ToDictionary(page => page.Id, StringComparer.Ordinal);
+        var columns = previous.ConfigColumns.Where(column => forms.Contains(column.ConfigTableId) &&
+                !MetadataNames.IsSystemColumn(column.ColumnName))
+            .ToDictionary(column => column.Id, StringComparer.Ordinal);
+
+        var mappings = previous.ConfigPageColumns.Where(field => field.IsVisibleInEdit() && pages.ContainsKey(field.ConfigPageId));
+        foreach (var group in mappings.GroupBy(field => field.ConfigPageId, StringComparer.Ordinal))
+        {
+            var page = pages[group.Key];
+            var fields = group.Where(field => columns.TryGetValue(field.ConfigColumnId, out var column) &&
+                column.ConfigTableId == page.ConfigTableId).ToArray();
+            var inputs = fields.Select(field => columns[field.ConfigColumnId]).DistinctBy(column => column.Id).ToArray();
+            foreach (var field in fields)
+            {
+                var control = columns[field.ConfigColumnId];
+                var kind = control.ControlKind;
+                var overlay = field.Extra.GetValueOrDefault("controlDetail").ToString();
+                var dictionary = ConfigurationCascadeRules.ResolveFunctionDictionary(previous, control, overlay);
+                if (dictionary is not { } definition || definition.Page?.Id != originalPage.Id ||
+                    PublishedParent(previous, target, originalPage, kind, definition.WhereSql) is not { } oldBinding ||
+                    !HasUniqueParentInput(inputs, control.Id, oldBinding))
+                    continue;
+
+                var binding = PublishedParent(updated, target, candidate, kind, definition.WhereSql);
+                if (binding is not { } newBinding || !HasUniqueParentInput(inputs, control.Id, newBinding))
+                    throw new BusinessRuleException($"功能表页面 {page.Id} 的字段 {control.ColumnName} 使用字典页 {candidate.Id}，请保留有效父级及唯一可读的父字段。");
+            }
+        }
+    }
+
     /// <summary>比较改动前后的有效详情，保留已有发布字典所需的唯一父字段。</summary>
     private static async Task RequireRetainedDictionaryParentAsync(SqlRowStore store, long project, long pageId,
         IReadOnlyDictionary<long, Dictionary<string, object?>> previousFields,
@@ -159,18 +196,13 @@ internal static class ConfigurationFunctionFormRules
             var binding = previousDictionary.WhereSql == dictionary.WhereSql
                 ? oldBinding : PublishedParent(catalog, dictionary.Table, dictionary.Page, kind, dictionary.WhereSql);
             if (binding is { } currentBinding && currentBinding.Parent.Id == oldBinding.Parent.Id &&
-                MatchingInputs(previous, oldBinding.Parent, oldControl.Id, oldBinding.AllowInt32) == 1 &&
-                MatchingInputs(current, currentBinding.Parent, control.Id, currentBinding.AllowInt32) != 1)
+                HasUniqueParentInput(previous.Values.Select(field => MetadataRepository.DecodeRow<ColumnMetadata>(field.Column)), oldControl.Id, oldBinding) &&
+                !HasUniqueParentInput(current.Values.Select(field => MetadataRepository.DecodeRow<ColumnMetadata>(field.Column)), control.Id, currentBinding))
             {
                 var target = dictionary.Page is { } page ? $"字典页 {page.Id}" : $"字典表 {dictionary.Table.TableName}";
                 throw new BusinessRuleException($"功能表页面 {pageId} 的字段 {control.ColumnName} 使用{target}，请保留唯一可读的父字段。");
             }
         }
-
-        static int MatchingInputs(Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> fields,
-            TableMetadata parent, string consumerId, bool allowInt32) =>
-            fields.Values.Select(field => MetadataRepository.DecodeRow<ColumnMetadata>(field.Column))
-                .Count(field => MetadataColumnTypePolicy.SuppliesFunctionParent(field, consumerId, parent, allowInt32));
 
         static Dictionary<long, (Dictionary<string, object?> Column, string Overlay)> VisibleFields(
             IReadOnlyDictionary<long, Dictionary<string, object?>> fields, IEnumerable<IReadOnlyDictionary<string, object?>> mappings)
@@ -185,6 +217,12 @@ internal static class ConfigurationFunctionFormRules
             return result;
         }
     }
+
+    /// <summary>按同一个字段资格判断原映射和新字典范围，找到第二个输入即可确认歧义。</summary>
+    private static bool HasUniqueParentInput(IEnumerable<ColumnMetadata> fields, string controlId,
+        (TableMetadata Parent, bool AllowInt32) binding) =>
+        fields.Where(field => MetadataColumnTypePolicy.SuppliesFunctionParent(field, controlId, binding.Parent, binding.AllowInt32))
+            .Take(2).Count() == 1;
 
     /// <summary>用真实字典与有效控件条件核对父值；普通记录父键沿用主键的位宽。</summary>
     private static (TableMetadata Parent, bool AllowInt32)? PublishedParent(MetadataCatalog catalog, TableMetadata table,

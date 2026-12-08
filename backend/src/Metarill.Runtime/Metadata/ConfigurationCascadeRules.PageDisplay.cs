@@ -40,49 +40,21 @@ internal static partial class ConfigurationCascadeRules
         var table = catalog.ConfigTables.SingleOrDefault(item => item.Id == target.Id);
         var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
         var page = catalog.ConfigPages.SingleOrDefault(item => item.Id == pageKey && item.ConfigTableId == target.Id);
-        return table is not null && page is not null && HasPublishedStoredGlobalDictionary(catalog, table, page, includeText: true);
+        return table is not null && page is not null && HasPublishedStoredGlobalDictionary(catalog, table, page);
     }
 
-    /// <summary>显示名可使用已发布的文本祖先，功能表原 INT 父参数保护继续使用原证明。</summary>
-    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page,
-        bool includeText = false)
+    /// <summary>已保存的层名可使用 INT 或文本父键，须有实际发布路径。</summary>
+    private static bool HasPublishedStoredGlobalDictionary(MetadataCatalog catalog, TableMetadata table, PageMetadata page)
     {
         try
         {
             return NonRedundantReads.CompileFunctionStoredInt32Parent(catalog, table, page) is not null ||
-                includeText && NonRedundantReads.HasPublishedStoredTextParent(catalog, table, page);
+                NonRedundantReads.HasPublishedStoredTextParent(catalog, table, page);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
             // 尚未发布的草稿沿用既有字段检查，生成时仍必须证明完整的父范围。
             return false;
-        }
-    }
-
-    /// <summary>功能表仍使用父参数时，已有候选绑定须保留可发布的实际父键。</summary>
-    private static void RequireStoredFunctionDictionaryParent(MetadataCatalog previous, MetadataCatalog updated,
-        TableMetadata target, PageMetadata original, PageMetadata candidate)
-    {
-        if (!HasPublishedStoredGlobalDictionary(previous, target, original) ||
-            HasPublishedStoredGlobalDictionary(updated, target, candidate)) return;
-
-        var forms = previous.ConfigTables.Where(table => table.IsFunctionTable == 1).Select(table => table.Id)
-            .ToHashSet(StringComparer.Ordinal);
-        var pages = previous.ConfigPages.Where(page => forms.Contains(page.ConfigTableId))
-            .ToDictionary(page => page.Id, StringComparer.Ordinal);
-        var controls = previous.ConfigColumns.Where(column => forms.Contains(column.ConfigTableId) &&
-            column.ControlKind is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase")
-            .ToDictionary(column => column.Id, StringComparer.Ordinal);
-
-        foreach (var field in previous.ConfigPageColumns.Where(field => field.IsVisibleInEdit()))
-        {
-            if (!pages.TryGetValue(field.ConfigPageId, out var page) ||
-                !controls.TryGetValue(field.ConfigColumnId, out var source) || page.ConfigTableId != source.ConfigTableId)
-                continue;
-            var overlay = field.Extra.GetValueOrDefault("controlDetail").ToString();
-            if (ResolveFunctionDictionary(previous, source, overlay)?.Page?.Id == original.Id &&
-                !HasAlternateFunctionDictionaryParent(updated, target, candidate, source.ControlKind))
-                throw new BusinessRuleException($"功能表页面 {page.Id} 的字段 {source.ColumnName} 正在使用字典页 {original.Id} 的实际父键，请保留有效的父级关联。");
         }
     }
 
@@ -131,28 +103,6 @@ internal static partial class ConfigurationCascadeRules
                 return null;
             var target = catalog.ConfigTables.SingleOrDefault(item => item.Id == page.ConfigTableId);
             return target is { IsFunctionTable: 0 } && matches(target) ? (target, page, whereSql) : null;
-        }
-    }
-
-    /// <summary>允许改为原控件本就支持的其它真实父键，普通数值字段不能充作父关联。</summary>
-    private static bool HasAlternateFunctionDictionaryParent(MetadataCatalog catalog, TableMetadata target, PageMetadata page, string kind)
-    {
-        try
-        {
-            if (kind is "MultiSelectPage" or "MultiCheckBoxDatabase")
-                return GlobalCrossTableTarget.StoredProjectMultiParent(catalog, target, page,
-                    checkbox: kind == "MultiCheckBoxDatabase", allowExact: true) is not null;
-            var published = GlobalCrossTableTarget.DeclaresExactSingle(target, page)
-                ? GlobalCrossTableTarget.ExactSingleParent(catalog, target, page)
-                : GlobalCrossTableTarget.SingleParent(catalog, target, page);
-            if (published is not null) return true;
-            var condition = FixedConditionPlan.Compile(page.WhereSql, RelationStorageColumns.ForTable(catalog, target)
-                .Select(column => column.ColumnName));
-            return MultiTargetParentScope.Compile(catalog, target, condition) is not null;
-        }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
-        {
-            return false;
         }
     }
 
