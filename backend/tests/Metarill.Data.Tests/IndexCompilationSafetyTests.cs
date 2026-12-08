@@ -36,4 +36,25 @@ public sealed class IndexCompilationSafetyTests
         Assert.Single(MySqlSchemaPlanner.Compile(Catalog(null), "db").Tables[0].Indexes!);
         Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compile(Catalog(2), "db"));
     }
+
+    /// <summary>跨文本类型扩容先核对原最大字节数、索引和默认值，避免丢数据或改变索引。</summary>
+    [Fact]
+    public void Only_unindexed_varchar_without_default_can_expand_to_a_large_enough_text()
+    {
+        var column = new ColumnSchema("rules", "varchar(2000)", true);
+        var table = new TableSchema("record", [column], Indexes: []);
+        var target = new DatabaseSchema("db", [new("record", [column with { StoreType = "text" }])]);
+        var change = Assert.Single(MySqlSchemaPlanner.Compare(new("db", [table]), target));
+        Assert.Equal("ALTER TABLE `record` MODIFY COLUMN `rules` text NULL", change.Sql);
+        Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(new("db",
+            [table with { Columns = [column with { StoreType = "varchar(20000)" }] }]), target));
+        Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(new("db",
+            [table with { Columns = [column with { DefaultSql = "'old'" }] }]), target));
+        Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(new("db",
+            [table with { Indexes = [new("legacy_rules", false, ["rules"])] }]), target));
+        Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(new("db",
+            [table with { Indexes = [new("legacy_expression", false, ["<expression>"])] }]), target));
+        var indexedTarget = target with { Tables = [target.Tables[0] with { Indexes = [new("new_rules", false, ["rules"])] }] };
+        Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(new("db", [table]), indexedTarget));
+    }
 }

@@ -310,10 +310,11 @@ public sealed class YzpCutoverSchemaTests
     public void Legacy_buttons_report_the_type_conversion_and_missing_custom_page_owner()
     {
         var source = Legacy();
-        var raw = RowTable("config_button", new ColumnSchema("type", "varchar(50)", true), new("confirm_msg", "varchar(100)", true)) with
+        var raw = RowTable("config_button", new ColumnSchema("type", "varchar(50)", true), new("confirm_msg", "varchar(100)", true),
+            new("sql", "text", true), new("visible_rule_json", "text", true)) with
         {
             SnapshotDefinition = """
-                CREATE TABLE `config_button` (`id` bigint NOT NULL,`type` varchar(50) DEFAULT NULL,`confirm_msg` varchar(100) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                CREATE TABLE `config_button` (`id` bigint NOT NULL,`type` varchar(50) DEFAULT NULL,`confirm_msg` varchar(100) DEFAULT NULL,`sql` text,`visible_rule_json` text,PRIMARY KEY (`id`)) ENGINE=InnoDB
                 """,
         };
         var review = YzpCutoverSchemaCommand.Build(
@@ -427,7 +428,7 @@ public sealed class YzpCutoverSchemaTests
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),
             new("parent_config_page_id", "bigint", true), new("delete_no", "datetime(6)", true), new("child_config_page_id", "bigint", true)),
         RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true),
-            new("confirm_msg", "varchar(100)", true)),
+            new("confirm_msg", "varchar(100)", true), new("sql", "text", true), new("visible_rule_json", "text", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),
         RowTable("yz_role", new ColumnSchema("yz_project_id", "bigint", true)),

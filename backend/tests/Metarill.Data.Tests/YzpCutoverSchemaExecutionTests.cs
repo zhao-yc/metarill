@@ -116,6 +116,24 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Contains("`sql` text", fixture.Definition("config_button"));
     }
 
+    /// <summary>原按钮长文本可从早期 Metarill 的窄列升级，保留选项并支持重复预览。</summary>
+    [Fact]
+    public async Task Yzp_cutover_upgrades_short_button_text_to_the_original_storage_type()
+    {
+        var fixture = new CutoverFixture();
+        fixture.AddLegacyButtonText();
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.Equal(new[]
+        {
+            "ALTER TABLE `config_button` MODIFY COLUMN `sql` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT '原按钮文本 DEFAULT NULL'",
+            "ALTER TABLE `config_button` MODIFY COLUMN `visible_rule_json` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin COMMENT '原按钮文本 DEFAULT NULL'",
+        }, review.Plan.Changes.Where(change => change.Table == "config_button" && change.Kind == "widenColumn").Select(change => change.Sql));
+        Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
     /// <summary>旧配置选项按发布长度扩宽，保留原列属性并能重复执行预览。</summary>
     [Fact]
     public async Task Yzp_cutover_widens_legacy_configuration_options()
@@ -427,14 +445,14 @@ public sealed partial class DescendingIndexSchemaTests
             adminColumns[adminAudit] = adminColumns[adminAudit] with { Type = "varchar(50)" };
         }
 
-        /// <summary>复刻原建表中的配置 SQL 和脚本字段，另保留一项发布模型较窄的按钮 SQL。</summary>
+        /// <summary>复刻原建表中的配置 SQL 和脚本字段，按钮 SQL 已符合原存储类型。</summary>
         internal void AddLegacyLongTextColumns()
         {
             foreach (var column in new[] { "after_import_sql", "after_save_sql", "before_delete_sql", "document_ready", "group_by",
                 "oracle_sql", "order_by", "sql", "sql_grid", "sql_more", "where_sql" })
                 Add("config_table", column);
             Add("config_page", "where_sql");
-            Field("config_button", "sql", "string", length: "500");
+            Field("config_button", "sql", "string", length: "text");
             tables["config_button"].Add(new("sql", "text"));
 
             void Add(string table, string column)
@@ -442,6 +460,18 @@ public sealed partial class DescendingIndexSchemaTests
                 Field(table, column, "string", length: "longtext");
                 tables[table].Add(new(column, "text", Charset: "utf8mb4", Collation: "utf8mb4_bin", Comment: "原条件"));
                 legacyConfigurationCapacityColumns.Add((table, column));
+            }
+        }
+
+        /// <summary>早期 Metarill 的按钮 SQL 及规则使用无索引、无默认值的短 VARCHAR。</summary>
+        internal void AddLegacyButtonText()
+        {
+            foreach (var (name, width) in new[] { ("sql", 500), ("visible_rule_json", 2000) })
+            {
+                Field("config_button", name, "string", length: "text");
+                tables["config_button"].Add(new(name, $"varchar({width})", Charset: "utf8mb4", Collation: "utf8mb4_bin",
+                    Comment: "原按钮文本 DEFAULT NULL", ExplicitNullDefault: true));
+                legacyConfigurationCapacityColumns.Add(("config_button", name));
             }
         }
 
@@ -520,7 +550,9 @@ public sealed partial class DescendingIndexSchemaTests
                 or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
             {
                 var index = tables[table].FindIndex(column => column.Name == names[3]);
-                tables[table][index] = tables[table][index] with { Type = names[4].Trim().Split(' ')[0] };
+                var type = names[4].Trim().Split(' ')[0];
+                var column = tables[table][index];
+                tables[table][index] = column with { Type = type, ExplicitNullDefault = type != "text" && column.ExplicitNullDefault };
             }
             else throw new InvalidOperationException("出现超出接管范围的DDL。");
             if (Provider.Ddl == ChangeOtherTableAt) AddUnexpectedColumn();

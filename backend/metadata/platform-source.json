@@ -1949,9 +1949,9 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "500",
+      "columnLength": "text",
       "columnName": "sql",
-      "columnType": "nvarchar",
+      "columnType": "text",
       "columnTypeShow": "字符",
       "configTableId": "1675764388766908417",
       "configTableName": "按钮",
@@ -2100,9 +2100,9 @@
     },
     {
       "colSpan": 1,
-      "columnLength": "2000",
+      "columnLength": "text",
       "columnName": "visible_rule_json",
-      "columnType": "nvarchar",
+      "columnType": "text",
       "columnTypeShow": "字符",
       "configTableId": "1675764388766908417",
       "configTableName": "按钮",

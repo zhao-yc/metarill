@@ -103,6 +103,13 @@ test('发布的配置文本列保留原 YZP 结构容量', () => withSandbox(wor
     assert.equal(reference.tables.find(record => record.tableName === tableName).columns.find(record => record.name === name).length, length);
     assert.equal(column.columnLength, length, `${tableName}.${name} 容量`);
   }
+  const buttons = rebuilt.configTables.find(record => record.tableName === 'config_button');
+  const buttonReference = reference.tables.find(record => record.tableName === 'config_button');
+  for (const name of ['sql', 'visible_rule_json']) {
+    assert.equal(buttonReference.columns.find(record => record.name === name).type, 'text');
+    const column = rebuilt.configColumns.find(record => record.configTableId === buttons.id && record.columnName === name);
+    assert.equal(column.columnLength, 'text', `config_button.${name} 存储类型`);
+  }
 }));
 
 // 负证明都真实执行错误source生成；冻结合同应捕获回退，不用字符串断言冒充生成行为。

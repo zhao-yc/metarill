@@ -148,7 +148,8 @@ public static class MySqlSchemaPlanner
                 {
                     if (found.SpatialReferenceId != column.SpatialReferenceId || column.StoreType == "point" && found.DefaultSql is not null)
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 的空间约束或默认值需要独立迁移。");
-                    if (found.Generated || found.PrimaryKey != column.PrimaryKey || (!column.Nullable && found.Nullable) || !CanWiden(found.StoreType, column.StoreType))
+                    if (found.Generated || found.PrimaryKey != column.PrimaryKey || (!column.Nullable && found.Nullable) ||
+                        !(CanWiden(found.StoreType, column.StoreType) || CanWidenVarcharToText(actual, expectedTable, found, column)))
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 涉及不支持或可能破坏数据的结构变化。");
                     var definition = Definition(column with { Name = found.Name }, found.MySqlAttributes, current.NoBackslashEscapes);
                     changes.Add(new SchemaChange("widenColumn", actual.Name, found.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {definition}"));
@@ -343,6 +344,14 @@ public static class MySqlSchemaPlanner
                TryTemporalStoreType(desired, out var newFamily, out var newPrecision) &&
                oldFamily == newFamily && newPrecision >= oldPrecision;
     }
+
+    /// <summary>只扩容无默认、无索引的 VARCHAR，按原字符集的最大字节数证明 TEXT 容量。</summary>
+    private static bool CanWidenVarcharToText(TableSchema currentTable, TableSchema desiredTable, ColumnSchema actual, ColumnSchema desired) =>
+        TrySize(actual.StoreType, "varchar", out var characters) && StringColumnShape.TextCapacity(desired.StoreType) is long capacity &&
+        (long)characters * (actual.MySqlCharacterWidth ?? 4) <= capacity &&
+        !actual.PrimaryKey && actual.DefaultSql is null && desired.DefaultSql is null &&
+        currentTable.Indexes?.Concat(desiredTable.Indexes ?? []).All(index => !index.Columns.Contains(actual.Name, StringComparer.OrdinalIgnoreCase) &&
+            !index.Columns.Contains("<expression>", StringComparer.Ordinal)) == true;
 
     /// <summary>只读取受管有符号定点类型，不允许借精度扩宽改掉列的有符号性。</summary>
     private static bool TryDecimalStoreType(string type, out DecimalColumnShape shape)

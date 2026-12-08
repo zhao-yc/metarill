@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Data.Schema;
@@ -20,7 +21,7 @@ public static partial class YzpCutoverSchema
     // 旧 V8 建表中的条件及脚本列已在当前发布模型声明为 LONGTEXT。
     private static readonly HashSet<(string Table, string Column)> ConfigurationTextColumns =
     [
-        ("config_page", "where_sql"),
+        ("config_button", "sql"), ("config_button", "visible_rule_json"), ("config_page", "where_sql"),
         ("config_table", "after_import_sql"), ("config_table", "after_save_sql"),
         ("config_table", "before_delete_sql"), ("config_table", "document_ready"),
         ("config_table", "group_by"), ("config_table", "oracle_sql"), ("config_table", "order_by"),
@@ -257,6 +258,7 @@ public static partial class YzpCutoverSchema
                 {
                     var suffix = ReadColumnDefinitionOptions(definition, original.Name, original.StoreType, current.NoBackslashEscapes);
                     suffix = AuditTimeColumnOptions(original, widened.StoreType, suffix);
+                    if (IsVarcharToText(original, widened)) suffix = TextColumnOptions(suffix);
                     statement = edit with { Sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(existing.Name)} MODIFY COLUMN " +
                         $"{MySqlSchemaPlanner.Quote(original.Name)} {widened.StoreType}{suffix}" };
                 }
@@ -282,10 +284,14 @@ public static partial class YzpCutoverSchema
     private static ColumnSchema? ExpandConfigurationText(TableSchema existing, ColumnSchema published)
     {
         var stored = RequiredColumn(existing, published.Name);
-        if (stored.Generated || stored.PrimaryKey || StringColumnShape.TextCapacity(stored.StoreType) is not long oldBytes ||
-            StringColumnShape.TextCapacity(published.StoreType) is not long targetBytes)
+        if (stored.Generated || stored.PrimaryKey || StringColumnShape.TextCapacity(published.StoreType) is not long targetBytes)
             throw new InvalidOperationException($"旧配置列 {existing.Name}.{stored.Name} 不是可安全扩宽的 TEXT 类型。");
-        return oldBytes < targetBytes ? stored with { StoreType = published.StoreType } : null;
+        if (StringColumnShape.TextCapacity(stored.StoreType) is long oldBytes)
+            return oldBytes < targetBytes ? stored with { StoreType = published.StoreType } : null;
+        // 较早发布的按钮配置使用短 VARCHAR，容量、原默认及索引由规划器从实际结构核对。
+        if (existing.Name == "config_button" && TryVarcharLength(stored.StoreType, out _))
+            return stored with { StoreType = published.StoreType };
+        throw new InvalidOperationException($"旧配置列 {existing.Name}.{stored.Name} 不是可安全扩宽的 TEXT 类型。");
     }
 
     private static ColumnSchema RequiredColumn(TableSchema table, string column) =>
@@ -321,6 +327,11 @@ public static partial class YzpCutoverSchema
                 var newColumn = RequiredColumn(actual, name);
                 var oldSuffix = ReadColumnDefinitionOptions(oldDefinition, name, originalColumn.StoreType, before.NoBackslashEscapes);
                 var newSuffix = ReadColumnDefinitionOptions(newDefinition, name, newColumn.StoreType, after.NoBackslashEscapes);
+                if (IsVarcharToText(originalColumn, newColumn))
+                {
+                    oldSuffix = TextColumnOptions(oldSuffix);
+                    newSuffix = TextColumnOptions(newSuffix);
+                }
                 if (AuditTimeColumnOptions(originalColumn, newColumn.StoreType, oldSuffix) !=
                     AuditTimeColumnOptions(newColumn, newColumn.StoreType, newSuffix))
                     throw new InvalidOperationException($"扩宽后字段 {old.Name}.{name} 的原物理属性发生变化。");
@@ -348,4 +359,14 @@ public static partial class YzpCutoverSchema
             throw new InvalidOperationException($"无法核验字段 {column} 在 CREATE 定义中的原类型。");
         return raw[type.Length..];
     }
+
+    private static bool IsVarcharToText(ColumnSchema original, ColumnSchema target) =>
+        TryVarcharLength(original.StoreType, out _) && StringColumnShape.TextCapacity(target.StoreType).HasValue;
+
+    /// <summary>把短列显式 DEFAULT NULL 归一为 TEXT 的隐式 NULL，只变更列定义开头的选项。</summary>
+    private static string TextColumnOptions(string options) => NullableTextPrefix().Replace(options, "${charset}");
+
+    [GeneratedRegex(@"\A(?<charset>(?:\s+CHARACTER\s+SET\s+\w+)?(?:\s+COLLATE\s+\w+)?)(?:\s+NULL)?(?:\s+DEFAULT\s+NULL)?(?=\s|\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NullableTextPrefix();
 }
