@@ -13,17 +13,18 @@ function rule(source, selector) {
  return matched[1]
 }
 
-test('页面、桌面列表与详情、移动列表使用原 V8 浅灰画布且卡片为白色', async () => {
+test('桌面和移动端的列表与独立详情使用原 V8 浅灰画布及白色卡片', async () => {
  const styles = await read('../common/yzp.scss')
  assert.match(rule(styles, 'page'), /--yzp-page-bg:\s*#f3f3f4;/)
  const list = '.list-page.main-page > .list-page-pc:has(> .list-page-pc-body)'
- const detail = 'uni-page-body > .detail-page.ispc'
+ const detail = 'uni-page-body > .detail-page'
  for (const selector of ['page', list, detail, '.list-page .yz-row-container']) {
   assert.match(rule(styles, selector), /background-color:\s*var\(--yzp-page-bg\);/)
  }
  for (const selector of [list + ' > .list-page-pc-body', detail + ' > .base-info']) {
   assert.match(rule(styles, selector), /background-color:\s*\$uni-white;/)
  }
+ assert.match(rule(styles, detail + ' > .base-info'), /margin:\s*\$uni-spacing-base \$uni-spacing-base 0;/)
 })
 
 test('原角色权限页桌面显示返回栏，继续等待未保存修改确认', async () => {

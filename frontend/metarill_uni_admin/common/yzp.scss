@@ -181,6 +181,17 @@ uni-button:after {
 	gap: 6px 12px;
 }
 
+/* 桌面操作从单元格左侧内边距起排，可见按钮和间距共同撑开列宽。 */
+.list-page .list-page-pc-body-table td.uni-table-td.buttons > view {
+	justify-content: flex-start;
+	flex-wrap: nowrap;
+}
+
+/* 覆盖旧表头的列宽提示，让原生表格按操作内容分配宽度。 */
+.list-page .list-page-pc-body-table > table.uni-table:has(td.buttons:first-child) > :is(tr, tbody > tr) > th.uni-table-th:first-child {
+	width: 1px !important;
+}
+
 .list-page .list-action-link {
 	color: $uni-primary;
 	cursor: pointer;
@@ -638,8 +649,8 @@ uni-main {
 	display: none;
 }
 
-/* 独立路由的标准 PC 详情页使用灰色画布，导航栏仍保持全宽。 */
-uni-page-body > .detail-page.ispc {
+/* 独立详情页共用浅灰画布，直接子级选择器保留内嵌详情的布局。 */
+uni-page-body > .detail-page {
 	box-sizing: border-box;
 	min-height: calc(100vh - var(--top-window-height, 0px));
 	padding-bottom: $uni-spacing-base;
@@ -647,7 +658,7 @@ uni-page-body > .detail-page.ispc {
 }
 
 /* 基本信息作为详情页的首张白色卡片。 */
-uni-page-body > .detail-page.ispc > .base-info {
+uni-page-body > .detail-page > .base-info {
 	box-sizing: border-box;
 	margin: $uni-spacing-base $uni-spacing-base 0;
 	background-color: $uni-white;
@@ -656,7 +667,7 @@ uni-page-body > .detail-page.ispc > .base-info {
 }
 
 /* 内容层继承卡片圆角，修正白色背景盖住内角的问题，同时避免裁剪下拉浮层。 */
-uni-page-body > .detail-page.ispc > .base-info > .section-view {
+uni-page-body > .detail-page > .base-info > .section-view {
 	border-radius: inherit;
 }
 
