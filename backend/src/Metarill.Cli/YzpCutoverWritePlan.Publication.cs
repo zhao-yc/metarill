@@ -8,7 +8,8 @@ internal sealed partial class YzpCutoverWritePlan
 {
     internal sealed record PublicationIssue(string Resource, string Id, string Reason,
         string? OriginalParentId = null, string? OriginalTargetId = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RoleId = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RoleId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Action = null);
     internal sealed record PublicationReplacement(string[] LegacyMenuIds, string MenuId, string PageId);
 
     internal sealed record PublicationReview(string Project, string SourceSha256, string PlanSha256, string PublishedSha256,
@@ -130,11 +131,21 @@ internal sealed partial class YzpCutoverWritePlan
                      table.TableName != Text(oldTable, "tableName") ||
                      (table.IsFunctionTable == 1) != (oldTable.TryGetProperty("isFunctionTable", out var function) && function.ToString() == "1"))
                 issues.Add(new("page", id, "table-changed", OriginalTargetId: tableId));
+            else
+            {
+                var closed = LegacyPageActionFlags.Where(flag => IsExplicitNull(oldPages[id], flag.SnapshotKey)).ToArray();
+                if (closed.Length == 0) continue;
+                var actions = PageActions(catalog, owner, owner.YzAdminTypeId!, plan.YzProjectId);
+                foreach (var (column, _) in closed)
+                    if (actions.Contains(column))
+                        issues.Add(new("page", id, "legacy-null-action-enabled", OriginalTargetId: tableId, Action: column));
+            }
         }
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal)
-                .ThenBy(issue => issue.RoleId, StringComparer.Ordinal).ThenBy(issue => issue.Reason, StringComparer.Ordinal).ToArray(),
+                .ThenBy(issue => issue.RoleId, StringComparer.Ordinal).ThenBy(issue => issue.Reason, StringComparer.Ordinal)
+                .ThenBy(issue => issue.Action, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
 

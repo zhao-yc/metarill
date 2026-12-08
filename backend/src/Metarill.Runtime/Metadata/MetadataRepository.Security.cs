@@ -74,7 +74,12 @@ public sealed partial class MetadataRepository
             var record=JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(clean,JsonDefaults.Options),JsonDefaults.Options)!;
             // 物理配置沿用UI别名，加载时同步Core规范，避免显示开关与生成行为分离。
             if(record is PageMetadata page)
+            {
+                // SQL NULL 是旧页面明确的关闭值，不能沿用缺少设置时的新页面默认值。
+                if (row.TryGetValue("is_new", out var create) && create is null) page.IsNew = 0;
+                if (row.TryGetValue("is_delete", out var delete) && delete is null) page.IsDelete = 0;
                 page.IsSave=MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_update")??row.GetValueOrDefault("is_save"))==1?1:0;
+            }
             if(record is PageColumnMetadata field)
             {
                 if(row.TryGetValue("is_in_edit",out var edit))field.IsEdit=MetadataWorkbenchRules.StoredFlag(edit);

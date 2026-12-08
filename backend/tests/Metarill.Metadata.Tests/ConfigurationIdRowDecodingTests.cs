@@ -2,6 +2,7 @@ using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Runtime;
 using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Security;
 using Xunit;
 namespace Metarill.Metadata.Tests;
 
@@ -21,5 +22,21 @@ public sealed class ConfigurationIdRowDecodingTests
             foreach(var key in keys)Assert.Equal(id.ToString(),json.GetProperty(key).GetString());
             Assert.Equal(id.ToString(),json.GetProperty("id").GetString());
         }
+    }
+
+    /// <summary>实际数据库 NULL 不开启原新增和删除动作，现行保存别名继续用于普通 Metarill 页面。</summary>
+    [Fact]
+    public void Database_null_page_actions_do_not_use_new_page_defaults()
+    {
+        var page = MetadataRepository.DecodeRow<PageMetadata>(new()
+        {
+            ["id"] = 300L, ["config_table_id"] = 200L, ["yz_project_id"] = 100L, ["yz_admin_type_id"] = 50L,
+            ["is_new"] = null, ["is_delete"] = null, ["is_update"] = null, ["is_save"] = 1,
+        });
+        var catalog = new MetadataCatalog { YzProjectId = "100", ConfigPages = [page] };
+        var resource = Assert.Single(PlatformSecurityResourceProjection.Create(catalog, inheritance: []).Pages);
+        Assert.False(resource.CanCreate);
+        Assert.False(resource.CanDelete);
+        Assert.True(resource.CanUpdate);
     }
 }

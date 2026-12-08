@@ -79,6 +79,48 @@ public sealed partial class YzpCutoverWriteTests
             Bytes(Encoding.UTF8.GetString(Conversion()).Replace("\"buttonIds\":[\"112\"]", "\"buttonIds\":[\"500\"]", StringComparison.Ordinal)), Published));
     }
 
+    /// <summary>原关闭动作不能因目标默认值开启，已对齐的目录只在本项目回填原 NULL 开关。</summary>
+    [Fact]
+    public async Task Legacy_null_standard_page_actions_stay_closed_through_cutover()
+    {
+        var source = Bytes(Encoding.UTF8.GetString(Source).Replace("\"id\":\"105\",\"configFirstMenuId\":\"109\"",
+            "\"id\":\"105\",\"isNew\":null,\"isUpdate\":null,\"isDelete\":null,\"configFirstMenuId\":\"109\"", StringComparison.Ordinal));
+        var review = CheckPublication(source, Conversion(source), Published);
+        Assert.False(review.PublicationAligned);
+        Assert.Equal(new[] { "is_new", "is_update", "is_delete" }.Order(StringComparer.Ordinal),
+            review.Issues.Select(issue => issue.Action).OfType<string>().Order(StringComparer.Ordinal));
+
+        var closed = Bytes(Encoding.UTF8.GetString(Published).Replace("\"id\":\"105\",\"configTableId\":\"103\"",
+            "\"id\":\"105\",\"isNew\":0,\"isUpdate\":0,\"isDelete\":0,\"configTableId\":\"103\"", StringComparison.Ordinal));
+        var plan = Read(source, Conversion(source), closed);
+        var db = new MemoryTarget(plan);
+        var preview = await PreviewAsync(plan, Database, db, default);
+        var page = Assert.Single(preview.Changes.Owners, assignment => assignment.Row.Id == 105);
+        Assert.All(new[] { "is_new", "is_update", "is_delete" }, field =>
+        {
+            Assert.Equal(0, page.Row.Values[field]);
+            Assert.Null(page.From[field]);
+        });
+        Assert.DoesNotContain(preview.Changes.Owners.Single(assignment => assignment.Row.Id == 104).Row.Values,
+            item => item.Key.StartsWith("is_", StringComparison.Ordinal));
+        await ApplyAsync(plan, Database, db, ReviewDigest(preview), default);
+        Assert.True((await PreviewAsync(plan, Database, db, default)).Changes.Empty);
+
+        var live = new List<Dictionary<string, object?>>
+        {
+            new() { ["id"] = "104", ["isNew"] = 0 },
+            new() { ["id"] = "105", ["isNew"] = 0, ["isUpdate"] = 1, ["isDelete"] = 0 },
+        };
+        YzpCutoverMySqlTarget.RestorePageActionSnapshotProjection(new() { ["configPages"] = live }, plan.Owners);
+        Assert.Equal(0, live[0]["isNew"]);
+        Assert.Null(live[1]["isNew"]);
+        Assert.Equal(1, live[1]["isUpdate"]);
+        Assert.Null(live[1]["isDelete"]);
+
+        db.Rows[("config_page", 105)]["is_update"] = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PreviewAsync(plan, Database, db, default));
+    }
+
     [Fact]
     public void Publication_lists_all_missing_menu_ids_without_exposing_names_and_blocks_write()
     {
@@ -387,7 +429,7 @@ public sealed partial class YzpCutoverWriteTests
     private static YzpCutoverWritePlan Create(bool switchTemplateVersion = false, bool backfillLegacyMetadata = false) =>
         Read(Source, Conversion(), Published, switchTemplateVersion, backfillLegacyMetadata);
     private static byte[] Bytes(string value) => Encoding.UTF8.GetBytes(value);
-    private static byte[] Conversion() => Bytes("""
+    private static byte[] Conversion(byte[]? source = null) => Bytes("""
         {"schemaVersion":1,"readyForApply":false,"sourceSha256":"SOURCE_SHA","yzProjectId":"101",
          "permissionFlags":{"supplementalEnabled":true,"childPageGrantsEnabled":true,"registeredMenuUsesPagePermission":true},
          "configMenus":[{"id":"110","parentMenuId":"109","yzProjectId":"101","yzAdminTypeId":"102","name":"子页","kind":"GENERATED_PAGE","configPageId":"105"},
@@ -399,7 +441,7 @@ public sealed partial class YzpCutoverWriteTests
                         "pagePermissions":{"104":["is_query"],"105":[],"106":[]},
                         "pageGrantDocuments":{"105":{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}}}],
          "unassignedCustomPageIds":[]}
-        """.Replace("SOURCE_SHA", Digest(Source), StringComparison.Ordinal));
+        """.Replace("SOURCE_SHA", Digest(source ?? Source), StringComparison.Ordinal));
 
     /// <summary>模拟事务只在确认提交时发布数据。测试执行真实的摘要比较和回读协调流程。</summary>
     internal sealed class MemoryTarget(YzpCutoverWritePlan plan) : ITargetTransaction

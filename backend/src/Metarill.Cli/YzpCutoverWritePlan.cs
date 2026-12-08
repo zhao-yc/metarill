@@ -19,6 +19,9 @@ internal sealed partial class YzpCutoverWritePlan
         string[] MenuIds, Dictionary<string, string[]> PagePermissions, string[] ButtonIds,
         Dictionary<string, JsonElement>? PageGrantDocuments = null);
 
+    internal static IReadOnlyList<(string Column, string SnapshotKey)> LegacyPageActionFlags { get; } =
+        Array.AsReadOnly<(string, string)>([("is_new", "isNew"), ("is_update", "isUpdate"), ("is_delete", "isDelete")]);
+
     private sealed record Conversion(int SchemaVersion, [property: JsonRequired] bool ReadyForApply,
         string YzProjectId, string SourceSha256, YzpCutoverDataCommand.SourceFlags PermissionFlags, MenuMetadata[] ConfigMenus,
         Owner[] TableOwners, Owner[] PageOwners, RoleGrant[] RoleGrants, string[] UnassignedCustomPageIds);
@@ -116,11 +119,17 @@ internal sealed partial class YzpCutoverWritePlan
         var writes = plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
                 owner.Id != workbench?.TableId)
             .Select(owner => OwnerRow("config_table", owner)).ToList();
+        var oldStandardPages = Index(root, "configPages");
         foreach (var owner in plan.PageOwners)
         {
             if (workbench?.LegacyPageIds.Contains(owner.Id) == true || owner.Id == workbench?.PageId) continue;
             if (owner.Kind == "GENERATED_PAGE" && owner.IsQuery is null)
-                writes.Add(OwnerRow("config_page", owner));
+            {
+                var row = OwnerRow("config_page", owner);
+                foreach (var (column, key) in LegacyPageActionFlags)
+                    if (IsExplicitNull(oldStandardPages[owner.Id], key)) row.Values.Add(column, 0);
+                writes.Add(row);
+            }
             else if (owner.Kind == "CUSTOM_PAGE" && owner.IsQuery is 0 or 1)
             {
                 var row = OwnerRow("config_custom_page", owner);
@@ -252,6 +261,10 @@ internal sealed partial class YzpCutoverWritePlan
 
     private static Row OwnerRow(string table, Owner owner) =>
         new(table, Id(owner.Id), new() { ["yz_admin_type_id"] = OptionalId(owner.YzAdminTypeId) });
+
+    /// <summary>原 V8 的 NULL 开关等效关闭，旧快照缺键时保持未采集状态。</summary>
+    private static bool IsExplicitNull(JsonElement row, string key) =>
+        row.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Null;
 
     private static Row MenuRow(MenuMetadata menu)
     {

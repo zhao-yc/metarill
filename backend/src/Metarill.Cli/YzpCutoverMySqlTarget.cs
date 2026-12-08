@@ -80,6 +80,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             RestorePickerSnapshotProjection(liveSource, plan.Source, plan.CopyPickerBindings[0].Target);
         }
         if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerFamiliesAsync(token);
+        RestorePageActionSnapshotProjection(liveSource, plan.Owners);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
@@ -109,6 +110,18 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token),
             await ReadLegacyFileRelationsAsync(token));
+    }
+
+    /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
+    internal static void RestorePageActionSnapshotProjection(Dictionary<string, object> snapshot, IReadOnlyList<Row> owners)
+    {
+        var pages = owners.Where(row => row.Table == "config_page").ToDictionary(row => Text(row.Id));
+        foreach (var page in (List<Dictionary<string, object?>>)snapshot["configPages"])
+        {
+            if (page["id"] is not string id || !pages.TryGetValue(id, out var owner)) continue;
+            foreach (var (column, key) in LegacyPageActionFlags)
+                if (owner.Values.ContainsKey(column) && page.GetValueOrDefault(key) is 0) page[key] = null;
+        }
     }
 
     /// <summary>原项目切换模板前确认其已完成的旧附件均已绑定经核验的对象。</summary>
@@ -276,6 +289,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             var row = assignment.Row;
             var fields = assignment.From.Keys.ToArray();
             var set = string.Join(", ", fields.Select((field, index) => Q(field) + " = @p" + index));
+            if (row.Table == "config_page" && LegacyPageActionFlags.Any(flag => fields.Contains(flag.Column)))
+                set += ", `update_time` = `update_time`";
             await using var command = Command($"UPDATE {Q(row.Table)} SET {set} WHERE `id` = @p{fields.Length} AND `delete_no` IS NULL",
                 [.. fields.Select(field => row.Values[field]), Text(row.Id)]);
             await RequireOneAsync(command, token);
