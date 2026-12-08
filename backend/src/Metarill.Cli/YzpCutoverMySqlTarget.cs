@@ -88,7 +88,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         }
         if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerFamiliesAsync(token);
         if (plan.TemplatePickerBindings.Count != 0) await RequireTemplatePickerAsync(token);
-        RestorePageActionSnapshotProjection(liveSource, plan.Owners);
+        RestorePageActionSnapshotProjection(liveSource, plan);
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;
@@ -200,15 +200,17 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             throw new InvalidOperationException("当前 CLI 的随包发布模型为空。");
     }
 
-    /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
-    internal static void RestorePageActionSnapshotProjection(Dictionary<string, object> snapshot, IReadOnlyList<Row> owners)
+    /// <summary>仅把本次已生效的页面开关回放为审核快照值，实际字段仍单独回读以核验写入。</summary>
+    internal static void RestorePageActionSnapshotProjection(Dictionary<string, object> snapshot, YzpCutoverWritePlan plan)
     {
-        var pages = owners.Where(row => row.Table == "config_page").ToDictionary(row => Text(row.Id));
+        var oldPages = LegacyPages(plan.Source);
+        var pages = plan.Owners.Where(row => row.Table == "config_page").ToDictionary(row => Text(row.Id));
         foreach (var page in (List<Dictionary<string, object?>>)snapshot["configPages"])
         {
             if (page["id"] is not string id || !pages.TryGetValue(id, out var owner)) continue;
             foreach (var (column, key) in LegacyPageActionFlags)
-                if (owner.Values.ContainsKey(column) && page.GetValueOrDefault(key) is 0) page[key] = null;
+                if (owner.Values.TryGetValue(column, out var expected) && Equals(page.GetValueOrDefault(key), expected))
+                    page[key] = LegacyPageActionValue(oldPages[id], key);
         }
     }
 

@@ -140,6 +140,7 @@ internal static class YzpCutoverWriteCommand
     {
         var menus = MissingInserts(plan.Menus, current, "菜单");
         var seeds = MissingInserts(plan.WorkbenchSeeds, current, "工作台种子");
+        var oldPages = LegacyPages(plan.Source);
         var owners = new List<Assignment>();
         foreach (var row in plan.Owners)
         {
@@ -154,7 +155,8 @@ internal static class YzpCutoverWriteCommand
                     throw new InvalidOperationException($"配置 {row.Table}/{row.Id} 已归属其他后台。");
                 if (field == "scope_kind" && value is not (null or ""))
                     throw new InvalidOperationException($"配置 {row.Table}/{row.Id} 的 scope_kind 与审核的发布范围冲突。");
-                if (row.Table == "config_page" && value is not null && LegacyPageActionFlags.Any(flag => flag.Column == field))
+                if (row.Table == "config_page" && LegacyPageActionFlags.FirstOrDefault(flag => flag.Column == field).SnapshotKey is { } key &&
+                    !Equals(value, LegacyPageActionValue(oldPages[row.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)], key)))
                     throw new InvalidOperationException($"配置页面 {row.Id} 的 {field} 已变化，请重新采集并转换。");
                 before.Add(field, value);
             }

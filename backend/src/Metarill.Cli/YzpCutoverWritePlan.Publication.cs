@@ -23,9 +23,9 @@ internal sealed partial class YzpCutoverWritePlan
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
         IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, IReadOnlyList<PickerBinding>? picker,
         bool expectsCustomPicker, CustomPickerPlan? customPicker, string planSha256, string publishedSha256,
-        IReadOnlyList<PublicationIssue> workbenchIssues)
+        IReadOnlyList<PublicationIssue> preliminaryIssues)
     {
-        var issues = new List<PublicationIssue>(workbenchIssues);
+        var issues = new List<PublicationIssue>(preliminaryIssues);
         if (picker is null)
             issues.Add(new("copy-menu-picker", PlatformTableCopy.MenuPageId, "binding-changed"));
         if (expectsCustomPicker && customPicker is null)
@@ -85,7 +85,7 @@ internal sealed partial class YzpCutoverWritePlan
         }
 
         var oldTables = Index(source, "configTables");
-        var oldPages = Index(source, "configPages");
+        var oldPages = LegacyPages(source);
         var oldCustom = Index(source, "configCustomPages");
         var releasedTables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
         var releasedPages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);

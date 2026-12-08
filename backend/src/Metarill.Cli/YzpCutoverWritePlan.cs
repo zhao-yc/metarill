@@ -22,6 +22,10 @@ internal sealed partial class YzpCutoverWritePlan
     internal static IReadOnlyList<(string Column, string SnapshotKey)> LegacyPageActionFlags { get; } =
         Array.AsReadOnly<(string, string)>([("is_new", "isNew"), ("is_update", "isUpdate"), ("is_delete", "isDelete")]);
 
+    private static readonly (string PageId, string TableId, string TableName)[] ReadOnlyIndexPages =
+        [("2076977531071803393", "2076977530983813120", "config_index"),
+         ("2076977554350190593", "2076977554320920576", "config_index_column")];
+
     private sealed record Conversion(int SchemaVersion, [property: JsonRequired] bool ReadyForApply,
         string YzProjectId, string SourceSha256, YzpCutoverDataCommand.SourceFlags PermissionFlags, MenuMetadata[] ConfigMenus,
         Owner[] TableOwners, Owner[] PageOwners, RoleGrant[] RoleGrants, string[] UnassignedCustomPageIds);
@@ -108,19 +112,21 @@ internal sealed partial class YzpCutoverWritePlan
         foreach (var role in plan.RoleGrants)
             if (role.MenuIds is null || role.PagePermissions is null || role.ButtonIds is null)
                 throw new InvalidOperationException("角色转换缺少完整的资源类型。");
-        var workbenchIssues = new List<PublicationIssue>();
-        var workbench = ResolveMenuWorkbench(root, plan, catalog, menus, workbenchIssues);
+        var publicationIssues = new List<PublicationIssue>();
+        var workbench = ResolveMenuWorkbench(root, plan, catalog, menus, publicationIssues);
         var picker = workbench is null ? [] : ResolveCopyPicker(root, catalog, workbench);
-        var expectsCustomPicker = workbench is not null && Index(root, "configPages").ContainsKey(CustomEditorPageId);
+        var oldStandardPages = LegacyPages(root);
+        var oldTables = Index(root, "configTables");
+        var expectsCustomPicker = workbench is not null && oldStandardPages.ContainsKey(CustomEditorPageId);
         var customPicker = expectsCustomPicker ? ResolveCustomPicker(root, catalog, workbench!) : null;
+        var removedIndexDelete = ResolveLegacyIndexDelete(plan.YzProjectId, catalog, owners, oldStandardPages, oldTables, publicationIssues);
         review = ComparePublication(root, plan, catalog, owners, workbench, picker, expectsCustomPicker, customPicker,
-            Digest(conversion), Digest(published), workbenchIssues);
+            Digest(conversion), Digest(published), publicationIssues);
         if (!review.PublicationAligned) return null;
 
         var writes = new List<Row>();
         var publishedGlobals = catalog.ConfigTables.Where(table => switchTemplateVersion && GlobalCrossTableTarget.Declared(table))
             .ToDictionary(table => table.Id, StringComparer.Ordinal);
-        var oldTables = Index(root, "configTables");
         foreach (var owner in plan.TableOwners.Where(owner => workbench?.LegacyTableIds.Contains(owner.Id) != true &&
                      owner.Id != workbench?.TableId))
         {
@@ -136,7 +142,6 @@ internal sealed partial class YzpCutoverWritePlan
             }
             writes.Add(row);
         }
-        var oldStandardPages = Index(root, "configPages");
         foreach (var owner in plan.PageOwners)
         {
             if (workbench?.LegacyPageIds.Contains(owner.Id) == true || owner.Id == workbench?.PageId) continue;
@@ -145,6 +150,7 @@ internal sealed partial class YzpCutoverWritePlan
                 var row = OwnerRow("config_page", owner);
                 foreach (var (column, key) in LegacyPageActionFlags)
                     if (IsExplicitNull(oldStandardPages[owner.Id], key)) row.Values.Add(column, 0);
+                if (switchTemplateVersion && removedIndexDelete.Contains(owner.Id)) row.Values.Add("is_delete", 0);
                 writes.Add(row);
             }
             else if (owner.Kind == "CUSTOM_PAGE" && owner.IsQuery is 0 or 1)
@@ -172,12 +178,15 @@ internal sealed partial class YzpCutoverWritePlan
             {
                 var owner = owners[pageId];
                 var enabled = PageActions(catalog, owner, role.YzAdminTypeId, plan.YzProjectId);
-                if (actions is null || actions.Distinct(StringComparer.Ordinal).Count() != actions.Length || actions.Any(action => !enabled.Contains(action)))
+                if (actions is null || actions.Distinct(StringComparer.Ordinal).Count() != actions.Length)
+                    throw new InvalidOperationException($"角色 {role.RoleId} 的页面动作为空或重复。");
+                var accepted = removedIndexDelete.Contains(pageId) ? actions.Where(action => action != "is_delete").ToArray() : actions;
+                if (accepted.Any(action => !enabled.Contains(action)))
                     throw new InvalidOperationException($"角色 {role.RoleId} 的页面动作未在目标目录发布。");
                 if (role.PageGrantDocuments?.TryGetValue(pageId, out var rule) == true)
-                    grants.Add(new(roleId, "config_page_id", Id(pageId), Rule(catalog, owner, actions, rule)));
-                else if (actions.Length > 0)
-                    grants.Add(new(roleId, "config_page_id", Id(pageId), JsonSerializer.Serialize(actions.Order(StringComparer.Ordinal))));
+                    grants.Add(new(roleId, "config_page_id", Id(pageId), Rule(catalog, owner, actions, accepted, rule)));
+                else if (accepted.Length > 0)
+                    grants.Add(new(roleId, "config_page_id", Id(pageId), JsonSerializer.Serialize(accepted.Order(StringComparer.Ordinal))));
             }
             if (role.PageGrantDocuments?.Keys.Any(page => !role.PagePermissions.ContainsKey(page)) == true)
                 throw new InvalidOperationException("页面接管规则缺少对应的页面动作。");
@@ -233,18 +242,53 @@ internal sealed partial class YzpCutoverWritePlan
         }
     }
 
-    private static string Rule(MetadataCatalog catalog, Owner owner, string[] actions, JsonElement rule)
+    /// <summary>只接管两张已确认的索引详情。原表、发布表或只读状态不符时停止，避免迁移其他页面的删除开关和授权。</summary>
+    private static HashSet<string> ResolveLegacyIndexDelete(string project, MetadataCatalog catalog,
+        IReadOnlyDictionary<string, Owner> owners, IReadOnlyDictionary<string, JsonElement> oldPages,
+        IReadOnlyDictionary<string, JsonElement> oldTables, List<PublicationIssue> issues)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (project != PlatformProjectId) return result;
+        foreach (var (pageId, tableId, tableName) in ReadOnlyIndexPages)
+        {
+            if (!oldPages.TryGetValue(pageId, out var old)) continue;
+            if (Text(old, "configTableId") != tableId || !oldTables.TryGetValue(tableId, out var oldTable) ||
+                Text(oldTable, "tableName") != tableName ||
+                oldTable.TryGetProperty("isFunctionTable", out var legacyFunction) && legacyFunction.ToString() == "1" ||
+                !catalog.ConfigTables.Any(table => table.Id == tableId && table.YzProjectId == project &&
+                    table.TableName == tableName && table.IsFunctionTable == 0) ||
+                !catalog.ConfigPages.Any(page => page.Id == pageId && page.YzProjectId == project &&
+                    page.YzAdminTypeId == owners[pageId].YzAdminTypeId && page.ConfigTableId == tableId &&
+                    page.IsNew == 0 && page.IsSave == 0 && page.IsDelete == 0 && !PageUpdatePolicy.CanUpdate(page)))
+            {
+                issues.Add(new("page", pageId, "read-only-index-binding-changed", OriginalTargetId: tableId, Action: "is_delete"));
+                continue;
+            }
+            if (old.TryGetProperty("isDelete", out var value) && value.ValueKind == JsonValueKind.Number &&
+                value.TryGetInt32(out var flag) && flag == 1)
+                result.Add(pageId);
+        }
+        return result;
+    }
+
+    /// <summary>先校验完整旧规则，再移除已停用的动作及其继承来源，保留显式空覆盖的语义。</summary>
+    private static string Rule(MetadataCatalog catalog, Owner owner, string[] originalActions, string[] actions, JsonElement rule)
     {
         if (owner.Kind != "GENERATED_PAGE" || rule.ValueKind != JsonValueKind.Object || rule.EnumerateObject().Count() != 3 ||
             !rule.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.String || schema.GetString() != "metarill.yzp-page.v1" ||
-            !rule.TryGetProperty("actions", out var values) || !JsonElement.DeepEquals(values, JsonSerializer.SerializeToElement(actions)))
+            !rule.TryGetProperty("actions", out var values) || !JsonElement.DeepEquals(values, JsonSerializer.SerializeToElement(originalActions)))
             throw new InvalidOperationException("接管页面规则与已审核动作不一致。");
         if (rule.TryGetProperty("childOverride", out var child) && child.ValueKind == JsonValueKind.True &&
             catalog.ConfigChildren.Any(item => item.TryGetProperty("childConfigPageId", out var id) && id.ToString() == owner.Id))
             return JsonSerializer.Serialize(new { schema = "metarill.yzp-page.v1", actions, childOverride = true });
         if (rule.TryGetProperty("childSourceActions", out var sources) && sources.ValueKind == JsonValueKind.Array &&
-            sources.EnumerateArray().All(action => action.ValueKind == JsonValueKind.String && actions.Contains(action.GetString(), StringComparer.Ordinal)))
-            return JsonSerializer.Serialize(new { schema = "metarill.yzp-page.v1", actions, childSourceActions = sources });
+            sources.EnumerateArray().All(action => action.ValueKind == JsonValueKind.String && originalActions.Contains(action.GetString(), StringComparer.Ordinal)))
+            return JsonSerializer.Serialize(new
+            {
+                schema = "metarill.yzp-page.v1", actions,
+                childSourceActions = sources.EnumerateArray().Select(action => action.GetString())
+                    .Where(action => actions.Contains(action, StringComparer.Ordinal)).ToArray(),
+            });
         throw new InvalidOperationException("接管页面规则缺少已发布的父子关系或携带额外的继承动作。");
     }
 
@@ -283,6 +327,14 @@ internal sealed partial class YzpCutoverWritePlan
     /// <summary>原 V8 的 NULL 开关等效关闭，旧快照缺键时保持未采集状态。</summary>
     private static bool IsExplicitNull(JsonElement row, string key) =>
         row.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Null;
+
+    internal static IReadOnlyDictionary<string, JsonElement> LegacyPages(JsonElement source) => Index(source, "configPages");
+
+    internal static int? LegacyPageActionValue(JsonElement page, string key)
+    {
+        var value = page.GetProperty(key);
+        return value.ValueKind == JsonValueKind.Null ? null : value.GetInt32();
+    }
 
     private static Row MenuRow(MenuMetadata menu)
     {

@@ -167,7 +167,7 @@ public sealed partial class YzpCutoverWriteTests
             new() { ["id"] = "104", ["isNew"] = 0 },
             new() { ["id"] = "105", ["isNew"] = 0, ["isUpdate"] = 1, ["isDelete"] = 0 },
         };
-        YzpCutoverMySqlTarget.RestorePageActionSnapshotProjection(new() { ["configPages"] = live }, plan.Owners);
+        YzpCutoverMySqlTarget.RestorePageActionSnapshotProjection(new() { ["configPages"] = live }, plan);
         Assert.Equal(0, live[0]["isNew"]);
         Assert.Null(live[1]["isNew"]);
         Assert.Equal(1, live[1]["isUpdate"]);
