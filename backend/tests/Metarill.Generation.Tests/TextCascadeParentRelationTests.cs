@@ -2563,7 +2563,8 @@ public sealed class TextCascadeParentRelationTests
         column.ControlDetail=definition.ToJsonString();
         var cache=new Metarill.Data.Relations.RelationCacheDefinition("2","702","82","8202","703",false){ScopedSinglePageId="820"};
         var error=Assert.Throws<InvalidOperationException>(()=>Metarill.Data.Relations.DerivedCrossTableCaches.Validate(catalog,[cache],[]));
-        Assert.Contains("相同发布文本父路径",error.Message);
+        // 主键层位已经不能证明字典页的文本父范围，在构造回填谓词前拒绝。
+        Assert.Equal("固定单值缓存缺少已发布的目标页范围。",error.Message);
     }
 
     /// <summary>旧下拉只有实际标记为生成器管理的名称列才增加缓存登记。</summary>

@@ -329,9 +329,11 @@ public static class ProjectScopedSingleRelationTarget
             page.Extra.GetValueOrDefault("type").ToString()=="1"&&!HasPageScope(page,names)&&
             string.IsNullOrWhiteSpace(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()));
         if(storedList&&!fixedList&&!managedCache)return null;
+        // 冗余单选的物理级联父键由后续完整路径验证，文本与 INT 父键均保留实际字典页的名称范围。
         if(storedSelection&&!projectOnlySelection&&!matches.Any(match=>match.Page is {} page&&
             (PhysicalSelectionParent(catalog,target,page) is not null||
-                managedCache&&(CrossTableStorageColumns.DeclaresStoredInt32Parent(catalog,target,page)||
+                managedCache&&(CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page)||
+                    CrossTableStorageColumns.DeclaresStoredInt32Parent(catalog,target,page)||
                     HasScopedUnparentedSelection(catalog,target,page,columns,names)))))
             return null;
         var controlScope=nameCache is not null?ControlScope(catalog,owner,foreign,target):null;

@@ -80,7 +80,10 @@ public static partial class MySqlNonRedundantReadCompiler
             if(target.IsRongyu==1&&foreign.ControlKind is ("List" or "SelectPage")&&!GlobalCrossTableTarget.Declared(target))
             {
                 var condition=FixedConditionPlan.Compile(page.WhereSql,columns[target.Id].Keys);
-                parent=ProjectStoredListParent(table,foreign,target,page,condition,control,allowStoredGlobalParent:false);
+                // 冗余单选回填先重建项目内业务父路径，随后按来源行与实际字典的父键复核。
+                var storedTextParent=table.IsRongyu==1&&foreign.ControlKind=="SelectPage"&&!GlobalCrossTableTarget.Declared(table)
+                    ?StoredCrossDictionaryParent(catalog,target,page,condition,control,allowTextKey:true):null;
+                parent=storedTextParent??ProjectStoredListParent(table,foreign,target,page,condition,control,allowStoredGlobalParent:false);
             }
             else
             {
