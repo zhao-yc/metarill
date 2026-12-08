@@ -128,7 +128,10 @@ public sealed class SecurityRealmRrMySqlTests
             Assert.Contains(locks,row=>row.Table=="yz_manager"&&row.Type=="RECORD"&&row.Index=="PRIMARY"&&row.Status=="GRANTED"&&row.Data==unrelated.AccountId.ToString(CultureInfo.InvariantCulture));
             Assert.Contains(locks,row=>row.Table=="yz_role_permission"&&row.Type=="RECORD"&&row.Index=="PRIMARY"&&row.Status=="GRANTED"&&row.Data==ownGrant.ToString(CultureInfo.InvariantCulture));
             Assert.NotNull(Assert.Single(await deleting.Store.ReadIncludingDeletedAsync("yz_role",new Dictionary<string,object?>{{"id",target}},f.Token))["delete_no"]);
-            Assert.Single(await writing.Store.ReadAsync("yz_role_permission",new Dictionary<string,object?>{{"yz_role_id",permissionTarget}},f.Token));f.Evidence["bothOperationsCommittedBeforeRelease"]=true;
+            var saved=await writing.Store.ReadAsync("yz_role_permission",new Dictionary<string,object?>{{"yz_role_id",permissionTarget}},f.Token);
+            var grant=RolePermissionRealmTests.AssertOnlyGrantedPage(saved,writing.RolePage);
+            Assert.Equal("[\"is_query\"]",SqlRowStore.Text(grant,"permission_values"));
+            f.Evidence["bothOperationsCommittedBeforeRelease"]=true;
         }
         catch(Exception error)
         {

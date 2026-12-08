@@ -41,6 +41,70 @@ public sealed class RolePermissionRealmTests
         Assert.Equal(stored, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
     }
 
+    /// <summary>首次保存只授予勾选的子页，回读和下一次认证使用持久化的显式授权。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workbench_first_save_keeps_unselected_children_empty(bool historicalRole)
+    {
+        const string parent = "6191083005411328", selected = "1868973685063311361", unselected = "6217715532627968";
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        if (historicalRole)
+            f.Add("yz_role_permission", ("id", 101L), ("yz_role_id", 11L), ("config_page_id", long.Parse(parent)),
+                ("yz_project_id", long.Parse(f.PlatformProject)), ("permission_values", "[\"is_query\"]"), ("delete_no", DateTime.UtcNow));
+
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
+            new([], new() { [parent] = ["is_all"], [selected] = ["is_query"] }, []))));
+        var reread = Json(await business.SnapshotAsync("11"));
+        var grants = reread.GetProperty("grants").GetProperty("pagePermissions");
+        Assert.Equal(grants.GetRawText(), saved.GetProperty("grants").GetProperty("pagePermissions").GetRawText());
+        Assert.Equal("is_query", Assert.Single(grants.GetProperty(selected).EnumerateArray()).GetString());
+        Assert.Equal(!historicalRole, grants.TryGetProperty(unselected, out var empty));
+        if (!historicalRole) Assert.Empty(empty.EnumerateArray());
+
+        var active = await f.Store.ReadAsync("yz_role_permission");
+        var explicitChild = SqlRowStore.Text(active.Single(row => SqlRowStore.Text(row, "config_page_id") == selected), "permission_values");
+        Assert.Equal(historicalRole ? "[\"is_query\"]" :
+            """{"schema":"metarill.yzp-page.v1","actions":["is_query"],"childOverride":true}""", explicitChild);
+
+        f.Account["yz_role_ids"] = "[\"11\"]";
+        var identity = await f.Identity();
+        Assert.Contains(parent + ":is_all", identity.Permissions);
+        Assert.Contains(selected + ":is_query", identity.Permissions);
+        Assert.Equal(historicalRole, identity.Permissions.Contains(selected + ":is_update"));
+        Assert.Equal(historicalRole, identity.Permissions.Contains(unselected + ":is_query"));
+
+        f.Account["yz_role_ids"] = "[\"10\"]";
+        business = Business(f, await f.Identity());
+        var cleared = Json(await business.SaveAsync(new("11", reread.GetProperty("revision").GetString()!,
+            new([], new() { [parent] = ["is_all"] }, []))));
+        var remaining = cleared.GetProperty("grants").GetProperty("pagePermissions");
+        Assert.Equal(!historicalRole, remaining.TryGetProperty(selected, out var removed));
+        if (!historicalRole) Assert.Empty(removed.EnumerateArray());
+    }
+
+    /// <summary>子页目录变化使首存草稿过期，刷新后只为仍有效的子页写入空覆盖。</summary>
+    [Fact]
+    public async Task Child_catalog_changes_invalidate_a_first_save_draft()
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var business = Business(f, await f.Identity());
+        var before = Json(await business.SnapshotAsync("11"));
+        f.Row("config_child", 1610249810450849794L)["delete_no"] = DateTime.UtcNow;
+        var draft = new RolePermissionSave("11", before.GetProperty("revision").GetString()!,
+            new([], new() { ["6191083005411328"] = ["is_all"] }, []));
+        Assert.Contains("YZP_CONFLICT", (await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(draft))).Message);
+        Assert.Empty(await f.Store.ReadAsync("yz_role_permission"));
+
+        var refreshed = Json(await business.SnapshotAsync("11"));
+        var saved = Json(await business.SaveAsync(draft with { Revision = refreshed.GetProperty("revision").GetString()! }));
+        Assert.False(saved.GetProperty("grants").GetProperty("pagePermissions").TryGetProperty("6217715532627968", out _));
+    }
+
     /// <summary>原工作台回显动作，保存其它更改和清空后的子页继续保留接管语义。</summary>
     [Theory]
     [InlineData(true)]
@@ -138,15 +202,17 @@ public sealed class RolePermissionRealmTests
         var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
             new([], new() { [page.Id] = ["is_query", "is_copy", "is_import"] }, []))));
         var oldRevision = saved.GetProperty("revision").GetString()!;
-        var oldGrant = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        var before = await f.Store.ReadAsync("yz_role_permission");
+        AssertOnlyGrantedPage(before, page.Id);
 
         table[tableFlag] = 1;
         // 旧草稿只提交仍有效的查询动作，也必须先识别原动作目录已经变化。
         var stale = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(new("11", oldRevision,
             new([], new() { [page.Id] = ["is_query"] }, []))));
         Assert.Contains("YZP_CONFLICT", stale.Message);
-        var currentGrant = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
-        Assert.Equal(SqlRowStore.Id(oldGrant), SqlRowStore.Id(currentGrant));
+        var current = await f.Store.ReadAsync("yz_role_permission");
+        Assert.Equal(Fingerprint(before), Fingerprint(current));
+        var currentGrant = AssertOnlyGrantedPage(current, page.Id);
         Assert.Equal("[\"is_copy\",\"is_import\",\"is_query\"]", SqlRowStore.Text(currentGrant, "permission_values"));
 
         var refreshed = Json(await business.SnapshotAsync("11"));
@@ -158,7 +224,7 @@ public sealed class RolePermissionRealmTests
         var revision = refreshed.GetProperty("revision").GetString()!;
         Assert.NotEqual(oldRevision, revision);
         await business.SaveAsync(new("11", revision, new([], new() { [page.Id] = ["is_query"] }, [])));
-        var updated = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        var updated = AssertOnlyGrantedPage(await f.Store.ReadAsync("yz_role_permission"), page.Id);
         Assert.Equal("[\"is_query\"]", SqlRowStore.Text(updated, "permission_values"));
     }
 
@@ -187,7 +253,8 @@ public sealed class RolePermissionRealmTests
         f.Provider.Commands.Clear();
         var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
             new([], new() { [pageKey] = ["is_query", "is_import", "is_copy"] }, []))));
-        var persisted = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        var before = await f.Store.ReadAsync("yz_role_permission");
+        var persisted = AssertOnlyGrantedPage(before, pageKey);
         Assert.Equal(pageId, SqlRowStore.Id(persisted, "config_page_id"));
         Assert.Equal(project, SqlRowStore.Id(persisted, "yz_project_id"));
         Assert.Equal("[\"is_copy\",\"is_import\",\"is_query\"]", SqlRowStore.Text(persisted, "permission_values"));
@@ -202,7 +269,7 @@ public sealed class RolePermissionRealmTests
         var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(new("11", revision,
             new([], new() { [pageKey] = ["is_query"] }, []))));
         Assert.Contains("YZP_CONFLICT", invalid.Message);
-        Assert.Equal(SqlRowStore.Id(persisted), SqlRowStore.Id(Assert.Single(await f.Store.ReadAsync("yz_role_permission"))));
+        Assert.Equal(Fingerprint(before), Fingerprint(await f.Store.ReadAsync("yz_role_permission")));
 
         f.Account["yz_role_ids"] = "[\"11\"]";
         var identity = await f.Identity();
@@ -275,7 +342,9 @@ public sealed class RolePermissionRealmTests
         using var f=new PrincipalRealmFixture();await Seed(f);var business=Business(f,await f.Identity(f.DemoProject));
         var snapshot=Json(await business.SnapshotAsync("11"));var page=f.Registry.Platform.ConfigPages[0].Id;
         var saved=Json(await business.SaveAsync(new("11",snapshot.GetProperty("revision").GetString()!,new([],new(){[page]=["is_query"]},[]))));
-        var grant=Assert.Single(f.Provider.Rows["yz_role_permission"]);Assert.Equal(f.PlatformProject,grant["yz_project_id"]!.ToString());
+        var rows=f.Provider.Rows["yz_role_permission"];
+        AssertOnlyGrantedPage(rows,page);
+        Assert.All(rows,row=>Assert.Equal(f.PlatformProject,SqlRowStore.Text(row,"yz_project_id")));
         var before=JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]);
         await Assert.ThrowsAsync<ArgumentException>(()=>business.SaveAsync(new("11",saved.GetProperty("revision").GetString()!,new([],new(){[f.DemoPage]=["is_query"]},[]))));
         Assert.Equal(before,JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
@@ -332,7 +401,8 @@ public sealed class RolePermissionRealmTests
             await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>business.RolesAsync());
         }
         var result=Json(await business.SaveAsync(new("13",snapshot.GetProperty("revision").GetString()!,new([],new(){[page]=["is_query"]},[]))));
-        Assert.Equal("13",result.GetProperty("roleId").GetString());Assert.Single(f.Provider.Rows["yz_role_permission"],row=>SqlRowStore.Text(row,"yz_role_id")=="13");
+        Assert.Equal("13",result.GetProperty("roleId").GetString());
+        AssertOnlyGrantedPage(f.Provider.Rows["yz_role_permission"].Where(row=>SqlRowStore.Text(row,"yz_role_id")=="13"),page);
     }
     /// <summary>业务后台超级角色仅管理自己的真实后台，兼容project列不决定资源归属。</summary>
     [Fact]
@@ -424,7 +494,7 @@ public sealed class RolePermissionRealmTests
         var saved=Json(await business.SaveAsync(new("13",snapshot.GetProperty("revision").GetString()!,new([],new(){[page]=["is_query"]},[]))));
         Assert.Equal("13",saved.GetProperty("roleId").GetString());Assert.True(saved.GetProperty("isSuper").GetBoolean());
         Assert.Equal(roleBefore,Fingerprint(f.Row("yz_role",13)));Assert.Equal(accountBefore,Fingerprint(f.Account));
-        var target=f.Provider.Rows["yz_role_permission"].Where(row=>SqlRowStore.Text(row,"yz_role_id")=="13").ToArray();Assert.True(target.Length==1,"仅应新增目标角色的一笔资源授权。");Assert.Equal(page,SqlRowStore.Text(target[0],"config_page_id"));
+        AssertOnlyGrantedPage(f.Provider.Rows["yz_role_permission"].Where(row=>SqlRowStore.Text(row,"yz_role_id")=="13"),page);
         var after=await f.Identity();Assert.False(after.IsRealmSuper);Assert.False(after.Actor.IsAdministrator);
     }
     /// <summary>恢复目标super草稿写入不能绕过真实后台、当前修改权、旧版本及动作白名单。</summary>
@@ -447,6 +517,17 @@ public sealed class RolePermissionRealmTests
     }
     /// <summary>只比较完整状态摘要，失败输出不格式化账号或会话原始行。</summary>
     private static string Fingerprint(object value)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+
+    /// <summary>指定页是唯一有效授权，其余首次写出的子页记录都必须是显式空覆盖。</summary>
+    internal static Dictionary<string,object?> AssertOnlyGrantedPage(IEnumerable<Dictionary<string,object?>> rows,string page)
+    {
+        var grants=rows.ToLookup(row=>SqlRowStore.Text(row,"config_page_id"),StringComparer.Ordinal);
+        Assert.All(grants.Where(group=>group.Key!=page),group=>Assert.Equal(
+            """{"schema":"metarill.yzp-page.v1","actions":[],"childOverride":true}""",
+            SqlRowStore.Text(Assert.Single(group),"permission_values")));
+        return Assert.Single(grants[page]);
+    }
+
     /// <summary>授权字段是服务器固定角色页，账号仍保普通身份，不把夹具改超级角色绕过入口。</summary>
     private static void GrantRolePage(PrincipalRealmFixture f,params string[] actions)
     {

@@ -69,6 +69,9 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
                 if(actions.Any(a=>!enabled.Contains(a)))throw new ArgumentException("页面授权包含未开放动作。");
             }
             foreach(var button in request.Grants.ButtonIds)if(!catalog.ConfigButtons.Any(b=>b.GetProperty("id").ToString()==button))throw new ArgumentException("按钮授权包含无效按钮。");
+            // 沿用 V8 首存规则。曾清空授权的旧角色有历史行，仍沿用原有继承语义。
+            var firstSave=catalog.ChildPages.Count>0&&existing.Count==0&&
+                !await store.HasRolePermissionHistoryForUpdateAsync(SqlRowStore.Id(role),token);
             // 每条旧授权都必须先撤销。任何未确认的写入都会使整份草稿回滚，防止旧权限继续生效。
             foreach (var old in existing)
             {
@@ -82,14 +85,16 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             }
             var previousPages=ReadPageGrants(existing,principal.ProjectId);
             var pageIds=request.Grants.PagePermissions.Keys.Union(previousPages.Where(pair=>pair.Value.ChildOverride).Select(pair=>pair.Key),StringComparer.Ordinal);
+            if(firstSave)pageIds=pageIds.Union(catalog.ChildPages,StringComparer.Ordinal);
             foreach(var menu in request.Grants.MenuIds.Distinct())await Add("config_menu_id",menu,"[]");
             foreach(var page in pageIds.Order(StringComparer.Ordinal))
             {
                 var actions=(request.Grants.PagePermissions.GetValueOrDefault(page)??[]).Distinct().Order(StringComparer.Ordinal).ToArray();
                 var previous=previousPages.GetValueOrDefault(page);
-                // 原工作台省略空动作的页面。接管过的子页仍须留下空覆盖，不能在保存其它草稿时恢复继承。
-                if(actions.Length==0&&previous?.ChildOverride!=true)continue;
-                var grant=previous?.WithActions(actions)??new RolePageGrantValue(actions);
+                // 首存将未勾选的子页记为显式空授权；后续保存和接管回读沿用已登记的子页覆盖。
+                var childOverride=firstSave&&catalog.ChildPages.Contains(page);
+                if(actions.Length==0&&!childOverride&&previous?.ChildOverride!=true)continue;
+                var grant=previous?.WithActions(actions)??new RolePageGrantValue(actions,ChildOverride:childOverride);
                 await Add("config_page_id",page,grant.Encode());
             }
             foreach(var button in request.Grants.ButtonIds.Distinct())await Add("config_button_id",button,"[]");
@@ -119,6 +124,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     private sealed record RealmCatalog(IReadOnlyList<MenuMetadata> ConfigMenus,IReadOnlyList<PageMetadata> ConfigPages,IReadOnlyList<JsonElement> ConfigButtons,IReadOnlySet<string> RoleTableIds,IReadOnlyDictionary<string,string> TableNames)
     {
         public IReadOnlySet<string> RecordTables { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+        public IReadOnlySet<string> ChildPages { get; init; } = new HashSet<string>(StringComparer.Ordinal);
         public IReadOnlyList<CustomPageMetadata> CustomPages { get; init; } = [];
     }
 
@@ -165,6 +171,11 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     {
         var pages=catalog.ConfigPages.Where(page=>page.YzAdminTypeId==principal.AdminTypeId&&page.YzProjectId==principal.ProjectId).ToArray();
         var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var standardPages=pages.Where(page=>page.Extra.GetValueOrDefault("type").ToString() is not ("1" or "2"))
+            .Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var childPages=PagePermissionInheritance.Compile(catalog)
+            .Where(link=>link.Kind==PagePermissionInheritanceKind.Child&&pageIds.Contains(link.SourcePageId)&&standardPages.Contains(link.TargetPageId))
+            .Select(link=>link.TargetPageId).ToHashSet(StringComparer.Ordinal);
         var customResources=SecurityCustomPageResource.Project(catalog,principal.AdminTypeId);
         var customIds=customResources.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         var customButtonIds=customResources.SelectMany(page=>page.ButtonIds).ToHashSet(StringComparer.Ordinal);
@@ -178,6 +189,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             catalog.ConfigTables.ToDictionary(table=>table.Id,table=>table.TableName,StringComparer.Ordinal))
             {
                 RecordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
+                ChildPages=childPages,
                 CustomPages=catalog.ConfigCustomPages.Where(page=>customIds.Contains(page.Id)).ToArray()
             };
     }
@@ -200,6 +212,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             ["buttons"] = catalog.ConfigButtons.OrderBy(button=>button.GetProperty("id").ToString(),StringComparer.Ordinal)
         };
         if (catalog.CustomPages.Count > 0) catalogContent["customPages"] = catalog.CustomPages.OrderBy(page=>page.Id,StringComparer.Ordinal);
+        if (catalog.ChildPages.Count > 0) catalogContent["childPages"] = catalog.ChildPages.Order(StringComparer.Ordinal);
         // 页面开关可保持不变，但表改成视图或功能表后，复制和导入会从草稿目录移除。
         // 只记录被表类型禁用的页面，保留原有普通记录页的 revision。
         var blockedTransfers = catalog.ConfigPages

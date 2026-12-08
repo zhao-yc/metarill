@@ -157,6 +157,17 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
         if(session.CurrentTransaction is null)throw new InvalidOperationException("锁查询必须在事务内。");
         return ReadInternalAsync(table,filters,true,cancellationToken);
     }
+
+    /// <summary>角色已预锁。按固定角色查询授权历史，墓碑只用于识别曾保存过的角色。</summary>
+    public async Task<bool> HasRolePermissionHistoryForUpdateAsync(long roleId,CancellationToken token=default)
+    {
+        if(session.CurrentTransaction is null)throw new InvalidOperationException("角色授权历史读取必须加入写入事务。");
+        if(roleId<=0)throw new ArgumentOutOfRangeException(nameof(roleId));
+        var rows=await ReadInternalAsync("yz_role_permission",new Dictionary<string,object?>{{"yz_role_id",roleId}},
+            true,token,includeDeleted:true,selectedColumns:["id"]);
+        return rows.Count>0;
+    }
+
     /// <summary>锁后安全复核只按已登记的整数ID集合读取；空集不查询，超限或损坏集合不截断。</summary>
     public Task<List<Dictionary<string,object?>>> ReadForUpdateByIdsAsync(string table, string idColumn, IReadOnlyCollection<long> ids,
         IReadOnlyDictionary<string,object?>? filters=null, CancellationToken cancellationToken=default)
