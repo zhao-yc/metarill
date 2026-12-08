@@ -573,6 +573,37 @@ export default {
 	flex-shrink: 0;
 }
 
+/* #ifdef H5 */
+.main-home-page .search-input-wrapper {
+	/* 由右侧按钮决定搜索栏行高，输入框填满同一行并计入边框。 */
+	position: relative;
+	align-self: stretch;
+	min-width: 0;
+
+	.uni-easyinput {
+		position: absolute;
+		inset: 0;
+	}
+
+	.uni-easyinput__content {
+		height: 100%;
+		min-height: 0;
+
+		> .uni-easyinput__content-input {
+			height: 100%;
+			margin-block: 0;
+		}
+
+		> .content-clear-icon {
+			display: inline-flex;
+			align-items: center;
+			height: 100%;
+			min-height: 0;
+		}
+	}
+}
+/* #endif */
+
 .search-results {
 	padding: 0 15px 15px;
 }
