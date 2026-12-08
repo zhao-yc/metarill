@@ -812,15 +812,19 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
-    /// <summary>非冗余原多选可在备用冗余字典沿用跨表业务父键，并按实际页读取独立的固定范围。</summary>
+    /// <summary>非冗余原多选可在两种备用字典沿用跨表业务父键，并按实际页读取独立的固定范围。</summary>
     [Theory]
-    [InlineData(false, "OnlyNew", "list")]
-    [InlineData(false, "OverWriteByFirstColumn", "edit")]
-    [InlineData(true, "OnlyNew", "list")]
-    [InlineData(true, "OverWriteByFirstColumn", "edit")]
-    public async Task Live_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32, string import, string export)
+    [InlineData(false, "OnlyNew", "list", 1)]
+    [InlineData(false, "OverWriteByFirstColumn", "edit", 1)]
+    [InlineData(true, "OnlyNew", "list", 1)]
+    [InlineData(true, "OverWriteByFirstColumn", "edit", 1)]
+    [InlineData(false, "OnlyNew", "list", 0)]
+    [InlineData(false, "OverWriteByFirstColumn", "edit", 0)]
+    [InlineData(true, "OnlyNew", "list", 0)]
+    [InlineData(true, "OverWriteByFirstColumn", "edit", 0)]
+    public async Task Live_multiselect_alternate_dictionary_keeps_cross_table_business_parent(bool int32, string import, string export, int targetStorage)
     {
-        var catalog=AlternateCrossMultiCatalog(0,int32,import,export);
+        var catalog=AlternateCrossMultiCatalog(0,int32,import,export,targetStorage);
         var alternate=catalog.ConfigPages.Single(page=>page.Id=="831");
 
         const string ns="Example.LiveAlternateCrossMulti";
@@ -849,7 +853,10 @@ public sealed class TextCascadeParentRelationTests
             Assert.Contains("RequirePagePermission(\"831\", \"list\")",service);
             Assert.Contains("ImportMulti201_704Async",service);
             Assert.Contains("Export201Async",service);
-            Assert.Contains("option_stage",service);
+            if(targetStorage==0)
+                Assert.Contains("CompileScopedMultiLabel(\"83\",\"831\",\"name\"",service);
+            else
+                Assert.Contains("option_stage",service);
             Assert.Contains(int32?"sharedParentKey=LogicalParentId201(parentId)":"targetParentId=LogicalParentId201(parentId)",service);
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
         }
@@ -863,7 +870,10 @@ public sealed class TextCascadeParentRelationTests
             var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
                 mysql.GetType().GetProperty("ArrayNamePredicates",flags)!.GetValue(mysql));
             var predicate=predicates["multiitem_names"];
-            Assert.Contains("BINARY CAST(multi_value.`country_id` AS CHAR)=BINARY CAST((CASE WHEN",predicate);
+            if(targetStorage==1)
+                Assert.Contains("BINARY CAST(multi_value.`country_id` AS CHAR)=BINARY CAST((CASE WHEN",predicate);
+            else
+                Assert.True(System.Text.RegularExpressions.Regex.Matches(predicate,"`business_key`").Count>=2,predicate);
             Assert.Contains("`business_key`",predicate);
             var stage=System.Text.RegularExpressions.Regex.Match(predicate,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
             Assert.True(stage.Success,predicate);
@@ -872,6 +882,23 @@ public sealed class TextCascadeParentRelationTests
             Assert.Equal(2,Convert.ToInt32(constants[stage.Groups["key"].Value]));
             return predicate;
         }
+    }
+
+    /// <summary>备用页换成主键路径后，即使项目、字典和上级表相同，也不得使用来源的文本业务键。</summary>
+    [Fact]
+    public void Live_multiselect_alternate_sparse_dictionary_rejects_a_different_parent_path()
+    {
+        var catalog=AlternateCrossMultiCatalog(0,false,"OnlyNew","list",0);
+        var targetParent=catalog.ConfigColumns.Single(column=>column.Id=="8306");
+        var definition=System.Text.Json.Nodes.JsonNode.Parse(targetParent.ControlDetail)!;
+        definition["levels"]![0]!["idField"]="id";
+        targetParent.ControlDetail=definition.ToJsonString();
+        var model=GenerationModel.Create(catalog,"Example.LiveAlternateDifferentParent");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var result=MultiSelectCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="704"));
+        Assert.Null(result.Definition);
+        Assert.Contains("业务键",result.Reason);
     }
 
     /// <summary>冗余业务页的同范围备用字典沿实际页面保存，名称回填继续从默认发布页读取。</summary>
