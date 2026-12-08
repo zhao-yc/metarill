@@ -15,6 +15,7 @@ namespace Metarill.Cli;
 internal static class YzpCutoverFileCommand
 {
     internal const string LegacyReady = "BINARY status = 'READY'";
+    internal static readonly TimeSpan FileOperationTimeout = TimeSpan.FromMinutes(15);
     private const string Projection = "id,yz_project_id,status,provider_code,access_mode,object_key,storage_locator_json,original_name," +
         "size_bytes,owner_yz_manager_id,hash_value,name,content_type,size,owner_id,storage_key,sha256";
     private static readonly string[] LegacyColumns = ["provider_code", "object_key", "storage_locator_json", "original_name",
@@ -32,7 +33,7 @@ internal static class YzpCutoverFileCommand
         var project = Id(args[7]);
         var options = YzpCutoverSchemaCommand.ReadDatabaseSettings(args[3]);
         var roots = ReadRoots(args[3], args[7]);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        using var deadline = new CancellationTokenSource(FileOperationTimeout);
         var token = deadline.Token;
         var provider = new MySqlDatabaseProvider();
         try

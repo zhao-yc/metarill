@@ -335,6 +335,45 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Equal(driftDuringWrite ? 11 : 0, db.Writes);
     }
 
+    /// <summary>即使目标对象长度和数据库清单保持一致，替换正文也不能提交模板切换。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Template_switch_rejects_changed_attachment_bytes_of_the_same_length(bool driftDuringWrite)
+    {
+        var plan = Create(switchTemplateVersion: true);
+        using var files = new YzpCutoverFileObjectTests.Files();
+        Directory.CreateDirectory(files.Roots.Target);
+        var path = Path.Combine(files.Roots.Target, "0123456789abcdef0123456789abcdef.blob");
+        byte[] original = [11, 22, 33, 44];
+        byte[] changed = [11, 22, 33, 45];
+        await File.WriteAllBytesAsync(path, original);
+        var ready = new ReadyObject("9007199254740995", Path.GetFileName(path), original.Length, Digest(original));
+        var db = new MemoryTarget(plan)
+        {
+            Template = new(OldV8Version, "v8"),
+            VerifyAttachmentsAsync = async (readback, token) =>
+            {
+                if (readback && driftDuringWrite) await File.WriteAllBytesAsync(path, changed, token);
+                return await VerifyReadyObjectsAsync(files.Roots.Target, [ready], token);
+            }
+        };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        Assert.Equal(1, preview.AttachmentInventory!.Count);
+
+        if (!driftDuringWrite) await File.WriteAllBytesAsync(path, changed);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, db, ReviewDigest(preview), default));
+
+        Assert.Contains(ready.Id, error.Message, StringComparison.Ordinal);
+        Assert.Contains("正文", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(files.Roots.Target, error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, db.Commits);
+        Assert.Empty(db.Grants);
+        Assert.DoesNotContain(("config_menu", 109L), db.Rows.Keys);
+        Assert.Equal(OldV8Version, db.Template!.Value);
+        Assert.Equal(driftDuringWrite ? 11 : 0, db.Writes);
+    }
+
     [Fact]
     public async Task Preview_writes_nothing_and_fresh_review_after_commit_is_a_noop()
     {
@@ -552,6 +591,7 @@ public sealed partial class YzpCutoverWriteTests
         internal IReadOnlyList<RealmRow> RealmRows { get; set; } = [];
         internal IReadOnlyList<FileRow> FileRows { get; set; } = [];
         internal ReadyInventory? AttachmentInventory { get; set; }
+        internal Func<bool, CancellationToken, Task<ReadyInventory>>? VerifyAttachmentsAsync { get; set; }
         internal IReadOnlyList<string> UnavailableRuntimeTables { get; set; } = [];
         internal ReadyInventory? ChangedAttachmentInventory { get; set; }
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
@@ -571,9 +611,15 @@ public sealed partial class YzpCutoverWriteTests
         internal bool HideRealmReadback { get; set; }
         internal bool HideFileReadback { get; set; }
 
-        public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
-            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows, workingFileRows ?? FileRows,
-            (workingRows is null ? null : ChangedAttachmentInventory) ?? AttachmentInventory, UnavailableRuntimeTables));
+        public async Task<State> ReadAsync(CancellationToken token)
+        {
+            var inventory = VerifyAttachmentsAsync is { } verify
+                ? await verify(workingRows is not null, token)
+                : (workingRows is null ? null : ChangedAttachmentInventory) ?? AttachmentInventory;
+            return new State(workingRows ?? Rows, workingGrants ?? Grants, workingTemplate ?? Template,
+                workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows, workingFileRows ?? FileRows,
+                inventory, UnavailableRuntimeTables);
+        }
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {

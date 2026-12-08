@@ -67,12 +67,14 @@ public sealed class YzpCutoverFileObjectTests
         await using var content = await storage.OpenAsync(prepared.Evidence.StorageKey, fixture.Roots.Target, size, prepared.Evidence.Sha256);
         Assert.Equal(size, content.Length);
         Assert.Equal(prepared.Evidence.Sha256, Convert.ToHexStringLower(await SHA256.HashDataAsync(content)));
+        var ready = new ReadyObject(FileId, prepared.Evidence.StorageKey, size, prepared.Evidence.Sha256);
+        Assert.Equal(1, (await VerifyReadyObjectsAsync(fixture.Roots.Target, [ready], default)).Count);
         Assert.Equal(size, new FileInfo(source).Length);
         await Assert.ThrowsAsync<InvalidOperationException>(() => storage.CommitAsync(Guid.NewGuid().ToString("N") + ".blob",
             source, fixture.Roots.Target, size, prepared.Evidence.Sha256));
     }
 
-    /// <summary>已接管的数据库行无法替代应用根里的实际文件，切换前核对缺失和长度变化。</summary>
+    /// <summary>已接管的数据库行必须与应用根里的文件长度及正文摘要一致。</summary>
     [Fact]
     public async Task Template_switch_checks_the_cut_over_object_in_the_current_application_root()
     {
@@ -81,21 +83,26 @@ public sealed class YzpCutoverFileObjectTests
         fixture.WriteLocal("PUBLIC", Body);
         var prepared = await PrepareAsync(Identity, old, fixture.Roots, default);
         var ready = new ReadyObject(FileId, prepared.Target.StorageKey, prepared.Target.Size, prepared.Target.Sha256);
-        var missing = Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready], default));
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyReadyObjectsAsync(fixture.Roots.Target, [ready], default));
         Assert.Contains(FileId, missing.Message, StringComparison.Ordinal);
 
         await CopyAsync(prepared, fixture.Roots.Target, default);
-        var proof = VerifyReadyObjects(fixture.Roots.Target, [ready], default);
+        var proof = await VerifyReadyObjectsAsync(fixture.Roots.Target, [ready], default);
         Assert.Equal(1, proof.Count);
-        Assert.Equal(proof, VerifyReadyObjects(fixture.Roots.Target, [ready], default));
-        Assert.NotEqual(proof, VerifyReadyObjects(fixture.Roots.Target, [ready with { Sha256 = new string('f', 64) }], default));
-        Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.LegacyLocal!, [ready], default));
-        Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready with { Sha256 = "bad" }], default));
-        Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready, ready], default));
+        Assert.Equal(proof, await VerifyReadyObjectsAsync(fixture.Roots.Target, [ready], default));
+        var wrongDigest = await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyReadyObjectsAsync(fixture.Roots.Target, [ready with { Sha256 = new string('f', 64) }], default));
+        Assert.Contains(FileId, wrongDigest.Message, StringComparison.Ordinal);
+        Assert.Contains("正文", wrongDigest.Message, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyReadyObjectsAsync(fixture.Roots.LegacyLocal!, [ready], default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyReadyObjectsAsync(fixture.Roots.Target, [ready with { Sha256 = "bad" }], default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyReadyObjectsAsync(fixture.Roots.Target, [ready, ready], default));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => VerifyReadyObjectsAsync(fixture.Roots.Target, [ready], cancellation.Token));
 
         var path = FileValidation.StoragePath(fixture.Roots.Target, ready.Key!);
         await File.WriteAllBytesAsync(path, [1]);
-        var truncated = Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready], default));
+        var truncated = await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyReadyObjectsAsync(fixture.Roots.Target, [ready], default));
         Assert.Contains("大小", truncated.Message, StringComparison.Ordinal);
         Assert.Contains(FileId, truncated.Message, StringComparison.Ordinal);
     }
@@ -239,7 +246,7 @@ public sealed class YzpCutoverFileObjectTests
         JsonSerializer.Serialize(new { providerCode = provider, accessMode = encodedMode, objectKey = Key, attributes = new { bucket = "old-bucket" } }),
         "已改名.dat", Body.Length, 7, null, new(null, null, null, null, null, null));
 
-    private sealed class Files : IDisposable
+    internal sealed class Files : IDisposable
     {
         private readonly string directory = Path.Combine(Path.GetTempPath(), "metarill-yzp-file-" + Guid.NewGuid().ToString("N"));
         internal Roots Roots => new(Path.Combine(directory, "target"), Path.Combine(directory, "legacy"), Path.Combine(directory, "export"));

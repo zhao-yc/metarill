@@ -71,7 +71,9 @@ internal static class YzpCutoverWriteCommand
             flags.Contains("--switch-template-version"), flags.Contains("--backfill-legacy-metadata"));
         var options = YzpCutoverSchemaCommand.ReadDatabaseSettings(args[3]);
         var provider = new MySqlDatabaseProvider();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        // 模板切换两次流式读取附件，沿正文接管的命令时限，纯元数据操作仍用原时限。
+        using var deadline = new CancellationTokenSource(plan.SwitchTemplateVersion
+            ? YzpCutoverFileCommand.FileOperationTimeout : TimeSpan.FromMinutes(2));
         var token = deadline.Token;
         try
         {

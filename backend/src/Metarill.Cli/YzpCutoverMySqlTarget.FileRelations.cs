@@ -33,7 +33,8 @@ internal sealed partial class YzpCutoverMySqlTarget
             while (await files.ReadAsync(token))
                 rows.Add(new(Text(ReadId(files, 0)), ReadText(files, 1), files.IsDBNull(2) ? null : files.GetInt64(2), ReadText(files, 3)));
 
-        return rows.Count == 0 ? null : VerifyReadyObjects(YzpCutoverFileCommand.ReadTargetRoot(settingsPath, plan.Project), rows, token);
+        return rows.Count == 0 ? null : await VerifyReadyObjectsAsync(
+            YzpCutoverFileCommand.ReadTargetRoot(settingsPath, plan.Project), rows, token);
     }
 
     /// <summary>字段存在性先核对。全新 C# 库没有旧字段，保留其自身目录和引用。</summary>
