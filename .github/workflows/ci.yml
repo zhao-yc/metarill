@@ -116,7 +116,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     runs-on: ${{ matrix.os }}
     env:
       METARILL_PLATFORM_METADATA: ${{ github.workspace }}/backend/metadata/platform.json
@@ -137,8 +137,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $shard = [int]$env:GENERATION_TEST_SHARD
-          # 按历史 TRX 的类耗时分组。前五组依次排除已覆盖前缀，第六组执行补集，自动收纳新测试。
-          $groups = @('R', 'GB', 'NM', 'SF', 'CL')
+          # 保留原五组，将耗时最长的原第六组按类前缀拆开；最后一组执行补集并收纳新测试。
+          $groups = @('R', 'GB', 'NM', 'SF', 'CL', 'D', 'T', 'EOP')
           if ($shard -lt 1 -or $shard -gt ($groups.Count + 1)) { throw '生成测试分组编号无效' }
           $exclude = foreach ($group in ($groups | Select-Object -First ($shard - 1))) {
             foreach ($initial in $group.ToCharArray()) { "FullyQualifiedName!~Metarill.Generation.Tests.$initial" }
