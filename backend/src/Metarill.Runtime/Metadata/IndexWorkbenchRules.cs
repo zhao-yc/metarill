@@ -33,7 +33,9 @@ internal static partial class IndexWorkbenchRules
         var revision = request.TryGetProperty("revision", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         if (suppliedRevision is not null && revision is not null && suppliedRevision != revision) throw new InvalidOperationException("请求体与请求头版本不一致。");
         revision ??= suppliedRevision; MetadataWorkbenchRules.Revision(revision);
-        if (!request.TryGetProperty("indexes", out var indexes) || indexes.ValueKind != JsonValueKind.Array || indexes.GetArrayLength() > 64) throw new InvalidOperationException("索引必须是最多64项的完整数组，不能省略或null。");
+        if (!request.TryGetProperty("indexes", out var indexes) || indexes.ValueKind == JsonValueKind.Null)
+            throw new BusinessRuleException("索引列表不能为空；如需清空请明确传入空数组");
+        if (indexes.ValueKind != JsonValueKind.Array || indexes.GetArrayLength() > 64) throw new InvalidOperationException("索引必须是最多64项的完整数组，不能省略或null。");
         var result = new List<Index>();
         foreach (var index in indexes.EnumerateArray())
         {
@@ -41,7 +43,9 @@ internal static partial class IndexWorkbenchRules
             var id = OptionalId(index, "id");
             var (name, type, enabled) = Definition(MetadataWorkbenchRules.Text(index, "indexName"),
                 MetadataWorkbenchRules.Text(index, "indexType"), Number(index, "isEnabled"));
-            if (!index.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() is < 1 or > 16) throw new InvalidOperationException("每个索引必须包含1至16个字段。");
+            if (!index.TryGetProperty("columns", out var columns) || columns.ValueKind == JsonValueKind.Null)
+                throw new BusinessRuleException($"索引字段列表不能为空：{name}");
+            if (columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() is < 1 or > 16) throw new InvalidOperationException("每个索引必须包含1至16个字段。");
             var references = new List<Column>(); var positions = new HashSet<int>();
             foreach (var column in columns.EnumerateArray())
             {

@@ -237,6 +237,45 @@ public sealed class IndexWorkbenchHttpTests
             Assert.NotNull(fixture.Row("config_index_column", SecondField)["delete_no"]);
         });
 
+    /// <summary>遗漏或清空 JSON 属性应按原页面提示失败，只有显式空索引列表才能清除配置。</summary>
+    [Fact]
+    public Task Missing_index_collections_return_original_messages_and_explicit_empty_is_allowed() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var tableId = Table.ToString();
+            var revision = await ReadVersion(client, fixture.Token);
+            const string indexName = "yzp_idx_original";
+            const string indexesMessage = "索引列表不能为空；如需清空请明确传入空数组";
+            const string fieldsMessage = "索引字段列表不能为空：" + indexName;
+            var invalid = new (object Body, string Message)[]
+            {
+                (new { configTableId = tableId, revision }, indexesMessage),
+                (new { configTableId = tableId, revision, indexes = (object?)null }, indexesMessage),
+                (new { configTableId = tableId, revision, indexes = new[] {
+                    new { indexName, indexType = "NORMAL", isEnabled = 1 } } }, fieldsMessage),
+                (new { configTableId = tableId, revision, indexes = new[] {
+                    new { indexName, indexType = "NORMAL", isEnabled = 1, columns = (object?)null } } }, fieldsMessage)
+            };
+
+            fixture.Provider.Commands.Clear();
+            foreach (var (body, message) in invalid)
+            {
+                var failed = await Post(client, fixture.Token, SaveRoute, body);
+                Assert.Equal(500, failed.GetProperty("code").GetInt32());
+                Assert.Equal(message, failed.GetProperty("msg").GetString());
+                Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+            }
+            Assert.DoesNotContain(fixture.Provider.Commands, sql =>
+                sql.StartsWith("UPDATE ", StringComparison.Ordinal) || sql.StartsWith("INSERT ", StringComparison.Ordinal));
+            Assert.Equal(revision, await ReadVersion(client, fixture.Token));
+
+            var cleared = Data(await Post(client, fixture.Token, SaveRoute,
+                new { configTableId = tableId, revision, indexes = Array.Empty<object>() }));
+            Assert.Empty(cleared.GetProperty("indexes").EnumerateArray());
+            Assert.NotEqual(revision, cleared.GetProperty("revision").GetString());
+        });
+
     /// <summary>用户保存全量同值表单时保留物理字段、原审计及原版本，无需数据库报告等值更新。</summary>
     [Fact]
     public Task Unchanged_index_form_does_not_update_audit_or_version() =>
