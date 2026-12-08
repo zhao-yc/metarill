@@ -32,7 +32,7 @@ public static partial class YzpCutoverSchema
         ("yz_role_permission", "permission_values"),
     ];
     internal const string LoginAuditTable = "yz_manager_log";
-    internal static IReadOnlyList<string> LoginAuditColumns { get; } = Array.AsReadOnly<string>(
+    private static IReadOnlyList<string> LoginAuditColumns { get; } = Array.AsReadOnly<string>(
         ["name", "detail", "ip", "yz_manager_id", "yz_manager_name", "action_type", "execute_result",
             "delete_no", "insert_time", "update_time"]);
     private static readonly (string Table, IReadOnlyList<string> Columns)[] CompatibilityColumns =
@@ -96,6 +96,65 @@ public static partial class YzpCutoverSchema
         return difference;
     }
 
+    /// <summary>保留旧表的历史字段与索引，仅要求当前接管字段使用支持的类型。</summary>
+    private static TableSchema CompatibilityTarget(TableSchema model, TableSchema? existing,
+        IReadOnlyList<string> columns, string description)
+    {
+        if (existing is null) return model;
+        var table = model.Name;
+        if (existing.Name != table)
+            throw new InvalidOperationException($"物理表 {existing.Name} 与{description}表 {table} 存在大小写冲突。");
+        if (table == LoginAuditTable)
+        {
+            if (RequiredColumn(existing, "id") is not { StoreType: "bigint", PrimaryKey: true, Nullable: false, Generated: false } ||
+                existing.Columns.Count(column => column.PrimaryKey) != 1)
+                throw new InvalidOperationException($"旧登录审计表 {table} 需要保留唯一的 BIGINT 主键 id。");
+            RequireCompatibleLoginAuditWrites(existing);
+        }
+
+        // 缺少的历史字段先允许为空，可安全扩宽的旧列在统一步骤处理。
+        return new TableSchema(table, columns.Select(column =>
+        {
+            var expected = RequiredColumn(model, column);
+            var stored = existing.Columns.SingleOrDefault(candidate => candidate.Name == column);
+            if (stored is null) return expected with { Nullable = true };
+            var expandableText = (AuditNameColumns.Contains(column) || (table, column) == LegacyFileDisplayName) &&
+                TryVarcharLength(stored.StoreType, out _) && TryVarcharLength(expected.StoreType, out _);
+            var expandableTime = IsCutoverDateTime(table, column) &&
+                DatetimePrecision(stored.StoreType) >= 0 && DatetimePrecision(expected.StoreType) >= 0;
+            if (stored.Generated || stored.PrimaryKey || stored.StoreType != expected.StoreType && !expandableText && !expandableTime)
+                throw new InvalidOperationException($"{description}字段 {table}.{column} 与发布模型有差异，需先核对。");
+            return stored;
+        }).ToArray());
+    }
+
+    /// <summary>登录失败记录必须能写入未知账号及活动日志。兼容的历史列和索引继续保留。</summary>
+    internal static void VerifyLoginAuditReady(TableSchema published, TableSchema actual)
+    {
+        var target = CompatibilityTarget(published, actual, LoginAuditColumns, "登录审计");
+        foreach (var field in target.Columns)
+        {
+            var stored = RequiredColumn(actual, field.Name);
+            if (IsCutoverDateTime(actual.Name, stored.Name) && ExpandLegacyDateTime(actual, RequiredColumn(published, stored.Name)) is not null)
+                throw new InvalidOperationException($"登录审计字段 {actual.Name}.{stored.Name} 的精度需先完成结构接管。");
+        }
+    }
+
+    /// <summary>结构预览及模板切换均拒绝会阻断失败审计插入或隐藏新日志的现场约束。</summary>
+    private static void RequireCompatibleLoginAuditWrites(TableSchema actual)
+    {
+        if (actual.Columns.SingleOrDefault(column => column.Name == "yz_manager_id") is { Nullable: false })
+            throw new InvalidOperationException($"登录审计字段 {actual.Name}.yz_manager_id 需要允许未知账号为空。");
+        if (actual.Columns.SingleOrDefault(column => column.Name == "delete_no") is { } deleted &&
+            deleted is not { Nullable: true, DefaultSql: null })
+            throw new InvalidOperationException($"登录审计字段 {actual.Name}.delete_no 需要允许空值且默认空值。");
+        var requiredOutsideInsert = actual.Columns.FirstOrDefault(column =>
+            column.Name != "id" && !column.Nullable && !column.Generated && column.DefaultSql is null &&
+            !LoginAuditColumns.Contains(column.Name));
+        if (requiredOutsideInsert is not null)
+            throw new InvalidOperationException($"旧登录审计表 {actual.Name} 的历史字段 {requiredOutsideInsert.Name} 缺少写入所需默认值。");
+    }
+
     /// <summary>已存在的基础表只能核验。旧表仅新增或改型已明确列出的字段。</summary>
     internal static Plan Build(DatabaseSchema current, MetadataCatalog published)
     {
@@ -125,26 +184,8 @@ public static partial class YzpCutoverSchema
         {
             var model = models[table];
             var description = table == LoginAuditTable ? "登录审计" : "文件库";
-            if (actualTables.TryGetValue(table, out var existing) && existing.Name != table)
-                throw new InvalidOperationException($"物理表 {existing.Name} 与{description}表 {table} 存在大小写冲突。");
-            if (table == LoginAuditTable && existing is not null &&
-                (RequiredColumn(existing, "id") is not { StoreType: "bigint", PrimaryKey: true, Nullable: false, Generated: false } ||
-                    existing.Columns.Count(column => column.PrimaryKey) != 1))
-                throw new InvalidOperationException($"旧登录审计表 {table} 需要保留唯一的 BIGINT 主键 id。");
-            // 兼容旧表的历史文件和审计数据。新增列先允许空值，旧列的合法扩宽在统一步骤完成。
-            var target = existing is null ? model : new TableSchema(table, columns.Select(column =>
-            {
-                var expected = RequiredColumn(model, column);
-                var stored = existing.Columns.SingleOrDefault(candidate => candidate.Name == column);
-                if (stored is null) return expected with { Nullable = true };
-                var expandableText = (AuditNameColumns.Contains(column) || (table, column) == LegacyFileDisplayName) &&
-                    TryVarcharLength(stored.StoreType, out _) && TryVarcharLength(expected.StoreType, out _);
-                var expandableTime = IsCutoverDateTime(table, column) &&
-                    DatetimePrecision(stored.StoreType) >= 0 && DatetimePrecision(expected.StoreType) >= 0;
-                if (stored.Generated || stored.PrimaryKey || stored.StoreType != expected.StoreType && !expandableText && !expandableTime)
-                    throw new InvalidOperationException($"{description}字段 {table}.{column} 与发布模型有差异，需先核对。");
-                return stored;
-            }).ToArray());
+            var existing = actualTables.GetValueOrDefault(table);
+            var target = CompatibilityTarget(model, existing, columns, description);
             foreach (var change in Compare(target))
             {
                 if (change.Kind != (existing is null ? "createTable" : "addColumn"))

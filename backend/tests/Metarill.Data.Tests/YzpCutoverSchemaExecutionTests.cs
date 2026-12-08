@@ -88,6 +88,58 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, provider.Commits);
     }
 
+    /// <summary>目标表保留原审计历史，能够写入未知账号和可见日志才可切换模板。</summary>
+    [Theory]
+    [InlineData("compatible-history", null, false)]
+    [InlineData("required-history", "legacy_rule", true)]
+    [InlineData("required-account", "yz_manager_id", true)]
+    [InlineData("deleted-default", "delete_no", true)]
+    [InlineData("legacy-time", "insert_time", false)]
+    [InlineData("wrong-action-type", "action_type", true)]
+    [InlineData("missing-result", "execute_result", false)]
+    [InlineData("wrong-id-type", "BIGINT", true)]
+    public async Task Yzp_cutover_verifies_legacy_login_audit_can_store_visible_failures(
+        string shape, string? blockedField, bool rejectedDuringStructurePreview)
+    {
+        var fixture = new CutoverFixture();
+        fixture.SetLoginAuditWriteShape(shape);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var releasedAudit = MySqlSchemaPlanner.Compile(fixture.Published, session.Options.ExpectedDatabase)
+            .Tables.Single(table => table.Name == "yz_manager_log");
+        DatabaseSchema expected = new(session.Options.ExpectedDatabase, [releasedAudit]);
+
+        if (rejectedDuringStructurePreview)
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewYzpCutoverAsync(fixture.Published));
+            Assert.Contains("yz_manager_log", failure.Message, StringComparison.Ordinal);
+            Assert.Contains(blockedField!, failure.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            var preview = await service.PreviewYzpCutoverAsync(fixture.Published);
+            if (blockedField is not null)
+                Assert.Contains(preview.Plan.Changes, change => change.Table == "yz_manager_log" && change.Column == blockedField);
+        }
+
+        await using var connection = fixture.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+        if (blockedField is null)
+            await service.VerifyYzpCutoverFoundationsAsync(transaction, expected, default);
+        else
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => service.VerifyYzpCutoverFoundationsAsync(transaction, expected, default));
+            Assert.Contains("yz_manager_log", failure.Message, StringComparison.Ordinal);
+            Assert.Contains(blockedField, failure.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(1, fixture.Provider.Begins);
+        Assert.Equal(0, fixture.Provider.Ddl);
+        Assert.Equal(0, fixture.Provider.Commits);
+    }
+
     /// <summary>旧元数据和文件库写入较长的审计姓名前，扩宽受管列并保留原定义。</summary>
     [Fact]
     public async Task Yzp_cutover_widens_legacy_audit_names_without_narrowing_or_rewriting_other_columns()
@@ -558,6 +610,44 @@ public sealed partial class DescendingIndexSchemaTests
             {
                 Field("yz_manager_log", column, logicalType, length: length);
                 tables["yz_manager_log"].Add(new(column, physicalType));
+            }
+        }
+
+        /// <summary>旧审计表采用现场列约束，保留可写的历史扩展并逐项制造不兼容结构。</summary>
+        internal void SetLoginAuditWriteShape(string shape)
+        {
+            var fields = tables["yz_manager_log"];
+            fields.Add(new("legacy_details", "text"));
+            fields.Add(new("legacy_default", "int", false, Default: "0"));
+            switch (shape)
+            {
+                case "required-history":
+                    fields.Add(new("legacy_rule", "int", false));
+                    break;
+                case "required-account":
+                    Replace("yz_manager_id", column => column with { Nullable = false });
+                    break;
+                case "deleted-default":
+                    Replace("delete_no", column => column with { Default = "CURRENT_TIMESTAMP(6)", Extra = "DEFAULT_GENERATED" });
+                    break;
+                case "legacy-time":
+                    Replace("insert_time", column => column with { Type = "datetime" });
+                    break;
+                case "wrong-action-type":
+                    Replace("action_type", column => column with { Type = "varchar(12)" });
+                    break;
+                case "missing-result":
+                    fields.RemoveAll(column => column.Name == "execute_result");
+                    break;
+                case "wrong-id-type":
+                    Replace("id", column => column with { Type = "int" });
+                    break;
+            }
+
+            void Replace(string name, Func<Column, Column> change)
+            {
+                var index = fields.FindIndex(column => column.Name == name);
+                fields[index] = change(fields[index]);
             }
         }
 

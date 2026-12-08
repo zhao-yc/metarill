@@ -90,7 +90,10 @@ public sealed partial class SchemaService
         {
             var actual = current.Tables.SingleOrDefault(found => found.Name == table.Name) ??
                 throw new InvalidOperationException($"缺少基础表 {table.Name}，请先完成结构接管。");
-            _ = YzpCutoverSchema.CompareFoundation(current, table, actual);
+            if (table.Name == YzpCutoverSchema.LoginAuditTable)
+                YzpCutoverSchema.VerifyLoginAuditReady(table, actual);
+            else
+                _ = YzpCutoverSchema.CompareFoundation(current, table, actual);
         }
     }
 

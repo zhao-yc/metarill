@@ -20,10 +20,13 @@ public sealed partial class YzpCutoverWriteTests
     [Fact]
     public void Template_activation_requires_the_fixed_runtime_unique_indexes()
     {
-        var schema = YzpCutoverMySqlTarget.RuntimeFoundationSchema("101", Database.Database);
+        var schema = YzpCutoverMySqlTarget.TemplateSwitchSchema("101", Database.Database);
         Assert.Equal(Database.Database, schema.Database);
         var tables = schema.Tables.ToDictionary(table => table.Name);
-        Assert.Equal(3, tables.Count);
+        Assert.Equal(4, tables.Count);
+        var loginAudit = tables["yz_manager_log"];
+        Assert.Contains(loginAudit.Columns, column => column is { Name: "yz_manager_id", Nullable: true });
+        Assert.Contains(loginAudit.Columns, column => column is { Name: "delete_no", Nullable: true, DefaultSql: null });
         var sessions = tables["sys_session"];
         Assert.Contains(sessions.Columns, column => column is { Name: "account_access_digest", StoreType: "varchar(64)" });
         Assert.Collection(sessions.Indexes!,
