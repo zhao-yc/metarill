@@ -22,7 +22,7 @@ const {descriptor,errors}=parse(source);assert.deepEqual(errors,[])
 async function mount(entity) {
  const requests=[],events=[],reads=new Set(),raw={...entity}
  const tracked=new Proxy(raw,{get(object,key,receiver){if(typeof key==='string'&&!key.startsWith('__')&&!['toJSON','constructor'].includes(key))reads.add(key);return Reflect.get(object,key,receiver)}})
- const imports={'@/common/yzp_runtime/buttonVisibleRule':rule,'@/common/yzp_runtime/tableStorageMode':storage,'@/common/yzp_runtime/yzp-runtime':{request(options){requests.push(options);return{abort(){}}}}}
+ const imports={'@/common/yzp_runtime/buttonVisibleRule':rule,'@/common/yzp_runtime/tableStorageMode':storage,'@/common/yzp_runtime/yzp-runtime':{request(options){requests.push(options);return{abort(){}}},captureOriginalDetailContext:()=>()=>true}}
  const content=descriptor.script.content.replace(/import\s+([\s\S]+?)\s+from\s+(['"])([^'"]+)\2\s*;?/g,(_,binding,q,id)=>'const '+binding+'=imports['+JSON.stringify(id)+'];').replace('export default','return')
  const component=new Function('imports',content)(imports);component.render=Vue.compile(descriptor.template.content)
  const node=(type,text='')=>({type,text,children:[],parent:null,props:{}})

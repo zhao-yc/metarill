@@ -34,16 +34,25 @@ test('V7 已保存表沿用原开关，未知能力和权限只读仍阻止修�
 	assert.equal(entity.isRongyu, 1)
 })
 
-test('真实 Vue 控件按服务端版本隔离新能力，V7 编辑与 V8 冻结均执行 receive 协议', async () => {
+async function storageControl() {
 	const component = await readFile(new URL('../components/yzp-table-storage-mode/yzp-table-storage-mode.vue', import.meta.url), 'utf8')
 	const script = component.match(/<script>([\s\S]*?)<\/script>/)[1]
-	const requests = []
+	const requests = [], events = []
+	let canRequest = true, workspace = 0
+	const yzp = {
+		request(options) { requests.push(options); return canRequest ? { abort() {} } : undefined },
+		captureOriginalDetailContext() { const original = workspace; return () => original === workspace }
+	}
 	const definition = new Function('yzp', 'tableStorageMode', 'isTableStorageModeLocked', 'changeTableStorageMode',
-		script.replace(/^import.*$/gm, '').replace('export default', 'return'))({ request: options => requests.push(options) },
+		script.replace(/^import.*$/gm, '').replace('export default', 'return'))(yzp,
 		mode.tableStorageMode, mode.isTableStorageModeLocked, mode.changeTableStorageMode)
-	const events = []
 	const context = { ...definition.data(), entity: { id: '', isRongyu: 1 }, recordId: '', readonly: false, $emit: (...args) => events.push(args) }
 	for (const [name, method] of Object.entries(definition.methods)) context[name] = method.bind(context)
+	return { definition, context, events, requests, allowRequest: allowed => { canRequest = allowed }, changeWorkspace: () => { workspace++ } }
+}
+
+test('真实 Vue 控件按服务端版本隔离新能力，V7 编辑与 V8 冻结均执行 receive 协议', async () => {
+	const { definition, context, events, requests } = await storageControl()
 	definition.created.call(context)
 	context.changeMode(0)
 	assert.equal(events.length, 0)
@@ -67,5 +76,49 @@ test('真实 Vue 控件按服务端版本隔离新能力，V7 编辑与 V8 冻�
 	context.loadPolicy()
 	requests[2].success({ code: 500, msg: '当前设备不属于已登录用户' })
 	assert.equal(context.policyError, '当前设备不属于已登录用户')
+	assert.equal(context.policy, null)
+})
+
+test('存储能力未发起或仅收到收尾时显示原重试入口', async () => {
+	const { definition, context, requests, allowRequest } = await storageControl()
+	allowRequest(false)
+	definition.created.call(context)
+	assert.equal(context.policyError, '读取项目存储配置失败')
+	allowRequest(true)
+	context.loadPolicy()
+	assert.equal(context.policyError, '')
+	requests.at(-1).complete()
+	assert.equal(context.policy, null)
+	assert.equal(context.policyError, '读取项目存储配置失败')
+	context.loadPolicy()
+	const latest = requests.at(-1)
+	latest.success({ code: 200, data: v8 })
+	latest.complete()
+	assert.equal(context.policy, v8)
+	assert.equal(context.policyError, '')
+})
+
+test('存储能力只接受本次重试和当前工作区，卸载后不回填', async () => {
+	const { definition, context, events, requests, changeWorkspace } = await storageControl()
+	definition.created.call(context)
+	const first = requests.at(-1)
+	context.loadPolicy()
+	requests.at(-1).success({ code: 200, data: v8 })
+	first.success({ code: 200, data: v7 })
+	assert.equal(context.policy, v8)
+	changeWorkspace()
+	context.changeMode(0)
+	assert.deepEqual(events, [])
+
+	context.loadPolicy()
+	const priorWorkspace = requests.at(-1)
+	changeWorkspace()
+	priorWorkspace.success({ code: 200, data: v8 })
+	assert.equal(context.policy, null)
+	assert.equal(context.policyError, '读取项目存储配置失败')
+	context.loadPolicy()
+	const closing = requests.at(-1)
+	definition.beforeUnmount.call(context)
+	closing.success({ code: 200, data: v8 })
 	assert.equal(context.policy, null)
 })

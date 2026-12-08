@@ -21,9 +21,10 @@ export default {
 		recordId: { type: [String, Number], default: '' },
 		readonly: { type: Boolean, default: false }
 	},
-	data() { return { policy: null, policyError: '' } },
+	data() { return { policy: null, policyError: '', policyVersion: 0, policyContext: null } },
 	/** 版本及数据库能力由服务端确认，不能从当前页面是 V8 就推断业务项目也是 V8。 */
 	created() { this.loadPolicy() },
+	beforeUnmount() { this.policyVersion++ },
 	computed: {
 		locked() { return isTableStorageModeLocked(this.entity, this.recordId, this.readonly, this.policy) },
 		mode() { return tableStorageMode(this.entity.isRongyu) },
@@ -40,20 +41,41 @@ export default {
 	methods: {
 		/** 读取失败保持只读并允许重试，避免把未知版本误当成 V8 或放宽编辑限制。 */
 		loadPolicy() {
+			const version = ++this.policyVersion
+			const inWorkspace = yzp.captureOriginalDetailContext(this)
+			const current = () => version === this.policyVersion && inWorkspace()
 			this.policy = null
 			this.policyError = ''
-			yzp.request({ url: '/admin/custom/config_table/storage_mode_policy', method: 'POST', sendSessionId: true,
+			this.policyContext = null
+			const failure = '读取项目存储配置失败'
+			let settled = false
+			// 只接受本轮第一次回执，避免迟到的错误覆盖较新的成功结果。
+			const finish = (policy, message = '') => {
+				if (settled || version !== this.policyVersion) return
+				settled = true
+				if (!inWorkspace()) {
+					this.policyError = failure
+					return
+				}
+				this.policy = policy
+				this.policyError = message
+				this.policyContext = policy ? current : null
+			}
+			const transport = yzp.request({ url: '/admin/custom/config_table/storage_mode_policy', method: 'POST', sendSessionId: true, isCurrent: current,
 				success: res => {
-					if (res.code === 200 && res.data && typeof res.data.isV8 === 'boolean') this.policy = res.data
-					else this.policyError = res.msg || res.message || '读取项目存储配置失败'
+					if (res?.code === 200 && typeof res.data?.isV8 === 'boolean' && typeof res.data.supportsNonRedundant === 'boolean') finish(res.data)
+					else finish(null, res?.msg || res?.message || failure)
 				},
-				fail: () => { this.policyError = '读取项目存储配置失败' }
+				fail: () => finish(null, failure),
+				complete: () => finish(null, failure)
 			})
+			if (!transport) finish(null, failure)
 		},
 		/** V7 保留旧复选框的 0/1 协议和已保存配置的可编辑行为。 */
 		changeLegacyMode(event) { this.changeMode(event.detail.value.includes('1') ? 1 : 0) },
 		/** 发出实体副本，元数据及后端仍负责默认值、版本边界和保存校验。 */
 		changeMode(value) {
+			if (!this.policyContext?.()) return
 			const next = changeTableStorageMode(this.entity, this.recordId, this.readonly, value, this.policy)
 			if (next) this.$emit('receive', next)
 		}
