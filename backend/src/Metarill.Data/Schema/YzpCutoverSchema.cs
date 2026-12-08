@@ -8,6 +8,8 @@ namespace Metarill.Data.Schema;
 public static partial class YzpCutoverSchema
 {
     internal const string AccountTable = "yz_manager";
+    internal const string RoleTable = "yz_role";
+    internal const string RolePermissionTable = "yz_role_permission";
     internal const string WebSessionTable = "sys_session";
     private static readonly string[] FoundationTables = ["config_menu", WebSessionTable, "sys_agent_grant", "sys_agent_task"];
     private static readonly string[] AuditNameColumns =
@@ -144,20 +146,49 @@ public static partial class YzpCutoverSchema
     /// <summary>切换前确认旧账号字段能保存 C# 密码摘要、锁定 IP 及微秒级登录状态。</summary>
     internal static void VerifyAccountReady(TableSchema published, TableSchema actual)
     {
-        if (RequiredColumn(actual, "id") is not { StoreType: "bigint", PrimaryKey: true, Nullable: false, Generated: false } ||
-            actual.Columns.Count(column => column.PrimaryKey) != 1)
-            throw new InvalidOperationException($"旧账号表 {actual.Name}.id 需要保留单列 BIGINT 主键。");
-
+        VerifySecurityRecordShape(published, actual);
         foreach (var name in new[] { "password", "lock_ip" })
         {
             if (ExpandVarchar(actual, RequiredColumn(published, name), required: true) is not null)
                 throw new InvalidOperationException($"旧账号字段 {actual.Name}.{name} 的容量需先完成结构接管。");
         }
-        foreach (var field in published.Columns.Where(column => IsCutoverDateTime(AccountTable, column.Name)))
+    }
+
+    /// <summary>旧角色与授权沿原后台和项目归属读取，每笔授权只写入一个资源字段。</summary>
+    internal static void VerifyRoleStorageReady(TableSchema published, TableSchema actual)
+    {
+        VerifySecurityRecordShape(published, actual);
+        if (RequiredColumn(actual, "delete_no") is not { Nullable: true, DefaultSql: null })
+            throw new InvalidOperationException($"旧角色或授权字段 {actual.Name}.delete_no 需要允许空值且默认空值。");
+
+        var grants = actual.Name == RolePermissionTable;
+        foreach (var name in new[] { "yz_project_id", grants ? "yz_role_id" : "yz_admin_type_id" })
+        {
+            if (RequiredColumn(actual, name) is not { StoreType: "bigint", PrimaryKey: false, Generated: false })
+                throw new InvalidOperationException($"旧角色或授权字段 {actual.Name}.{name} 需要使用可写 BIGINT。");
+        }
+        if (!grants) return;
+
+        foreach (var name in new[] { "config_menu_id", "config_page_id", "config_button_id" })
+        {
+            if (RequiredColumn(actual, name) is not { StoreType: "bigint", PrimaryKey: false, Generated: false, Nullable: true, DefaultSql: null })
+                throw new InvalidOperationException($"旧授权资源字段 {actual.Name}.{name} 需要使用可写 BIGINT，且允许空值并默认空值。");
+        }
+        if (ExpandConfigurationText(actual, RequiredColumn(published, "permission_values")) is not null)
+            throw new InvalidOperationException($"旧授权字段 {actual.Name}.permission_values 的容量需先完成结构接管。");
+    }
+
+    /// <summary>安全记录以实体 BIGINT 标识持久化，已有审计和登录时间须满足发布精度。</summary>
+    private static void VerifySecurityRecordShape(TableSchema published, TableSchema actual)
+    {
+        if (RequiredColumn(actual, "id") is not { StoreType: "bigint", PrimaryKey: true, Nullable: false, Generated: false } ||
+            actual.Columns.Count(column => column.PrimaryKey) != 1)
+            throw new InvalidOperationException($"旧表 {actual.Name}.id 需要保留单列 BIGINT 主键。");
+        foreach (var field in published.Columns.Where(column => IsCutoverDateTime(actual.Name, column.Name)))
         {
             var stored = RequiredColumn(actual, field.Name);
             if (stored.PrimaryKey || stored.Generated || ExpandLegacyDateTime(actual, field) is not null)
-                throw new InvalidOperationException($"旧账号字段 {actual.Name}.{field.Name} 的时间定义需先完成结构接管。");
+                throw new InvalidOperationException($"旧字段 {actual.Name}.{field.Name} 的时间定义需先完成结构接管。");
         }
     }
 

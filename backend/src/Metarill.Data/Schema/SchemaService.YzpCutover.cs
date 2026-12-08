@@ -94,6 +94,8 @@ public sealed partial class SchemaService
                 YzpCutoverSchema.VerifyLoginAuditReady(table, actual);
             else if (table.Name == YzpCutoverSchema.AccountTable)
                 YzpCutoverSchema.VerifyAccountReady(table, actual);
+            else if (table.Name is YzpCutoverSchema.RoleTable or YzpCutoverSchema.RolePermissionTable)
+                YzpCutoverSchema.VerifyRoleStorageReady(table, actual);
             else
                 _ = YzpCutoverSchema.CompareFoundation(current, table, actual);
         }

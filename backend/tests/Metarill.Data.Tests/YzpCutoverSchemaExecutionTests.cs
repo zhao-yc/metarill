@@ -130,6 +130,52 @@ public sealed partial class DescendingIndexSchemaTests
         }
     }
 
+    /// <summary>角色归属及授权单一资源约束在写入前核对，受管的旧容量和精度可以先走结构升级。</summary>
+    [Theory]
+    [InlineData("compatible", null, false)]
+    [InlineData("legacy-document", "yz_role_permission.permission_values", true)]
+    [InlineData("legacy-audit", "yz_role.update_time", true)]
+    [InlineData("required-target", "yz_role_permission.config_page_id", false)]
+    [InlineData("target-default", "yz_role_permission.config_button_id", false)]
+    [InlineData("hidden-new-role", "yz_role.delete_no", false)]
+    [InlineData("role-reference-text", "yz_role.yz_admin_type_id", false)]
+    public async Task Yzp_cutover_verifies_role_and_grant_storage_before_template_switch(
+        string shape, string? blockedField, bool repairable)
+    {
+        var fixture = new CutoverFixture();
+        fixture.SetRoleWriteShape(shape);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var roles = MySqlSchemaPlanner.Compile(fixture.Published, session.Options.ExpectedDatabase).Tables
+            .Where(table => table.Name is "yz_role" or "yz_role_permission").ToArray();
+        DatabaseSchema expected = new(session.Options.ExpectedDatabase, roles);
+
+        if (blockedField is null)
+            await VerifyAsync();
+        else
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(VerifyAsync);
+            Assert.Contains(blockedField, failure.Message, StringComparison.Ordinal);
+        }
+        Assert.Equal(0, fixture.Provider.Ddl);
+        Assert.Equal(0, fixture.Provider.Commits);
+        if (!repairable) return;
+
+        var preview = await service.PreviewYzpCutoverAsync(fixture.Published);
+        Assert.Contains(preview.Plan.Changes, change => change.Kind == "widenColumn" && $"{change.Table}.{change.Column}" == blockedField);
+        Assert.True((await service.ApplyYzpCutoverAsync(preview.Plan, preview.Confirmation)).Succeeded);
+        await VerifyAsync();
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+
+        async Task VerifyAsync()
+        {
+            await using var connection = fixture.Provider.CreateConnection(session.Options);
+            await connection.OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+            await service.VerifyYzpCutoverFoundationsAsync(transaction, expected, default);
+        }
+    }
+
     /// <summary>目标表保留原审计历史，能够写入未知账号和可见日志才可切换模板。</summary>
     [Theory]
     [InlineData("compatible-history", null, false)]
@@ -857,6 +903,38 @@ public sealed partial class DescendingIndexSchemaTests
             var columns = tables["yz_manager"];
             var index = columns.FindIndex(column => column.Name == field);
             columns[index] = columns[index] with { Type = type };
+        }
+
+        /// <summary>模拟旧角色和授权表在已存在、待扩容及不兼容约束下的物理反查结果。</summary>
+        internal void SetRoleWriteShape(string shape)
+        {
+            const string role = "yz_role";
+            const string grant = "yz_role_permission";
+            Field(role, "yz_admin_type_id", "int64");
+            Field(grant, "yz_role_id", "int64");
+            tables[role].Add(new("yz_admin_type_id", shape == "role-reference-text" ? "varchar(50)" : "bigint"));
+            tables[grant].Add(new("yz_role_id", "bigint"));
+            tables[grant].Add(new("config_menu_id", "bigint"));
+            tables[grant].Add(new("config_page_id", "bigint", Nullable: shape != "required-target"));
+            tables[grant].Add(new("config_button_id", "bigint", Default: shape == "target-default" ? "0" : null));
+            var fields = new[] { role, grant }.SelectMany(table => new[] { "delete_no", "insert_time", "update_time" }
+                .Select(column => (Table: table, Column: column))).ToArray();
+            AddLegacySecurityTimes(fields);
+            foreach (var (table, column) in fields)
+            {
+                var index = tables[table].FindIndex(field => field.Name == column);
+                var field = tables[table][index];
+                tables[table][index] = field with
+                {
+                    Type = shape == "legacy-audit" && table == role && column == "update_time" ? "datetime" : "datetime(6)",
+                    Default = shape == "hidden-new-role" && table == role && column == "delete_no" ? "CURRENT_TIMESTAMP(6)" : null,
+                    Extra = shape == "hidden-new-role" && table == role && column == "delete_no" ? "DEFAULT_GENERATED" : ""
+                };
+            }
+            if (shape != "legacy-document") return;
+            var document = tables[grant].FindIndex(column => column.Name == "permission_values");
+            tables[grant][document] = tables[grant][document] with { Type = "text" };
+            legacyConfigurationCapacityColumns.Add((grant, "permission_values"));
         }
 
         private void Apply(string sql)
