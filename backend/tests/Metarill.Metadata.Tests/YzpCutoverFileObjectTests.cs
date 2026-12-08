@@ -72,6 +72,34 @@ public sealed class YzpCutoverFileObjectTests
             source, fixture.Roots.Target, size, prepared.Evidence.Sha256));
     }
 
+    /// <summary>已接管的数据库行无法替代应用根里的实际文件，切换前核对缺失和长度变化。</summary>
+    [Fact]
+    public async Task Template_switch_checks_the_cut_over_object_in_the_current_application_root()
+    {
+        using var fixture = new Files();
+        var old = Row("local", "PUBLIC", "PUBLIC");
+        fixture.WriteLocal("PUBLIC", Body);
+        var prepared = await PrepareAsync(Identity, old, fixture.Roots, default);
+        var ready = new ReadyObject(FileId, prepared.Target.StorageKey, prepared.Target.Size, prepared.Target.Sha256);
+        var missing = Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready], default));
+        Assert.Contains(FileId, missing.Message, StringComparison.Ordinal);
+
+        await CopyAsync(prepared, fixture.Roots.Target, default);
+        var proof = VerifyReadyObjects(fixture.Roots.Target, [ready], default);
+        Assert.Equal(1, proof.Count);
+        Assert.Equal(proof, VerifyReadyObjects(fixture.Roots.Target, [ready], default));
+        Assert.NotEqual(proof, VerifyReadyObjects(fixture.Roots.Target, [ready with { Sha256 = new string('f', 64) }], default));
+        Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.LegacyLocal!, [ready], default));
+        Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready with { Sha256 = "bad" }], default));
+        Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready, ready], default));
+
+        var path = FileValidation.StoragePath(fixture.Roots.Target, ready.Key!);
+        await File.WriteAllBytesAsync(path, [1]);
+        var truncated = Assert.Throws<InvalidOperationException>(() => VerifyReadyObjects(fixture.Roots.Target, [ready], default));
+        Assert.Contains("大小", truncated.Message, StringComparison.Ordinal);
+        Assert.Contains(FileId, truncated.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>原 V8 允许的显示标点保留在元数据中，接管对象仍通过独立键定位。</summary>
     [Theory]
     [InlineData("账单:续签?.png")]

@@ -7,6 +7,7 @@ using Xunit;
 using static Metarill.Cli.YzpCutoverWriteCommand;
 using static Metarill.Cli.YzpCutoverWritePlan;
 using static Metarill.Cli.YzpCutoverFileRelations;
+using static Metarill.Cli.YzpCutoverFileObjects;
 
 namespace Metarill.Metadata.Tests;
 
@@ -242,6 +243,31 @@ public sealed partial class YzpCutoverWriteTests
         if (scenario == "value-drift") Assert.Equal(0, db.Writes);
     }
 
+    /// <summary>目标目录改绑或提交前文件清单变化时，模板、菜单和角色授权均不得提交。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Template_switch_binds_the_attachment_inventory_before_and_after_writing(bool driftDuringWrite)
+    {
+        var plan = Create(switchTemplateVersion: true);
+        var original = new ReadyInventory(1, Digest(Bytes("旧目标目录")), Digest(Bytes("原附件清单")));
+        var changed = original with { RootSha256 = Digest(Bytes("不同的目标目录")) };
+        var db = new MemoryTarget(plan) { Template = new(OldV8Version, "v8"), AttachmentInventory = original };
+        var preview = await PreviewAsync(plan, Database, db, default);
+        Assert.Equal(original, preview.AttachmentInventory);
+
+        if (driftDuringWrite) db.ChangedAttachmentInventory = changed;
+        else db.AttachmentInventory = changed;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyAsync(plan, Database, db, ReviewDigest(preview), default));
+
+        Assert.Contains(driftDuringWrite ? "附件清单" : "重新预览", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, db.Commits);
+        Assert.Empty(db.Grants);
+        Assert.DoesNotContain(("config_menu", 109L), db.Rows.Keys);
+        Assert.Equal(OldV8Version, db.Template!.Value);
+        Assert.Equal(driftDuringWrite ? 11 : 0, db.Writes);
+    }
+
     [Fact]
     public async Task Preview_writes_nothing_and_fresh_review_after_commit_is_a_noop()
     {
@@ -458,6 +484,8 @@ public sealed partial class YzpCutoverWriteTests
         internal YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata { get; set; }
         internal IReadOnlyList<RealmRow> RealmRows { get; set; } = [];
         internal IReadOnlyList<FileRow> FileRows { get; set; } = [];
+        internal ReadyInventory? AttachmentInventory { get; set; }
+        internal ReadyInventory? ChangedAttachmentInventory { get; set; }
         private Dictionary<(string, long), Dictionary<string, object?>>? workingRows;
         private List<FoundGrant>? workingGrants;
         private ProjectTemplate? workingTemplate;
@@ -476,7 +504,8 @@ public sealed partial class YzpCutoverWriteTests
         internal bool HideFileReadback { get; set; }
 
         public Task<State> ReadAsync(CancellationToken token) => Task.FromResult(new State(workingRows ?? Rows, workingGrants ?? Grants,
-            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows, workingFileRows ?? FileRows));
+            workingTemplate ?? Template, workingLegacyMetadata ?? LegacyMetadata, workingRealmRows ?? RealmRows, workingFileRows ?? FileRows,
+            (workingRows is null ? null : ChangedAttachmentInventory) ?? AttachmentInventory));
 
         public Task WriteAsync(Pending changes, CancellationToken token)
         {

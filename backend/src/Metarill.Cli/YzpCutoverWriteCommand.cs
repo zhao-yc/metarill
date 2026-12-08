@@ -1,9 +1,11 @@
 using System.Data;
 using System.Data.Common;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Metarill.Core.Metadata;
 using Metarill.Data;
 using MySqlConnector;
+using static Metarill.Cli.YzpCutoverFileObjects;
 using static Metarill.Cli.YzpCutoverWritePlan;
 
 namespace Metarill.Cli;
@@ -16,7 +18,8 @@ internal static class YzpCutoverWriteCommand
     internal sealed record RealmRow(string Table, string Id, string AdminTypeId, string? ProjectId);
     internal sealed record State(IReadOnlyDictionary<(string Table, long Id), Dictionary<string, object?>> Rows,
         IReadOnlyList<FoundGrant> Grants, ProjectTemplate? Template = null, YzpCutoverLegacyMetadata.Snapshot? LegacyMetadata = null,
-        IReadOnlyList<RealmRow>? RealmRows = null, IReadOnlyList<YzpCutoverFileRelations.FileRow>? FileRows = null);
+        IReadOnlyList<RealmRow>? RealmRows = null, IReadOnlyList<YzpCutoverFileRelations.FileRow>? FileRows = null,
+        ReadyInventory? AttachmentInventory = null);
     internal sealed record Assignment(Row Row, Dictionary<string, object?> From);
     internal sealed record Pending(IReadOnlyList<Row> Menus, IReadOnlyList<Assignment> Owners, IReadOnlyList<Grant> Grants,
         Assignment? ProjectVersion, IReadOnlyList<Row> WorkbenchSeeds, IReadOnlyList<YzpCutoverLegacyMetadata.Backfill> MetadataBackfills,
@@ -30,7 +33,8 @@ internal static class YzpCutoverWriteCommand
             FileRelationBackfills.Count == 0;
     }
     internal sealed record Review(PhysicalDatabaseIdentity Target, string Project, string PlanSha256,
-        string PublishedSha256, bool SwitchTemplateVersion, bool BackfillLegacyMetadata, Pending Changes);
+        string PublishedSha256, bool SwitchTemplateVersion, bool BackfillLegacyMetadata, Pending Changes,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReadyInventory? AttachmentInventory);
 
     internal interface ITargetTransaction
     {
@@ -77,7 +81,7 @@ internal static class YzpCutoverWriteCommand
             var identity = await provider.ReadPhysicalDatabaseIdentityAsync(options, transaction, token);
             if (identity.ServerId != uuid.ToString("D"))
                 throw new InvalidOperationException("MySQL 服务器身份与调用方审查范围不符。");
-            var target = new YzpCutoverMySqlTarget(plan, connection, transaction, provider, lockRows: apply);
+            var target = new YzpCutoverMySqlTarget(plan, connection, transaction, provider, args[3], lockRows: apply);
             var review = apply
                 ? await ApplyAsync(plan, identity, target, args[13], token)
                 : await PreviewAsync(plan, identity, target, token);
@@ -95,7 +99,7 @@ internal static class YzpCutoverWriteCommand
     {
         var current = await target.ReadAsync(token);
         return new(identity, plan.Project, plan.PlanSha256, plan.PublishedSha256, plan.SwitchTemplateVersion,
-            plan.LegacyColumnTypes is not null, Compare(plan, current));
+            plan.LegacyColumnTypes is not null, Compare(plan, current), current.AttachmentInventory);
     }
 
     /// <summary>以事务内当前读重新计算审核摘要，写入后逐项回读通过才提交。</summary>
@@ -114,6 +118,8 @@ internal static class YzpCutoverWriteCommand
             if (review.Changes.RealmProjectBackfills.Any(row => !currentRealms.Contains(row)))
                 throw new InvalidOperationException("提交前账号或角色所属项目回读不一致。");
             YzpCutoverFileRelations.Verify(review.Changes.FileRelationBackfills, after.FileRows ?? []);
+            if (review.AttachmentInventory != after.AttachmentInventory)
+                throw new InvalidOperationException("提交前已接管附件清单与审核值不一致。");
             if (!Compare(plan, after).Empty)
                 throw new InvalidOperationException("提交前回读与审核数据不一致。");
         }

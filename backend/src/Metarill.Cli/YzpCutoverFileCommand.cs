@@ -83,15 +83,7 @@ internal static class YzpCutoverFileCommand
         using var settings = JsonDocument.Parse(File.ReadAllBytes(path));
         var metarill = settings.RootElement.GetProperty("Metarill");
         _ = metarill.TryGetProperty("CutoverFiles", out var source);
-        string target;
-        if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("TargetRoot", out var targetPath))
-            target = Normalize(targetPath.GetString());
-        else
-        {
-            var root = Normalize(metarill.GetProperty("Files").GetProperty("RootDirectory").GetString());
-            // 与平台宿主的文件项目隔离相同；独立宿主通过 TargetRoot 声明自己的实际根。
-            target = project == PlatformProjectId ? root : Normalize(Path.Combine(root, "projects", project));
-        }
+        var target = ReadTargetRoot(metarill, source, project);
         var local = source.ValueKind == JsonValueKind.Object && source.TryGetProperty("LegacyLocalRoot", out var localPath) &&
             localPath.GetString() is { } localValue ? Normalize(localValue) : null;
         var export = source.ValueKind == JsonValueKind.Object && source.TryGetProperty("ExportRoot", out var exportPath) &&
@@ -101,10 +93,6 @@ internal static class YzpCutoverFileCommand
                 throw new InvalidOperationException("旧文件源目录和目标文件根目录不能重叠。");
         return new(target, local, export);
 
-        static string Normalize(string? root) => string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)
-            ? throw new InvalidOperationException("旧文件接管的存储根目录须配置为绝对路径。")
-            : FileValidation.RequireStorageRoot(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
-
         static bool Within(string parent, string candidate)
         {
             var relative = Path.GetRelativePath(parent, candidate);
@@ -112,6 +100,30 @@ internal static class YzpCutoverFileCommand
                 !Path.IsPathRooted(relative);
         }
     }
+
+    /// <summary>数据切换只解析应用实际目标根，旧文件源目录可以在正文接管后离线。</summary>
+    internal static string ReadTargetRoot(string path, string project)
+    {
+        using var settings = JsonDocument.Parse(File.ReadAllBytes(path));
+        var metarill = settings.RootElement.GetProperty("Metarill");
+        _ = metarill.TryGetProperty("CutoverFiles", out var source);
+        return ReadTargetRoot(metarill, source, project);
+    }
+
+    private static string ReadTargetRoot(JsonElement metarill, JsonElement source, string project)
+    {
+        _ = Id(project);
+        if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("TargetRoot", out var target))
+            return Normalize(target.GetString());
+        var root = Normalize(metarill.TryGetProperty("Files", out var files) && files.ValueKind == JsonValueKind.Object &&
+            files.TryGetProperty("RootDirectory", out var fileRoot) ? fileRoot.GetString() : null);
+        // 与平台宿主的文件项目隔离相同；独立宿主通过 TargetRoot 声明自己的实际根。
+        return project == PlatformProjectId ? root : Normalize(Path.Combine(root, "projects", project));
+    }
+
+    private static string Normalize(string? root) => string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root)
+        ? throw new InvalidOperationException("旧文件接管的存储根目录须配置为绝对路径。")
+        : FileValidation.RequireStorageRoot(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)));
 
     private sealed class Target(DbConnection connection, DbTransaction transaction, MySqlDatabaseProvider provider, bool apply)
     {

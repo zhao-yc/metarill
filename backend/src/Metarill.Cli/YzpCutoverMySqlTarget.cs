@@ -5,6 +5,7 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
+using static Metarill.Cli.YzpCutoverFileObjects;
 using static Metarill.Cli.YzpCutoverWriteCommand;
 using static Metarill.Cli.YzpCutoverWritePlan;
 
@@ -12,7 +13,7 @@ namespace Metarill.Cli;
 
 /// <summary>目标事务只写入已审查的配置、角色授权、旧元数据回填和显式选择的项目模板版本。</summary>
 internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
-    DbTransaction transaction, MySqlDatabaseProvider provider, bool lockRows) : ITargetTransaction
+    DbTransaction transaction, MySqlDatabaseProvider provider, string settingsPath, bool lockRows) : ITargetTransaction
 {
     private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
@@ -45,6 +46,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
     ]);
     private readonly SnowflakeIdGenerator ids = new();
     private bool verifiedTables;
+    private bool checkingLegacyAttachments;
     private string LockClause => lockRows ? " FOR UPDATE" : "";
 
     public async Task<State> ReadAsync(CancellationToken token)
@@ -87,8 +89,9 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         if (template?.LegacyVersionName?.Trim() == "v8")
         {
             if (plan.LegacyColumnTypes is null) await RequireLegacyMetadataReadyAsync(token);
-            await RequireLegacyFileObjectsReadyAsync(token);
+            checkingLegacyAttachments = true;
         }
+        var attachments = checkingLegacyAttachments ? await RequireLegacyFileObjectsReadyAsync(token) : null;
         var metadata = plan.LegacyColumnTypes is not null ? await ReadLegacyMetadataAsync(token) : null;
         var found = new Dictionary<(string, long), Dictionary<string, object?>>();
         var projections = plan.WorkbenchSeeds.Concat(plan.CustomPickerSeeds).Concat(plan.Menus).Concat(plan.Owners)
@@ -109,7 +112,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             found.Add((table, id), values);
         }
         return new(found, await ReadGrantsAsync(token), template, metadata, await ReadRealmProjectsAsync(token),
-            await ReadLegacyFileRelationsAsync(token));
+            await ReadLegacyFileRelationsAsync(token), attachments);
     }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>
@@ -122,17 +125,6 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             foreach (var (column, key) in LegacyPageActionFlags)
                 if (owner.Values.ContainsKey(column) && page.GetValueOrDefault(key) is 0) page[key] = null;
         }
-    }
-
-    /// <summary>原项目切换模板前确认其已完成的旧附件均已绑定经核验的对象。</summary>
-    private async Task RequireLegacyFileObjectsReadyAsync(CancellationToken token)
-    {
-        await YzpCutoverDataCommand.RequireSnapshotTableAsync("yz_file_library", connection, transaction, provider, token);
-        await using var command = Command("SELECT id FROM yz_file_library WHERE yz_project_id=@p0 " +
-            "AND CAST(yz_project_id AS BINARY)=CAST(@p0 AS BINARY) AND delete_no IS NULL AND " +
-            YzpCutoverFileCommand.LegacyReady + " LIMIT 1" + LockClause, Id(plan.Project));
-        if (await command.ExecuteScalarAsync(token) is not null)
-            throw new InvalidOperationException("原项目仍有已完成的旧附件，请先通过 files-preview 和 files-apply 接管对象。");
     }
 
     /// <summary>按账号或角色的有效后台确认项目，只读取接管所需的标识列。</summary>

@@ -18,11 +18,40 @@ internal static partial class YzpCutoverFileObjects
         string ObjectKey, string Locator, string Name, long Size, long? OwnerId, string? Hash, Fields Current);
     internal sealed record Change(string Id, string Provider, string AccessMode, long Size, string StorageKey, string Sha256, string RowSha256);
     internal sealed record Prepared(LegacyFile Original, Fields Target, Change Evidence, string SourcePath);
+    internal sealed record ReadyObject(string Id, string? Key, long? Size, string? Sha256);
+    internal sealed record ReadyInventory(int Count, string RootSha256, string ObjectsSha256);
     private sealed record ExportProof([property: JsonRequired] string Provider, [property: JsonRequired] string ObjectKey,
         [property: JsonRequired] string LocatorSha256, [property: JsonRequired] string Sha256);
 
     [GeneratedRegex(@"\A[1-9][0-9]*/[0-9]{4}/[0-9]{2}/[0-9]{2}/[a-f0-9]{32}(?:\.[^/\\:\x00-\x1f<>""|?*]+)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex LocalKey();
+
+    /// <summary>切换模板前从实际应用根目录核对已接管对象。正文摘要沿用落盘时的审核值，目录和清单绑定本次确认。</summary>
+    internal static ReadyInventory VerifyReadyObjects(string root, IReadOnlyList<ReadyObject> rows, CancellationToken token)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            _ = YzpCutoverWritePlan.Id(row.Id);
+            if (!ids.Add(row.Id) || row.Size is null or < 0 || row.Key is not { } key || row.Sha256 is null)
+                throw new InvalidOperationException($"接管文件 {row.Id} 的已完成对象记录无效。");
+            try
+            {
+                if (FileValidation.Digest(row.Sha256) != row.Sha256)
+                    throw new InvalidOperationException("已接管对象缺少规范摘要。");
+                using var file = OpenSource(FileValidation.StoragePath(root, key));
+                if (file.Length == row.Size) continue;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                throw new InvalidOperationException($"接管文件 {row.Id} 的目标对象或摘要无效，请核对目标文件根目录和正文接管结果。");
+            }
+            throw new InvalidOperationException($"接管文件 {row.Id} 的目标对象大小与接管记录不一致。");
+        }
+        return new(rows.Count, YzpCutoverWritePlan.Digest(Encoding.UTF8.GetBytes(root)),
+            YzpCutoverWritePlan.Digest(JsonSerializer.SerializeToUtf8Bytes(rows)));
+    }
 
     /// <summary>审核阶段只读源对象。确认值同时绑定源字节、旧物理行及目标存储键。</summary>
     internal static async Task<Prepared> PrepareAsync(PhysicalDatabaseIdentity identity, LegacyFile row, Roots roots, CancellationToken token)
