@@ -662,9 +662,9 @@ public sealed class DatabaseCheckboxGenerationTests
         Assert.NotNull(checkbox.Names);
         Assert.Equal("targetAlias",checkbox.Names.JsonName);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
-        var cacheBindings=joinedFields.Length>0&&!accountScoped
-            ?RelationPropagationCompilation.DerivedBindings(model).Concat(RelationPropagationCompilation.Bindings(model))
-            :fixedParent||accountScoped||formScoped?RelationPropagationCompilation.DerivedBindings(model):RelationPropagationCompilation.Bindings(model);
+        // 物理名称也可能走派生执行器。两份副本必须都发布，不能按字段类型猜测执行器。
+        var physicalBindings=RelationPropagationCompilation.Bindings(model);
+        var cacheBindings=physicalBindings.Concat(RelationPropagationCompilation.DerivedBindings(model));
         var propagation=cacheBindings.Where(binding=>binding.Foreign.Source.Id==source.Id)
             .OrderBy(binding=>binding.Cache.Source.ColumnName,StringComparer.Ordinal).ToArray();
         Assert.Equal(new[]{"target_alias","target_names"},propagation.Select(binding=>binding.Cache.Source.ColumnName));
@@ -962,8 +962,14 @@ public sealed class DatabaseCheckboxGenerationTests
                     Assert.Contains("multi_value.`active_flag`",Assert.IsType<string>(expression.Invoke(read,[name])));
                 var propagationPlan=maintenance.GetType().GetProperty("Propagation",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(maintenance)!;
                 var bindings=(System.Collections.IEnumerable)propagationPlan.GetType().GetProperty("Bindings",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(propagationPlan)!;
-                Assert.Equal(2-joinedFields.Length,bindings.Cast<object>().Count());
-                foreach(var binding in bindings)
+                var expectedCaches=physicalBindings.Where(binding=>binding.Foreign.Source.Id==source.Id)
+                    .Select(binding=>binding.Cache.Source.ColumnName).Order(StringComparer.Ordinal);
+                var publishedBindings=bindings.Cast<object>().Where(binding=>source.ColumnName.Equals(binding.GetType()
+                    .GetProperty("Foreign")!.GetValue(binding) as string,StringComparison.Ordinal)).ToArray();
+                var publishedCaches=publishedBindings.Select(binding=>Assert.IsType<string>(binding.GetType()
+                    .GetProperty("Cache")!.GetValue(binding))).Order(StringComparer.Ordinal);
+                Assert.Equal(expectedCaches,publishedCaches);
+                foreach(var binding in publishedBindings)
                 {
                     var condition=binding.GetType().GetProperty("PublishedCondition")!.GetValue(binding)!;
                     Assert.Contains("active_flag",Assert.IsAssignableFrom<IReadOnlyList<string>>(condition.GetType().GetProperty("Fields")!.GetValue(condition)));
@@ -975,8 +981,10 @@ public sealed class DatabaseCheckboxGenerationTests
                 .Extra["controlDetail"]=JsonSerializer.SerializeToElement(new{nameField="alias",
                     whereSql=joinedFields.Length>0?"id=5":"name='固定名称'"});
             var mismatch=GenerationModel.Create(catalog,ns);
-            Assert.Contains(GenerationCapabilityAudit.Collect(mismatch), gap=>gap.PageId==current.Id&&
-                gap.Reason.Contains(formScoped?"表级复选候选条件":"同一固定目标范围",StringComparison.Ordinal));
+            var expectedConflict = global ? "同一全局名称副本的页面必须沿用表级复选附加条件。" : "同一名称副本的页面必须沿用表级复选候选条件。";
+            Assert.Contains(GenerationCapabilityAudit.Collect(mismatch), gap=>gap.PageId==current.Id&&gap.Column==source.ColumnName&&
+                (gap.Reason==("数据库复选尚未支持："+expectedConflict)||
+                    gap.Reason=="数据库复选尚未支持：多个物理名称副本要求同一固定目标范围。"));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }

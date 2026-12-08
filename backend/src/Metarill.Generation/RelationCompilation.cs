@@ -369,8 +369,10 @@ internal static class RelationCompilation
                     fixedParent?.HasTarget(scope.Column.Source.Id,logicalOnly:true)!=true))||
                 !NonRedundantCrossParentCompilation.SharesInt32Parent(model,owner,page,target,targetPage)))
                 throw new NotSupportedException("原单值关联的来源和目标必须共用同一发布的跨表 INT 父键。");
+            // 稀疏槽虽占物理列，页面父键仍沿级联读取。只有普通物理外键才能进入复合物理父级证明。
             var compoundSource=projectParentScope&&!sharedInt32CrossParent&&sameParentTable&&sourceKeys.Length>1&&
-                sourceKeys.All(column=>NonRedundantReadCompilation.Physical(model,owner,column));
+                sourceKeys.All(column=>NonRedundantReadCompilation.Physical(model,owner,column)&&
+                    !NonRedundantCrossParentCompilation.Managed(model,owner,page,column));
             var targetKeys=targetPage.Scopes.Concat(scopes).Where(scope=>scope.Source=="parent")
                 .Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id).Take(2).ToArray();
             // 目标复合范围及一对一的文本父键都使用实际发布字段，同父关系不依赖字符串隐式等值。
