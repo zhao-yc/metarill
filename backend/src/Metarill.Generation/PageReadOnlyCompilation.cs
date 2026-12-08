@@ -7,8 +7,14 @@ namespace Metarill.Generation;
 internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesBooleanOptions,bool UsesArrayLengths,bool UsesLogicalOperands,bool GuardsEvaluation,
     IReadOnlySet<string> ConstantDisplays,IReadOnlySet<string> ImplicitColumns)
 {
+    /// <summary>业务页用实际发布的简称类型求值，字段依赖仍保留原列归属。</summary>
+    internal static PageReadOnlyCompilation? Compile(GenerationModel model, TableModel table, PageModel page) =>
+        Compile(page, name => OriginalVisibilityCompilation.ImplicitDetailName(model, table, page, name),
+            table.Source.IsFunctionTable == 1, fields => OriginalVisibilityCompilation.RuleTextDisplayColumns(model, table, page, fields));
+
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
-    internal static PageReadOnlyCompilation? Compile(PageModel page,Func<string,ColumnModel?>? implicitName=null,bool functionForm=false)
+    internal static PageReadOnlyCompilation? Compile(PageModel page,Func<string,ColumnModel?>? implicitName=null,bool functionForm=false,
+        Func<IEnumerable<ColumnModel>, IReadOnlySet<string>>? textDisplayColumns = null)
     {
         if(!page.Source.Extra.TryGetValue("readOnlyCondition",out var value)||value.ValueKind==JsonValueKind.Null)return null;
         if(value.ValueKind!=JsonValueKind.String)throw new InvalidOperationException("页面只读条件必须为字符串："+page.Source.Id);
@@ -34,6 +40,10 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             }
             columns[root]=column??throw new InvalidOperationException($"只读条件必须引用本页唯一真实可读字段：{page.Source.Id}/{field}");
         }
+        var textDisplays = textDisplayColumns?.Invoke(columns.Values);
+        bool UsesTypedValue(string field) => !field.Contains('.') && !displays.Contains(field) &&
+            textDisplays?.Contains(columns[field].Source.ColumnName) != true;
+        bool UsesBooleanWireFormat(string field) => UsesTypedValue(field) && BackendRenderer.UsesBooleanOptionWireFormat(columns[field]);
         var paths = rule.Fields.Where(field => field.Contains('.')).Select((field,index) =>
         {
             var parts = field.Split('.');
@@ -46,9 +56,9 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             return (Field:field, Local:"path"+index, Column:column, Keys:parts[1..], ArrayLength:arrayLength,
                 UnselectedIsEmpty:unselectedIsEmpty);
         }).ToArray();
-        var booleans = rule.Fields.Where(field => !field.Contains('.') && !displays.Contains(field) && BackendRenderer.UsesBooleanOptionWireFormat(columns[field]))
+        var booleans = rule.Fields.Where(UsesBooleanWireFormat)
             .Select((field, index) => (Field: field, Local: "booleanOption" + index)).ToArray();
-        var temporals=rule.Fields.Where(field=>!field.Contains('.')&&!displays.Contains(field))
+        var temporals=rule.Fields.Where(UsesTypedValue)
             .Select(field=>(Field:field,Clock:OriginalVisibilityCompilation.TimeIsClock(columns[field]),
                 DateOnly:OriginalVisibilityCompilation.CalendarDateOnly(columns[field])))
             .Where(field=>field.Clock.HasValue||field.DateOnly.HasValue)
@@ -59,18 +69,17 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         {
             if(field.Contains('.'))return paths.Single(path=>path.Field==field).Local;
             if(displays.Contains(field))return EntityAccess(field);
-            if (BackendRenderer.UsesBooleanOptionWireFormat(columns[field]))
+            if (UsesBooleanWireFormat(field))
                 return booleans.Single(option => option.Field == field).Local;
             return EntityAccess(columns[field].JsonName);
         }
-        bool IsInt64(string field) => !field.Contains('.') && !displays.Contains(field) && columns[field].Type is ("long" or "long?");
+        bool IsInt64(string field) => UsesTypedValue(field) && columns[field].Type is ("long" or "long?");
         // JSON 叶值可能是高精度数字或文本，公共读取保留实际类型后交给精确比较器。
         bool IsObjectPath(string field) => paths.Any(path => path.Field == field && !path.ArrayLength);
         bool IsExactField(string field) => field.Contains('.') ||
-            !displays.Contains(field) && columns[field].Type is ("long" or "long?" or "decimal?");
+            UsesTypedValue(field) && columns[field].Type is ("long" or "long?" or "decimal?");
         // 普通数值保持原回显类型，比较时使用与服务端相同的十进制转换。
-        bool IsNativeNumberField(string field) => !field.Contains('.') && !displays.Contains(field) &&
-            columns[field].Type is ("int?" or "double?");
+        bool IsNativeNumberField(string field) => UsesTypedValue(field) && columns[field].Type is ("int?" or "double?");
         var numbers = rule.UsesNumericLiterals || rule.Fields.Any(field => IsExactField(field) || IsNativeNumberField(field));
         var typedRuntime=temporals.Length>0?"yzp.readOnlyValues":"yzp.readOnlyNumbers";
         var usesLogicalOperands = false;

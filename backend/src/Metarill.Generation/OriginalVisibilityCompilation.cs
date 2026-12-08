@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 
@@ -107,9 +108,20 @@ internal static class OriginalVisibilityCompilation
     internal static bool? TimeIsClock(ColumnModel column) =>
         column.Type!="TimeSpan?"?null:ClockTimeValue.RuleIsClock(column.Source.LogicalType,column.Source.ControlKind);
 
+    /// <summary>简称覆盖后的回显类型只取本页固定读取计划，表级实体类型继续用于存储。</summary>
+    internal static IReadOnlySet<string> RuleTextDisplayColumns(GenerationModel model, TableModel table, PageModel page,
+        IEnumerable<ColumnModel> fields)
+    {
+        if (table.Source.IsFunctionTable == 1 || table.Source.IsRongyu != 0) return FrozenSet<string>.Empty;
+        var requested = fields.Where(DerivedRelationNamesCompilation.IsTypedLabel)
+            .Select(field => field.Source.ColumnName).ToArray();
+        return requested.Length == 0 ? FrozenSet<string>.Empty : NonRedundantReadCompilation.TextLabelOverrides(table,
+            NonRedundantReadCompilation.ProjectSingleTargets(model, table, page, requested));
+    }
+
     /// <summary>只发布规则实际引用的别名、布尔控件、日期时间及已声明 JSON 对象。</summary>
-    private static Dictionary<string, object> Options(PageModel page, string rule, bool forDetail = false,
-        Func<string,ColumnModel?>? implicitName = null, bool requireBoundFields = false, bool functionForm = false)
+    private static Dictionary<string, object> Options(GenerationModel model, TableModel table, PageModel page, string rule,
+        bool forDetail = false, bool requireBoundFields = false)
     {
         var options = new Dictionary<string, object>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(rule)) return options;
@@ -118,6 +130,10 @@ internal static class OriginalVisibilityCompilation
         try { compiled = ButtonVisibilityRule.Compile(rule); }
         catch (ArgumentException) { return options; }
 
+        ColumnModel? ImplicitName(string name) => ImplicitDetailName(model, table, page, name);
+        var functionForm = table.Source.IsFunctionTable == 1;
+        var textDisplays = RuleTextDisplayColumns(model, table, page, compiled.Fields.Where(field => !field.Contains('.'))
+            .Select(field => ResolveField(page, field) ?? ImplicitName(field)).OfType<ColumnModel>());
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         var booleanOptions = new Dictionary<string, string>(StringComparer.Ordinal);
         var calendars = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -130,7 +146,7 @@ internal static class OriginalVisibilityCompilation
             var nested = names.Length == 2;
             var jsonRoot = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : null;
             var column = nested
-                ? jsonRoot ?? ResolveArrayLengthField(page, path, implicitName, functionForm)
+                ? jsonRoot ?? ResolveArrayLengthField(page, path, ImplicitName, functionForm)
                 : ResolveField(page, names[0]);
             if (column is null && !nested && forDetail && ResolveConstantDisplayField(page, names[0]) is { } constant)
             {
@@ -142,7 +158,7 @@ internal static class OriginalVisibilityCompilation
                 constantDisplays.Add(names[0], new { field = constant.JsonName, type = constant.Type, choices });
                 continue;
             }
-            if (column is null && !nested) column = implicitName?.Invoke(names[0]);
+            if (column is null && !nested) column = ImplicitName(names[0]);
             if (column is null)
             {
                 if (requireBoundFields)
@@ -150,11 +166,12 @@ internal static class OriginalVisibilityCompilation
                 continue;
             }
             if (jsonRoot is not null) jsonFields.Add(column.JsonName);
-            if (!nested && CalendarDateOnly(column) is { } dateOnly)
+            var typedScalar = !nested && !textDisplays.Contains(column.Source.ColumnName);
+            if (typedScalar && CalendarDateOnly(column) is { } dateOnly)
                 calendars.TryAdd(names[0],dateOnly);
-            if (!nested && TimeIsClock(column) is { } clock)
+            if (typedScalar && TimeIsClock(column) is { } clock)
                 times.TryAdd(names[0],clock?"clock":"duration");
-            if (!nested && BackendRenderer.UsesBooleanOptionWireFormat(column))
+            if (typedScalar && BackendRenderer.UsesBooleanOptionWireFormat(column))
                 booleanOptions.TryAdd(names[0], column.JsonName);
             else if (names[0] != column.JsonName)
                 aliases.TryAdd(names[0], column.JsonName);
@@ -170,17 +187,15 @@ internal static class OriginalVisibilityCompilation
 
     /// <summary>字段与分组使用同一已发布的详情别名。</summary>
     internal static Dictionary<string,object> DetailOptions(GenerationModel model,TableModel table,PageModel page,string rule) =>
-        Options(page,rule,forDetail:true,implicitName:name=>ImplicitDetailName(model,table,page,name),
-            requireBoundFields:table.Source.IsFunctionTable==1,functionForm:table.Source.IsFunctionTable==1);
+        Options(model,table,page,rule,forDetail:true,requireBoundFields:table.Source.IsFunctionTable==1);
 
     /// <summary>列表与详情按钮共用原规则参数，记录授权继续由原入口执行。</summary>
     internal static Dictionary<string, object> Button(GenerationModel model,TableModel table,PageModel page, string id, string scheme, string rule)
     {
         var config = new Dictionary<string, object> { ["buttonId"] = id, ["visibleScheme"] = scheme, ["visibleRuleJson"] = rule };
         // OnlyDeve 由原运行时直接隐藏，保留其暂未启用的规则配置。
-        foreach (var (key, value) in Options(page,rule,implicitName:name=>ImplicitDetailName(model,table,page,name),
-            requireBoundFields:table.Source.IsFunctionTable==1&&scheme is ("" or "Normal" or "AlwaysVisible" or "VisibleWhenWritable"),
-            functionForm:table.Source.IsFunctionTable==1))
+        foreach (var (key, value) in Options(model,table,page,rule,
+            requireBoundFields:table.Source.IsFunctionTable==1&&scheme is ("" or "Normal" or "AlwaysVisible" or "VisibleWhenWritable")))
             config.Add(key, value);
         return config;
     }

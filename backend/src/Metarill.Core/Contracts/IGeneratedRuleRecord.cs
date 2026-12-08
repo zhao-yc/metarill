@@ -31,4 +31,6 @@ public sealed class GeneratedRuleAliasAttribute(string projectId,string tableId,
     public string? CalendarType {get;set;}
     /// <summary>自动关系回显的 TIME 类型来自实际生成的目标字段。</summary>
     public string? TimeType {get;set;}
+    /// <summary>本页发布的简称为文本，优先于同名表级字段的日期或时间类型。</summary>
+    public bool IsTextDisplay {get;set;}
 }

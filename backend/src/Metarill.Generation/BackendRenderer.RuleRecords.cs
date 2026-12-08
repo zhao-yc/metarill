@@ -70,19 +70,29 @@ internal static partial class BackendRenderer
         foreach(var page in table.Pages)
         {
             var fields = RuleRecordRoots(model, table, page);
+            var declared = fields.Where(field => !field.Contains('.'))
+                .Select(alias => (Alias: alias, Column: OriginalVisibilityCompilation.ResolveField(page, alias)))
+                .Where(binding => binding.Column is not null).Select(binding => (binding.Alias, Column: binding.Column!));
             var bindings = table.Source.IsFunctionTable == 1
                 ? fields.Select(field => field.Split('.', 2)[0]).Distinct(StringComparer.Ordinal)
                     .Select(alias => (Alias: alias, Column: OriginalVisibilityCompilation.ImplicitDetailName(model, table, page, alias)))
-                    .Where(binding => binding.Column is not null).Select(binding => (binding.Alias, binding.Column!))
+                    .Where(binding => binding.Column is not null).Select(binding => (binding.Alias, Column: binding.Column!))
                 : ImplicitRuleRecordFields(model, table, page, fields)
                     .Concat(ExplicitRuleArrayFields(model, table, page, fields));
+            var textDisplays = OriginalVisibilityCompilation.RuleTextDisplayColumns(model, table, page,
+                declared.Concat(bindings).Select(binding => binding.Column));
+            // 显式列已有表级绑定，只在实际页覆盖输出类型时发布额外证明。
+            var overridden = declared.Where(binding => textDisplays.Contains(binding.Column.Source.ColumnName));
+            bindings = bindings.Concat(overridden);
             foreach (var (alias, column) in bindings.OrderBy(binding => binding.Alias, StringComparer.Ordinal))
             {
-                var calendar=OriginalVisibilityCompilation.CalendarDateOnly(column) is { } dateOnly
+                var text = textDisplays.Contains(column.Source.ColumnName);
+                var calendar=!text && OriginalVisibilityCompilation.CalendarDateOnly(column) is { } dateOnly
                     ?",CalendarType="+Literal(dateOnly?"date":"datetime"):"";
-                var time=OriginalVisibilityCompilation.TimeIsClock(column) is { } clock
+                var time=!text && OriginalVisibilityCompilation.TimeIsClock(column) is { } clock
                     ?",TimeType="+Literal(clock?"clock":"duration"):"";
-                result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")}{calendar}{time})]");
+                var displayType = text ? ",IsTextDisplay=true" : "";
+                result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")}{calendar}{time}{displayType})]");
             }
         }
         return result.ToString();

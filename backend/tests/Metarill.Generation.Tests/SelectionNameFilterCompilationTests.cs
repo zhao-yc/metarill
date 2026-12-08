@@ -6,6 +6,8 @@ using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Queries;
+using Metarill.Runtime;
+using Metarill.Runtime.Agent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -1164,6 +1166,72 @@ public sealed class SelectionNameFilterCompilationTests
         int targetStorage) =>
         AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
             ConfigureListNameOverlayPages(catalog, false, targetStorage, globalTarget: false));
+
+    /// <summary>简称已按文本发布时，原按钮和只读条件都按原回显值判断，避免误用表级日历类型。</summary>
+    [Theory]
+    [InlineData("date", false)]
+    [InlineData("time", false)]
+    [InlineData("date", true)]
+    [InlineData("time", true)]
+    public async Task Published_text_label_controls_original_readonly_and_business_button(string nameType, bool host)
+    {
+        const string ns = "Example.TypedLabelRule";
+        const string buttonId = "901002";
+        var catalog = ListNameOverlayCatalog("joined");
+        catalog.ConfigColumns.Single(field => field.Id == "22").LogicalType = nameType;
+        catalog.ConfigColumns.Single(field => field.ConfigTableId == "2" && field.ColumnName == "name").LogicalType = nameType;
+        ListNameOverlayAlternate(catalog, "string");
+        ConfigureListNameOverlayPages(catalog, false, 1, globalTarget: false);
+        var page = catalog.ConfigPages.Single(page => page.Id == "102");
+        const string rule = """{"conditions":[{"field":"group_name","operator":"ne","value":"不显示"}]}""";
+        page.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("groupName == '只读简称'");
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new { id = buttonId, configPageId = page.Id,
+            configTableId = page.ConfigTableId, yzProjectId = catalog.YzProjectId, name = "简称操作", actionType = 1,
+            sql = "/admin/custom/typed-label/probe", visibleScheme = "VisibleWhenWritable", visibleRuleJson = rule }));
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-name-overlay");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package = new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            if (!host)
+            {
+                var model = GenerationModel.Create(catalog, ns);
+                var table = model.Tables.Single(table => table.Source.Id == "1");
+                var edit = table.Pages.Single(page => page.Source.Id == "102");
+                var options = OriginalVisibilityCompilation.Button(model, table, edit, buttonId, "VisibleWhenWritable", rule);
+                var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-102.vue"));
+                Assert.Contains("this.entity.groupName", detail);
+                Assert.DoesNotContain("yzp.readOnlyValues.", detail);
+                Assert.DoesNotContain("calendarFields", options.Keys);
+                Assert.DoesNotContain("timeFields", options.Keys);
+                Assert.Equal("groupName", Assert.IsType<Dictionary<string, string>>(options["fieldAliases"])["group_name"]);
+                return;
+            }
+
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+            var assembly = Assembly.Load(await File.ReadAllBytesAsync(Path.Combine(directory,
+                "backend/Application.Host/bin/Debug/net10.0/Application.Host.dll")));
+            var published = Assert.IsType<AgentPublishedButton>(AgentHostCatalog.ForApplication(catalog, assembly).FindButton(buttonId));
+            var entityType = assembly.GetType(ns + ".Generated.Entities.Customer", true)!;
+            var initialize = entityType.GetMethod("SetGeneratedRuleValues", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var require = typeof(AgentHostCatalog).Assembly.GetType("Metarill.Runtime.Agent.AgentButtonVisibility", true)!
+                .GetMethod("Require", BindingFlags.NonPublic | BindingFlags.Static)!;
+            void Require(string value)
+            {
+                var record = Activator.CreateInstance(entityType)!;
+                initialize.Invoke(record, [new Dictionary<string, object?> { ["group_name"] = value }]);
+                require.Invoke(null, [published, record, entityType, JsonDefaults.Options]);
+            }
+            Require("可写简称");
+            var locked = Assert.Throws<TargetInvocationException>(() => Require("只读简称"));
+            Assert.Contains("当前记录为只读", Assert.IsType<BusinessRuleException>(locked.InnerException).Message);
+            var hidden = Assert.Throws<TargetInvocationException>(() => Require("不显示"));
+            Assert.Contains("当前记录不允许执行该按钮", Assert.IsType<BusinessRuleException>(hidden.InnerException).Message);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
 
     /// <summary>原弹窗单选的标量表级名称可以由实际发布页的简称替代。</summary>
     [Theory]

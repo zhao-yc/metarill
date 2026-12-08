@@ -578,8 +578,7 @@ internal static class ReadProjectionCompilation
         {
             try
             {
-                if (PageReadOnlyCompilation.Compile(page,name=>OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,name),
-                    functionForm:table.Source.IsFunctionTable==1) is {} condition)
+                if (PageReadOnlyCompilation.Compile(model,table,page) is {} condition)
                     foreach(var column in condition.Dependencies)
                         if(condition.ImplicitColumns.Contains(column.Source.Id))AddRuleAlias(column,"页面及主子只读条件");
                         else Add(column,"页面及主子只读条件",condition.ConstantDisplays.Contains(column.JsonName+"Show"));

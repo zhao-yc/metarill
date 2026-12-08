@@ -236,7 +236,10 @@ public sealed class AgentHostCatalog
             foreach(var (alias,column) in names)
                 if(columns.TryGetValue(column,out var mode))fields.Add(alias,mode);
         foreach(var (alias,relation) in relations)
-            if(relationMode(relation) is {} mode)fields[alias]=mode;
+        {
+            if(relation.IsTextDisplay)fields.Remove(alias);
+            else if(relationMode(relation) is {} mode)fields[alias]=mode;
+        }
         return fields.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
