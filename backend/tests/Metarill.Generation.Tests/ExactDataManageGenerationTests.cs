@@ -288,7 +288,41 @@ public sealed class ExactDataManageGenerationTests
         try
         {
             if(projectTree&&!sourceMatchJoin)
-                Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalExactSingleCandidate(catalog,"2","201",["id","tree_id"],[]));
+            {
+                NonRedundantReadPlan CompileCandidate() =>
+                    NonRedundantReads.CompileGlobalExactSingleCandidate(catalog,"2","201",["id","tree_id"],[]);
+                if(globalParent&&!implicitProject&&!exactParent)
+                {
+                    // 显式发布项目等值范围的候选可以使用项目内树，查询仍须绑定来源父键和项目。
+                    var plan=CompileCandidate();
+                    Assert.Equal(new[]{"id","tree_id"},plan.OutputTypes.Keys);
+                    var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
+                    {
+                        ProjectId=catalog.YzProjectId,
+                        HasRow=false
+                    };
+                    using var candidateSession=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                        ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+                    var reader=new NonRedundantReader(candidateSession);
+                    var candidateActor=new RuntimeActor(9007199254741971,"候选范围回归",false,catalog.YzProjectId,"5")
+                    {
+                        StoreId=9007199254741972
+                    };
+                    var rows=await candidateSession.InReadSnapshotAsync(()=>reader.KeyRowsAsync(plan.BindAccount(candidateActor),
+                        [new(prefix+"_owner_id",FixedReadComparison.Equal,"71")],
+                        [DerivedRuleRecordGenerationTests.Transport.Id],projectId:candidateActor.ProjectId));
+                    Assert.Empty(rows);
+                    var command=Assert.Single(transport.Commands);
+                    Assert.Contains("b.`yz_project_id`",command.Sql);
+                    Assert.Contains("b.`"+prefix+"_owner_id`",command.Sql);
+                    Assert.Contains(command.Values,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)==candidateActor.ProjectId);
+                    Assert.Contains(command.Values,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)=="71");
+                    if(parentUpper)Assert.Contains(command.Values,value=>Equals(value,candidateActor.StoreId));
+                }
+                else
+                    // 未发布同项目范围或父字典自身要求精确授权时，通用候选入口继续拒绝。
+                    Assert.Throws<NotSupportedException>(()=>CompileCandidate());
+            }
             if(parentTreeCondition)
                 foreach(var sourcePage in table.Pages)
                 {
