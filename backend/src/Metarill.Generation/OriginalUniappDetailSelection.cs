@@ -110,8 +110,10 @@ onPopSelect{{{id}}}(row,closePopup=true) { this.permissionVersion++;if(this.{{{r
         // 两页已经校验同一棵树和业务键时，直接沿用原页参数，无需读取其他来源页面的配置。
         if(CascadeTreeReadCompilation.CommonFixedSourceParent(c.Model,c.Table,c.Page,targetTable,target,singleChoice:true) is not null)
             return "parent_id";
-        // 非冗余单选复用该关系在当前页已经证明的父层位，不从稀疏字段的表关联猜测。
-        var relation=c.Table.Source.IsRongyu==0
+        // 非冗余单选及全局文本字典复用当前页已证明的业务父层位。
+        var sourceText=CrossTableReadCompilation.TextSourceParent(c.Model,c.Table,c.Page);
+        var relation=c.Table.Source.IsRongyu==0||sourceText is not null&&
+            GlobalCrossTableTarget.HasExactSingleProjectScope(c.Model.Catalog,targetTable.Source,target.Source)
             ?RelationCompilation.ForPage(c.Model,c.Page,scopeSourceId:foreign.Source.Id).SingleOrDefault()
             :null;
         if((relation?.FixedParent??DerivedRelationNamesCompilation.SingleParent(c.Model,targetTable,target)) is {} fixedParent)
@@ -136,7 +138,7 @@ onPopSelect{{{id}}}(row,closePopup=true) { this.permissionVersion++;if(this.{{{r
         string SameParent()
         {
             // 原弹层沿用关系已证明的父值，文本业务键不能作为目标主键验证。
-            if(relation?.SharedTextParent is null&&CrossTableReadCompilation.TextSourceParent(c.Model,c.Table,c.Page) is not null&&
+            if(relation?.SharedTextParent is null&&sourceText is not null&&
                 SharedRedundantParentCompilation.CommonTextParent(c.Model,c.Table,c.Page,targetTable,target,
                     allowSparseTarget:true,allowCompoundSource:true) is null&&
                 NonRedundantCrossParentCompilation.CommonTextParent(c.Model,c.Table,c.Page,targetTable,target,

@@ -503,11 +503,12 @@ public static class GlobalSingleRelationTarget
             allowsLogical?GlobalCrossTableTarget.SingleParent(catalog,target,page,joinedFields):null;
         // 精确页的实际树父证明同时固定字典项目，角色值仍由各请求按实际页面取得。
         var exactTreeProject=exactSingle&&fixedParent is {SelfTreeBusinessParent:true};
-        // 跨表 INT 字典沿真实发布父路径，并继续执行字典的行项目条件和精确权限。
-        var exactInt32Project=exactSingle&&fixedParent is {Global:false}&&
+        // 跨表业务键沿真实发布父路径，并继续执行字典的行项目条件和精确权限。
+        var exactCrossProject=exactSingle&&fixedParent is {Global:false}&&
             GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page)&&
-            (fixedParent.StoredCrossInt32Key??fixedParent.LogicalAlternateKey(catalog,target))?.LogicalType=="int32";
-        usesListPageScope|=(exactTreeProject||exactInt32Project)&&foreign.ControlKind=="List";
+            ((fixedParent.StoredCrossInt32Key??fixedParent.LogicalAlternateKey(catalog,target))?.LogicalType is "int32" or "string"||
+                GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page));
+        usesListPageScope|=(exactTreeProject||exactCrossProject)&&foreign.ControlKind=="List";
         var sourceParent=sourcePage is not null&&usesListPageScope
             ?fixedParent?.SingleSource(catalog,owner,foreign,sourcePage)
             :fixedParent?.SingleSource(catalog,owner,foreign);
@@ -515,7 +516,7 @@ public static class GlobalSingleRelationTarget
             (GlobalCrossTableTarget.IsProjectSinglePage(target,page,condition)||
                 target.IsRongyu==1&&fixedParent is {SelfTreeBusinessParent:true});
         if(projectParent)RequireProjectParentPage(catalog,target,page);
-        else if(projectSelectionPage&&!listParent&&fixedParent is not {SelfTreeBusinessParent:true}&&!exactInt32Project)
+        else if(projectSelectionPage&&!listParent&&fixedParent is not {SelfTreeBusinessParent:true}&&!exactCrossProject)
             GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,target,page,projectListPage,joinedFields);
         else if(listParent&&fixedParent is not {Logical:false})
             throw new NotSupportedException("原下拉字典的父范围必须绑定实际物理父记录。");
@@ -570,7 +571,7 @@ public static class GlobalSingleRelationTarget
         {
             var column=expanded.Single(item=>item.ColumnName==field);
             if(Scalar(column)||joinedFields.Contains(field)||storedFilters?.Contains(field)==true||
-                (fixedParent is {SelfTreeBusinessParent:true}||exactInt32Project)&&fixedParent!.HasTarget(column.Id))continue;
+                (fixedParent is {SelfTreeBusinessParent:true}||exactCrossProject)&&fixedParent!.HasTarget(column.Id))continue;
             if(!ExactDataManageValues.IsSensitiveField(field)&&
                 (scopedSelfTree&&CascadeTreeStorageColumns.IsLogicalNameField(target,expanded,field)||
                     scopedCrossTable&&CrossTableStorageColumns.IsLogicalPathField(target,expanded,field)))continue;
@@ -586,7 +587,7 @@ public static class GlobalSingleRelationTarget
             condition.Terms.Count==0&&string.IsNullOrWhiteSpace(Value("whereSql"))&&
             targetColumns.Any(column=>column.ColumnName=="yz_project_id");
         // 物理常量已通过实际发布页和字段证明。普通冗余来源同样使用此范围执行保存和名称维护。
-        var fixedSelectionPage=projectSelectionPage||exactInt32Project||listParent||unfilteredStoredSelection||scopedExactProject&&selectPage||cacheControl&&owner.IsRongyu==1&&selectPage&&
+        var fixedSelectionPage=projectSelectionPage||exactCrossProject||listParent||unfilteredStoredSelection||scopedExactProject&&selectPage||cacheControl&&owner.IsRongyu==1&&selectPage&&
             condition.Terms.Count>0&&condition.Variables.Count==0&&
             (globalOwner||!exactSingle&&!scopedCrossTable&&!scopedSelfTree);
         // 实时按实际页证明表和名称。冻结的物理副本仍需跨所有入口使用同一范围。
@@ -636,7 +637,7 @@ public static class GlobalSingleRelationTarget
         var usesSelectionPageScope=foreign.ControlKind=="SelectPage"&&(independentPages||pageId!=baseline||realtimeNameOverride);
         var plan=new GlobalSingleRelationPlan(page,name){ScopedSelfTree=scopedSelfTree,ScopedCrossTable=scopedCrossTable,
             ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,
-            ProjectSelectionPage=projectSelectionPage||exactListProject||exactInt32Project||usesSelectionPageScope&&exactSingle&&
+            ProjectSelectionPage=projectSelectionPage||exactListProject||exactCrossProject||usesSelectionPageScope&&exactSingle&&
                 GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page),
             FixedPhysicalConstantPage=!exactSingle&&condition.Terms.Count>0&&condition.Variables.Count==0&&
                 condition.Fields.All(field=>Scalar(expanded.Single(column=>column.ColumnName==field))),
@@ -644,7 +645,7 @@ public static class GlobalSingleRelationTarget
             CacheControl=control,NestedCacheScope=nestedScope||crossName is not null||cachedCrossOverride,
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
             FixedListPage=fixedListPage||exactListProject||foreign.ControlKind=="List"&&
-                (exactInt32Project||cachedCrossOverride||scopedExactProject||realtimeNameOverride),
+                (exactCrossProject||cachedCrossOverride||scopedExactProject||realtimeNameOverride),
             UsesSelectionPageScope=usesSelectionPageScope};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))

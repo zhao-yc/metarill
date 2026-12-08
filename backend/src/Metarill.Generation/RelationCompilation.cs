@@ -265,9 +265,9 @@ internal static class RelationCompilation
                 CrossTableReadCompilation.TextSourceParent(model,owner,page) is not null)
             {
                 sharedTextParent=textParent??SharedRedundantParentCompilation.CommonTextParent(model,owner,page,target,targetPage,
-                    allowSparseTarget:true,allowCompoundSource:true)??
+                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:exactGlobalDictionary)??
                     NonRedundantCrossParentCompilation.CommonTextParent(model,owner,page,target,targetPage,
-                        allowStoredTarget:true,allowCompoundSource:true);
+                        allowStoredTarget:true,allowGlobalTarget:exactGlobalDictionary,allowCompoundSource:true);
                 // 非冗余字典的联接名称交由实际发布页的固定投影证明，父键仍使用两页共同的文本业务键。
                 var nameStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source).Kind(name.Source);
                 if(sharedTextParent is null||binding.Declared||scopes.Any(scope=>scope.Source=="parent"&&scope.Column!=sharedTextParent&&
@@ -276,9 +276,14 @@ internal static class RelationCompilation
                     name.Type!="string?"&&!typedName||
                     target.Source.IsRongyu!=0&&(FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                         ExactDataManageCompilation.Declared(targetPage)&&
-                        !ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(model.Catalog,target.Source,targetPage.Source,source.Source.ControlKind)))
+                        !ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(model.Catalog,target.Source,targetPage.Source,source.Source.ControlKind)&&
+                        !(exactGlobalDictionary&&GlobalCrossTableTarget.HasExactStoredTextParent(model.Catalog,target.Source,targetPage.Source))))
                     throw new NotSupportedException("关联目标与来源共用实体时，必须证明其父键也使用同一文本业务键。");
-                if(target.Source.IsRongyu==1)fixedParent=null;
+                if(target.Source.IsRongyu==1)
+                {
+                    // 全局精确字典的回显和维护必须随包保留实际发布父字段。
+                    if(!exactGlobalDictionary)fixedParent=null;
+                }
                 // 非冗余字典的页条件、控件逻辑条件和精确匹配字段沿同一个已发布父计划验证。
                 else if(fixedParent is not {Logical:true}||!fixedParent.HasTarget(sharedTextParent.Source.Id,logicalOnly:true))
                     throw new NotSupportedException("关联目标的文本父键必须沿目标页实际级联路径读取。");
@@ -436,7 +441,8 @@ internal static class RelationCompilation
                     : null,
                 ListPageOverride = listPageOverride,
                 SelectionPageOverride = globalSelectionPageOverride,
-                ScopedStoredSingle = storedInt32Parent||sharedTextParent is null&&(scopedStoredList||scopedStoredSelection||
+                ScopedStoredSingle = storedInt32Parent||exactGlobalDictionary&&sharedTextParent is not null&&target.Source.IsRongyu==1||
+                    sharedTextParent is null&&(scopedStoredList||scopedStoredSelection||
                     sharedTree is not null&&target.Source.IsRongyu==1),
                 SharedTextParent = sharedTextParent,
                 SharedInt32CrossParent = sharedInt32CrossParent,

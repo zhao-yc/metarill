@@ -238,6 +238,8 @@ public static partial class MySqlNonRedundantReadCompiler
         if(table.IsRongyu==0&&!exactSingleCandidate&&pageType!="2"&&GlobalCrossTableTarget.SingleParent(catalog,table,page) is not null)
             return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
                 rootAlias:rootAlias,aliasPrefix:aliasPrefix,accountParentPageType:pageType,singleTargets:singleTargets);
+        var candidatePaths=storedInt32Paths.Count>0||!exactSingleCandidate?storedInt32Paths:
+            GlobalStoredTextSinglePaths(catalog,table,page);
         // 冗余单值候选绑定实际发布页的项目和账号条件，回显及 Excel 共用该范围。
         var storedSingle=table.IsRongyu==1&&!exactSingleCandidate&&!deferCascadeNames&&
             (pageType=="1"||GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true)||
@@ -246,7 +248,7 @@ public static partial class MySqlNonRedundantReadCompiler
             deferCascadeNames:deferCascadeNames,exactSingleCandidate:exactSingleCandidate,
             accountPhysicalCandidate:storedSingle||storedCascadeDictionary||storedInt32Parent is not null,
             globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table),storedMultiParent:storedInt32Parent,
-            candidateParents:storedInt32Paths)
+            candidateParents:candidatePaths)
         {
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
             UseStoredGlobalParent=useStoredGlobalParent,
@@ -1499,12 +1501,15 @@ public static partial class MySqlNonRedundantReadCompiler
                     allowStoredConditionCaches:allowStoredConditionCaches);
             if(crossNameTargetPage is not null)
                 crossNameSourcePages[alias]=crossNameTargetPage;
-            if(accountParent is {Logical:false,StoredCrossInt32Key:not null}&&sourceParent is not null&&publishedPage is not null&&
-                parentBinding is {LogicalPages.Count:>0})
+            if(accountParent is {Logical:false}&&sourceParent is not null&&publishedPage is not null&&
+                parentBinding is {LogicalPages.Count:>0}&&(accountParent.StoredCrossInt32Key is not null||
+                    IsExactGlobalStoredBusinessParent(target,publishedPage,accountParent)))
             {
-                // 实时名称继续使用来源行已验证的 INT 业务祖先，目标页须证明相同发布路径。
-                if(!UsesSharedStoredBusinessParent(ownerTable,parentBinding,target,publishedPage,accountParent,int32Key:true))
-                    throw new InvalidOperationException("冗余字典缺少与来源共同发布的 INT 父范围。");
+                // 实时名称继续使用来源行已验证的业务祖先，目标页须证明相同发布路径和键类型。
+                var int32Key=accountParent.StoredCrossInt32Key is not null;
+                if(!UsesSharedStoredBusinessParent(ownerTable,parentBinding,target,publishedPage,accountParent,int32Key))
+                    throw new InvalidOperationException(int32Key?"冗余字典缺少与来源共同发布的 INT 父范围。":
+                        "冗余字典缺少与来源共同发布的文本父范围。");
                 var parents=accountParent.AdditionalTargets.Prepend(accountParent)
                     .Select(parent=>PhysicalBusinessParentMatch(target,alias,parent.Target,sourceParent));
                 scope=string.Join(" AND ",new[]{scope}.Concat(parents).Where(part=>part.Length>0));

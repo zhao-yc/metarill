@@ -32,6 +32,23 @@ public static partial class MySqlNonRedundantReadCompiler
         return scope;
     }
 
+    /// <summary>全局精确单值候选使用发布页实际保存的文本业务父路径。</summary>
+    private static IReadOnlyList<RedundantSharedParentPlan> GlobalStoredTextSinglePaths(
+        MetadataCatalog catalog,TableMetadata target,PageMetadata page)
+    {
+        if(!GlobalCrossTableTarget.DeclaresExactSingle(target,page)||
+            !GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page)||
+            GlobalCrossTableTarget.ExactSingleParent(catalog,target,page) is not {Logical:false,Global:false} parent)
+            return [];
+        var plans=RedundantSharedParents.Compile(catalog,target.Id,page.Id);
+        var fields=parent.AdditionalTargets.Prepend(parent);
+        var paths=fields.Select(scope=>plans.GetValueOrDefault(scope.Target.Id)).ToArray();
+        if(paths.Any(path=>path?.Levels[^1] is not {TextKey:true} ancestor||ancestor.TableId!=parent.Parent.Id)||
+            paths.Select(path=>RedundantSharedParents.Identity(path!)).Distinct(StringComparer.Ordinal).Count()!=1)
+            throw new NotSupportedException("全局冗余字典的实际文本父路径不一致。");
+        return paths.OfType<RedundantSharedParentPlan>().ToArray();
+    }
+
     /// <summary>冗余字典只从实际发布页取得物理业务父范围，控件不能改绑其它层位。</summary>
     private static MultiTargetParentScope? StoredCrossDictionaryParent(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
         FixedConditionPlan condition,FixedConditionPlan? control,bool allowTextKey,bool allowGlobalParent=false)
@@ -263,11 +280,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     :ProjectStoredListParent(source,relation,target,page,pageCondition,control);
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
-            var globalStoredInt32=parent is {Global:false,StoredCrossInt32Key:not null}&&
-                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
+            var globalStoredBusiness=IsExactGlobalStoredBusinessParent(target,page,parent);
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
                 global&&GlobalCrossTableTarget.DeclaresExactSingle(target,page)&&
-                (relation.ControlKind=="List"||parent is {SelfTreeBusinessParent:true}||globalStoredInt32)&&
+                (relation.ControlKind=="List"||parent is {SelfTreeBusinessParent:true}||globalStoredBusiness)&&
                 GlobalSingleRelationTarget.Require(catalog,source,relation,target,sourcePage).Page.Id==page.Id;
             if (parent is {Logical:true} || (parent is null)!=(sourceParentId is null) ||
                 !physicalExact&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0)
@@ -282,15 +298,16 @@ public static partial class MySqlNonRedundantReadCompiler
                 CrossTableStorageColumns.DeclaresStoredInt32Key(catalog,target,parent.Target);
             var sharedTextParent=false;
             var sharedInt32Parent=false;
-            if(parent is not null&&parentSource is {LogicalPages.Count:>0}&&(!global||globalStoredInt32))
+            if(parent is not null&&parentSource is {LogicalPages.Count:>0}&&(!global||globalStoredBusiness))
             {
-                sharedTextParent=!storedInt32Parent&&!global&&UsesSharedStoredBusinessParent(source,parentSource,target,page,parent);
+                sharedTextParent=!storedInt32Parent&&UsesSharedStoredBusinessParent(source,parentSource,target,page,parent);
                 if(!sharedTextParent&&!parent.Global)
                     sharedInt32Parent=UsesSharedStoredBusinessParent(source,parentSource,target,page,parent,int32Key:true);
             }
             if(storedInt32Parent&&!sharedInt32Parent)
                 throw new InvalidOperationException("冗余字典缺少与来源共同发布的 INT 父范围。");
-            if(!global&&parent is {Global:true}&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target)&&!sharedTextParent)
+            if(parent is not null&&(!global&&parent.Global||globalStoredBusiness)&&
+                CrossTableStorageColumns.DeclaresStoredTextKey(catalog,target,parent.Target)&&!sharedTextParent)
                 throw new InvalidOperationException("冗余字典的全局文本父必须沿同一实际发布路径读取。");
             // 实时回显只继承实际同父字典页已证明的物理副本条件。
             var storedFilters=parent is {SelfTreeBusinessParent:true}
@@ -367,6 +384,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 return targetAlias+"."+Q(field);
             }
         }
+
+        /// <summary>全局精确字典的物理父字段须由实际发布的项目条件和级联业务键证明。</summary>
+        private bool IsExactGlobalStoredBusinessParent(TableMetadata table,PageMetadata page,MultiTargetParentScope? parent)=>
+            parent is {Logical:false,Global:false}&&GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,table,page)&&
+            (parent.StoredCrossInt32Key is not null||GlobalCrossTableTarget.HasExactStoredTextParent(catalog,table,page));
 
         /// <summary>来源祖先已验证，按实际业务键比较目标的持久父字段并保留查询依赖。</summary>
         private string PhysicalBusinessParentMatch(TableMetadata target,string alias,ColumnMetadata field,string sourceParent)
