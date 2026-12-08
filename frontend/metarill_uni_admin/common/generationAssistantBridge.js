@@ -39,7 +39,7 @@ function pending(uni) {
   (item.action === singlePage ? typeof item.configPageId === 'string' && objectId.test(item.configPageId) : item.configPageId == null) &&
   (item.action === tablePages ? typeof item.configTableId === 'string' && objectId.test(item.configTableId) : item.configTableId == null)).slice(-20) : []
 }
-/** 原请求UUID先落本机，网络结果未知时只查询状态，不自动重发原GET。 */
+/** 原请求编号先落本机，网络结果未知时按原编号查询回执。 */
 function save(uni, task) {
  const values = pending(uni).filter(item => item.requestId !== task.requestId)
  values.push(task)
@@ -77,12 +77,18 @@ function validate(view, task) {
 /** 每个页面实例保留自己的轮询；离开/切换身份立即阻断迟到提示，回到首页可恢复已登记UUID。 */
 export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent, schedule = setTimeout, cancelSchedule = clearTimeout, newRequestId = requestId }) {
  let stopped = false; const timers = new Set(); const watching = new Map()
+ const starting = new Set()
  const current = () => !stopped && isCurrent() && /^[1-9][0-9]*$/.test(projectId)
  const error = message => { if (current()) yzp.showErrorModal(message) }
  const modal = content => { if (current()) uni.showModal({ title: '本地生成助手', content, showCancel: false }) }
  const call = (url, header, original) => new Promise((resolve,reject) => {
-  if (!current()) { reject(new Error('当前项目已变化')); return }
-  yzp.request({ url, method: original ? 'POST' : 'GET', ...(original?.data ? { data: original.data } : {}), header, sendSessionId: true, showError: false, showLoading: false, isCurrent: current,
+  const notStarted = message => {
+   const failure = new Error(message)
+   failure.rejectedBeforeQueue = true
+   reject(failure)
+  }
+  if (!current()) { notStarted('当前项目已变化'); return }
+  const transport = yzp.request({ url, method: original ? 'POST' : 'GET', ...(original?.data ? { data: original.data } : {}), header, sendSessionId: true, showError: false, showLoading: false, isCurrent: current,
    success: response => {
     if (!current()) return;
     if (response.code === 200) { resolve(response.data); return; }
@@ -90,7 +96,10 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
     failure.rejectedBeforeQueue = response.code === 500 && response.map?.generationRejectedBeforeQueue === true;
     reject(failure);
    },
-   fail: () => reject(new Error('网络结果未知，原任务编号已保留；返回首页仅查询，不重发动作')) })
+   fail: () => reject(new Error('网络结果未知，原任务编号已保留；返回首页仅查询，不重发动作')),
+   complete: () => reject(new Error('未收到助手完整回执')) })
+  // 登录检查在传输创建前退出时，既没有任务句柄也没有回调。
+  if (!transport) notStarted('请求未发起')
  })
  /** 状态查询只有固定UUID路径；预览和依赖提示不能复用普通生成成功处理器。 */
  async function watch(task, initial = null, inContext = current) {
@@ -159,11 +168,20 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
  async function start(action, original = null) {
   const inContext = () => current() && (typeof original?.isCurrent !== 'function' || original.isCurrent());
   if (!inContext()) return;
+  let activeKey = null
   try {
    const scoped = action === singlePage || action === tablePages
    if (!knownAction(action) || (!scoped && original)) throw new Error('生成动作无效')
    const selectedId = scoped ? getOriginalGenerationId(original, action) : null
    if (scoped && !objectId.test(selectedId || '')) throw new Error('生成代码需要当前页面或表的有效标识')
+   const scopeKey = action + ':' + (selectedId ?? '')
+   if (starting.has(scopeKey)) return
+   const originalTask = () => pending(uni).find(item => item.projectId === projectId && item.action === action &&
+    (item.configPageId ?? item.configTableId ?? null) === selectedId)
+   const existing = originalTask()
+   if (existing) { await watch(existing, null, inContext); return }
+   starting.add(scopeKey)
+   activeKey = scopeKey
    // 选择助手期间对象可能发生变化，提前固定原点击标识和实际按钮。
    const scopedPost = original ? {
     url: original.url,
@@ -177,6 +195,9 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
    let binding = bindings[0]
    if (bindings.length > 1) { const index = await new Promise(resolve => uni.showActionSheet({ itemList: bindings.map(item => item.rootNamespace + ' · ' + item.bindingId.slice(0,8) + (item.mode === 'preview' ? '（只预览）' : '（允许写入）')), success: value => resolve(value.tapIndex), fail: () => resolve(-1) })); if (!Number.isInteger(index) || !bindings[index]) return; binding = bindings[index] }
    if (!inContext()) return
+   // 助手选择期间另一页面可能已提交同一动作，先接着查它的原编号。
+   const submitted = originalTask()
+   if (submitted) { await watch(submitted, null, inContext); return }
    const task = { requestId: newRequestId(), bindingId: binding.bindingId, projectId, action,
     mode: binding.mode === 'apply' && binding.allowedActions.includes(action === tablePages ? singlePage : action) ? 'apply' : 'preview',
     ...(scoped ? action === tablePages ? { configTableId: selectedId } : { configPageId: selectedId } : {}) }
@@ -186,7 +207,7 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
    try { view = await call(scopedPost ? scopedPost.url : generationAssistantActions[action],{ 'X-Yzp-Agent-Request-Id':task.requestId,'X-Yzp-Agent-Confirm':'true','X-Metarill-Assistant-Binding':task.bindingId },scopedPost) }
    catch (failure) {
     if (failure.rejectedBeforeQueue) {
-     // 服务端确认原编号没有任务，无需在离开页面后恢复查询。
+     // 确认未发起传输或服务端明确未入队后，才释放原编号供下次确认。
      remove(uni, task);
      if (inContext()) error(failure.message);
      return;
@@ -200,6 +221,7 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
    if (inContext() && view?.status === 'queued') uni.showToast({title:'已排队，等待本机助手',icon:'none'})
    await watch(task, view, inContext)
   } catch (failure) { if (inContext()) error(failure.message) }
+  finally { if (activeKey !== null) starting.delete(activeKey) }
  }
  return { start, resume: (include = () => true) => { for (const task of pending(uni).filter(item => item.projectId === projectId && include(item))) watch(task) }, stop: () => { stopped=true; for (const timer of timers) cancelSchedule(timer); timers.clear(); watching.clear() } }
 }

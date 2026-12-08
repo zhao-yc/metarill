@@ -329,3 +329,120 @@ test('首页接管离开详情后仍在途的助手任务，旧轮询不能回�
  assert.equal(f.toasts.filter(item=>item.icon==='success').length,1)
  assert.equal(f.requests.filter(item=>item.method==='POST').length,1)
 })
+
+test('生成提交未发起时释放当前操作，允许再次确认', async () => {
+ const f = fixture()
+ const action = 'generate-all-page'
+ let canSubmit = false
+ f.yzp.request = options => {
+  f.requests.push(options)
+  return options.url !== generationAssistantActions[action] || canSubmit ? { abort() {} } : undefined
+ }
+ let finished = false
+ const first = f.helper.start(action).then(() => { finished = true })
+ f.bindings()
+ await turn()
+ assert.equal(finished, true)
+ assert.match(f.errors.at(-1), /请求未发起/)
+ assert.deepEqual(f.storage['metarill-generation-pending-v1'], [])
+ await first
+
+ canSubmit = true
+ const second = f.helper.start(action)
+ f.bindings()
+ await turn()
+ const sent = f.requests.at(-1)
+ sent.success({code:200, data:view(action, 'applied')})
+ sent.complete()
+ await second
+ assert.equal(f.toasts.filter(item => item.icon === 'success').length, 1)
+})
+
+test('仅收到 complete 或状态请求未发起时保留原任务，重回首页只查询', async () => {
+ const f = fixture()
+ const action = 'generate-all-page'
+ const statusUrl = '/admin/sys/generation-assistant/requests/' + id
+ let canRead = false
+ f.yzp.request = options => {
+  f.requests.push(options)
+  return options.url !== statusUrl || canRead ? { abort() {} } : undefined
+ }
+ const start = f.helper.start(action)
+ f.bindings()
+ await turn()
+ assert.equal(typeof f.requests.at(-1).complete, 'function')
+ f.requests.at(-1).complete()
+ await turn()
+ assert.equal(f.requests.at(-1).url, statusUrl)
+ assert.equal(f.storage['metarill-generation-pending-v1'][0].requestId, id)
+ await start
+
+ canRead = true
+ f.helper.resume()
+ assert.equal(f.requests.at(-1).url, statusUrl)
+ f.requests.at(-1).success({code:200, data:view(action, 'applied')})
+ await turn()
+ assert.equal(f.requests.filter(request => request.url === generationAssistantActions[action]).length, 1)
+ assert.equal(f.toasts.filter(item => item.icon === 'success').length, 1)
+})
+
+test('同一个表选择助手时重复确认只投递一次，回执未知时复用原编号', async () => {
+ const f = fixture()
+ const action = 'generate-table-pages'
+ const table = '9007199254740993'
+ const original = { method: 'POST', url: '/admin/custom/config_table/generate_all?id=' + table }
+ const statusUrl = '/admin/sys/generation-assistant/table-requests/' + id
+ const first = f.helper.start(action, original)
+ const duplicate = f.helper.start(action, original)
+ assert.equal(f.requests.length, 1)
+ f.bindings()
+ await turn()
+ f.requests.at(-1).fail()
+ await turn()
+ assert.equal(f.requests.at(-1).url, statusUrl)
+ f.requests.at(-1).fail()
+ await Promise.all([first, duplicate])
+
+ // 列表及详情可重建桥接层；回查来自同一份原任务缓存。
+ const restored = createGenerationAssistantBridge(f.options)
+ const retry = restored.start(action, original)
+ assert.equal(f.requests.at(-1).url, statusUrl)
+ f.requests.at(-1).success({code:200, data:tableView(table, 'applied', ['applied'])})
+ await retry
+ assert.equal(f.requests.filter(request => request.method === 'POST').length, 1)
+ assert.equal(f.toasts.filter(item => item.icon === 'success').length, 1)
+})
+
+test('同一动作的不同页面可以各自投递，已结束页面可按原操作再次生成', async () => {
+ const f = fixture()
+ const action = 'generate-single-page'
+ const firstPage = '9007199254740993'
+ const secondPage = '9007199254740994'
+ const nextId = '33333333-3333-4333-8333-333333333333'
+ const laterId = '44444444-4444-4444-8444-444444444444'
+ const ids = [id, nextId, laterId]
+ const helper = createGenerationAssistantBridge({...f.options, newRequestId: () => ids.shift()})
+ const original = pageId => ({method:'POST', url:'/admin/custom/config_page/generate_all?id=' + pageId})
+ const start = pageId => {
+  const run = helper.start(action, original(pageId))
+  f.bindings()
+  return run
+ }
+ const first = start(firstPage)
+ await turn()
+ const firstSubmit = f.requests.at(-1)
+ const second = start(secondPage)
+ await turn()
+ const calls = f.requests.filter(request => request.method === 'POST')
+ assert.deepEqual(calls.map(request => request.header['X-Yzp-Agent-Request-Id']), [id, nextId])
+ firstSubmit.success({code:200, data:view(action, 'applied', {configPageId:firstPage})})
+ calls[1].success({code:200, data:view(action, 'applied', {configPageId:secondPage, requestId:nextId})})
+ await Promise.all([first, second])
+
+ const again = start(firstPage)
+ await turn()
+ assert.equal(f.requests.at(-1).header['X-Yzp-Agent-Request-Id'], laterId)
+ f.requests.at(-1).success({code:200, data:view(action, 'applied', {configPageId:firstPage, requestId:laterId})})
+ await again
+ assert.equal(f.toasts.filter(item => item.icon === 'success').length, 3)
+})
