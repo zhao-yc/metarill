@@ -144,7 +144,7 @@ internal static class MultiSelectCompilation
             var storedInt32Parent = functionForm
                 ? Metarill.Data.Queries.NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, targetPage.Source)
                 : target.Source.IsRongyu == 1 && !table.IsGlobal
-                    ? Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog, target.Source, targetPage.Source)
+                    ? NonRedundantCrossParentCompilation.StoredInt32Dictionary(model, target, targetPage)
                     : null;
             var changedName=!root.NameField.Equals(name.Source.ColumnName,comparison);
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
@@ -159,17 +159,18 @@ internal static class MultiSelectCompilation
             var cachePageOverride = !functionForm && table.Source.IsRongyu == 1 && pageOverride;
             var projectCrossDictionary = cachePageOverride && !table.IsGlobal && !target.IsGlobal &&
                 (target.Source.IsRongyu == 0 || target.Source.IsRongyu == 1 && !derived);
+            var globalExactOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&exactTarget is not null;
             var int32CrossDictionary = projectCrossDictionary && (storedInt32Parent is not null ||
-                target.Source.IsRongyu == 0 && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage));
+                target.Source.IsRongyu == 0 && NonRedundantCrossParentCompilation.UsesInt32Parent(model, target, targetPage)) ||
+                globalExactOverride&&storedInt32Parent is not null&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!);
             var primary = cachePageOverride ? target.Pages.SingleOrDefault(candidate => candidate.Source.Id == fixedPage) : null;
             var storedCrossName = projectCrossDictionary &&
                 (CrossTableStorageColumns.PublishesProjectMultiCrossName(model.Catalog,target.Source,targetPage.Source,name.Source.ColumnName)||
                     primary is not null&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
                         model.Catalog,target.Source,primary.Source,name.Source.ColumnName));
-            var globalExactOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&exactTarget is not null;
             var globalExactTreeParent=globalExactOverride&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!)
                 ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
-            var globalExactDictionary=globalExactTreeParent is not null||globalExactOverride&&sharedTextParent is not null;
+            var globalExactDictionary=globalExactTreeParent is not null||globalExactOverride&&(sharedTextParent is not null||int32CrossDictionary);
             var cachedDictionaryOverride = cachePageOverride &&
                 (storedProjectName || storedCrossName || globalExactDictionary ||
                     projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));

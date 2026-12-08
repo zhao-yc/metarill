@@ -549,7 +549,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 MultiNamePathPage=page,
                 ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal)
             }.Compile(outputs,dependencies);
-        var storedParent=GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,storedExactCheckbox,allowExact:exactMultiSelection);
+        // 写前匹配及 Excel 名称反查也必须装载物理祖先计划，不能只用字典父列过滤。
+        var storedInt32=GlobalStoredInt32Parent(catalog,table,page,out var storedInt32Paths,allowExact:exactMultiSelection);
+        var storedParent=storedInt32??GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,storedExactCheckbox,allowExact:exactMultiSelection);
         if(exactMultiSelection&&storedParent is null&&table.IsRongyu==1&&
             (storedExactCheckbox?GlobalCrossTableTarget.DeclaresExactPage(table,page):GlobalCrossTableTarget.DeclaresExactMulti(table,page)))
             return CompileGlobalCandidate(catalog,tableId,pageId,outputs,dependencies,
@@ -596,7 +598,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     CrossTableStorageColumns.PublishesPageField(catalog,table,page,output))).ToFrozenSet(StringComparer.Ordinal)
             :FrozenSet<string>.Empty;
         var plan=new Builder(catalog,tableId,matching:true,multiLabel:true,cascadeLabelField:field,crossTables:crossBindings,
-            scopedPhysicalCandidate:table.IsRongyu==1&&projectFixedScope,storedMultiParent:storedParent)
+            scopedPhysicalCandidate:table.IsRongyu==1&&projectFixedScope,storedMultiParent:storedParent,candidateParents:storedInt32Paths)
         {
             SelectedMultiPage=page,
             MultiCandidateParent=parent,

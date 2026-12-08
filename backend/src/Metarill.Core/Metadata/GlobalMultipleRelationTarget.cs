@@ -45,11 +45,12 @@ public static class GlobalMultipleRelationTarget
         var selected=RequireSource(catalog,owner,foreign,target,cached:true,sourcePage:sourcePage);
         if(!GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selected.Page))
             throw new NotSupportedException("全局冗余多值控件的备用字典须声明精确权限和物理项目范围。");
-        // 已存字典的父键由实际自树或跨表文本层位提供，生成和维护须继续核对完整发布路径。
+        // 已存字典的父键须来自实际自树或跨表层位，生成和维护继续核对完整发布路径。
         if(target.IsRongyu==1&&!CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,selected.Page)&&
+            GlobalCrossTableTarget.StoredCascadeInt32Parent(catalog,target,selected.Page,allowExact:true) is null&&
             MultiTargetParentScope.CompileProjectBoundGlobalSelfTreeMultiPage(
             catalog,target,selected.Page,checkbox:foreign.ControlKind=="MultiCheckBoxDatabase",allowExact:true) is null)
-            throw new NotSupportedException("全局冗余备用字典须发布实际自树或跨表文本业务父键。");
+            throw new NotSupportedException("全局冗余备用字典须发布实际自树或跨表业务父键。");
         return selected;
     }
 

@@ -1253,7 +1253,95 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
-    /// <summary>默认及备用字典都发布物理项目列、角色匹配字段和逻辑文本父键。</summary>
+    /// <summary>冗余业务页用相同的跨表 INT 祖先访问全局精确字典。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Stored_multivalue_global_dictionary_keeps_the_int32_ancestor(bool checkbox,bool alternate)
+    {
+        var catalog=AlternateCrossMultiCatalog(1,true,alternate?"OverWriteByFirstColumn":"OnlyNew",
+            alternate?"edit":"list",1,checkbox);
+        var targetId=checkbox?"84":"83";
+        var sourceField=checkbox?"706":"704";
+        ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+        if(!alternate)catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==sourceField)
+            .Extra.Remove("controlDetail");
+        var model=GenerationModel.Create(catalog,"Example.StoredGlobalInt32Dictionary");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var column=source.Columns.Single(field=>field.Source.Id==sourceField);
+        var targetPage=targetId+(alternate?"1":"0");
+        if(checkbox)
+        {
+            var result=DatabaseCheckboxCompilation.Resolve(model,source,page,column);
+            Assert.True(result.Definition is {SharedInt32CrossParent:true,ExactTarget:not null},result.Reason);
+            Assert.Equal(targetPage,result.Definition.NameTargetPage?.Source.Id);
+        }
+        else
+        {
+            var result=MultiSelectCompilation.Resolve(model,source,page,column);
+            Assert.True(result.Definition is {SharedInt32CrossParent:true,ExactTarget:not null,SameParent:true},result.Reason);
+            Assert.Equal(targetPage,result.Definition.TargetPage.Source.Id);
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var nameField=checkbox?"checkitem_names":"multiitem_names";
+        var maintenance=MixedRelationPropagationCompilation.ForModel(model);
+        Assert.Contains(nameField,maintenance.MixedSourceColumns["textrel_source"]);
+
+        var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-global-int32-exact-multiple");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            var frozen=await PublishedReadCatalog(directory,maintenanceOnly:true);
+            var owner=frozen.ConfigTables.Single(table=>table.Id=="2");
+            var target=frozen.ConfigTables.Single(table=>table.Id==targetId);
+            var foreign=frozen.ConfigColumns.Single(field=>field.Id==sourceField);
+            Assert.Equal(targetId+"0",GlobalMultipleRelationTarget.RequireCached(frozen,owner,foreign,target).Page.Id);
+            var packagedMaintenance=Metarill.Data.Relations.RelationMaintenanceCatalog.CompileWithDerivedCrossTables(
+                frozen,physical,derived,MixedRelationPropagationCompilation.Excluded(model));
+            Assert.Contains(nameField,packagedMaintenance.MixedSourceColumns["textrel_source"]);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(packagedMaintenance.GetType().GetProperty("Plans",flags)!.GetValue(packagedMaintenance));
+            var plan=plans["2"]!;
+            Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+            var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            var expression=Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,[nameField]));
+            Assert.Contains("b.`country_id`",expression);
+            Assert.Contains("multi_value.`country_id`",expression);
+            Assert.Contains("multi_value.`yz_project_id`",expression);
+            Assert.Contains("multi_value.`option_stage`",expression);
+
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains(checkbox?$"RequirePagePermission(\"{targetPage}\",\"list\")":
+                $"RequirePagePermission(\"{targetPage}\", \"list\")",service);
+            Assert.Contains($"ResolveExactDataManage(\"{targetPage}\", \"list\", \"real_name\")",service);
+            Assert.Contains(checkbox?"int.Parse(parentId!,CultureInfo.InvariantCulture)":
+                "int.Parse(targetParentId!, CultureInfo.InvariantCulture)",service);
+            Assert.Contains(checkbox?"ImportCheckbox201_706Async":"ImportMulti201_704Async",service);
+            Assert.Equal(alternate,service.Contains("PageImportError.MissingOverwriteKey",StringComparison.Ordinal));
+            Assert.Contains("Export201Async",service);
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+        if(!alternate)return;
+
+        // 相同表和祖先键仍要求备用页保留默认字典的固定过滤条件。
+        var dictionary=catalog.ConfigPages.Single(candidate=>candidate.Id==targetPage);
+        dictionary.WhereSql=dictionary.WhereSql.Replace("option_stage=01","option_stage=2",StringComparison.Ordinal);
+        var mismatch=GenerationModel.Create(catalog,model.Namespace);
+        var mismatchSource=mismatch.Tables.Single(table=>table.Source.Id=="2");
+        var mismatchColumn=mismatchSource.Columns.Single(field=>field.Source.Id==sourceField);
+        var mismatchPage=Assert.Single(mismatchSource.Pages);
+        if(checkbox)Assert.Null(DatabaseCheckboxCompilation.Resolve(mismatch,mismatchSource,mismatchPage,mismatchColumn).Definition);
+        else Assert.Null(MultiSelectCompilation.Resolve(mismatch,mismatchSource,mismatchPage,mismatchColumn).Definition);
+    }
+
+    /// <summary>默认及备用字典都发布物理项目列、角色匹配字段和实际业务父键。</summary>
     private static void ConfigureProjectGlobalExactMultiDictionary(MetadataCatalog catalog,string targetId="83")
     {
         catalog.ConfigTables.Single(table=>table.Id==targetId).Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");

@@ -476,7 +476,11 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var sparseCrossKey=source.IsRongyu==1&&(projectSingleSource||projectMultiSource)&&
             Logical&&targetTable is {IsRongyu:0}&&LogicalAlternateKey(catalog,targetTable) is {LogicalType:"int32"} alternate
             ?alternate:null;
-        var storedCrossParent=source.IsRongyu==1&&(projectSingleSource||projectMultiSource)
+        // 全局字典的 INT 祖先已从发布页取得；普通冗余来源还须逐页核对存储槽。
+        var globalStoredMultiSource=!Global&&!Logical&&globalDictionary&&targetTable is {IsRongyu:1}&&
+            !GlobalCrossTableTarget.Declared(source)&&source.YzProjectId==catalog.YzProjectId&&
+            StoredCrossInt32Key is not null&&relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase");
+        var storedCrossParent=source.IsRongyu==1&&(projectSingleSource||projectMultiSource||globalStoredMultiSource)
             ?StoredCrossInt32Key??sparseCrossKey:null;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
             (sourcePageId is null||page.Id==sourcePageId)).ToArray();

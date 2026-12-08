@@ -340,7 +340,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 sourcePage is not null&&selectedScope is not null
                 ?MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,selectedScope)
                 :null;
-            var storedInt32Parent=selectedScope is null?null:ProjectStoredInt32Parent(catalog,target,selectedScope,control:control);
+            var storedInt32Parent=storedParent is {StoredCrossInt32Key:not null}?storedParent:
+                selectedScope is null?null:ProjectStoredInt32Parent(catalog,target,selectedScope,control:control);
             var pageParent=storedInt32Parent??fixedParent?.Target??formPageParent??(selectedScope is null?null:MultiParent(catalog,selectedScope,checkbox));
             var selfTreeParent=pageParent is {Logical:false}&&selectedScope is not null&&
                 MultiTargetParentScope.PhysicalSelfTreeKey(catalog,target,pageParent.Target,pageParent.Parent,selectedScope) is not null;

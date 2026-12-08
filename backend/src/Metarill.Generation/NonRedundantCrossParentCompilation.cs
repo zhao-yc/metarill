@@ -42,16 +42,24 @@ internal static class NonRedundantCrossParentCompilation
         return path is {Level.Int32Key:true}?path:null;
     }
 
+    /// <summary>普通冗余字典接受项目内发布页及明确绑定物理项目的全局精确页。</summary>
+    internal static MultiTargetParentScope? StoredInt32Dictionary(GenerationModel model,TableModel target,PageModel page)=>
+        target.IsGlobal
+            ?GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,page.Source)
+                ?GlobalCrossTableTarget.StoredCascadeInt32Parent(model.Catalog,target.Source,page.Source,allowExact:true):null
+            :Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,page.Source);
+
     /// <summary>同表不同业务键或发布路径不能共用页面父参数。</summary>
     internal static bool SharesInt32Parent(GenerationModel model,TableModel source,PageModel sourcePage,
         TableModel target,PageModel targetPage)
     {
+        if(source.IsGlobal||target.IsGlobal&&StoredInt32Dictionary(model,target,targetPage) is null)return false;
         var sourceIdentity=Identity(source,sourcePage);
         return sourceIdentity is not null&&sourceIdentity==Identity(target,targetPage);
 
         string? Identity(TableModel table,PageModel page)
         {
-            if(table.Source.IsRongyu is not (0 or 1)||table.IsGlobal||table.Source.YzProjectId!=model.Catalog.YzProjectId||
+            if(table.Source.IsRongyu is not (0 or 1)||table.Source.YzProjectId!=model.Catalog.YzProjectId||
                 page.Source.YzProjectId!=model.Catalog.YzProjectId)return null;
             var fields=page.Scopes.Where(scope=>scope.Source=="parent")
                 .Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id);

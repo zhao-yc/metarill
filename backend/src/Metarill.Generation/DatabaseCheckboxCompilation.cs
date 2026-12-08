@@ -342,24 +342,26 @@ internal static class DatabaseCheckboxCompilation
                     allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalTarget:true,allowCompoundSource:true);
+            var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
+                ?NonRedundantCrossParentCompilation.StoredInt32Dictionary(model,target,namePage):null;
             // 两个实际发布页分别证明与来源共用的父路径，表级页继续负责缓存和传播。
             if(cachedGlobalPageOverride&&(exactTarget is null||defaultGlobalPage is null||namePage is null||
                 !MultiSelectCompilation.EquivalentCacheDictionary(model,target,defaultGlobalPage,namePage,name,
                     baseline.WhereSql,definition.WhereSql,exactTarget)||
                 (sharedSelfTreeParent
                     ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,defaultGlobalPage,checkbox:true) is null
-                    :sharedTextParent is null||SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
-                        allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)!=sharedTextParent)))
+                    :storedInt32Parent is not null
+                        ?!NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,defaultGlobalPage)
+                        :sharedTextParent is null||SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,defaultGlobalPage,
+                            allowSparseTarget:true,allowCompoundSource:true,allowGlobalExactTarget:true)!=sharedTextParent)))
                 return Gap("冗余复选要求备用字典发布同一名称、同一父键及相同范围。");
-            var storedInt32Parent=!functionForm&&target.Source.IsRongyu==1&&!table.IsGlobal&&namePage is not null
-                ?Metarill.Data.Queries.NonRedundantReads.CompileProjectStoredInt32Parent(model.Catalog,target.Source,namePage.Source):null;
             var functionStoredParent = functionForm && namePage is not null
                 ? Metarill.Data.Queries.NonRedundantReads.CompileFunctionStoredInt32Parent(model.Catalog, target.Source, namePage.Source)
                 : null;
             var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
                 NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
-            if(storedInt32Parent is not null&&(!sharedInt32CrossParent||explicitPage!=fixedPage||derived||
+            if(storedInt32Parent is not null&&(!sharedInt32CrossParent||explicitPage!=fixedPage&&!cachedGlobalPageOverride||derived||
                 FixedPageConditionCompilation.HasLogicalFields(namePage!)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余复选字典必须与来源共用实际发布的 INT 父键和物理候选范围。");
@@ -519,7 +521,7 @@ internal static class DatabaseCheckboxCompilation
             var controlRead=realtimeRead&&(conditions is not null||
                 scopes.Any(scope=>scope.Source=="parent"||target.IsGlobal&&scope.Source=="project"));
             // 固定页的项目条件进入候选、写和 Excel，实时名称已从实际发布页读取该条件。
-            if(storedIdentityPage||target.IsGlobal&&(sharedSelfTreeParent||
+            if(storedIdentityPage||target.IsGlobal&&(sharedSelfTreeParent||storedInt32Parent is not null||
                 target.Source.IsRongyu==1&&sharedTextParent is not null))
                 scopes=scopes.Concat(publishedGlobalPage!.Scopes)
                     .DistinctBy(scope=>(scope.Column.Source.Id,scope.Source)).ToArray();
@@ -556,8 +558,9 @@ internal static class DatabaseCheckboxCompilation
             var pageHasParent=logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true;
             if(sharedInt32CrossParent&&(storedInt32Parent is null
                 ?!pageHasParent||physicalParents.Any(scope=>!PublishedLogicalParent(scope.Column)||!logicalPage!.Scopes.Contains(scope))
-                :physicalPage is null||physicalParents.Any(scope=>!storedInt32Parent.HasTarget(scope.Column.Source.Id)||
-                    !physicalPage.Scopes.Contains(scope))))
+                :physicalPage is null&&!target.IsGlobal||physicalParents.Length==0||
+                    physicalParents.Any(scope=>!storedInt32Parent.HasTarget(scope.Column.Source.Id)||
+                    !namePage!.Scopes.Contains(scope))))
                 return Gap("复选目标必须沿用字典页共同发布的跨表 INT 父范围。");
             var independentDictionary=physicalParents.Length==0&&!pageHasParent&&
                 namePage?.Scopes.Any(scope=>scope.Source=="parent")!=true;
