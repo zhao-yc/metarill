@@ -23,6 +23,9 @@ public sealed class DerivedRelationsFreshCatalogTests
     internal static MetadataCatalog Catalog(bool automatic)
     {
         var c=DerivedCheckboxNamesTests.Catalog("derived_fresh",automatic);if(automatic){var defaults=c.ConfigColumns.Single(column=>column.Id=="25");using var parsed=JsonDocument.Parse(defaults.DefaultValue);defaults.DefaultValue=JsonSerializer.Serialize(parsed.RootElement,new JsonSerializerOptions{WriteIndented=true,NewLine="\n"});}var target=c.ConfigPages.Single(page=>page.Id=="301");target.WhereSql+=" AND segment=1 AND status=1";
+        // 原复选筛选从同行表单取 segment，来源页也要显式提供标量筛选。
+        var segmentFilter = c.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "28");
+        segmentFilter.Extra["isInFilter"] = JsonSerializer.SerializeToElement(1);
         foreach(var (id,type) in new[]{("303",1),("304",0)})
         {
             var clonePage=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(target))!;clonePage.Id=id;clonePage.Extra["type"]=JsonSerializer.SerializeToElement(type);c.ConfigPages.Add(clonePage);
