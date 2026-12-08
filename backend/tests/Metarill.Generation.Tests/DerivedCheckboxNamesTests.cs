@@ -167,6 +167,7 @@ public sealed class DerivedCheckboxNamesTests
         source.ControlDetail=JsonSerializer.Serialize(new{tableId="3",pageId=global?null:"301",nameField="name",whereSql});
         var sourceField=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==source.Id);
         sourceField.IsShow=sourceField.IsEdit=1;
+        PublishSegmentFilter(catalog);
         catalog.ConfigColumns.Add(new(){Id="3005",ConfigTableId="3",ColumnName="sheet_status",LogicalType="int32"});
         var published=catalog.ConfigPages.Single(page=>page.Id=="301");
         published.WhereSql=global?"sheet_status=41":published.WhereSql+" AND sheet_status=41";
@@ -192,7 +193,10 @@ public sealed class DerivedCheckboxNamesTests
         Assert.True(resolution.Definition is not null,resolution.Reason);
         var checkbox=resolution.Definition;
         if(exact.Length>0)Assert.Equal("scope_code",Assert.IsType<ExactDataManageModel>(checkbox.ExactTarget).Column.Source.ColumnName);
-        Assert.Equal("301",checkbox.PhysicalTargetPage!.Source.Id);
+        var readPage = global ? checkbox.GlobalPage : checkbox.PhysicalTargetPage;
+        Assert.NotNull(readPage);
+        Assert.Equal("301",readPage.Source.Id);
+        var pageCondition = global ? "CheckboxGlobalCondition201_25" : "CheckboxTargetCondition201_25";
         Assert.Equal("sheet_status",checkbox.Order[0].Column.Source.ColumnName);
         Assert.True(checkbox.Order[0].Descending);
         Assert.Contains(checkbox.Scopes,scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName=="parent_id");
@@ -208,7 +212,7 @@ public sealed class DerivedCheckboxNamesTests
             Assert.Contains(read+"201_25Async(request.ParentId,actor,form",code);
             Assert.Contains(read+"201_25Async(entity.ParentId",code);
             Assert.Contains(read+"201_25Async(parentId,actor,",code);
-            Assert.Contains("CheckboxTargetCondition201_25.ApplyConstants",code);
+            Assert.Contains(pageCondition+".ApplyConstants",code);
             if(exact.Length>0)
             {
                 Assert.Contains("""ResolveExactDataManage("301", "list", "real_name")""",code);
@@ -223,7 +227,7 @@ public sealed class DerivedCheckboxNamesTests
             var service=assembly.GetType(ns+".Generated.Services.CheckboxExcelScopeSourceService",true)!;
             const System.Reflection.BindingFlags privateStatic=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
             var plan=Assert.IsType<Metarill.Data.Queries.FixedConditionSqlPlan>(
-                service.GetField("CheckboxTargetCondition201_25",privateStatic)!.GetValue(null));
+                service.GetField(pageCondition,privateStatic)!.GetValue(null));
             var clause=plan.GetType().GetMethod("RenderConstants",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!
                 .Invoke(plan,[new Metarill.Data.MySqlDatabaseProvider(),"scope",new Func<string,string>(field=>field)])!;
             Assert.Contains("sheet_status",Assert.IsType<string>(clause.GetType().GetProperty("Sql")!.GetValue(clause)));
@@ -880,6 +884,8 @@ public sealed class DerivedCheckboxNamesTests
             "project"=>"yz_project_id=@current_yz_project_id",
             _=>""
         };
+        if (condition is "form" or "account-form")
+            PublishSegmentFilter(catalog);
         field.ControlDetail=JsonSerializer.Serialize(new{tableId="3",nameField="name",pageId=explicitPage?"301":null,whereSql=where});
         var publishedProject=exactPageType==2&&rowProject;
         if(exactPageType>=0)
@@ -1456,10 +1462,13 @@ public sealed class DerivedCheckboxNamesTests
         }
         catalog.ConfigColumns.Single(column=>column.Id=="25").ControlDetail=
             """{"tableId":"3","nameField":"name","whereSql":"segment=@formParameters.segment"}""";
+        PublishSegmentFilter(catalog);
 
         var model=GenerationModel.Create(catalog,ns);
         var source=model.Tables.Single(table=>table.Source.Id=="2");
         var page=source.Pages.Single(page=>page.Source.Id=="201");
+        var resolution=DatabaseCheckboxCompilation.Resolve(model,source,page,source.Columns.Single(column=>column.Source.Id=="25"));
+        Assert.True(resolution.Reason is null,resolution.Reason);
         var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForService(model,source,page));
         Assert.Equal(derivedName,checkbox.DerivedName);
         Assert.Equal("301",checkbox.GlobalPage?.Source.Id);
@@ -1471,8 +1480,10 @@ public sealed class DerivedCheckboxNamesTests
         Assert.Contains("CheckboxCondition201_25",renderer);
         Assert.Contains("ValidateCheckbox201_25Async",renderer);
 
-        var bindings=RelationPropagationCompilation.Definitions(derivedName?
-            RelationPropagationCompilation.DerivedBindings(model):RelationPropagationCompilation.Bindings(model));
+        // 物理显示字段的回填也可能需要派生执行器，以应用发布页和来源表单条件。
+        var bindings=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model)
+            .Concat(RelationPropagationCompilation.DerivedBindings(model)).ToArray());
+        Assert.Contains(bindings,binding=>binding.SourceTableId=="2"&&binding.ForeignColumnId=="25"&&binding.TargetTableId=="3");
         var published=RelationPropagationCompilation.PublishedMaintenanceMetadata(model,bindings);
         Assert.Equal("status=38",published.ConfigPages.Single(item=>item.Id=="301").WhereSql);
         _=MixedRelationPropagationCompilation.ForModel(model);
@@ -1896,6 +1907,13 @@ public sealed class DerivedCheckboxNamesTests
         if(kind=="hiddenBad")c.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="25");
         var output=Path.Combine(Path.GetTempPath(),"metarill-derived-checkbox-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.InvalidDerivedCheckbox",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }
+    /// <summary>使复选筛选能从同行表单读取来源页已发布的 segment。</summary>
+    internal static void PublishSegmentFilter(MetadataCatalog catalog)
+    {
+        var field = catalog.ConfigPageColumns.Single(column => column.ConfigPageId == "201" && column.ConfigColumnId == "28");
+        field.Extra["isInFilter"] = JsonSerializer.SerializeToElement(1);
+    }
+
     /// <summary>沿派生多值元数据，仅换回原数据库复选协议；whereSql按来源真实父及表单执行。</summary>
     internal static MetadataCatalog Catalog(string prefix,bool automatic)
     {
