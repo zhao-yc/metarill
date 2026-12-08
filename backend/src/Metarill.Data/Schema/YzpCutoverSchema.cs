@@ -214,7 +214,9 @@ public static partial class YzpCutoverSchema
                 .Select(column => ExpandVarchar(existing, column, required: true)).OfType<ColumnSchema>();
             var configurationText = model.Columns.Where(column => ConfigurationTextColumns.Contains((target.Name, column.Name)))
                 .Select(column => ExpandConfigurationText(existing, column)).OfType<ColumnSchema>();
-            List<ColumnSchema> widths = [.. auditNames, .. configurationOptions, .. configurationText];
+            var auditTimes = model.Columns.Where(column => AuditTimeTables.Contains(target.Name) && IsAuditTime(column.Name))
+                .Select(column => ExpandAuditTime(existing, column)).OfType<ColumnSchema>();
+            List<ColumnSchema> widths = [.. auditNames, .. configurationOptions, .. configurationText, .. auditTimes];
             if (existing.Name == manager.Name && currentLength < targetLength) widths.Add(desiredPassword);
             if (widths.Count == 0) continue;
             AddColumnWidenings(existing, target, widths);
@@ -252,6 +254,7 @@ public static partial class YzpCutoverSchema
                 if (existing.SnapshotDefinition is { } definition)
                 {
                     var suffix = ReadColumnDefinitionOptions(definition, original.Name, original.StoreType, current.NoBackslashEscapes);
+                    suffix = AuditTimeColumnOptions(original, widened.StoreType, suffix);
                     statement = edit with { Sql = $"ALTER TABLE {MySqlSchemaPlanner.Quote(existing.Name)} MODIFY COLUMN " +
                         $"{MySqlSchemaPlanner.Quote(original.Name)} {widened.StoreType}{suffix}" };
                 }
@@ -316,7 +319,8 @@ public static partial class YzpCutoverSchema
                 var newColumn = RequiredColumn(actual, name);
                 var oldSuffix = ReadColumnDefinitionOptions(oldDefinition, name, originalColumn.StoreType, before.NoBackslashEscapes);
                 var newSuffix = ReadColumnDefinitionOptions(newDefinition, name, newColumn.StoreType, after.NoBackslashEscapes);
-                if (oldSuffix != newSuffix)
+                if (AuditTimeColumnOptions(originalColumn, newColumn.StoreType, oldSuffix) !=
+                    AuditTimeColumnOptions(newColumn, newColumn.StoreType, newSuffix))
                     throw new InvalidOperationException($"扩宽后字段 {old.Name}.{name} 的原物理属性发生变化。");
                 ignoredOld.Add(name);
                 additions.Add(name);

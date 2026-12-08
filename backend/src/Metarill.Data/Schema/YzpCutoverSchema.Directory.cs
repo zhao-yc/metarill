@@ -112,10 +112,14 @@ public static partial class YzpCutoverSchema
             !table.Columns.Any(column => column is { Name: "id", StoreType: "bigint", PrimaryKey: true, Nullable: false }) ||
             table.Indexes?.Any(index => index.HasUnsupportedPhysicalFeatures && index.Columns.Contains(reference.Column, StringComparer.OrdinalIgnoreCase)) == true)
             throw new InvalidOperationException($"旧列 {reference.Description} 的空值、主键或索引结构需先核对。");
-        if (reference == ChildSortOrder &&
-            (RequiredColumn(table, "parent_config_page_id") is not { StoreType: "bigint", Generated: false } ||
-             RequiredColumn(table, "delete_no") is not { StoreType: "datetime", Generated: false }))
-            throw new InvalidOperationException("原子页表的父级或软删除列结构无法用于验证排序。");
+        if (reference == ChildSortOrder)
+        {
+            // 子页顺序仅依赖软删除值是否为 NULL，兼容已提升精度的 DATETIME。
+            var deleted = RequiredColumn(table, "delete_no");
+            if (RequiredColumn(table, "parent_config_page_id") is not { StoreType: "bigint", Generated: false } ||
+                deleted.Generated || DatetimePrecision(deleted.StoreType) < 0)
+                throw new InvalidOperationException("原子页表的父级或软删除列结构无法用于验证排序。");
+        }
 
         var mode = current.NoBackslashEscapes ? "NO_BACKSLASH_ESCAPES" : null;
         var raw = table.SnapshotDefinition is { } ddl ? MySqlTableDefinition.ColumnDefinition(ddl, reference.Column, mode) : null;

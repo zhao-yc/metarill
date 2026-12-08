@@ -146,6 +146,28 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, fixture.Provider.Ddl);
     }
 
+    /// <summary>审计列提升精度时保留空值和自动填时，子页排序能与两种现有精度的软删除列配合。</summary>
+    [Theory]
+    [InlineData("datetime")]
+    [InlineData("datetime(6)")]
+    public async Task Yzp_cutover_widens_audit_time_with_matching_defaults_and_child_sort(string deleteType)
+    {
+        var fixture = new CutoverFixture(textChildSort: true);
+        fixture.AddLegacyAuditTimes(deleteType);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var review = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var changes = review.Plan.Changes;
+        Assert.Contains(changes, change => change.Kind == "convertChildSortOrder");
+        Assert.Contains(changes, change => change.Sql == "ALTER TABLE `config_column` MODIFY COLUMN `insert_time` datetime(6) DEFAULT CURRENT_TIMESTAMP(6) COMMENT '原 DEFAULT CURRENT_TIMESTAMP'");
+        Assert.Contains(changes, change => change.Sql == "ALTER TABLE `config_column` MODIFY COLUMN `update_time` datetime(6) DEFAULT CURRENT_TIMESTAMP(6)");
+        Assert.Contains(changes, change => change.Sql == "ALTER TABLE `yz_file_ref` MODIFY COLUMN `update_time` datetime(6) DEFAULT NULL");
+        Assert.Equal(deleteType == "datetime", changes.Any(change => change.Table == "config_child" && change.Column == "delete_no"));
+        Assert.DoesNotContain(changes, change => change.Column == "legacy_time");
+        Assert.True((await service.ApplyYzpCutoverAsync(review.Plan, review.Confirmation)).Succeeded);
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+    }
+
     /// <summary>独立进程可重编译同一摘要，密码扩宽保留原字符集、排序、默认及注释。</summary>
     [Fact]
     public async Task Yzp_cutover_review_recompiles_and_executes_only_the_fixed_structure()
@@ -285,7 +307,7 @@ public sealed partial class DescendingIndexSchemaTests
     private sealed partial class CutoverFixture
     {
         private sealed record Column(string Name, string Type, bool Nullable = true, string? Charset = null,
-            string? Collation = null, string? Default = null, string Comment = "");
+            string? Collation = null, string? Default = null, string Comment = "", string Extra = "", bool ExplicitNullDefault = false);
         private static readonly string[] Foundations = ["config_menu", "sys_session", "sys_agent_grant", "sys_agent_task"];
         private readonly Dictionary<string, List<Column>> tables = new(StringComparer.Ordinal);
         internal RecordingProvider Provider { get; } = new();
@@ -295,6 +317,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal bool AuditSmallPageIndex { get; set; }
         internal bool OptionsSmallPageIndex { get; set; }
         private readonly HashSet<(string Table, string Column)> legacyConfigurationCapacityColumns = [];
+        private readonly HashSet<(string Table, string Column)> legacyAuditTimeColumns = [];
 
         internal CutoverFixture(bool textDirectory = false, bool textDevices = false, bool textChildSort = false,
             bool textButtonType = false, bool textPlatformReferences = false, bool legacySecurityFields = false,
@@ -436,6 +459,28 @@ public sealed partial class DescendingIndexSchemaTests
             tables["config_column"].Add(new("legacy_label", "varchar(100)", Charset: "utf8mb4", Collation: "utf8mb4_bin"));
         }
 
+        /// <summary>复刻 V8 的纯当前时间默认和显式 NULL，另外覆盖已经过部分升级的精度。</summary>
+        internal void AddLegacyAuditTimes(string deleteType)
+        {
+            var child = tables["config_child"];
+            var deleted = child.FindIndex(column => column.Name == "delete_no");
+            child[deleted] = child[deleted] with { Type = deleteType };
+            Field("config_child", "delete_no", "datetime");
+            legacyAuditTimeColumns.Add(("config_child", "delete_no"));
+            Add("config_column", new("insert_time", "datetime", Default: "CURRENT_TIMESTAMP", Comment: "原 DEFAULT CURRENT_TIMESTAMP", Extra: "DEFAULT_GENERATED"));
+            Add("config_column", new("update_time", "datetime(3)", Default: "CURRENT_TIMESTAMP(3)", Extra: "DEFAULT_GENERATED"));
+            Add("yz_file_ref", new("update_time", "datetime", ExplicitNullDefault: true));
+            tables["config_column"].Add(new("legacy_time", "datetime"));
+            Field("config_column", "legacy_time", "datetime");
+
+            void Add(string table, Column column)
+            {
+                Field(table, column.Name, "datetime");
+                tables[table].Add(column);
+                legacyAuditTimeColumns.Add((table, column.Name));
+            }
+        }
+
         private void Apply(string sql)
         {
             if (Provider.Ddl == FailAttempt) throw new InvalidOperationException("合成DDL中途失败。");
@@ -464,6 +509,13 @@ public sealed partial class DescendingIndexSchemaTests
                 ApplyPlatformReference(sql, table, names[3]);
             else if (table == "config_column" && OptionRows.ContainsKey(names[3]))
                 ApplyColumnOption(sql, names[3]);
+            else if (legacyAuditTimeColumns.Contains((table, names[3])))
+            {
+                var columns = tables[table];
+                var index = columns.FindIndex(column => column.Name == names[3]);
+                var column = columns[index];
+                columns[index] = column with { Type = "datetime(6)", Default = column.Default is null ? null : "CURRENT_TIMESTAMP(6)" };
+            }
             else if ((table, names[3]) is ("config_column", "insert_user_name" or "update_manager_real_name")
                 or ("yz_file_library", "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
             {
@@ -478,7 +530,9 @@ public sealed partial class DescendingIndexSchemaTests
         {
             var columns = tables[name].Select(column =>
                 $"`{column.Name}` {column.Type}" + (column.Charset is { } charset ? $" CHARACTER SET {charset} COLLATE {column.Collation}" : "") +
-                (column.Nullable ? "" : " NOT NULL") + (column.Default is { } value ? $" DEFAULT '{value}'" : "") +
+                (column.Nullable ? "" : " NOT NULL") + (column.Default is { } value
+                    ? column.Extra == "DEFAULT_GENERATED" ? $" DEFAULT {value}" : $" DEFAULT '{value}'"
+                    : column.ExplicitNullDefault ? " DEFAULT NULL" : "") +
                 (column.Comment.Length == 0 ? "" : $" COMMENT '{column.Comment}'") +
                 (name == "yz_manager" && column.Name == "password" ? " COLUMN_FORMAT DEFAULT" : ""));
             var definitions = columns.Append("PRIMARY KEY (`id`)");
@@ -511,7 +565,7 @@ public sealed partial class DescendingIndexSchemaTests
                 var result = Table("name", "type", "nullable", "key", "default", "extra", "logical", "charset", "collation", "comment", "maxlen");
                 foreach (var column in tables[(string)parameters["@table"].Value!])
                     result.Rows.Add(column.Name, column.Type, column.Nullable ? "YES" : "NO", column.Name == "id" ? "PRI" : "",
-                        (object?)column.Default ?? DBNull.Value, "", column.Type.Split('(')[0], (object?)column.Charset ?? DBNull.Value,
+                        (object?)column.Default ?? DBNull.Value, column.Extra, column.Type.Split('(')[0], (object?)column.Charset ?? DBNull.Value,
                         (object?)column.Collation ?? DBNull.Value, column.Comment, column.Charset is null ? DBNull.Value : 4);
                 return result.CreateDataReader();
             }

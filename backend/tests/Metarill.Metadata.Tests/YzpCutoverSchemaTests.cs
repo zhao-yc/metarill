@@ -192,7 +192,7 @@ public sealed class YzpCutoverSchemaTests
                 Columns = table.Columns.Select(column => column.Name == "sort_no"
                     ? column with { StoreType = "varchar(50)" } : column).ToArray(),
                 SnapshotDefinition = """
-                    CREATE TABLE `config_child` (`id` bigint NOT NULL,`parent_config_page_id` bigint DEFAULT NULL,`delete_no` datetime DEFAULT NULL,`sort_no` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
+                    CREATE TABLE `config_child` (`id` bigint NOT NULL,`parent_config_page_id` bigint DEFAULT NULL,`delete_no` datetime(6) DEFAULT NULL,`sort_no` varchar(50) DEFAULT NULL,PRIMARY KEY (`id`)) ENGINE=InnoDB
                     """,
             } : table).ToArray());
 
@@ -398,7 +398,7 @@ public sealed class YzpCutoverSchemaTests
             new("config_table_id", "bigint", true), new("parent_config_table_id", "bigint", true),
             new("parent_config_page_id", "bigint", true), new("yz_project_id", "bigint", true), new("export_method", "varchar(50)", true)),
         RowTable("config_child", new ColumnSchema("sort_no", "int", true),
-            new("parent_config_page_id", "bigint", true), new("delete_no", "datetime", true), new("child_config_page_id", "bigint", true)),
+            new("parent_config_page_id", "bigint", true), new("delete_no", "datetime(6)", true), new("child_config_page_id", "bigint", true)),
         RowTable("config_button", new ColumnSchema("type", "int", true), new("config_custom_page_id", "bigint", true)),
         RowTable("config_custom_page", new ColumnSchema("is_query", "int", false, DefaultSql: "0")),
         RowTable("yz_role_permission", new ColumnSchema("config_second_menu_id", "varchar(50)", true), new("yz_project_id", "bigint", true)),

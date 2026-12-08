@@ -115,6 +115,14 @@ metarill cutover schema-apply @schema --confirm-sha $review.confirmation
 
 2026-12-08，逐列核对原建表源和正式发布模型，147 项数据层与 136 项接管元数据和 CLI 回归通过。
 
+#### 审计时间列精度
+
+原 YZP V8 `66ce0752` 的建表源中，九张配置相关表和三张文件表使用秒级 `insert_time`、`update_time` 和 `delete_no`，共 36 列。当前发布模型对应列使用 `DATETIME(6)`。接管预览按实际精度提高这组已存在的列，归一原 `CURRENT_TIMESTAMP` 默认值的精度，保留空值、旧时间及其它物理列属性。未知表达式和自动更新列仍需核对原声明。列定义内的精度匹配规则见 [MySQL 8.4 手册](https://dev.mysql.com/doc/refman/8.4/en/timestamp-initialization.html)。
+
+原子页排序改型以 `delete_no IS NULL` 判断活动记录，既适用旧秒级列，也适用已经提高精度的 DATETIME。离线复现覆盖秒级、三位小数秒、已有六位精度及原默认值，验证同次排序改型和时间列升级后预览为零差异。真实库 DDL、历史值和业务写入仍按 A58 验收。
+
+2026-12-08，149 项数据层与 136 项接管元数据和 CLI 回归通过。
+
 #### 自定义页面目录 ID 改型
 
 现场预览按主键读取旧 `config_custom_page.config_first_menu_id`，给出总行数、NULL 数、空串数、有效 ID 数和原值及预期值摘要。只在存在精确空字符串时生成清理语句，将这些值置为 NULL。支持原生正整数的完整十进制表示，发现空白文本、前导零、小数、零、负数或越界值时停止。已有目录 ID、普通索引、注释和其它列继续保留。字符串列的字符集和排序规则随数字改型移除。
