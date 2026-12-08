@@ -18,7 +18,7 @@ namespace Metarill.Cli;
 internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, DbConnection connection,
     DbTransaction transaction, MySqlDatabaseProvider provider, SchemaService schemas, string settingsPath, bool lockRows) : ITargetTransaction
 {
-    private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", "yz_manager", "yz_role", "yz_role_permission"];
+    private static readonly string[] TargetTables = ["config_custom_page", "config_menu", "config_page", "config_table", YzpCutoverSchema.AccountTable, "yz_role", "yz_role_permission"];
     private static readonly string[] LegacyMetadataTables = ["config_column", "config_page_column", "config_index", "config_index_column"];
     private static readonly string[] PermissionTargets = ["config_menu_id", "config_page_id", "config_button_id"];
     private const string SecurityCatalogResource = "Metarill.Cli.CutoverSecurityCatalog.json";
@@ -125,12 +125,12 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
             throw new InvalidOperationException($"目标表 {table} 需要单列 id 主键。");
     }
 
-    /// <summary>以零行查询核对登录、会话及 Agent 基础表并持有元数据锁，不读取历史认证记录。</summary>
+    /// <summary>复用旧账号表已有的元数据锁，并以零行查询锁定新增运行时表，不读取认证记录。</summary>
     private async Task<IReadOnlyList<string>> ReadUnavailableRuntimeTablesAsync(CancellationToken token)
     {
         var expected = TemplateSwitchSchema(plan.Project, connection.Database);
         var unavailable = new List<string>();
-        foreach (var table in expected.Tables.Select(item => item.Name))
+        foreach (var table in expected.Tables.Select(item => item.Name).Except(TargetTables, StringComparer.Ordinal))
         {
             try
             {
@@ -146,7 +146,7 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         return unavailable;
     }
 
-    /// <summary>会话、Agent 和登录审计的预期结构来自随包模型，项目目录不能改写这些定义。</summary>
+    /// <summary>账号、会话、Agent 和登录审计的预期结构来自随包模型，项目目录不能改写这些定义。</summary>
     internal static DatabaseSchema TemplateSwitchSchema(string project, string database)
     {
         using var stream = typeof(YzpCutoverMySqlTarget).Assembly.GetManifestResourceStream(SecurityCatalogResource) ??
@@ -154,10 +154,11 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         var security = JsonSerializer.Deserialize<MetadataCatalog>(stream, YzpCutoverDataCommand.Json) ??
             throw new InvalidOperationException("当前 CLI 的安全发布模型为空。");
         var securityTables = MySqlSchemaPlanner.Compile(security, database).Tables;
+        var account = securityTables.Single(table => table.Name == YzpCutoverSchema.AccountTable);
         var webSession = securityTables.Single(table => table.Name == YzpCutoverSchema.WebSessionTable);
         var loginAudit = securityTables.Single(table => table.Name == YzpCutoverSchema.LoginAuditTable);
         var agent = MySqlSchemaPlanner.Compile(AgentFoundationCatalog.ForApplication(new MetadataCatalog { YzProjectId = project }), database);
-        return agent with { Tables = [webSession, .. agent.Tables, loginAudit] };
+        return agent with { Tables = [account, webSession, .. agent.Tables, loginAudit] };
     }
 
     /// <summary>允许本次接管已补齐的关闭值回放到原空值快照，实际写入值仍单独回读。</summary>

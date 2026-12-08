@@ -23,7 +23,12 @@ public sealed partial class YzpCutoverWriteTests
         var schema = YzpCutoverMySqlTarget.TemplateSwitchSchema("101", Database.Database);
         Assert.Equal(Database.Database, schema.Database);
         var tables = schema.Tables.ToDictionary(table => table.Name);
-        Assert.Equal(4, tables.Count);
+        Assert.Equal(5, tables.Count);
+        var accounts = tables["yz_manager"];
+        Assert.Contains(accounts.Columns, column => column is { Name: "password", StoreType: "varchar(255)" });
+        Assert.Contains(accounts.Columns, column => column is { Name: "lock_ip", StoreType: "varchar(50)" });
+        foreach (var time in new[] { "edit_pwd_time", "last_login_time", "login_rise_time", "login_stop_time", "validity_time", "delete_no", "insert_time", "update_time" })
+            Assert.Contains(accounts.Columns, column => column.Name == time && column.StoreType == "datetime(6)");
         var loginAudit = tables["yz_manager_log"];
         Assert.Contains(loginAudit.Columns, column => column is { Name: "yz_manager_id", Nullable: true });
         Assert.Contains(loginAudit.Columns, column => column is { Name: "delete_no", Nullable: true, DefaultSql: null });

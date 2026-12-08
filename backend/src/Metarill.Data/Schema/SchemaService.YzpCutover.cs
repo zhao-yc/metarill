@@ -92,6 +92,8 @@ public sealed partial class SchemaService
                 throw new InvalidOperationException($"缺少基础表 {table.Name}，请先完成结构接管。");
             if (table.Name == YzpCutoverSchema.LoginAuditTable)
                 YzpCutoverSchema.VerifyLoginAuditReady(table, actual);
+            else if (table.Name == YzpCutoverSchema.AccountTable)
+                YzpCutoverSchema.VerifyAccountReady(table, actual);
             else
                 _ = YzpCutoverSchema.CompareFoundation(current, table, actual);
         }

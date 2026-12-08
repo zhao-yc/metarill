@@ -88,6 +88,48 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.Equal(0, provider.Commits);
     }
 
+    /// <summary>同一目标连接在模板前检拒绝旧账号列，然后允许已有结构接管流程完成后的原请求。</summary>
+    [Theory]
+    [InlineData("password", "varchar(50)", "varchar(255)")]
+    [InlineData("lock_ip", "varchar(1)", "varchar(50)")]
+    [InlineData("last_login_time", "datetime", "datetime(6)")]
+    public async Task Yzp_cutover_requires_account_storage_widenings_before_template_switch(
+        string field, string legacyType, string publishedType)
+    {
+        var fixture = new CutoverFixture();
+        var timeFields = new[] { "edit_pwd_time", "last_login_time", "login_rise_time", "login_stop_time", "validity_time", "delete_no", "insert_time", "update_time" };
+        fixture.AddLegacySecurityTimes(timeFields.Select(column => ("yz_manager", column)));
+        foreach (var column in timeFields) fixture.SetAccountStorageType(column, "datetime(6)");
+        fixture.SetAccountStorageType("password", "varchar(300)");
+        fixture.SetAccountStorageType(field, legacyType);
+        using var session = Session(fixture.Provider);
+        var service = new SchemaService(session, expectedServerUuid: fixture.Provider.Uuid);
+        var account = MySqlSchemaPlanner.Compile(fixture.Published, session.Options.ExpectedDatabase)
+            .Tables.Single(table => table.Name == "yz_manager");
+        DatabaseSchema expected = new(session.Options.ExpectedDatabase, [account]);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(VerifyAsync);
+        Assert.Contains($"yz_manager.{field}", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, fixture.Provider.Ddl);
+        Assert.Equal(0, fixture.Provider.Commits);
+
+        var preview = await service.PreviewYzpCutoverAsync(fixture.Published);
+        var widening = Assert.Single(preview.Plan.Changes, change => change.Table == "yz_manager" && change.Kind == "widenColumn");
+        Assert.Equal(field, widening.Column);
+        Assert.Contains(publishedType, widening.Sql, StringComparison.Ordinal);
+        Assert.True((await service.ApplyYzpCutoverAsync(preview.Plan, preview.Confirmation)).Succeeded);
+        await VerifyAsync();
+        Assert.Empty((await service.PreviewYzpCutoverAsync(fixture.Published)).Plan.Changes);
+
+        async Task VerifyAsync()
+        {
+            await using var connection = fixture.Provider.CreateConnection(session.Options);
+            await connection.OpenAsync();
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable);
+            await service.VerifyYzpCutoverFoundationsAsync(transaction, expected, default);
+        }
+    }
+
     /// <summary>目标表保留原审计历史，能够写入未知账号和可见日志才可切换模板。</summary>
     [Theory]
     [InlineData("compatible-history", null, false)]
@@ -809,6 +851,14 @@ public sealed partial class DescendingIndexSchemaTests
             }
         }
 
+        /// <summary>仅更换合成账号列的物理类型，原默认和注释随结构升级验证。</summary>
+        internal void SetAccountStorageType(string field, string type)
+        {
+            var columns = tables["yz_manager"];
+            var index = columns.FindIndex(column => column.Name == field);
+            columns[index] = columns[index] with { Type = type };
+        }
+
         private void Apply(string sql)
         {
             if (Provider.Ddl == FailAttempt) throw new InvalidOperationException("合成DDL中途失败。");
@@ -845,7 +895,8 @@ public sealed partial class DescendingIndexSchemaTests
                 columns[index] = column with { Type = "datetime(6)", Default = column.Default is null ? null : "CURRENT_TIMESTAMP(6)" };
             }
             else if ((table, names[3]) is ("config_column", "insert_user_name" or "update_manager_real_name")
-                or ("yz_file_library", "name" or "update_user_name") or ("yz_admin_type", "insert_user_name") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
+                or ("yz_file_library", "name" or "update_user_name") or ("yz_admin_type", "insert_user_name")
+                or ("yz_manager", "lock_ip") || legacyConfigurationCapacityColumns.Contains((table, names[3])))
             {
                 var index = tables[table].FindIndex(column => column.Name == names[3]);
                 var type = names[4].Trim().Split(' ')[0];

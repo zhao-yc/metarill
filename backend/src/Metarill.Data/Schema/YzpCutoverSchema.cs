@@ -7,6 +7,7 @@ namespace Metarill.Data.Schema;
 /// <summary>固定旧 YZP 接管结构。离线预检和现场执行使用同一组表、字段及兼容规则。</summary>
 public static partial class YzpCutoverSchema
 {
+    internal const string AccountTable = "yz_manager";
     internal const string WebSessionTable = "sys_session";
     private static readonly string[] FoundationTables = ["config_menu", WebSessionTable, "sys_agent_grant", "sys_agent_task"];
     private static readonly string[] AuditNameColumns =
@@ -140,6 +141,26 @@ public static partial class YzpCutoverSchema
         }
     }
 
+    /// <summary>切换前确认旧账号字段能保存 C# 密码摘要、锁定 IP 及微秒级登录状态。</summary>
+    internal static void VerifyAccountReady(TableSchema published, TableSchema actual)
+    {
+        if (RequiredColumn(actual, "id") is not { StoreType: "bigint", PrimaryKey: true, Nullable: false, Generated: false } ||
+            actual.Columns.Count(column => column.PrimaryKey) != 1)
+            throw new InvalidOperationException($"旧账号表 {actual.Name}.id 需要保留单列 BIGINT 主键。");
+
+        foreach (var name in new[] { "password", "lock_ip" })
+        {
+            if (ExpandVarchar(actual, RequiredColumn(published, name), required: true) is not null)
+                throw new InvalidOperationException($"旧账号字段 {actual.Name}.{name} 的容量需先完成结构接管。");
+        }
+        foreach (var field in published.Columns.Where(column => IsCutoverDateTime(AccountTable, column.Name)))
+        {
+            var stored = RequiredColumn(actual, field.Name);
+            if (stored.PrimaryKey || stored.Generated || ExpandLegacyDateTime(actual, field) is not null)
+                throw new InvalidOperationException($"旧账号字段 {actual.Name}.{field.Name} 的时间定义需先完成结构接管。");
+        }
+    }
+
     /// <summary>结构预览及模板切换均拒绝会阻断失败审计插入或隐藏新日志的现场约束。</summary>
     private static void RequireCompatibleLoginAuditWrites(TableSchema actual)
     {
@@ -261,13 +282,10 @@ public static partial class YzpCutoverSchema
             statements.AddRange(difference);
         }
 
-        var manager = Required("yz_manager");
+        var manager = Required(AccountTable);
         var password = RequiredColumn(manager, "password");
-        var targetPassword = RequiredColumn(models[manager.Name], password.Name);
-        if (password.Generated || password.PrimaryKey || !TryVarcharLength(password.StoreType, out var currentLength) ||
-            !TryVarcharLength(targetPassword.StoreType, out var targetLength))
-            throw new InvalidOperationException("旧账号密码列不是可安全扩宽的 VARCHAR。");
-        var desiredPassword = currentLength < targetLength ? password with { StoreType = targetPassword.StoreType } : password;
+        var widenedPassword = ExpandVarchar(manager, RequiredColumn(models[manager.Name], password.Name), required: true);
+        var desiredPassword = widenedPassword ?? password;
         var managerPlan = desired.FindIndex(table => table.Name == manager.Name);
         desired[managerPlan] = desired[managerPlan] with { Columns = [.. desired[managerPlan].Columns, desiredPassword] };
 
@@ -287,7 +305,7 @@ public static partial class YzpCutoverSchema
             var legacyTimes = model.Columns.Where(column => IsCutoverDateTime(target.Name, column.Name))
                 .Select(column => ExpandLegacyDateTime(existing, column)).OfType<ColumnSchema>();
             List<ColumnSchema> widths = [.. optionalVarchars, .. configurationOptions, .. configurationText, .. legacyTimes];
-            if (existing.Name == manager.Name && currentLength < targetLength) widths.Add(desiredPassword);
+            if (existing.Name == manager.Name && widenedPassword is not null) widths.Add(widenedPassword);
             if (widths.Count == 0) continue;
             AddColumnWidenings(existing, target, widths);
             desired[i] = target with
