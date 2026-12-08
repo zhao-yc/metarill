@@ -361,7 +361,9 @@ internal static class DatabaseCheckboxCompilation
             var sharedInt32CrossParent=!functionForm&&
                 (target.Source.IsRongyu==0||storedInt32Parent is not null)&&namePage is not null&&
                 NonRedundantCrossParentCompilation.SharesInt32Parent(model,table,page,target,namePage);
-            if(storedInt32Parent is not null&&(!sharedInt32CrossParent||explicitPage!=fixedPage&&!cachedGlobalPageOverride||derived||
+            var liveGlobalStoredInt32=table.Source.IsRongyu==0&&target.IsGlobal&&storedInt32Parent is not null;
+            if(storedInt32Parent is not null&&(!sharedInt32CrossParent||
+                explicitPage!=fixedPage&&!cachedGlobalPageOverride&&!liveGlobalStoredInt32||derived||
                 FixedPageConditionCompilation.HasLogicalFields(namePage!)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余复选字典必须与来源共用实际发布的 INT 父键和物理候选范围。");
@@ -461,7 +463,7 @@ internal static class DatabaseCheckboxCompilation
                      CrossTableStorageColumns.IsLogicalPathField(target.Source,model.Catalog.ConfigColumns,scope.Column.Source.ColumnName)||
                      target.IsGlobal&&model.Tables.Any(parent=>parent.IsGlobal&&parent.Source.Id==scope.Column.Source.LinkConfigTableId))))?namePage:null);
             // 同一候选即使由表级继承，也必须用当前普通非冗余来源页的父键重新证明。
-            var pageRead=globalPageOverride||namePage is not null&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!target.IsGlobal&&
+            var pageRead=globalPageOverride||liveGlobalStoredInt32||namePage is not null&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!target.IsGlobal&&
                 (explicitPage!=fixedPage||projectJoinedScope||logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true);
             if(explicitPage!=fixedPage&&!pageRead&&(logicalPage is not null||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate,includeProjectFixedScope:false))))
                 return Gap("复选不能用页覆盖替换表级固定范围。");

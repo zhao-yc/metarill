@@ -219,7 +219,9 @@ internal static class MultiSelectCompilation
                         GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source));
                 if(!liveCrossParentDictionary)return Gap("共用文本父键的多选需沿用表级候选页。");
             }
-            if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride||derived||FixedPageConditionCompilation.HasLogicalFields(targetPage)||
+            var liveGlobalStoredInt32=table.Source.IsRongyu==0&&target.IsGlobal&&storedInt32Parent is not null;
+            if(!functionForm&&storedInt32Parent is not null&&(unsupportedParentOverride&&!liveGlobalStoredInt32||derived||
+                FixedPageConditionCompilation.HasLogicalFields(targetPage)||
                 exactTarget is not null&&!ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget)))
                 return Gap("冗余 INT 字典需沿用表级发布的物理字段和已证明的候选条件。");
             // 实时名称绑定实际候选页。普通备用页仍须证明同项目，但无需套用默认字典的固定条件。
@@ -227,7 +229,7 @@ internal static class MultiSelectCompilation
                 Metarill.Data.Queries.NonRedundantReads.IsProjectOnlyStoredMultiSelectPage(model.Catalog,target.Source,targetPage.Source);
             // 非冗余来源的备用全局字典页使用自己的查询和范围，持久名称副本仍使用表级页。
             var globalPageRead=table.Source.IsRongyu==0&&target.IsGlobal&&(pageOverride||sharedSelfTreeParent is not null||
-                target.Source.IsRongyu==1&&sharedTextParent is not null);
+                liveGlobalStoredInt32||target.Source.IsRongyu==1&&sharedTextParent is not null);
             var pageRead=globalPageRead||table.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
                 (target.Source.IsRongyu==0||projectOnlyOverride||storedInt32Parent is not null||liveProjectStoredDictionary);
             if(!functionForm&&pageOverride&&!pageRead&&!cachedDictionaryOverride&&

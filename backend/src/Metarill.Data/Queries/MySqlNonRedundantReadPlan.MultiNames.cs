@@ -373,7 +373,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     sourceBinding.Column.ColumnName+"=@parentId",columns[table.Id].Keys))?.LogicalAlternateKey(catalog,table)?.LogicalType=="int32";
             var sharedStoredBusinessParent=target.IsRongyu==1&&selectedScope is not null&&
                 (!global||!GlobalCrossTableTarget.Declared(table)&&
-                    GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,selectedScope))&&
+                    (GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,selectedScope)||
+                        storedInt32&&GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope)))&&
                 pageParent is {Logical:false}&&sourceBinding is {LogicalPages.Count:>0}&&
                 UsesSharedStoredBusinessParent(table,sourceBinding,target,selectedScope,pageParent,int32Key:storedInt32);
             var storedBusinessPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null

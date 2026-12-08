@@ -1253,6 +1253,97 @@ public sealed class TextCascadeParentRelationTests
         }
     }
 
+    /// <summary>非冗余业务页还原实际跨表 INT 祖先，并按实际全局字典页读取。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Sparse_multivalue_global_dictionary_resolves_the_int32_ancestor(bool checkbox,bool alternate)
+    {
+        var catalog=AlternateCrossMultiCatalog(0,true,alternate?"OverWriteByFirstColumn":"OnlyNew",
+            alternate?"edit":"list",1,checkbox);
+        var targetId=checkbox?"84":"83";
+        var sourceField=checkbox?"706":"704";
+        // 这组发布文本名称筛选；其它 INT 回归已经覆盖显式的源 ID 复选筛选。
+        catalog.ConfigColumns.Single(field=>field.Id==sourceField).Extra.Remove("filterControlKind");
+        if(checkbox)catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="707")
+            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        ConfigureProjectGlobalExactMultiDictionary(catalog,targetId);
+        if(!alternate)catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==sourceField)
+            .Extra.Remove("controlDetail");
+        var model=GenerationModel.Create(catalog,"Example.SparseGlobalInt32Dictionary");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(source.Pages);
+        var column=source.Columns.Single(field=>field.Source.Id==sourceField);
+        var targetPage=targetId+(alternate?"1":"0");
+        if(checkbox)
+        {
+            var result=DatabaseCheckboxCompilation.Resolve(model,source,page,column);
+            Assert.True(result.Definition is {SharedInt32CrossParent:true,LogicalSourceParent:true,ExactTarget:not null},result.Reason);
+            Assert.Equal(targetPage,result.Definition.NameTargetPage?.Source.Id);
+        }
+        else
+        {
+            var result=MultiSelectCompilation.Resolve(model,source,page,column);
+            Assert.True(result.Definition is {SharedInt32CrossParent:true,LogicalSourceParent:true,ExactTarget:not null,SameParent:true},result.Reason);
+            Assert.Equal(targetPage,result.Definition.TargetPage.Source.Id);
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var nameField=checkbox?"checkitem_names":"multiitem_names";
+        var crosses=NonRedundantCrossTableCompilation.Bindings(model,source,page);
+        var targets=NonRedundantReadCompilation.ProjectMultiTargets(model,source,page);
+        Assert.Contains(targets,target=>target.ColumnId==sourceField&&target.TargetPageId==targetPage&&target.ApplyPageScope);
+        var expected=ReadNamePredicate(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-sparse-global-int32-exact-multiple");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(catalog,directory,model.Namespace,NonRedundantApplicationFixture.Root());
+            Assert.Equal(expected,ReadNamePredicate(await PublishedReadCatalog(directory)));
+            var service=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Services/TextrelSourceService.g.cs"));
+            Assert.Contains($"ResolveExactDataManage(\"{targetPage}\", \"list\", \"real_name\")",service);
+            Assert.Contains(checkbox?"int.Parse(parentId!,CultureInfo.InvariantCulture)":
+                "int.Parse(targetParentId!, CultureInfo.InvariantCulture)",service);
+            Assert.Contains(checkbox?"ImportCheckbox201_706Async":"ImportMulti201_704Async",service);
+            Assert.Contains("Export201Async",service);
+            Assert.Contains($"\"{nameField}\",FixedReadComparison.JsonArrayAnyContains",service);
+            Assert.Equal(alternate,service.Contains("PageImportError.MissingOverwriteKey",StringComparison.Ordinal));
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+        if(!alternate)return;
+
+        // 备用页可有独立常量，但必须保留当前认证项目的物理范围。
+        var dictionary=catalog.ConfigPages.Single(candidate=>candidate.Id==targetPage);
+        dictionary.WhereSql=dictionary.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
+        var mismatch=GenerationModel.Create(catalog,model.Namespace);
+        var mismatchSource=mismatch.Tables.Single(table=>table.Source.Id=="2");
+        var mismatchPage=Assert.Single(mismatchSource.Pages);
+        var mismatchColumn=mismatchSource.Columns.Single(field=>field.Source.Id==sourceField);
+        if(checkbox)Assert.Null(DatabaseCheckboxCompilation.Resolve(mismatch,mismatchSource,mismatchPage,mismatchColumn).Definition);
+        else Assert.Null(MultiSelectCompilation.Resolve(mismatch,mismatchSource,mismatchPage,mismatchColumn).Definition);
+
+        string ReadNamePredicate(MetadataCatalog published)
+        {
+            var plan=Metarill.Data.Queries.NonRedundantReads.CompileProjectPage(published,"2",[nameField],[],crosses,[],targets);
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var mysql=plan.GetType().GetProperty("MySql",flags)!.GetValue(plan)!;
+            var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                mysql.GetType().GetProperty("ArrayNamePredicates",flags)!.GetValue(mysql));
+            var predicate=predicates[nameField];
+            Assert.Contains("multi_value.`yz_project_id`",predicate);
+            Assert.Contains("multi_value.`country_id`",predicate);
+            Assert.Contains("`business_key`",predicate);
+            var stage=System.Text.RegularExpressions.Regex.Match(predicate,@"multi_value\.`option_stage`\s*=\s*@(?<key>\w+)");
+            Assert.True(stage.Success,predicate);
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                mysql.GetType().GetProperty("Constants",flags)!.GetValue(mysql));
+            Assert.Equal(alternate?2:1,Convert.ToInt32(constants[stage.Groups["key"].Value]));
+            return predicate;
+        }
+    }
+
     /// <summary>冗余业务页用相同的跨表 INT 祖先访问全局精确字典。</summary>
     [Theory]
     [InlineData(false,false)]

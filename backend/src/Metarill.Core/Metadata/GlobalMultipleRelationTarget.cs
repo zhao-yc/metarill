@@ -343,10 +343,12 @@ public static class GlobalMultipleRelationTarget
                 ?sourcePage is null?storedParent.CheckboxSource(catalog,owner,foreign):
                     storedParent.CheckboxSource(catalog,owner,foreign,sourcePage,allowFormParent:true)
                 :sourcePage is null?storedParent.Source(catalog,owner,foreign):storedParent.Source(catalog,owner,foreign,sourcePage);
-            // 非冗余项目内来源也能还原同一文本父键，实际来源路径由写入和名称读取计划逐层复核。
-            var liveTextParent=!cached&&!GlobalCrossTableTarget.Declared(owner)&&
-                GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page);
-            if(sourceParent.LogicalPages.Count>0&&!liveTextParent)
+            // 非冗余项目内来源可还原同一业务父键，写入和名称读取计划逐层复核实际路径。
+            var liveBusinessParent=!cached&&!GlobalCrossTableTarget.Declared(owner)&&
+                (GlobalCrossTableTarget.HasExactStoredTextParent(catalog,target,page)||
+                    storedParent.StoredCrossInt32Key is not null&&!storedParent.Global&&
+                    GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page));
+            if(sourceParent.LogicalPages.Count>0&&!liveBusinessParent)
                 throw new NotSupportedException("冗余全局字典要求已发布来源的实际物理父键。");
         }
         if((GlobalCrossTableTarget.Declared(owner)||projectParentPage||staticParentPage||exactAccountParentPage)&&

@@ -991,9 +991,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
             }
             var predicate="("+target+") IS NOT NULL";
-            if (parent.StoredCrossInt32Key is not null && GlobalCrossTableTarget.Declared(root))
+            if (parent.StoredCrossInt32Key is not null && GlobalCrossTableTarget.Declared(root) && !SharedStoredMultiBusinessParent)
             {
-                // 完整的物理路径按候选账号绑定，在数据和 COUNT 中同时验证实际业务键。
+                // 候选没有来源行逻辑路径时，使用按当前账号绑定的完整物理路径。
                 if (candidateParents.Any(path => path.ColumnId == parent.Target.Id) && MultiParentOwner is null)
                     return predicate;
                 throw new NotSupportedException("全局冗余候选缺少完整的 INT 祖先路径。");
