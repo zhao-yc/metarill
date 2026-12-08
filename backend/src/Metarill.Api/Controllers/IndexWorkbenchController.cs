@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Persistence;
 using Metarill.Runtime.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -19,7 +20,20 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business) : 
     /// <summary>请求头或payload必须携带读取版本，冲突保留旧草稿并要求刷新。</summary>
     [HttpPost("save_indexes")]
     public async Task<R<IndexWorkbenchSnapshot>> Save([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken)
-    { try { return Envelope(await business.SaveAsync(request, revision, cancellationToken)); } catch (MetadataRevisionConflictException exception) { return R<IndexWorkbenchSnapshot>.Error(exception.Message, 409); } }
+    {
+        try
+        {
+            return Envelope(await business.SaveAsync(request, revision, cancellationToken));
+        }
+        catch (MetadataRevisionConflictException exception)
+        {
+            return R<IndexWorkbenchSnapshot>.Error(exception.Message, 409);
+        }
+        catch (RecordWriteRejectedException exception) when (exception.Operation == RecordMutationOperation.Update)
+        {
+            return R<IndexWorkbenchSnapshot>.Error("索引配置未完整写入，请重新读取后重试。", 409);
+        }
+    }
 
     /// <summary>沿用原单项索引删除地址，聚合业务只注销指定索引的配置和从属字段。</summary>
     [HttpPost("delete_index")]

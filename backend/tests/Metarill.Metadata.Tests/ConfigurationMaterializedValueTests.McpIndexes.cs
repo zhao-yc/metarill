@@ -107,7 +107,9 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(RecordMutationOperation.Create, insertError.Operation);
         Assert.Equal(before, f.Snapshot());
         f.Provider.SkipWrite = (sql, _) => sql.StartsWith("UPDATE `config_index`", StringComparison.Ordinal);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.SaveMcpAsync("10", "yzp_idx_changed", "NORMAL", fields, "61", 1, reader, default));
+        var updateError = await Assert.ThrowsAsync<RecordWriteRejectedException>(
+            () => writer.SaveMcpAsync("10", "yzp_idx_changed", "NORMAL", fields, "61", 1, reader, default));
+        Assert.Equal(RecordMutationOperation.Update, updateError.Operation);
         Assert.Equal(before, f.Snapshot());
         await Assert.ThrowsAsync<RecordWriteRejectedException>(() => writer.DeleteIndexAsync("61", default));
         Assert.Equal(before, f.Snapshot());

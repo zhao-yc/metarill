@@ -150,19 +150,29 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
         {
             var id = index.Id ?? ids.NextId();
             savedIds.Add(id);
-            var values = Audit(new() { ["index_name"] = index.Name, ["index_type"] = index.Type, ["is_unique"] = index.Type == "UNIQUE" ? 1 : 0,
+            var values = new Dictionary<string, object?> { ["index_name"] = index.Name, ["index_type"] = index.Type, ["is_unique"] = index.Type == "UNIQUE" ? 1 : 0,
                 ["is_enabled"] = index.Enabled, ["config_table_id"] = SqlRowStore.Id(scope.Table), ["config_table_name"] = SqlRowStore.Text(scope.Table, "name"),
-                ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") }, actor);
-            if (index.Id is null) { values["id"] = id; Created(values, actor); await store.InsertAsync("config_index", values, cancellationToken); }
-            else await store.UpdateAsync("config_index", id, values, cancellationToken);
+                ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") };
+            if (index.Id is null)
+            {
+                values["id"] = id;
+                Created(values, actor);
+                await store.InsertAsync("config_index", Audit(values, actor), cancellationToken);
+            }
+            else await UpdateChangedRowAsync("config_index", existing[id], values, actor, cancellationToken);
             foreach (var (column, physical) in references)
             {
                 var childId = column.Id ?? ids.NextId();
-                var child = Audit(new() { ["config_index_id"] = id, ["config_index_index_name"] = index.Name, ["config_column_id"] = SqlRowStore.Id(physical),
-                    ["config_column_name"] = SqlRowStore.Text(physical, "name"), ["column_name"] = SqlRowStore.Text(physical!, "column_name"), ["sort_no"] = column.SortNo, ["sort_direction"] = column.Direction,
-                    ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") }, actor);
-                if (column.Id is null) { child["id"] = childId; Created(child, actor); await store.InsertAsync("config_index_column", child, cancellationToken); }
-                else await store.UpdateAsync("config_index_column", childId, child, cancellationToken);
+                var child = new Dictionary<string, object?> { ["config_index_id"] = id, ["config_index_index_name"] = index.Name, ["config_column_id"] = SqlRowStore.Id(physical),
+                    ["config_column_name"] = SqlRowStore.Text(physical, "name"), ["column_name"] = SqlRowStore.Text(physical, "column_name"), ["sort_no"] = column.SortNo, ["sort_direction"] = column.Direction,
+                    ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") };
+                if (column.Id is null)
+                {
+                    child["id"] = childId;
+                    Created(child, actor);
+                    await store.InsertAsync("config_index_column", Audit(child, actor), cancellationToken);
+                }
+                else await UpdateChangedRowAsync("config_index_column", childRows[childId], child, actor, cancellationToken);
             }
         }
         // 工作台替换完整托管列表，单索引工具仅替换目标索引的字段。两者都保留平台基础索引。
@@ -217,6 +227,15 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             if (duplicate is not null) return (definition.Name, duplicate.Name);
         }
         return null;
+    }
+
+    /// <summary>无变化时保留审计和版本；有变化时必须写中锁定行，否则整个索引保存回滚。</summary>
+    private async Task UpdateChangedRowAsync(string table, IReadOnlyDictionary<string, object?> current,
+        Dictionary<string, object?> values, RuntimeActor actor, CancellationToken token)
+    {
+        if (ConfigurationMaterializedValues.Same(current, values)) return;
+        RecordWriteRejectedException.RequireOne(await store.UpdateAsync(table, SqlRowStore.Id(current), Audit(values, actor), token),
+            RecordMutationOperation.Update);
     }
 
     /// <summary>逻辑删除必须命中当前锁定记录，避免字段与定义只提交了一部分。</summary>

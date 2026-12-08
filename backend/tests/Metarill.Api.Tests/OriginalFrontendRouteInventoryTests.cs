@@ -51,6 +51,8 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
         var routes=inventory.Fixed.Concat(details.Fixed).GroupBy(item=>(item.Method,item.Route)).ToArray();Assert.True(routes.Length>=50);
         Assert.Contains(routes,group=>group.Key==("GET","/admin/custom/index/config_columns"));
         Assert.Contains(routes,group=>group.Key==("POST","/admin/custom/index/sync_runtime_all_projects"));
+        Assert.Contains(routes,group=>group.Key==("POST","/admin/custom/config_table/index_config"));
+        Assert.Contains(routes,group=>group.Key==("POST","/admin/custom/config_table/save_indexes"));
         output.WriteLine($"三端原固定请求：源码{inventory.ScannedFiles}份，声明{inventory.Fixed.Length}条，唯一方法/路径{inventory.Fixed.GroupBy(item=>(item.Method,item.Route)).Count()}组，原AST动态未证明{inventory.Unresolved.Length}条，解析错误{inventory.Errors.Length}条。");
         output.WriteLine($"独立执行原详情：源码{details.ScannedFiles}份，捕获请求{details.Fixed.Length}条，唯一路由{details.Fixed.GroupBy(item=>(item.Method,item.Route)).Count()}组；与固定路由合并后{routes.Length}组。仍不证明其它动态请求或业务权限。");
         Assert.Contains(routes,group=>group.Key==("POST","/admin/custom/page_detail_layout/save"));

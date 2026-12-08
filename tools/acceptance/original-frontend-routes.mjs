@@ -43,14 +43,60 @@ export function preprocess(source, flags) {
   return output.join('\n')
 }
 const key = node => node?.type === 'Identifier' ? node.name : node?.type === 'StringLiteral' ? node.value : null
+function visitNodes(node, visit) {
+  if (!node || typeof node !== 'object') return
+  visit(node)
+  for (const [name, value] of Object.entries(node)) {
+    if (['loc', 'start', 'end', 'extra', 'comments', 'tokens'].includes(name)) continue
+    if (Array.isArray(value)) value.forEach(child => visitNodes(child, visit))
+    else if (value && typeof value === 'object') visitNodes(value, visit)
+  }
+}
+
+const member = node => ['MemberExpression', 'OptionalMemberExpression'].includes(node?.type) ? key(node.property) : null
+const thisMember = node => node?.object?.type === 'ThisExpression' ? member(node) : null
+
+/** 记录工作台为 this 属性注册的实际 HTTP 转发，普通 run 方法不计入路由。 */
+function workbenchRequests(ast) {
+  const factories = new Set()
+  for (const declaration of (ast.program ?? ast).body ?? []) {
+    if (declaration.type !== 'ImportDeclaration' ||
+        !/(^|\/)metadataWorkbenchPayload(?:\.js)?$/.test(declaration.source.value)) continue
+    for (const name of declaration.specifiers) {
+      if (key(name.imported) === 'createMetadataWorkbenchRequests') factories.add(name.local.name)
+    }
+  }
+  const properties = new Set()
+  const forwards = new Set()
+  visitNodes(ast, node => {
+    if (node.type !== 'AssignmentExpression' || node.operator !== '=' ||
+        node.right?.type !== 'CallExpression' || node.right.callee.type !== 'Identifier' ||
+        !factories.has(node.right.callee.name)) return
+    const property = thisMember(node.left)
+    const transport = node.right.arguments[0]
+    const call = transport?.body
+    const parameter = transport?.params?.[0]
+    if (!property || transport?.type !== 'ArrowFunctionExpression' || parameter?.type !== 'Identifier' ||
+        call?.type !== 'CallExpression' || member(call.callee) !== 'request' ||
+        call.callee.object?.type !== 'Identifier' || call.callee.object.name !== 'yzp' ||
+        call.arguments.length !== 1 || call.arguments[0].type !== 'Identifier' ||
+        call.arguments[0].name !== parameter.name) return
+    properties.add(property)
+    forwards.add(call)
+  })
+  return { properties, forwards }
+}
+
 /** AST只收集实际request调用参数，注释、字符串内代码及页面导航不充当HTTP证据。 */
 export function collect(ast, file, offset = 0) {
   const fixed = [], unresolved = []
-  function visit(node) {
-    if (!node || typeof node !== 'object') return
-    if ((node.type === 'CallExpression' || node.type === 'OptionalCallExpression') &&
-        ['MemberExpression', 'OptionalMemberExpression'].includes(node.callee?.type) &&
-        key(node.callee.property) === 'request') {
+  const { properties, forwards } = workbenchRequests(ast)
+  visitNodes(ast, node => {
+    if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return
+    const methodName = member(node.callee)
+    const direct = methodName === 'request' && !forwards.has(node)
+    const wrapped = methodName === 'run' && properties.has(thisMember(node.callee.object))
+    if (direct || wrapped) {
       const options = node.arguments[0], line = (node.loc?.start.line ?? 0) + offset
       if (options?.type !== 'ObjectExpression') unresolved.push({ file, line, reason: '请求参数不是固定对象' })
       else {
@@ -71,13 +117,7 @@ export function collect(ast, file, offset = 0) {
         }
       }
     }
-    for (const [name, value] of Object.entries(node)) {
-      if (['loc', 'start', 'end', 'extra', 'comments', 'tokens'].includes(name)) continue
-      if (Array.isArray(value)) value.forEach(visit)
-      else if (value && typeof value === 'object') visit(value)
-    }
-  }
-  visit(ast)
+  })
   return { fixed, unresolved }
 }
 

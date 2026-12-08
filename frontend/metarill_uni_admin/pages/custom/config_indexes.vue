@@ -105,17 +105,18 @@
 
 <script>
 	import yzp from "@/common/yzp";
+	import { createMetadataWorkbenchRequests } from "@/common/metadataWorkbenchPayload";
+	import { readWorkbenchIdentity } from "@/common/menuWorkbench";
+
+	function emptyIndexDetail() {
+		return { configTableName: "", tableName: "", columnOptions: [], indexes: [] };
+	}
 
 	export default {
 		data() {
 			return {
 				config_table_id: "",
-				detail: {
-					configTableName: "",
-					tableName: "",
-					columnOptions: [],
-					indexes: []
-				},
+				detail: emptyIndexDetail(),
 				indexes: [],
 				loading: false,
 				saving: false,
@@ -137,23 +138,56 @@
 			}
 		},
 		onLoad: function(e) {
-			this.config_table_id = e.config_table_id || e.id || "";
+			this.closeIndexRequests();
+			this.config_table_id = String(e?.config_table_id || e?.id || "");
+			this.detail = emptyIndexDetail();
+			this.indexes = [];
+			this.loading = false;
+			this.saving = false;
+			this.clientSequence = 0;
+			this._indexRequests = createMetadataWorkbenchRequests(options => yzp.request(options),
+				() => readWorkbenchIdentity(key => uni.getStorageSync(key)));
 			this.loadConfig();
 		},
+		onUnload: function() {
+			this.closeIndexRequests();
+		},
 		methods: {
+			// 离开页面时取消读取，已送达的写请求由后端完成事务。
+			closeIndexRequests: function() {
+				this._indexRequests?.close(!this.saving);
+				this._indexRequests = null;
+			},
+			requireIndexContext: function() {
+				if (this._indexRequests?.isCurrent()) return true;
+				yzp.showErrorModal("登录状态或项目上下文已变化，请重新打开索引管理。");
+				return false;
+			},
+			// 完整列表保存依赖当前表快照，错误回执不能覆盖正在编辑的草稿。
+			applyIndexSnapshot: function(snapshot) {
+				if (snapshot?.configTableId !== this.config_table_id || !snapshot.revision ||
+					!Array.isArray(snapshot.indexes) || !Array.isArray(snapshot.columnOptions)) {
+					yzp.showErrorModal("返回的索引配置与当前表不一致或缺少版本，请重新加载。");
+					return false;
+				}
+				this.indexes = snapshot.indexes.map(this.normalizeIndex);
+				this.detail = snapshot;
+				return true;
+			},
 			// 每个临时节点使用稳定键，避免排序时 Vue 复用错误的下拉组件。
 			nextClientKey: function(prefix) {
 				this.clientSequence++;
 				return prefix + "-" + this.clientSequence;
 			},
 			loadConfig: function() {
+				if (this.loading || this.saving || !this.requireIndexContext()) return;
 				if (!this.config_table_id) {
 					yzp.showErrorModal("缺少配置表ID");
 					return;
 				}
 				var that = this;
 				this.loading = true;
-				yzp.request({
+				this._indexRequests.run({
 					url: "/admin/custom/config_table/index_config",
 					sendSessionId: true,
 					method: "POST",
@@ -162,8 +196,7 @@
 					},
 					success: function(res) {
 						if (res.code == 200) {
-							that.detail = res.data || {};
-							that.indexes = (that.detail.indexes || []).map(that.normalizeIndex);
+							that.applyIndexSnapshot(res.data);
 						} else {
 							yzp.showErrorModal(res.msg);
 						}
@@ -218,15 +251,19 @@
 				}));
 			},
 			removeIndex: function(index, item) {
+				if (this.loading || this.saving || this.indexes[index] !== item || !this.requireIndexContext()) return;
 				var that = this;
 				var title = item.indexName || "未命名索引";
+				const scope = this._indexRequests;
+				const draft = this.indexes;
 				uni.showModal({
 					title: "确认删除",
 					content: "将删除索引配置“" + title + "”。保存仅删除索引配置；物理索引需单独预览迁移方案，首期不会自动删除。",
 					success: function(res) {
-						if (res.confirm) {
-							that.indexes.splice(index, 1);
-						}
+						// 确认时按草稿对象重新定位，避免行号变化后误删相邻索引。
+						if (!res.confirm || !scope.isCurrent() || that.indexes !== draft || that.loading || that.saving) return;
+						const position = draft.indexOf(item);
+						if (position >= 0) draft.splice(position, 1);
 					}
 				});
 			},
@@ -359,6 +396,11 @@
 				return "";
 			},
 			save: function() {
+				if (this.loading || this.saving || !this.requireIndexContext()) return;
+				if (!this.detail.revision) {
+					yzp.showErrorModal("请先加载当前表的索引配置。");
+					return;
+				}
 				var message = this.validate();
 				if (message) {
 					yzp.showErrorModal(message);
@@ -366,16 +408,14 @@
 				}
 				var that = this;
 				this.saving = true;
-				yzp.request({
+				this._indexRequests.run({
 					url: "/admin/custom/config_table/save_indexes",
 					sendSessionId: true,
 					method: "POST",
 					data: this.buildPayload(),
 					success: function(res) {
 						if (res.code == 200) {
-							yzp.showSuccessToast();
-							that.detail = res.data || that.detail;
-							that.indexes = (that.detail.indexes || []).map(that.normalizeIndex);
+							if (that.applyIndexSnapshot(res.data)) yzp.showSuccessToast();
 						} else {
 							yzp.showErrorModal(res.msg);
 						}

@@ -1,0 +1,135 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Metarill.Agent.Tests;
+using Xunit;
+
+namespace Metarill.Api.Tests;
+
+public sealed class IndexWorkbenchHttpTests
+{
+    private const string SnapshotRoute = "/api/admin/custom/config_table/index_config";
+    private const string SaveRoute = "/api/admin/custom/config_table/save_indexes";
+    private const long Table = 9007199254744100;
+    private const long Index = 9007199254744101;
+    private const long FirstField = 9007199254744102;
+    private const long SecondField = 9007199254744103;
+    private const long FirstColumn = 9007199254744104;
+    private const long SecondColumn = 9007199254744105;
+    private static readonly DateTime OldAudit = new(2020, 1, 2);
+
+    /// <summary>索引定义或末笔字段写入未命中时，Web 回报失败，先前写入、审计及版本一并恢复。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Updating_existing_index_requires_every_changed_row_to_be_written(bool failLastField) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var version = await ReadVersion(client, fixture.Token);
+            var updatedFields = 0;
+            object? firstDirectionBeforeFailure = null;
+            fixture.Provider.ReturnsZeroWithoutWriting = sql =>
+            {
+                if (!failLastField) return sql.StartsWith("UPDATE `config_index` ", StringComparison.Ordinal);
+                if (!sql.StartsWith("UPDATE `config_index_column` ", StringComparison.Ordinal) || ++updatedFields != 2)
+                    return false;
+                firstDirectionBeforeFailure = fixture.Row("config_index_column", FirstField)["sort_direction"];
+                return true;
+            };
+            var failed = await Post(client, fixture.Token, SaveRoute, Payload(version, changed: true));
+            Assert.Equal(409, failed.GetProperty("code").GetInt32());
+            Assert.Contains("重新读取", failed.GetProperty("msg").GetString());
+            Assert.Equal(JsonValueKind.Null, failed.GetProperty("data").ValueKind);
+            if (failLastField)
+            {
+                Assert.Equal(2, updatedFields);
+                Assert.Equal("DESC", firstDirectionBeforeFailure);
+            }
+            Assert.Equal("yzp_idx_original", fixture.Row("config_index", Index)["index_name"]);
+            Assert.Equal(OldAudit, fixture.Row("config_index", Index)["update_time"]);
+            foreach (var id in new[] { FirstField, SecondField })
+            {
+                var row = fixture.Row("config_index_column", id);
+                Assert.Equal("ASC", row["sort_direction"]);
+                Assert.Equal("yzp_idx_original", row["config_index_index_name"]);
+                Assert.Equal(OldAudit, row["update_time"]);
+            }
+            Assert.Equal(version, await ReadVersion(client, fixture.Token));
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
+            var success = Data(await Post(client, fixture.Token, SaveRoute, Payload(version, changed: true)));
+            Assert.NotEqual(version, success.GetProperty("revision").GetString());
+            var index = Assert.Single(success.GetProperty("indexes").EnumerateArray());
+            Assert.Equal("yzp_idx_changed", index.GetProperty("indexName").GetString());
+            Assert.All(index.GetProperty("columns").EnumerateArray(), column => Assert.Equal("DESC", column.GetProperty("sortDirection").GetString()));
+        });
+
+    /// <summary>用户保存全量同值表单时保留物理字段、原审计及原版本，无需数据库报告等值更新。</summary>
+    [Fact]
+    public Task Unchanged_index_form_does_not_update_audit_or_version() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var version = await ReadVersion(client, fixture.Token);
+            fixture.Provider.Commands.Clear();
+            var saved = Data(await Post(client, fixture.Token, SaveRoute, Payload(version, changed: false)));
+            Assert.Equal(version, saved.GetProperty("revision").GetString());
+            Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("UPDATE ", StringComparison.Ordinal));
+            Assert.Equal(OldAudit, fixture.Row("config_index_column", FirstField)["update_time"]);
+        });
+
+    /// <summary>合成两个物理索引字段及规范化后的完整元数据，使用真实长标识调用工作台。</summary>
+    private static void Seed(PrincipalRealmFixture fixture)
+    {
+        var project = long.Parse(fixture.PlatformProject);
+        fixture.Add("config_table", ("id", Table), ("yz_project_id", project), ("name", "索引表"), ("table_name", "index_save_fixture"), ("is_rongyu", 1));
+        fixture.Add("config_index", ("id", Index), ("config_table_id", Table), ("config_table_name", "索引表"),
+            ("yz_project_id", project), ("yz_project_name", "平台"), ("index_name", "yzp_idx_original"), ("index_type", "NORMAL"),
+            ("is_unique", 0), ("is_enabled", 1), ("update_time", OldAudit));
+        foreach (var (id, name, label, type, part, sort) in new[]
+        {
+            (FirstColumn, "id", "标识", "int64", FirstField, 10),
+            (SecondColumn, "sort_no", "序号", "int32", SecondField, 20)
+        })
+        {
+            fixture.Add("config_column", ("id", id), ("config_table_id", Table), ("yz_project_id", project),
+                ("column_name", name), ("name", label), ("column_type", type), ("logical_type", type));
+            fixture.Add("config_index_column", ("id", part), ("config_index_id", Index), ("config_column_id", id),
+                ("config_index_index_name", "yzp_idx_original"), ("config_column_name", label),
+                ("yz_project_id", project), ("yz_project_name", "平台"), ("column_name", name),
+                ("sort_no", sort), ("sort_direction", "ASC"), ("update_time", OldAudit));
+        }
+    }
+
+    private static object Payload(string revision, bool changed) => new
+    {
+        configTableId = Table.ToString(), revision,
+        indexes = new[]
+        {
+            new { id = Index.ToString(), indexName = changed ? "yzp_idx_changed" : "yzp_idx_original", indexType = "NORMAL", isEnabled = 1,
+                columns = new[]
+                {
+                    new { id = FirstField.ToString(), configColumnId = FirstColumn.ToString(), columnName = "id", sortNo = 10, sortDirection = changed ? "DESC" : "ASC" },
+                    new { id = SecondField.ToString(), configColumnId = SecondColumn.ToString(), columnName = "sort_no", sortNo = 20, sortDirection = changed ? "DESC" : "ASC" }
+                } }
+        }
+    };
+
+    private static async Task<string> ReadVersion(HttpClient client, string token) =>
+        Data(await Post(client, token, SnapshotRoute, new { configTableId = Table.ToString() })).GetProperty("revision").GetString()!;
+
+    private static JsonElement Data(JsonElement response)
+    {
+        Assert.Equal(200, response.GetProperty("code").GetInt32());
+        return response.GetProperty("data");
+    }
+
+    private static async Task<JsonElement> Post(HttpClient client, string token, string route, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = JsonContent.Create(body) };
+        request.Headers.Add("loginStateId", token);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+}

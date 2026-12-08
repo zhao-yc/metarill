@@ -22,6 +22,30 @@ test('注释、字符串、导航与外站不充当平台HTTP证据', () => {
   const source = "// yzp.request({url:'/admin/fake'});\n const sample=\"yzp.request({url:'/admin/fake'})\";uni.navigateTo({url:'/pages/main'});yzp.request({url:'https://outside.invalid/admin/a'});"
   assert.deepEqual(collect(parse(source),'原页.js'),{fixed:[],unresolved:[]})
 })
+test('只识别通过已导入工作台封装转发给 yzp.request 的 run 调用', () => {
+  const source = `
+    import { createMetadataWorkbenchRequests as createRequests } from '@/common/metadataWorkbenchPayload';
+    export default {
+      onLoad() {
+        this.sortRequests = createRequests(options => yzp.request(options), identity);
+        this.localRunner = createRequests(options => queue.run(options), identity);
+        this.otherRunner = anotherFactory(options => yzp.request(options));
+      },
+      methods: {
+        save() {
+          this.sortRequests.run({ url: '/admin/sort', method: 'POST' });
+          this.sortRequests.run({ url: '/admin/' + table });
+          this.localRunner.run({ url: '/admin/pretend' });
+          this.otherRunner.run({ url: '/admin/not-a-workbench' });
+          runner.run({ url: '/admin/unrelated' });
+        }
+      }
+    };
+  `
+  const {fixed, unresolved} = collect(parse(source), '原工作台.vue')
+  assert.deepEqual(fixed.map(item => [item.method, item.route]), [['POST', '/admin/sort']])
+  assert.ok(unresolved.some(item => item.line === fixed[0].line + 1 && item.reason.includes('动态路径')))
+})
 test('条件编译保持行号，互斥Web/App脚本分别解析', () => {
   const source = "// #ifdef H5\nconst a=1;yzp.request({url:'/admin/web'});\n// #endif\n// #ifndef H5\nconst a=2;yzp.request({url:'/admin/app'});\n// #endif"
   for (const [flags,route,line] of [[new Set(['H5']),'/admin/web',2],[new Set(['APP']),'/admin/app',5]]) {
