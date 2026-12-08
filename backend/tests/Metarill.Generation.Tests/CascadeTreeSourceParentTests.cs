@@ -851,6 +851,14 @@ public sealed class CascadeTreeSourceParentTests
     public Task Stored_multiselect_alternate_dictionary_keeps_the_same_tree_parent(string keyType) =>
         VerifyMultiSelect(1, 1, keyType, "ordinary", alternateStoredDictionary:true);
 
+    /// <summary>全局精确备用页与表级字典共用发布自树父级和名称副本。</summary>
+    [Theory]
+    [InlineData("string")]
+    [InlineData("int32")]
+    [InlineData("int64")]
+    public Task Stored_multiselect_global_exact_alternate_keeps_the_same_tree_parent(string keyType) =>
+        VerifyMultiSelect(1, 0, keyType, "shared", exactScope:true, globalDictionary:true, alternateStoredDictionary:true);
+
     /// <summary>非冗余业务页实时读取实际备用字典的自树键及其独立固定条件。</summary>
     [Theory]
     [InlineData("string")]
@@ -865,6 +873,7 @@ public sealed class CascadeTreeSourceParentTests
     {
         const string ns="Example.PopupTreeParent";
         var alternateLiveScope=alternateStoredDictionary&&sourceStorage==0;
+        var alternateGlobalCache=alternateStoredDictionary&&sourceStorage==1&&globalDictionary;
         var sharedTreeWithoutProject=!globalDictionary&&treeScope=="shared"&&sourceStorage==1&&targetStorage==1;
         var text=keyType=="string";
         object root=text?"00-root":11L;
@@ -878,6 +887,11 @@ public sealed class CascadeTreeSourceParentTests
         page.WhereSql+=" AND tree_id=@parent_id";
         page.Extra.Remove("type");
         page.IsNew=page.IsSave=page.IsImport=page.IsExport=1;
+        if(alternateGlobalCache)
+        {
+            page.Extra["importMethod"]=JsonSerializer.SerializeToElement(keyType=="int64"?"OverWriteByFirstColumn":"OnlyNew");
+            if(keyType=="int64")page.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
+        }
         NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25",keyType);
         ConfigureMultiTreeScope(catalog,treeScope,sharedTreeWithoutProject);
         if(treeScope=="project")page.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
@@ -907,9 +921,10 @@ public sealed class CascadeTreeSourceParentTests
         ]);
         if(alternateStoredDictionary)
         {
-            AddSingleTreeLabelCatalog(catalog,storedFilter:false);
+            if(!globalDictionary)AddSingleTreeLabelCatalog(catalog,storedFilter:false);
+            var pageSettings=new Dictionary<string,JsonElement>(targetPage.Extra);
             targetPage=new(){Id="402",ConfigTableId="4",WhereSql="tree_id=@parent_id AND yz_project_id=@current_yz_project_id",
-                Extra=new(){["type"]=JsonSerializer.SerializeToElement(2)}};
+                Extra=pageSettings};
             catalog.ConfigPages.Add(targetPage);
             catalog.ConfigPageColumns.Add(new(){Id="40242",ConfigPageId=targetPage.Id,ConfigColumnId="42",IsShow=1,IsEdit=1});
             catalog.ConfigPageColumns.Single(field=>field.Id=="20128").Extra["controlDetail"]=
@@ -1020,7 +1035,7 @@ public sealed class CascadeTreeSourceParentTests
             }
             else
             {
-                var readFilters=targetType.GetMethod("ReadFilters401",hidden|System.Reflection.BindingFlags.Static)!;
+                var readFilters=targetType.GetMethod($"ReadFilters{targetPage.Id}",hidden|System.Reflection.BindingFlags.Static)!;
                 var request=new PageRequest{ParentId=parentId};
                 object?[] filterArguments = (globalDictionary,exactScope) switch
                 {
@@ -1033,10 +1048,10 @@ public sealed class CascadeTreeSourceParentTests
                     readFilters.Invoke(readFilters.IsStatic?null:target.GeneratedService,filterArguments));
                 if (globalDictionary)
                 {
-                    var candidate=Assert.IsType<NonRedundantReadPlan>(targetType.GetField("CandidateReadPlan401",
+                    var candidate=Assert.IsType<NonRedundantReadPlan>(targetType.GetField($"CandidateReadPlan{targetPage.Id}",
                         hidden|System.Reflection.BindingFlags.Static)!.GetValue(null));
                     AssertCandidateTreePlan(candidate,treeScope,accountScoped?actor:null);
-                    await ExerciseGlobalMultiOptionReads(target,actor,parentId,exactScope);
+                    await ExerciseGlobalMultiOptionReads(target,actor,parentId,exactScope,targetPage.Id);
                 }
                 if(exactScope)
                 {
@@ -1094,6 +1109,17 @@ public sealed class CascadeTreeSourceParentTests
             {
                 authorization.AllowExactMatches=false;
                 await Assert.ThrowsAsync<InvalidOperationException>(()=>Validate("[\"71\"]"));
+                if(alternateGlobalCache&&text)
+                {
+                    var originalConditions=targetPage.WhereSql;
+                    targetPage.WhereSql+=" AND name='不同范围'";
+                    var rejected=GenerationModel.Create(catalog,ns);
+                    var source=rejected.Tables.Single(item=>item.Source.Id=="2");
+                    var gap=MultiSelectCompilation.Resolve(rejected,source,source.Pages.Single(),source.Columns.Single(item=>item.Source.Id=="28"));
+                    Assert.Null(gap.Definition);
+                    Assert.Contains("同一名称、同一父键及相同范围",gap.Reason);
+                    targetPage.WhereSql=originalConditions;
+                }
                 // 树选择位本身不可兼作这条物理角色范围的匹配列。
                 targetPage.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("tree_id");
                 Assert.Null(MultiTargetParentScope.CompileProjectSelfTreeMultiPage(catalog,
@@ -1123,7 +1149,7 @@ public sealed class CascadeTreeSourceParentTests
 
     /// <summary>原分页和已选回读经过真实生成方法，离线传输核对实际 SQL 作用域与绑定参数。</summary>
     private static async Task ExerciseGlobalMultiOptionReads(SharedExcelReadTransport target, RuntimeActor actor, string parentId,
-        bool exactRole=false)
+        bool exactRole=false,string pageId="401")
     {
         target.Transport.QueryRows=(sql,parameters)=>
         {
@@ -1156,7 +1182,7 @@ public sealed class CascadeTreeSourceParentTests
 
         var generated=target.GeneratedService;
         var type=generated.GetType();
-        var paged=(Task)type.GetMethod("Page401Async")!.Invoke(generated,
+        var paged=(Task)type.GetMethod($"Page{pageId}Async")!.Invoke(generated,
             [new PageRequest { ParentId=parentId, PageNo=1, PageSize=10 },actor,CancellationToken.None])!;
         await paged;
         var page=paged.GetType().GetProperty("Result")!.GetValue(paged)!;
@@ -1171,7 +1197,7 @@ public sealed class CascadeTreeSourceParentTests
 
         async Task<System.Collections.IEnumerable> Selected(string id,string key)
         {
-            var task=(Task)type.GetMethod("SelectionSelected401Async")!.Invoke(generated,
+            var task=(Task)type.GetMethod($"SelectionSelected{pageId}Async")!.Invoke(generated,
                 [new SelectionRowsRequest { ParentId=key, SelectedIds=[id] },actor,CancellationToken.None])!;
             await task;
             return Assert.IsAssignableFrom<System.Collections.IEnumerable>(task.GetType().GetProperty("Result")!.GetValue(task));

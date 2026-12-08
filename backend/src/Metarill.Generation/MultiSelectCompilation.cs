@@ -166,22 +166,26 @@ internal static class MultiSelectCompilation
                 (CrossTableStorageColumns.PublishesProjectMultiCrossName(model.Catalog,target.Source,targetPage.Source,name.Source.ColumnName)||
                     primary is not null&&CrossTableStorageColumns.PublishesProjectMultiCrossName(
                         model.Catalog,target.Source,primary.Source,name.Source.ColumnName));
-            var globalExactTextDictionary=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&target.Source.IsRongyu==0&&
-                sharedTextParent is not null&&exactTarget is not null;
+            var globalSparseOverride=cachePageOverride&&!table.IsGlobal&&target.IsGlobal&&target.Source.IsRongyu==0&&exactTarget is not null;
+            var globalExactTreeParent=globalSparseOverride&&ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget!)
+                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
+            var globalExactDictionary=globalSparseOverride&&(sharedTextParent is not null||globalExactTreeParent is not null);
             var cachedDictionaryOverride = cachePageOverride &&
-                (storedProjectName || storedCrossName || globalExactTextDictionary ||
+                (storedProjectName || storedCrossName || globalExactDictionary ||
                     projectCrossDictionary && (sharedTextParent is not null || int32CrossDictionary));
             if (cachedDictionaryOverride)
             {
                 // 两页即使写了相同父条件，也须分别证明与来源共用同一条业务父路径。
                 if (changedName || primary is null || !SelectionPageRenderer.Enabled(primary) ||
                     !EquivalentCacheDictionary(model,target,primary,targetPage,name,root.WhereSql,effective.WhereSql,
-                        globalExactTextDictionary?exactTarget:null) ||
+                        globalExactDictionary?exactTarget:null) ||
                     storedCrossName && !NonRedundantReads.ShareProjectMultiCrossName(
                         model.Catalog,target.Source,primary.Source,targetPage.Source,name.Source.ColumnName) ||
                     sharedTextParent is not null &&
                         SharedRedundantParentCompilation.CommonTextParent(model, table, page, target, primary,
-                            allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:globalExactTextDictionary) != sharedTextParent ||
+                            allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:globalExactDictionary) != sharedTextParent ||
+                    globalExactTreeParent is not null &&
+                        CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,primary) is null ||
                     int32CrossDictionary &&
                         !NonRedundantCrossParentCompilation.SharesInt32Parent(model, table, page, target, primary))
                     return Gap("冗余多选要求备用字典发布同一名称、同一父键及相同范围。");
@@ -190,10 +194,10 @@ internal static class MultiSelectCompilation
                 !table.IsGlobal && !target.IsGlobal &&
                 NonRedundantReads.IsProjectFixedMultiSelectTarget(model.Catalog, target.Source, targetPage.Source);
             // 备用页仍须独立证明共用的树节点键和祖先，非冗余来源按实际字典条件读取。
-            var sharedSelfTreeParent=!functionForm&&
+            var sharedSelfTreeParent=globalExactTreeParent??(!functionForm&&
                 (!pageOverride||cachedDictionaryOverride||liveProjectStoredDictionary||table.Source.IsRongyu==0&&target.Source.IsRongyu==0)&&
                 (exactTarget is null||ExactDataManageCompilation.IsDirectPhysicalSource(exactTarget))
-                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null;
+                ?CascadeTreeReadCompilation.CommonFixedSourceParent(model,table,page,target,targetPage):null);
             var scoped=sharedSelfTreeParent is null&&storedInt32Parent is null&&(sharedTextParent is null||target.Source.IsRongyu==0)&&
                 (globalExactRead||FixedPageConditionCompilation.HasMultiTargetScope(model,target,targetPage));
             // 文本父身份独立于名称联接，非冗余目标的名称终点由固定读取计划复核。
@@ -430,7 +434,7 @@ internal static class MultiSelectCompilation
                 if(proof.Page.Id!=targetPage.Source.Id)
                 {
                     // 名称副本仍从原表级页维护，备用页另按实际发布的角色匹配校验候选及写入。
-                    if(!globalExactTextDictionary||proof.Page.Id!=fixedPage)return Gap("全局多选缓存必须使用同一固定字典页。");
+                    if(!globalExactDictionary||proof.Page.Id!=fixedPage)return Gap("全局多选缓存必须使用同一固定字典页。");
                     var selected=GlobalMultipleRelationTarget.RequireCachedSelectionPage(model.Catalog,table.Source,source.Source,target.Source,page.Source);
                     if(selected.Page.Id!=targetPage.Source.Id||selected.Name.Id!=proof.Name.Id)
                         return Gap("全局多选备用页与默认字典的发布名称不一致。");
