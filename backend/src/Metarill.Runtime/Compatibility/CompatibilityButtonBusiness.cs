@@ -138,12 +138,13 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
     public async Task<CompatibilityButtonResult> CreateCustomPageMenuAsync(string? pageId, string? directory,
         MenuWorkbenchBusiness menus, CancellationToken token)
     {
-        var id = CompatibilityButtonPolicy.RequireId(pageId ?? "");
         await RequireRegisteredOperationAsync(CustomPageMenuButtonId, "createCustomPageMenu", token);
+        if (string.IsNullOrWhiteSpace(pageId)) throw new BusinessRuleException(MenuWorkbenchBusiness.SaveFirstMenuPrompt);
+        var id = CompatibilityButtonPolicy.RequireId(pageId);
         var actor = authorization.RequireAdministrator();
         return await execution.ExecuteAsync(registry.Platform.YzProjectId, CustomPageMenuButtonId, async () =>
             new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId,
-                Configuration: await menus.CreateCustomPageMenuAsync(id, directory, token)), token);
+                Configuration: await CreateMenuWithOriginalReceiptAsync(() => menus.CreateCustomPageMenuAsync(id, directory, token))), token);
     }
 
     /// <summary>复制表只有原功能表输入。当前按钮登记、网页身份及数据库项目都由服务端验证。</summary>
@@ -209,7 +210,7 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
                 {
                     "copyPage" => await configurationActions.CopyPageAsync(id, cancellationToken),
                     "createPage" => await configurationActions.CreatePageAsync(id, cancellationToken),
-                    _ => await configurationActions.CreateMenuAsync(id, cancellationToken)
+                    _ => await CreateMenuWithOriginalReceiptAsync(() => configurationActions.CreateMenuAsync(id, cancellationToken))
                 };
                 return new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId, Configuration: receipt);
             }, cancellationToken);
@@ -232,6 +233,17 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
         // 原中央入口及旧直调别名使用同一真实按钮键，导航动作也保持原执行互斥边界。
         return await execution.ExecuteAsync(registry.Platform.YzProjectId, SqlRowStore.Text(button, "id"),
             () => Task.FromResult(CompatibilityButtonPolicy.Resolve(actor, action, entity, parent)), cancellationToken);
+    }
+
+    /// <summary>菜单事务退出后才将明确的新增零行转成原回执，数据库异常继续走宿主的错误处理。</summary>
+    private static async Task<ConfigurationActionReceipt> CreateMenuWithOriginalReceiptAsync(
+        Func<Task<ConfigurationActionReceipt>> create)
+    {
+        try { return await create(); }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Create)
+        {
+            throw new BusinessRuleException("菜单保存失败");
+        }
     }
 
     /// <summary>基础设施查询只使用明确主键，逻辑删除记录由仓储自动排除。</summary>

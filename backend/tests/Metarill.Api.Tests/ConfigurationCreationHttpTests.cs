@@ -12,15 +12,21 @@ public sealed class ConfigurationCreationHttpTests
 {
     private const string PageRoute = "/api/admin/custom/config_table/create_page";
     private const string MenuRoute = "/api/admin/custom/config_page/create_menu";
+    private const string CustomMenuRoute = "/api/admin/custom/config_custom_page/create_menu";
     private const string Execute = "/api/admin/sys/config_button/execute";
     private const string PageButton = "1697063177846710274";
     private const string MenuButton = "1696339787104047106";
     private const string FormMenuButton = "1868973686946553857";
+    private const string CustomMenuButton = "2122980145554919424";
     private const long Current = 9007199254741101;
     private const long Deleted = 9007199254741102;
     private const long Foreign = 9007199254741103;
     private const long Absent = 9007199254741104;
     private const long SourceColumn = 9007199254741105;
+    private const long OtherRoot = 9007199254741106;
+    private const long MenuRoot = 9007199254741107;
+    private const long ExistingMenu = 9007199254741108;
+    private const long OtherPage = 9007199254741109;
     private const string Diagnostic = "测试专用建页或菜单存储诊断";
 
     /// <summary>原直调与中央按钮对空值、缺失、软删及跨项目源使用相同的原业务提示。</summary>
@@ -77,22 +83,28 @@ public sealed class ConfigurationCreationHttpTests
         }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>默认根和菜单项一并回滚，重复调用复用同一入口并保留当前后台。</summary>
-    [Fact]
-    public Task Original_create_menu_keeps_single_entry_and_rolls_back_partial_tree() =>
+    [Theory]
+    [InlineData(false, "操作失败，请查看服务端日志。")]
+    [InlineData(true, "菜单保存失败")]
+    public Task Original_create_menu_keeps_single_entry_and_rolls_back_partial_tree(bool zeroAffected, string message) =>
         PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
         {
             Seed(fixture);
             var inserts = 0;
             fixture.Provider.BeforeWrite = sql =>
             {
-                if (sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal) && ++inserts == 2)
+                if (!zeroAffected && sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal) && ++inserts == 2)
                     throw new TestDatabaseFailure(Diagnostic);
             };
-            Error(await RunButton(client, fixture.Token, MenuButton, Current), "操作失败，请查看服务端日志。");
+            if (zeroAffected)
+                fixture.Provider.ReturnsZeroWithoutWriting = sql =>
+                    sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal) && ++inserts == 2;
+            Error(await RunButton(client, fixture.Token, MenuButton, Current), message);
             Assert.Equal(2, inserts);
             Assert.Empty(fixture.Provider.Rows.GetValueOrDefault("config_menu") ?? []);
 
             fixture.Provider.BeforeWrite = null;
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
             var created = Receipt(await RunButton(client, fixture.Token, FormMenuButton, Current), "createMenu");
             var found = Receipt(await Post(client, MenuRoute + "?id=" + Current, fixture.Token), "createMenu");
             Assert.True(created.GetProperty("created").GetBoolean());
@@ -104,6 +116,87 @@ public sealed class ConfigurationCreationHttpTests
             Assert.Equal(Current, SqlRowStore.Id(leaf, "config_page_id"));
             Assert.Equal("页面", fixture.Row("config_menu", SqlRowStore.Id(leaf, "parent_menu_id"))["name"]);
             Assert.Equal(2, fixture.Provider.Rows["config_menu"].Count);
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
+
+    /// <summary>原快捷按钮保留子页限制，直接父页和条件引用两类配置都返回原提示。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Child_page_menu_shortcuts_return_original_parent_scope_hint(bool parentLink) =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var source = fixture.Row("config_page", Current);
+            if (parentLink) source["parent_config_page_id"] = OtherPage;
+            else source["where_sql"] = "parent_ref=@parent_id";
+            Error(await Post(client, MenuRoute + "?id=" + Current, fixture.Token), "子表不能创建菜单");
+            Error(await RunButton(client, fixture.Token, FormMenuButton, Current), "子表不能创建菜单");
+            Assert.Empty(fixture.Provider.Rows.GetValueOrDefault("config_menu") ?? []);
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
+
+    /// <summary>已有菜单无需再解析默认目录；真正的新入口在分组有歧义时仍拒绝落库。</summary>
+    [Fact]
+    public Task Existing_menu_is_reused_even_if_the_default_directory_for_new_entries_is_ambiguous() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var project = long.Parse(fixture.PlatformProject);
+            var admin = long.Parse(fixture.PlatformAdmin);
+            foreach (var id in new[] { MenuRoot, OtherRoot })
+                fixture.Add("config_menu", ("id", id), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                    ("kind", "DIRECTORY"), ("name", "页面"));
+            fixture.Add("config_menu", ("id", ExistingMenu), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("kind", "GENERATED_PAGE"), ("name", "保留的菜单"), ("config_page_id", Current), ("parent_menu_id", OtherRoot));
+            fixture.Add("config_page", ("id", OtherPage), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("name", "尚未创建菜单的页面"), ("config_table_id", Current));
+            var existing = Receipt(await RunButton(client, fixture.Token, MenuButton, Current), "createMenu");
+            Assert.False(existing.GetProperty("created").GetBoolean());
+            Assert.Equal(ExistingMenu.ToString(), existing.GetProperty("menuId").GetString());
+            Error(await Post(client, MenuRoute + "?id=" + OtherPage, fixture.Token),
+                "当前后台存在多个“页面”根目录，请先在菜单工作台消除歧义。");
+            Assert.Equal(3, fixture.Provider.Rows["config_menu"].Count);
+            Assert.DoesNotContain(fixture.Provider.Commands, sql => sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal));
+        }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
+
+    /// <summary>自定义页的原按钮和直调复用保存前检与零写入回执，重试仍使用已保存的分组。</summary>
+    [Fact]
+    public Task Custom_page_menu_shortcuts_keep_original_preflight_and_zero_write_response() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            Seed(fixture);
+            var project = long.Parse(fixture.PlatformProject);
+            var admin = long.Parse(fixture.PlatformAdmin);
+            fixture.Add("config_button", ("id", long.Parse(CustomMenuButton)), ("config_page_id", 2062361618137833473L),
+                ("yz_project_id", project), ("action_type", 1), ("sql", CustomMenuRoute[4..]));
+            fixture.Add("config_menu", ("id", MenuRoot), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("kind", "DIRECTORY"), ("name", "原分组"));
+            fixture.Add("config_custom_page", ("id", OtherPage), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("name", "原自定义页"), ("page_path", "pages/custom/menu_receipt"), ("config_first_menu_id", MenuRoot));
+            object DirectoryBody() => new { configFirstMenuId = MenuRoot.ToString() };
+            Task<JsonElement> Direct(long? id) => Post(client, id is null ? CustomMenuRoute : CustomMenuRoute + "?id=" + id,
+                fixture.Token, JsonContent.Create(DirectoryBody()));
+            Task<JsonElement> Central(long? id) => Post(client, Execute, fixture.Token,
+                JsonContent.Create(new { buttonId = CustomMenuButton, entityId = id?.ToString(), entity = DirectoryBody() }));
+            foreach (var id in new long?[] { null, Absent })
+            {
+                Error(await Direct(id), "请先选择并保存一级菜单");
+                Error(await Central(id), "请先选择并保存一级菜单");
+            }
+
+            fixture.Provider.ReturnsZeroWithoutWriting = sql => sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal);
+            Error(await Direct(OtherPage), "菜单保存失败");
+            Error(await Central(OtherPage), "菜单保存失败");
+            Assert.Single(fixture.Provider.Rows["config_menu"]);
+
+            fixture.Provider.ReturnsZeroWithoutWriting = null;
+            var result = await Direct(OtherPage);
+            Assert.Equal(200, result.GetProperty("code").GetInt32());
+            Assert.Equal("菜单创建成功：原自定义页", result.GetProperty("data").GetString());
+            var existing = Receipt(await Central(OtherPage), "createMenu");
+            Assert.False(existing.GetProperty("created").GetBoolean());
+            var leaf = fixture.Row("config_menu", long.Parse(existing.GetProperty("menuId").GetString()!));
+            Assert.Equal(MenuRoot, SqlRowStore.Id(leaf, "parent_menu_id"));
+            Assert.Equal(OtherPage, SqlRowStore.Id(leaf, "config_custom_page_id"));
         }, customize: PlatformWebRealmTestHost.AddOfflineButtonGuard);
 
     /// <summary>以实际发布按钮和最小当前项目模型运行，其他两条记录用于核对项目范围和逻辑删除。</summary>

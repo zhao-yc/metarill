@@ -9,6 +9,8 @@ namespace Metarill.Runtime.Menus;
 
 public sealed partial class MenuWorkbenchBusiness
 {
+    internal const string SaveFirstMenuPrompt = "请先选择并保存一级菜单";
+
     /// <summary>从已保存的原自定义页创建菜单。项目锁保证并发点击只写一条，同后台已有入口优先复用。</summary>
     internal Task<ConfigurationActionReceipt> CreateCustomPageMenuAsync(string pageId, string? expectedDirectory,
         CancellationToken token)
@@ -17,7 +19,7 @@ public sealed partial class MenuWorkbenchBusiness
         var project = ParseMenuId(actor.ProjectId);
         var id = ParseMenuId(pageId);
         if (string.IsNullOrWhiteSpace(expectedDirectory))
-            throw new BusinessRuleException("请先选择并保存一级菜单");
+            throw new BusinessRuleException(SaveFirstMenuPrompt);
         var directory = ParseMenuId(expectedDirectory);
         return WithMenuProjectGateAsync(actor.ProjectId, () => store.Session.InTransactionAsync(async () =>
         {
@@ -25,9 +27,9 @@ public sealed partial class MenuWorkbenchBusiness
             var row = (await store.ReadProjectedForUpdateAsync("config_custom_page",
                 ["name", "yz_admin_type_id", "config_first_menu_id"],
                 new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = project }, token)).SingleOrDefault()
-                ?? throw new BusinessRuleException("请先保存自定义页面");
+                ?? throw new BusinessRuleException(SaveFirstMenuPrompt);
             if (SqlRowStore.Id(row, "config_first_menu_id") != directory)
-                throw new BusinessRuleException("请先选择并保存一级菜单");
+                throw new BusinessRuleException(SaveFirstMenuPrompt);
             var admin = SqlRowStore.Id(row, "yz_admin_type_id");
             await ConfigurationCustomPageReferenceRules.RequireDirectoryAsync(store, project, admin, directory, token);
             var catalog = await LoadMcpMenuCatalog(project, token);

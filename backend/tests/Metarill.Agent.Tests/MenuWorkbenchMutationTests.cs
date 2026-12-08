@@ -263,7 +263,7 @@ public sealed class MenuWorkbenchMutationTests
         }
 
         var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Save(null));
-        Assert.Contains("子表页面不能创建独立菜单入口", error.Message);
+        Assert.Contains(entry == "shortcut" ? "子表不能创建菜单" : "子表页面不能创建独立菜单入口", error.Message);
         if (entry != "shortcut")
         {
             error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Save(Menu.ToString()));

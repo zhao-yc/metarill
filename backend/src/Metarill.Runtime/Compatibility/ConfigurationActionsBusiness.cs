@@ -105,13 +105,14 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
         var scope=await LockPageAsync(Parse(pageId),actor,cancellationToken);
         var admin=await RequireAdminType(scope.Page,actor,cancellationToken);var adminId=SqlRowStore.Text(admin,"id");
         if (!MenuWorkbenchBusiness.CanOpenAsIndependentMenu(MetadataRepository.DecodeRow<PageMetadata>(scope.Page)))
-            throw new InvalidOperationException("子表页面不能创建独立菜单入口。");
+            throw new BusinessRuleException("子表不能创建菜单");
         var catalog=await metadata.LoadProjectAsync(actor.ProjectId,cancellationToken);
         MenuWorkbenchBusiness.Validate(catalog);var before=MenuWorkbenchBusiness.Revision(catalog);
-        var roots=catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==adminId&&menu.Kind=="DIRECTORY"&&string.IsNullOrEmpty(menu.ParentMenuId)&&menu.Name==DefaultMenuDirectoryName).ToArray();
-        if(roots.Length>1)throw new InvalidOperationException("当前后台存在多个“页面”根目录，请先在菜单工作台消除歧义。");
+        // 复用已经核对归属的入口无需选择默认分组，只有新建才受根目录歧义限制。
         var existing=catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==adminId&&menu.Kind=="GENERATED_PAGE"&&menu.ConfigPageId==pageId).OrderBy(menu=>menu.Id,StringComparer.Ordinal).FirstOrDefault();
         if(existing is not null)return new("createMenu",pageId,false,"菜单已存在："+existing.Name,MenuId:existing.Id,AdminTypeId:adminId,Revision:before);
+        var roots=catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==adminId&&menu.Kind=="DIRECTORY"&&string.IsNullOrEmpty(menu.ParentMenuId)&&menu.Name==DefaultMenuDirectoryName).ToArray();
+        if(roots.Length>1)throw new InvalidOperationException("当前后台存在多个“页面”根目录，请先在菜单工作台消除歧义。");
         var created=new List<MenuMetadata>();
         var directory=roots.SingleOrDefault();
         if(directory is null)
