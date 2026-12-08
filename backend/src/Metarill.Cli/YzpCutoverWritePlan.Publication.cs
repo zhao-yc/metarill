@@ -135,7 +135,7 @@ internal sealed partial class YzpCutoverWritePlan
                      (table.IsFunctionTable == 1) != (oldTable.TryGetProperty("isFunctionTable", out var function) && function.ToString() == "1"))
                 issues.Add(new("page", id, "table-changed", OriginalTargetId: tableId));
             else
-                ComparePageActions(owner, oldPages[id], tableId, legacyCanTransfer: table.IsFunctionTable != 1);
+                ComparePageActions(owner, oldPages[id], standard, legacyCanTransfer: table.IsFunctionTable != 1);
         }
 
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
@@ -146,8 +146,9 @@ internal sealed partial class YzpCutoverWritePlan
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
 
         // 已采集开关按旧页面的实际动作核对，角色未显式授予该动作也可能通过全权或管理员使用。
-        void ComparePageActions(Owner owner, JsonElement old, string? tableId = null, bool legacyCanTransfer = false)
+        void ComparePageActions(Owner owner, JsonElement old, PageMetadata? publishedPage = null, bool legacyCanTransfer = false)
         {
+            var tableId = publishedPage?.ConfigTableId;
             HashSet<string>? actions = null;
             foreach (var (column, key) in LegacyPageActionFlags)
             {
@@ -156,18 +157,28 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareFlag(column, key);
             }
 
-            if (tableId is null)
+            if (publishedPage is null)
             {
                 CompareFlag("is_export", "isExport");
                 return;
             }
 
             CompareFlag("is_copy", "isCopy", legacyCanTransfer);
+            // C# 仅配置开启标识时沿用标准默认值。首列覆盖、定制导入和详情导出必须明确保留原模式。
             if (old.TryGetProperty("importMethod", out var import))
-                CompareAction("is_import", import, legacyCanTransfer &&
-                    import.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(import.GetString()));
+            {
+                var legacyMethod = import.ValueKind == JsonValueKind.String ? import.GetString() : null;
+                var publishedMethod = PageExcelPolicy.ImportMethod(publishedPage);
+                CompareAction("is_import", import, legacyCanTransfer && !string.IsNullOrWhiteSpace(legacyMethod),
+                    legacyMethod == (publishedMethod.Length == 0 ? "OnlyNew" : publishedMethod));
+            }
             if (old.TryGetProperty("exportMethod", out var export))
-                CompareAction("is_export", export, export.ValueKind == JsonValueKind.String && export.GetString() is "list" or "edit");
+            {
+                var legacyMethod = export.ValueKind == JsonValueKind.String ? export.GetString() : null;
+                var publishedMethod = PageExcelPolicy.ExportMethod(publishedPage);
+                CompareAction("is_export", export, legacyMethod is "list" or "edit",
+                    legacyMethod == (publishedMethod.Length == 0 ? "list" : publishedMethod));
+            }
 
             void CompareFlag(string column, string key, bool available = true)
             {
@@ -175,14 +186,17 @@ internal sealed partial class YzpCutoverWritePlan
                     CompareAction(column, value, available && LegacyPageActionValue(old, key) == 1);
             }
 
-            void CompareAction(string column, JsonElement captured, bool enabled)
+            void CompareAction(string column, JsonElement captured, bool enabled, bool sameMethod = true)
             {
                 actions ??= PageActions(catalog, owner, owner.YzAdminTypeId!, plan.YzProjectId);
-                if (enabled == actions.Contains(column)) return;
-
-                var resource = tableId is null ? "custom-page" : "page";
-                var reason = captured.ValueKind == JsonValueKind.Null ? "legacy-null-action-enabled" : "legacy-action-changed";
-                issues.Add(new(resource, owner.Id, reason, OriginalTargetId: tableId, Action: column));
+                var resource = publishedPage is null ? "custom-page" : "page";
+                if (enabled != actions.Contains(column))
+                {
+                    var reason = captured.ValueKind == JsonValueKind.Null ? "legacy-null-action-enabled" : "legacy-action-changed";
+                    issues.Add(new(resource, owner.Id, reason, OriginalTargetId: tableId, Action: column));
+                }
+                else if (enabled && !sameMethod)
+                    issues.Add(new(resource, owner.Id, "legacy-excel-method-changed", OriginalTargetId: tableId, Action: column));
             }
         }
 

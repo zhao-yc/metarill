@@ -204,8 +204,8 @@ public sealed partial class YzpCutoverWriteTests
         {
             oldPage[sourceFlag] = sourceFlag switch
             {
-                "importMethod" => JsonValue.Create(oldValue == 1 ? "Append" : ""),
-                "exportMethod" => JsonValue.Create(oldValue == 1 ? "edit" : ""),
+                "importMethod" => JsonValue.Create(oldValue == 1 ? "OnlyNew" : ""),
+                "exportMethod" => JsonValue.Create(oldValue == 1 ? "list" : ""),
                 _ => JsonValue.Create(oldValue),
             };
             var sourceBytes = Bytes(source.ToJsonString());
@@ -220,6 +220,47 @@ public sealed partial class YzpCutoverWriteTests
             var matched = Bytes(published.ToJsonString());
             Assert.True(CheckPublication(sourceBytes, plan, matched).PublicationAligned);
             Assert.DoesNotContain(Read(sourceBytes, plan, matched).Owners, row => row.Id == Id(pageId) && row.Values.ContainsKey(action));
+        }
+    }
+
+    /// <summary>两端开启同一个 Excel 动作时，首列覆盖和导出字段集合仍必须沿用旧页面。</summary>
+    [Theory]
+    [InlineData("importMethod", "isImport", "is_import", "OnlyNew", "OverWriteByFirstColumn", true)]
+    [InlineData("importMethod", "isImport", "is_import", "OverWriteByFirstColumn", null, true)]
+    [InlineData("importMethod", "isImport", "is_import", "OnlyNew", "custom", true)]
+    [InlineData("importMethod", "isImport", "is_import", "custom", "OnlyNew", true)]
+    [InlineData("importMethod", "isImport", "is_import", "OnlyNew", null, false)]
+    [InlineData("importMethod", "isImport", "is_import", "OverWriteByFirstColumn", "OverWriteByFirstColumn", false)]
+    [InlineData("importMethod", "isImport", "is_import", "custom", "custom", false)]
+    [InlineData("exportMethod", "isExport", "is_export", "edit", "list", true)]
+    [InlineData("exportMethod", "isExport", "is_export", "list", "edit", true)]
+    [InlineData("exportMethod", "isExport", "is_export", "edit", null, true)]
+    [InlineData("exportMethod", "isExport", "is_export", "list", null, false)]
+    [InlineData("exportMethod", "isExport", "is_export", "edit", "edit", false)]
+    public void Publication_preserves_the_original_excel_method(string methodKey, string enabledFlag, string action,
+        string sourceMethod, string? publishedMethod, bool changed)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        source["configPages"]![1]![methodKey] = sourceMethod;
+        var publishedPage = published["configPages"]![1]!;
+        publishedPage[enabledFlag] = 1;
+        if (publishedMethod is not null)
+            publishedPage[methodKey] = publishedMethod;
+        var sourceBytes = Bytes(source.ToJsonString());
+        var plan = Conversion(sourceBytes);
+        var publishedBytes = Bytes(published.ToJsonString());
+        var review = CheckPublication(sourceBytes, plan, publishedBytes);
+        if (changed)
+        {
+            Assert.Equal(new PublicationIssue("page", "105", "legacy-excel-method-changed", OriginalTargetId: "103", Action: action),
+                Assert.Single(review.Issues));
+            Assert.Throws<InvalidOperationException>(() => Read(sourceBytes, plan, publishedBytes, switchTemplateVersion: true));
+        }
+        else
+        {
+            Assert.True(review.PublicationAligned);
+            Assert.Empty(review.Issues);
         }
     }
 
