@@ -316,6 +316,18 @@ public sealed class DerivedRelationNamesTests
             Assert.Contains("Export101Async",service);
 
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            if (selection && unscopedMiddle)
+            {
+                // 中间页只限定项目时，生成宿主仍从该页重证内层候选的页面覆盖。
+                const System.Reflection.BindingFlags snapshotFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+                var catalogType = assembly.GetType("Example.DerivedProjectJoin.Generated.GeneratedNonRedundantReadCatalog", throwOnError: true)!;
+                var snapshot = Assert.IsType<MetadataCatalog>(catalogType.GetField("Snapshot", snapshotFlags)!.GetValue(null));
+                var middle = snapshot.ConfigPages.Single(page => page.Id == "201");
+                var inner = snapshot.ConfigColumns.Single(column => column.Id == "27");
+                var owner = snapshot.ConfigTables.Single(table => table.Id == middle.ConfigTableId);
+                var target = snapshot.ConfigTables.Single(table => table.Id == "4");
+                Assert.Equal(actualPage.Id, ProjectScopedSingleRelationTarget.NestedPage(snapshot, owner, middle, inner, target)?.Page.Id);
+            }
             var type=assembly.GetType("Example.DerivedProjectJoin.Generated.Services.DrNamesOrderService",true)!;
             const System.Reflection.BindingFlags scope=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
             var actor=new Metarill.Core.Security.RuntimeActor(9,"demo",false,catalog.YzProjectId,"5"){StoreId=6351};

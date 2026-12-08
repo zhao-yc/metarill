@@ -164,8 +164,13 @@ internal static partial class BackendRenderer
         var singleNamePages=model.Tables.SelectMany(table=>table.Pages.Where(page=>page.Source.Extra.GetValueOrDefault("type").ToString()=="1")
             .SelectMany(page=>NamePages(NonRedundantReadCompilation.ProjectPathTargets(model,table,page,
                 page.Readable.Concat(page.Searchable).Select(column=>column.Source.ColumnName),includeStoredNameScope:true))))
-            .Concat(relations.Where(relation=>relation.SourceColumn.Source.ControlKind=="List")
-                .SelectMany(relation=>NamePages(DerivedRelationNamesCompilation.PublishedNameTargets(model,relation))))
+            .Concat(relations.Where(relation => relation.SourceColumn.Source.ControlKind is "List" or "SelectPage")
+                .SelectMany(relation =>
+                {
+                    var targets = DerivedRelationNamesCompilation.PublishedNameTargets(model, relation);
+                    // 中间页即使只有项目范围，内层名称仍依赖它的真实页面覆盖。
+                    return targets.Count == 0 ? [] : NamePages(targets).Prepend(relation.TargetPage.Source.Id);
+                }))
             .Concat(model.Tables.Where(table=>table.Source.IsRongyu==0)
                 .SelectMany(table=>table.Pages.SelectMany(page=>ListFilterNamePages(table,page))))
             .ToHashSet(StringComparer.Ordinal);
