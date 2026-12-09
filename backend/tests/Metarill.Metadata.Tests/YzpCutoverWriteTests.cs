@@ -420,6 +420,10 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("same-column-legacy-filter", null)]
     [InlineData("same-column-lost-filter", "is_in_filter")]
     [InlineData("same-column-lost-read-only", "is_read_only")]
+    [InlineData("same-id-changed-control", "control_kind")]
+    [InlineData("same-column-changed-visibility", "visible_condition")]
+    [InlineData("list-only-visibility", null)]
+    [InlineData("same-rule-outer-space", null)]
     [InlineData("same-column-id", null)]
     [InlineData("different-page", "config_page_id")]
     [InlineData("different-column", "config_column_id")]
@@ -433,13 +437,18 @@ public sealed partial class YzpCutoverWriteTests
         var published = JsonNode.Parse(Published)!;
         var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1,"isInEdit":1,"isReadOnly":1}""")!;
         var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
+        const string visibility = """{"logic":"AND","conditions":[{"field":"stage","operator":"eq","value":"synthetic-stage"}]}""";
         var field = oldField.DeepClone();
+        oldColumn["controlKind"] = "List";
+        oldColumn["visibleConditionSha256"] = YzpCutoverDataCommand.ButtonSettingDigest(visibility);
         var column = oldColumn.DeepClone();
+        column.AsObject().Remove("visibleConditionSha256");
+        column["visibleCondition"] = visibility;
         source["configPageColumns"] = new JsonArray(oldField);
         if (scenario != "missing-column-proof") source["configColumns"] = new JsonArray(oldColumn);
         published["configPageColumns"] = new JsonArray(field);
         published["configColumns"] = new JsonArray(column);
-        if (scenario is not ("same-column-id" or "same-id-different-name" or "different-page"))
+        if (scenario is not ("same-column-id" or "same-id-different-name" or "same-id-changed-control" or "different-page"))
         {
             column["id"] = "128";
             field["configColumnId"] = "128";
@@ -449,6 +458,14 @@ public sealed partial class YzpCutoverWriteTests
             case "same-column-legacy-filter": field.AsObject().Remove("isInFilter"); field["isSearch"] = 1; break;
             case "same-column-lost-filter": field["isInFilter"] = 0; break;
             case "same-column-lost-read-only": field["isReadOnly"] = 0; break;
+            case "same-id-changed-control": column["controlKind"] = "Text"; break;
+            case "same-column-changed-visibility": column["visibleCondition"] = ""; break;
+            case "list-only-visibility":
+                oldField["isInEdit"] = 0;
+                field["isInEdit"] = 0;
+                column["visibleCondition"] = "";
+                break;
+            case "same-rule-outer-space": column["visibleCondition"] = " \t" + visibility + " "; break;
             case "different-page": field["configPageId"] = "104"; break;
             case "different-column" or "same-id-different-name": column["columnName"] = "different_id"; break;
             case "different-table": column["configTableId"] = "122"; break;
@@ -464,9 +481,9 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(difference is "is_in_filter" or "is_read_only"
+        Assert.Equal(difference is "is_in_filter" or "is_read_only" or "control_kind" or "visible_condition"
                 ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
-                    OriginalParentId: "105", OriginalTargetId: "128", Action: difference)
+                    OriginalParentId: "105", OriginalTargetId: field["configColumnId"]!.GetValue<string>(), Action: difference)
                 : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
                     OriginalParentId: "105", OriginalTargetId: "119", Action: difference),
             Assert.Single(review.Issues));
@@ -480,6 +497,8 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("other-table", 2)]
     [InlineData("virtual", 2)]
     [InlineData("link-drift", 2)]
+    [InlineData("control-drift", 2)]
+    [InlineData("visibility-drift", 2)]
     public void Snapshot_omits_only_verified_column_seeds(string scenario, int remaining)
     {
         using var source = JsonDocument.Parse("""{"configColumns":[{"id":"119","configTableId":"103","columnName":"original_id","isVirtualColumn":0}]}""");
@@ -492,6 +511,8 @@ public sealed partial class YzpCutoverWriteTests
             ["id"] = "128", ["configTableId"] = scenario == "other-table" ? "122" : "103",
             ["columnName"] = scenario == "renamed" ? "unreviewed_id" : "new_id", ["isVirtualColumn"] = scenario == "virtual" ? 1 : 0,
             ["linkConfigPageId"] = scenario == "link-drift" ? "106" : "105",
+            ["controlKind"] = scenario == "control-drift" ? "Text" : null,
+            ["visibleConditionSha256"] = scenario == "visibility-drift" ? YzpCutoverDataCommand.ButtonSettingDigest("synthetic-drift") : null,
         };
         var columns = new List<Dictionary<string, object?>> { existing, seed };
         var live = new Dictionary<string, object> { ["configColumns"] = columns };

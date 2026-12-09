@@ -123,13 +123,15 @@ public sealed class YzpCutoverDataTests
     {
         var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configColumns");
         Assert.Contains("CAST(t.config_table_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_table", query.Sql);
-        Assert.Equal(new[] { "id", "config_table_id", "column_name", "is_virtual_column", "link_config_page_id" }, query.Fields);
+        Assert.Equal(new[] { "id", "config_table_id", "column_name", "is_virtual_column", "link_config_page_id",
+            "control_kind", "visible_condition" }, query.Fields);
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
-        table.Rows.Add(9007199254740993L, "9007199254740995", "related_id", (byte)0, "9007199254740997");
-        table.Rows.Add(9007199254740993L, 9007199254740995L, "related_id", false, 9007199254740997L);
-        table.Rows.Add(9007199254740998L, 9007199254740995L, "customer_id", 0, "");
-        table.Rows.Add(9007199254740998L, 9007199254740995L, "customer_id", 0, DBNull.Value);
+        const string condition = """{"logic":"OR","conditions":[{"field":"stage","operator":"eq","value":"synthetic-stage"}]}""";
+        table.Rows.Add(9007199254740993L, "9007199254740995", "related_id", (byte)0, "9007199254740997", "List", condition);
+        table.Rows.Add(9007199254740993L, 9007199254740995L, "related_id", false, 9007199254740997L, "List", " \t" + condition);
+        table.Rows.Add(9007199254740998L, 9007199254740995L, "customer_id", 0, "", DBNull.Value, " ");
+        table.Rows.Add(9007199254740998L, 9007199254740995L, "customer_id", 0, DBNull.Value, DBNull.Value, DBNull.Value);
         await using var reader = table.CreateDataReader();
         var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
         Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
@@ -137,7 +139,11 @@ public sealed class YzpCutoverDataTests
         Assert.Equal("9007199254740995", rows[0]["configTableId"]);
         Assert.Equal(0, rows[0]["isVirtualColumn"]);
         Assert.Equal("9007199254740997", rows[0]["linkConfigPageId"]);
+        Assert.Equal("List", rows[0]["controlKind"]);
+        Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest(condition), rows[0]["visibleConditionSha256"]);
         Assert.Null(rows[2]["linkConfigPageId"]);
+        Assert.Null(rows[2]["visibleConditionSha256"]);
+        Assert.DoesNotContain("synthetic-stage", JsonSerializer.Serialize(rows));
         Assert.Equal(JsonSerializer.Serialize(rows[2]), JsonSerializer.Serialize(rows[3]));
     }
 

@@ -480,6 +480,7 @@ internal sealed partial class YzpCutoverWritePlan
                     {
                         CompareFilter();
                         CompareDetailReadOnly();
+                        CompareDetailColumnSettings();
                     }
                     continue;
                 }
@@ -494,6 +495,7 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareFilter();
                 CompareDetailDefault();
                 CompareDetailReadOnly();
+                CompareDetailColumnSettings();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
                     (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
                     Changed("detail_group_key");
@@ -516,18 +518,32 @@ internal sealed partial class YzpCutoverWritePlan
                         Changed("is_in_filter");
                 }
 
-                // 只核对两侧实际生成的详情字段，列表专用字段的旧标志不影响编辑。
+                // 只核对两侧实际生成的详情字段，保留列表专用字段和已审核控件替换的边界。
+                bool RetainsDetailField() => old.TryGetProperty("isInEdit", out _) && LegacyPageActionValue(old, "isInEdit") == 1 &&
+                    field.IsVisibleInEdit() && MetadataFormDefault.EmitsDetail(page) &&
+                    (!oldPage.TryGetProperty("isNotGenerateDetailPage", out _) || LegacyPageActionValue(oldPage, "isNotGenerateDetailPage") != 1);
+
                 void CompareDetailReadOnly()
                 {
-                    if (!old.TryGetProperty("isReadOnly", out _) ||
-                        !old.TryGetProperty("isInEdit", out _) || LegacyPageActionValue(old, "isInEdit") != 1 ||
-                        !field.IsVisibleInEdit() || !MetadataFormDefault.EmitsDetail(page) ||
-                        oldPage.TryGetProperty("isNotGenerateDetailPage", out _) && LegacyPageActionValue(oldPage, "isNotGenerateDetailPage") == 1)
-                        return;
-
+                    if (!old.TryGetProperty("isReadOnly", out _) || !RetainsDetailField()) return;
                     var originalWritable = LegacyPageActionValue(old, "isReadOnly") != 1;
                     if (originalWritable != field.IsWritableInEdit())
                         Changed("is_read_only");
+                }
+
+                // 显隐条件来自原表列，也决定当前字段是否参与条件必填。
+                void CompareDetailColumnSettings()
+                {
+                    if (!RetainsDetailField() || oldColumns is null || oldColumnId is null ||
+                        !oldColumns.TryGetValue(oldColumnId, out var original) || !columns.TryGetValue(field.ConfigColumnId, out var column))
+                        return;
+
+                    if (original.TryGetProperty("controlKind", out _) && (Text(original, "controlKind") ?? "") != (column.ControlKind ?? ""))
+                        Changed("control_kind");
+                    if (original.TryGetProperty("visibleConditionSha256", out _) &&
+                        Text(original, "visibleConditionSha256") !=
+                        YzpCutoverDataCommand.ColumnVisibilityDigest(column.Extra.GetValueOrDefault("visibleCondition").ToString()))
+                        Changed("visible_condition");
                 }
 
                 // 详情表单的默认值及后端新建初始值各有来源，详情继承表列时核对实际值。

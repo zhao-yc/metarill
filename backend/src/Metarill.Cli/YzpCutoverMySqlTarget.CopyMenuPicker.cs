@@ -73,7 +73,10 @@ internal sealed partial class YzpCutoverMySqlTarget
                 Equals(row.GetValueOrDefault("configTableId"), StringValue(seed.Values.GetValueOrDefault("config_table_id"))) &&
                 Equals(row.GetValueOrDefault("columnName"), StringValue(seed.Values.GetValueOrDefault("column_name"))) &&
                 StringValue(row.GetValueOrDefault("isVirtualColumn")) == StringValue(seed.Values.GetValueOrDefault("is_virtual_column")) &&
-                StringValue(row.GetValueOrDefault("linkConfigPageId")) == StringValue(seed.Values.GetValueOrDefault("link_config_page_id")));
+                StringValue(row.GetValueOrDefault("linkConfigPageId")) == StringValue(seed.Values.GetValueOrDefault("link_config_page_id")) &&
+                (StringValue(row.GetValueOrDefault("controlKind")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("control_kind")) ?? "") &&
+                Equals(row.GetValueOrDefault("visibleConditionSha256"),
+                    YzpCutoverDataCommand.ColumnVisibilityDigest(StringValue(seed.Values.GetValueOrDefault("visible_condition")))));
 
             var boundColumns = rebound["config_column"].ToDictionary(row => Text(row.Id));
             foreach (var row in columns)
