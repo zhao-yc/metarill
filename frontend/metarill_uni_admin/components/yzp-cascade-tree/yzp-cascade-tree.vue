@@ -346,12 +346,17 @@ export default {
       }
       this.activeLevelIndex = this.findActiveLevelIndex()
     },
-    // 弹层或路径变化后，停止旧流程继续装载后续层级。
-    async loadChildLevels(index, forceReload, context) {
-      while (context === this.readContext && index < this.levels.length && this.canLoadLevel(index)) {
-        await this.loadLevel(index, forceReload)
-        index += 1
+    // 已选路径逐层加载。失败时保留该层的提示，当前路径仍有效时才更新活动层。
+    async loadCrossTableLevels(forceReload, context) {
+      for (let index = 0; index < this.levels.length && this.canLoadLevel(index); index += 1) {
+        const loaded = await this.loadLevel(index, forceReload)
+        if (context !== this.readContext) return
+        if (!loaded) {
+          this.activeLevelIndex = index
+          return
+        }
       }
+      this.activeLevelIndex = this.findActiveLevelIndex()
     },
     buildLevelRequestKey(index, parentIdOverride) {
       if (this.isSelfTreeMode) {
@@ -505,15 +510,7 @@ export default {
         return
       }
       this.errorMessage = ''
-      this.loadLevel(0, false).then(function() {
-        return that.loadChildLevels(1, false, context)
-      }).then(function() {
-        if (that.readContext !== context) return
-        that.activeLevelIndex = that.findActiveLevelIndex()
-        if (that.canLoadLevel(that.activeLevelIndex) && !that.currentOptions.length) {
-          return that.loadLevel(that.activeLevelIndex, false)
-        }
-      }).then(function() {
+      this.loadCrossTableLevels(false, context).then(function() {
         if (that.readContext === context && that.isOpened) {
           that.$emit('popupopened')
         }
@@ -711,11 +708,7 @@ export default {
       this.resetLevelStates()
       if (this.isOpened) {
         this.errorMessage = ''
-        this.loadLevel(0, true).then(() => {
-          return this.loadChildLevels(1, true, context)
-        }).then(() => {
-          if (this.readContext === context) this.activeLevelIndex = this.findActiveLevelIndex()
-        })
+        this.loadCrossTableLevels(true, context)
       }
     },
     emitValue() {

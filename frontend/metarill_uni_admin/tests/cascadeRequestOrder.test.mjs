@@ -244,3 +244,66 @@ test('自树：已开弹层切换记录后保留该记录失败的祖先层', as
   assert.equal(state.errorMessage, '旧候选失败')
   assert.deepEqual(state.selfTreePath, [rootB, childB])
 })
+
+
+test('跨表级联：打开已有选择时，祖先候选出错停在该层', async () => {
+  const { state, calls, events } = fixture()
+  state.value = { groupId: rootB.id, groupName: rootB.name, itemId: childB.id, itemName: childB.name }
+  state.syncFromValue()
+  state.show()
+  await answer(calls[0], null, 500)
+
+  assert.equal(calls.length, 1)
+  assert.equal(state.activeLevelIndex, 0)
+  assert.equal(state.loading, false)
+  assert.equal(state.errorMessage, '旧候选失败')
+  assert.equal(events.filter(([event]) => event === 'popupopened').length, 1)
+
+  state.setActiveLevel(0)
+  await answer(calls[1], [rootB])
+  state.setActiveLevel(1)
+  assert.equal(calls[2].data.selectedPath.groupId, rootB.id)
+  await answer(calls[2], [childB])
+  assert.equal(state.isCurrentSelected(childB), true)
+  assert.equal(state.errorMessage, '')
+  assert.equal(events.some(([event]) => event === 'input'), false)
+})
+
+test('跨表级联：当前层成功返回空候选时，打开弹层只查询一次', async () => {
+  const { state, calls, events } = fixture()
+  state.value = { groupId: rootB.id, groupName: rootB.name }
+  state.syncFromValue()
+  state.show()
+  await answer(calls[0], [rootB])
+  await answer(calls[1], [])
+
+  assert.equal(calls.length, 2)
+  assert.equal(state.activeLevelIndex, 1)
+  assert.equal(state.loading, false)
+  assert.deepEqual(state.currentOptions, [])
+  assert.equal(state.errorMessage, '')
+  assert.equal(events.filter(([event]) => event === 'popupopened').length, 1)
+})
+
+test('跨表级联：已开弹层切换记录失败后，保留新记录本次错误', async () => {
+  const { state, calls, events } = fixture()
+  state.value = { groupId: rootA.id, groupName: rootA.name, itemId: childA.id, itemName: childA.name }
+  state.syncFromValue()
+  state.show()
+  await answer(calls[0], [rootA, rootB])
+  const oldChildRequest = calls[1]
+  state.value = { groupId: rootB.id, groupName: rootB.name, itemId: childB.id, itemName: childB.name }
+  state.syncFromValue()
+  const currentRootRequest = calls[2]
+  currentRootRequest.fail({ errMsg: 'request:fail timeout' })
+  currentRootRequest.complete()
+  await answer(oldChildRequest, [childA])
+
+  assert.equal(calls.length, 3)
+  assert.equal(state.activeLevelIndex, 0)
+  assert.equal(state.errorMessage, '加载失败')
+  assert.equal(oldChildRequest.task.aborted, true)
+  assert.deepEqual(state.currentOptions, [])
+  assert.equal(state.internalValue.itemId, childB.id)
+  assert.equal(events.some(([event]) => event === 'input'), false)
+})
