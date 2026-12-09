@@ -461,6 +461,7 @@ const CONFIG_TABLE_DETAIL_URL = '/admin/auto/config_table/6191083005411328/detai
 const CONFIG_TABLE_OPTIONS_URL = '/admin/custom/config_column/list_control_tables'
 const LIST_OPTION_FIELDS_URL = '/admin/custom/config_column/list_option_detail_fields'
 const SELECT_PAGE_OPTIONS_URL = '/admin/custom/config_column/select_page_options'
+const EMPTY_CONFIG_OPTIONS = [{ id: '', name: '--', value: '', text: '--' }]
 
 let uidSeed = 0
 
@@ -613,27 +614,14 @@ export default {
 			lastFetchedConfigColumnId: '',
 			lastFetchedColumnIdentity: '',
 			columnMetadataRead: 0,
-			configTableOptions: [{
-				id: '',
-				name: '--',
-				value: '',
-				text: '--'
-			}],
-			isLoadingConfigTableOptions: false,
+			configOptionsRequest: null,
+			controlEditorClosed: false,
 			listOptionFieldsSupported: false,
 			listOptionFields: [],
 			listDisplayFields: [],
 			keepListDisplayFieldInput: false,
 			listOptionDetailInheritance: null,
 			listOptionFieldsRequest: 0,
-			configPageOptions: [{
-				id: '',
-				name: '--',
-				value: '',
-				text: '--'
-			}],
-			isLoadingConfigPageOptions: false,
-			loadedConfigPageOptionsControlKind: '',
 			sourceModeOptions: [
 				{ value: SOURCE_MODE_CROSS_TABLE, text: '异表多级' },
 				{ value: SOURCE_MODE_SELF_TREE, text: '同表递归' }
@@ -712,6 +700,17 @@ export default {
 		isMultiSelectPage() {
 			return this.resolvedControlKind === MULTI_SELECT_PAGE
 		},
+		currentConfigOptions() {
+			const request = this.configOptionsRequest
+			return request && request.kind === this.resolvedControlKind && request.identity === this.columnMetadataIdentity()
+				? request.options ?? EMPTY_CONFIG_OPTIONS : EMPTY_CONFIG_OPTIONS
+		},
+		configTableOptions() {
+			return this.isListControl ? this.currentConfigOptions : EMPTY_CONFIG_OPTIONS
+		},
+		configPageOptions() {
+			return this.isSelectPage ? this.currentConfigOptions : EMPTY_CONFIG_OPTIONS
+		},
 		isFileLibrary() {
 			return this.resolvedControlKind === FILE_LIBRARY
 		},
@@ -780,8 +779,7 @@ export default {
 		resolvedControlKind: {
 			immediate: true,
 			handler() {
-				this.ensureConfigTableOptions()
-				this.ensureConfigPageOptions()
+				this.ensureConfigOptions()
 				this.syncFromEntity()
 			}
 		},
@@ -789,6 +787,7 @@ export default {
 			immediate: true,
 			handler(configColumnId) {
 				this.ensureConfigColumnMeta(configColumnId)
+				this.ensureConfigOptions()
 				this.syncFromEntity()
 			}
 		},
@@ -860,7 +859,10 @@ export default {
 		}
 	},
 	beforeUnmount() {
+		this.controlEditorClosed = true
 		this.columnMetadataRead++
+		this.listOptionFieldsRequest++
+		this.configOptionsRequest = null
 	},
 	methods: {
 		columnMetadataIdentity() {
@@ -941,69 +943,45 @@ export default {
 				}
 			})
 		},
-		ensureConfigPageOptions() {
-			if (!this.isSelectPage || this.isLoadingConfigPageOptions
-				|| this.loadedConfigPageOptionsControlKind === this.resolvedControlKind) {
+		/** 保留原候选接口和空选项，只公开本控件类型及当前工作区的候选。 */
+		ensureConfigOptions() {
+			const kind = this.resolvedControlKind
+			const tableOptions = kind === LIST
+			if (!tableOptions && !this.isSelectPage) {
+				this.configOptionsRequest = null
 				return
 			}
-			const requestedControlKind = this.resolvedControlKind
-			this.isLoadingConfigPageOptions = true
-			yzp.request({
-				// 原选择器交互不变，专用入口按控件类型读取候选，不借用有父范围的标准页面。
-				url: SELECT_PAGE_OPTIONS_URL,
-				data: { controlKind: requestedControlKind },
+
+			const identity = this.columnMetadataIdentity()
+			const previous = this.configOptionsRequest
+			if (previous?.kind === kind && previous.identity === identity && (previous.pending || previous.options)) return
+			this.configOptionsRequest = { kind, identity, pending: true, options: null }
+			const request = this.configOptionsRequest
+			const active = () => this.configOptionsRequest === request
+			const current = () => active() && this.resolvedControlKind === kind && this.columnMetadataIdentity() === identity
+			const finish = () => { if (active()) request.pending = false }
+			const task = yzp.request({
+				url: tableOptions ? CONFIG_TABLE_OPTIONS_URL : SELECT_PAGE_OPTIONS_URL,
+				data: tableOptions ? {} : { controlKind: kind },
 				sendSessionId: true,
 				method: 'POST',
-				success: (res) => {
-					if (res.code !== 200 || !Array.isArray(res.data) || this.resolvedControlKind !== requestedControlKind) {
-						return
+				isCurrent: current,
+				success: res => {
+					if (current() && res.code === 200 && Array.isArray(res.data)) {
+						request.options = EMPTY_CONFIG_OPTIONS.concat(res.data)
 					}
-					this.configPageOptions = [{
-						id: '',
-						name: '--',
-						value: '',
-						text: '--'
-					}].concat(res.data)
-					this.loadedConfigPageOptionsControlKind = requestedControlKind
 				},
-				complete: () => {
-					this.isLoadingConfigPageOptions = false
-					// 控件类型在请求期间发生变化时，按新类型重新加载，避免复用错误选项。
-					if (this.isSelectPage && this.resolvedControlKind !== requestedControlKind) {
-						this.ensureConfigPageOptions()
-					}
-				}
+				complete: finish
 			})
+			// 登录已失效等情况不会创建请求任务，也没有 complete 回调。
+			if (!task) finish()
 		},
-		ensureConfigTableOptions() {
-			if (!this.isListControl || this.isLoadingConfigTableOptions || this.configTableOptions.length > 1) {
-				return
-			}
-			this.isLoadingConfigTableOptions = true
-			yzp.request({
-				url: CONFIG_TABLE_OPTIONS_URL,
-				data: {},
-				sendSessionId: true,
-				method: 'POST',
-				success: (res) => {
-					if (res.code !== 200 || !Array.isArray(res.data)) {
-						return
-					}
-					this.configTableOptions = [{
-						id: '',
-						name: '--',
-						value: '',
-						text: '--'
-					}].concat(res.data)
-				},
-				complete: () => {
-					this.isLoadingConfigTableOptions = false
-				}
-			})
-		},
-		// 只处理当前来源字段及目标的本次响应，切换表或页后忽略旧响应。
+		// 只处理当前来源字段及目标的本次响应，切换工作区、表或页后忽略旧响应。
 		loadListOptionFields(key) {
 			const request = ++this.listOptionFieldsRequest
+			const identity = this.columnMetadataIdentity()
+			const current = () => request === this.listOptionFieldsRequest && key === this.listOptionFieldsRequestKey &&
+				this.columnMetadataIdentity() === identity
 			this.listOptionFields = []
 			this.listDisplayFields = []
 			this.keepListDisplayFieldInput = false
@@ -1016,8 +994,9 @@ export default {
 					...(pageControlDetail != null ? { pageControlDetail } : {}) },
 				sendSessionId: true,
 				method: 'POST',
+				isCurrent: current,
 				success: res => {
-					if (request !== this.listOptionFieldsRequest || key !== this.listOptionFieldsRequestKey || res.code !== 200 || !res.data) return
+					if (!current() || res.code !== 200 || !res.data) return
 					this.listOptionFields = res.data.fields || []
 					this.listDisplayFields = res.data.displayFields || []
 					this.keepListDisplayFieldInput = res.data.keepDisplayFieldInput === true
@@ -1025,7 +1004,7 @@ export default {
 					if (!columnForm && typeof res.data.inheritedOptionDetailField === 'string') {
 						// 只纠正当前字典的继承回显，不覆盖待提交的筛选、排序或显式辅助值。
 						const before = this.parseListForm(this.entity?.controlDetail)
-						this.listOptionDetailInheritance = { key, field: res.data.inheritedOptionDetailField }
+						this.listOptionDetailInheritance = { key, identity, field: res.data.inheritedOptionDetailField }
 						if (!before.optionDetailOverride && !this.listForm.optionDetailOverride &&
 							this.listForm.optionDetailField === before.optionDetailField &&
 							this.listForm.optionDetailField !== res.data.inheritedOptionDetailField) {
@@ -1048,12 +1027,17 @@ export default {
 			const form = this.listForm
 			const entity = this.entity
 			const sourceId = this.resolvedConfigColumnId
+			const identity = this.columnMetadataIdentity()
+			const current = () => !this.controlEditorClosed && this.isListControl && this.entity === entity &&
+				this.resolvedConfigColumnId === sourceId && this.listForm === form && form.tableId === tableId &&
+				this.columnMetadataIdentity() === identity
+			if (!current()) return
 			yzp.request({
 				url: CONFIG_TABLE_DETAIL_URL + tableId,
 				sendSessionId: true,
+				isCurrent: current,
 				success: (res) => {
-					if (res.code !== 200 || !res.data || !this.isListControl || this.entity !== entity ||
-						this.resolvedConfigColumnId !== sourceId || this.listForm !== form || form.tableId !== tableId) return
+					if (!current() || res.code !== 200 || !res.data) return
 					const nextTable = res.data.tableName || ''
 					if (form.table === nextTable) return
 					this.isSyncing = true
@@ -1193,7 +1177,7 @@ export default {
 			const sameTarget = (!page.tableId || !base.tableId || page.tableId === base.tableId) &&
 				(!page.table || !base.table || page.table === base.table)
 			const proof = this.listOptionDetailInheritance
-			const verified = proof && proof.key === this.listOptionFieldsRequestKey
+			const verified = proof && proof.key === this.listOptionFieldsRequestKey && proof.identity === this.columnMetadataIdentity()
 			const inheritedDetail = verified ? proof.field : sameTarget ? base.optionDetailField || '' : ''
 			const optionDetailField = !pageField || optionDetailOverride ? page.optionDetailField || '' : inheritedDetail
 			return {

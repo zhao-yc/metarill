@@ -15,7 +15,10 @@ function fixture() {
 	const requests = []
 	const storage = new Map([['loginStateId', '当前登录'], ['sysParams', { yzProjectId: '101' }]])
 	const context = { isBlankValue, parseJsonWithExactNumbers, readWorkbenchIdentity,
-		uni: { getStorageSync: key => storage.get(key) }, yzp: { request: options => requests.push(options) } }
+		uni: { getStorageSync: key => storage.get(key) }, yzp: { request: options => {
+			requests.push(options)
+			return storage.has('loginStateId') && storage.get('testRequestEnabled') !== false ? {} : undefined
+		} } }
 	const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/gm, '').replace('export default', 'globalThis.options=')
 	vm.runInNewContext(script, context)
 	const options = context.options
@@ -549,14 +552,15 @@ test('继承回执绑定字段请求和当前工作区，同 ID 的迟到回执�
 })
 
 test('单选和多选择页使用同一专用候选接口并显式绑定类型，迟到结果不能混用', () => {
-  const { state, requests } = fixture()
+  const { state, requests, options } = fixture()
   state.entity.controlKind = 'SelectPage'
-  state.ensureConfigPageOptions()
+  state.ensureConfigOptions()
   assert.equal(requests.length, 1)
   assert.equal(requests[0].url, '/admin/custom/config_column/select_page_options')
   assert.equal(requests[0].sendSessionId, true)
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].data)), { controlKind: 'SelectPage' })
   state.entity.controlKind = 'MultiSelectPage'
+  options.watch.resolvedControlKind.handler.call(state)
   requests[0].success({ code: 200, data: [{ id: '单选页', name: '旧结果', value: '单选页', text: '旧结果' }] })
   assert.equal(state.configPageOptions.length, 1)
   requests[0].complete()
@@ -565,13 +569,71 @@ test('单选和多选择页使用同一专用候选接口并显式绑定类型�
   assert.deepEqual(JSON.parse(JSON.stringify(requests[1].data)), { controlKind: 'MultiSelectPage' })
   requests[1].success({ code: 200, data: [{ id: '多选页', name: '多选目标', value: '多选页', text: '多选目标' }] })
   requests[1].complete()
-  assert.equal(state.loadedConfigPageOptionsControlKind, 'MultiSelectPage')
   assert.equal(state.configPageOptions[1].id, '多选页')
-  state.ensureConfigPageOptions()
+  state.ensureConfigOptions()
   assert.equal(requests.length, 2)
   assert.doesNotMatch(source, /findNameIdConfigPage1676901024972058625/)
 })
 
+
+test('切换选择页类型立即移除旧候选，旧请求收尾不能结束新加载', () => {
+	const { state, requests, options } = fixture()
+	const rows = id => ({ code: 200, data: [{ id, name: id }] })
+	state.entity.controlKind = 'SelectPage'
+	state.ensureConfigOptions()
+	requests[0].success(rows('单选目标'))
+	requests[0].complete()
+	assert.equal(state.configPageOptions[1].id, '单选目标')
+
+	state.entity.controlKind = 'MultiSelectPage'
+	options.watch.resolvedControlKind.handler.call(state)
+	assert.equal(state.configPageOptions.length, 1)
+	assert.equal(requests.length, 2)
+	state.entity.controlKind = 'SelectPage'
+	options.watch.resolvedControlKind.handler.call(state)
+	assert.equal(requests.length, 3)
+	requests[1].success(rows('失效多选目标'))
+	requests[1].complete()
+	state.ensureConfigOptions()
+	assert.equal(requests.length, 3)
+	assert.equal(state.configPageOptions.length, 1)
+	requests[2].success(rows('最新单选目标'))
+	requests[2].complete()
+	assert.equal(state.configPageOptions[1].id, '最新单选目标')
+})
+
+test('工作区变化后不复用旧表候选，拒绝发起的请求可以重试', () => {
+	const { state, requests, storage } = fixture()
+	state.entity.controlKind = 'List'
+	state.ensureConfigOptions()
+	requests[0].success({ code: 200, data: [{ id: '旧项目表', name: '旧项目表' }] })
+	requests[0].complete()
+	storage.set('sysParams', { yzProjectId: '202' })
+	storage.set('testRequestEnabled', false)
+	state.ensureConfigOptions()
+	assert.equal(state.configTableOptions.length, 1)
+	assert.equal(requests.length, 2)
+	storage.set('testRequestEnabled', true)
+	state.ensureConfigOptions()
+	assert.equal(requests.length, 3)
+	requests[2].success({ code: 200, data: [{ id: '新项目表', name: '新项目表' }] })
+	requests[2].complete()
+	assert.equal(state.configTableOptions[1].id, '新项目表')
+})
+
+test('切换项目后的辅助候选和表名回执不会写入当前字段', () => {
+	const { state, requests, storage } = fixture()
+	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"tableId":"400"}' }
+	state.syncFromEntity()
+	const detail = requests.at(-1)
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	const fields = requests.at(-1)
+	storage.set('sysParams', { yzProjectId: '202' })
+	fields.success({ code: 200, data: { supported: true, fields: [{ value: 'old' }] } })
+	detail.success({ code: 200, data: { tableName: 'old_table' } })
+	assert.equal(state.listOptionFields.length, 0)
+	assert.equal(state.listForm.table, '')
+})
 
 test('Vue3不提供$set时仍直接更新原实体并沿用receive事件，未变更不重复回传', () => {
   const { state } = fixture()
