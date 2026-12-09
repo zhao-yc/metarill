@@ -20,8 +20,8 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
     private const string Folders = "yz_file_library_folder";
     private const string References = "yz_file_ref";
     private string Root => Path.GetFullPath(options.RootDirectory);
-    private const string UploadFailureMessage = "文件上传失败，请稍后重试";
-    private const string OperationFailureMessage = "文件操作失败，请稍后重试";
+    internal const string UploadFailureMessage = "文件上传失败，请稍后重试";
+    internal const string OperationFailureMessage = "文件操作失败，请稍后重试";
 
     private readonly FileObjectStorage localStorage = new(new FileLibraryOptions());
     // 旧手写构造仅兼容原本地配置；云端必须使用宿主注册的共享连接，不能静默回退本地。

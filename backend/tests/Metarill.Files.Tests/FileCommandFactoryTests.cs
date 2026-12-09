@@ -248,6 +248,7 @@ public sealed class FileCommandFactoryTests
         long? folderParent = null;
         var folderDeleted = false;
         var reject = true;
+        var throwDriverError = false;
         var provider = new Provider { Read = Read, Write = Write };
         var catalog = new MetadataCatalog { YzProjectId = "1" };
         var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
@@ -263,6 +264,13 @@ public sealed class FileCommandFactoryTests
         {
             var error = await Assert.ThrowsAsync<BusinessRuleException>(Apply);
             Assert.Equal("文件操作失败，请稍后重试", error.Message);
+            Assert.Equal(0, provider.Last!.Commits);
+            Assert.Equal(1, provider.Last.Rollbacks);
+            Assert.Equal((original, original, null, null, false), (fileName, folderName, fileParent, folderParent, folderDeleted));
+            throwDriverError = true;
+            var receipt = await Apply();
+            Assert.Equal(500, receipt.GetProperty("code").GetInt32());
+            Assert.Equal("文件操作失败，请稍后重试", receipt.GetProperty("msg").GetString());
             Assert.Equal(0, provider.Last!.Commits);
             Assert.Equal(1, provider.Last.Rollbacks);
             Assert.Equal((original, original, null, null, false), (fileName, folderName, fileParent, folderParent, folderDeleted));
@@ -320,6 +328,7 @@ public sealed class FileCommandFactoryTests
         {
             Assert.NotNull(command.Transaction);
             Assert.Equal(operation.EndsWith("-file", StringComparison.Ordinal) ? fileId : folderId, command.Parameters["record_id"].Value);
+            if (reject && throwDriverError) throw new FileWriteDbException("合成驱动错误");
             if (reject) return 0;
             switch (operation)
             {
@@ -371,17 +380,69 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(1, provider.Last!.Rollbacks);
         Assert.Equal(0, provider.Last.Commits);
 
+        var write = provider.Write;
+        provider.Write = _ => throw new FileWriteDbException("合成插入故障");
+        Assert.Equal((500, "文件操作失败，请稍后重试"), await ApplyAsync());
+        Assert.Equal(1, provider.Last!.Rollbacks);
+        Assert.Equal(0, provider.Last.Commits);
+        provider.Write = write;
         affected = 1;
-        await ApplyAsync();
+        Assert.Equal((200, (string?)null), await ApplyAsync());
         Assert.Equal(3, inserts);
         Assert.Equal(0, provider.Last!.Rollbacks);
         Assert.Equal(1, provider.Last.Commits);
 
-        async Task ApplyAsync()
+        async Task<(int, string?)> ApplyAsync()
         {
-            if (uploadPlan) Assert.Equal(200, (await controller.Plan(new("合同.txt", null, 15), default)).Code);
-            else Assert.Equal(200, (await controller.CreateFolder(new("合同文件"), default)).Code);
+            if (uploadPlan)
+            {
+                var reply = await controller.Plan(new("合同.txt", null, 15), default);
+                return (reply.Code, reply.Msg);
+            }
+            var folder = await controller.CreateFolder(new("合同文件"), default);
+            return (folder.Code, folder.Msg);
         }
+    }
+
+    /// <summary>事务启动、提交回执或回滚本身失败时不能提示重试，取消沿用宿主处理。</summary>
+    [Theory]
+    [InlineData("begin", 0, 0, 0)]
+    [InlineData("commit", 1, 1, 1)]
+    [InlineData("rollback", 1, 0, 1)]
+    [InlineData("cancel", 1, 0, 1)]
+    public async Task File_write_retry_requires_confirmed_rollback_before_commit(string stage, int writes, int commits, int rollbacks)
+    {
+        var catalog = new MetadataCatalog { YzProjectId = "1" };
+        var path = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(path), JsonDefaults.Options)!;
+        var error = new FileWriteDbException("合成事务故障");
+        using var canceled = new CancellationTokenSource();
+        var writeCount = 0;
+        var provider = new Provider
+        {
+            BeginFailure = stage == "begin" ? error : null,
+            CommitFailure = stage == "commit" ? error : null,
+            RollbackFailure = stage == "rollback" ? error : null,
+            Write = _ =>
+            {
+                writeCount++;
+                if (stage == "rollback") throw new FileWriteDbException("合成写入故障");
+                if (stage == "cancel") { canceled.Cancel(); throw error; }
+                return 1;
+            }
+        };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var authorization = new Authorization();
+        var registry = new FileMetadataContext([catalog]);
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
+            registry, new SnowflakeIdGenerator(29), authorization, new FileLibraryOptions());
+        var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, registry, authorization));
+
+        var failure = await Record.ExceptionAsync(() => controller.CreateFolder(new("合同文件"), canceled.Token));
+        Assert.Same(error, failure);
+        Assert.Equal(writes, writeCount);
+        Assert.Equal(commits, provider.Last!.Commits);
+        Assert.Equal(rollbacks, provider.Last.Rollbacks);
     }
 
     /// <summary>原文件库的关键词拆分决定跨目录查询，真实 SQL 继续使用各片段的参数。</summary>
@@ -978,6 +1039,7 @@ public sealed class FileCommandFactoryTests
     /// <summary>使用真实本地流和文件事务，检查原上传回执、失败清理及权限错误分类。</summary>
     [Theory]
     [InlineData("original-ack", "上传成功")]
+    [InlineData("driver-ack", "上传成功")]
     [InlineData("expired", "上传计划已过期。")]
     [InlineData("expired-direct", "上传计划已过期。")]
     [InlineData("short", "实际文件大小与上传计划不一致")]
@@ -997,9 +1059,15 @@ public sealed class FileCommandFactoryTests
         var infrastructure = System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
             File.ReadAllText(infrastructurePath), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         var writes = new List<string>();
+        var failUploadWrite = scenario == "driver-ack";
         var provider = new Provider
         {
-            Write = command => { writes.Add(command.CommandText); return 1; },
+            Write = command =>
+            {
+                writes.Add(command.CommandText);
+                if (failUploadWrite && writes.Count == 2) throw new FileWriteDbException("合成上传状态写入故障");
+                return 1;
+            },
             Read = _ =>
             {
                 var row = new DataTable();
@@ -1030,7 +1098,7 @@ public sealed class FileCommandFactoryTests
         try
         {
             using var stream = new MemoryStream(scenario switch { "short" => [1], "long" => [1, 2, 3], _ => [1, 2] });
-            if (scenario == "original-ack")
+            if (scenario is "original-ack" or "driver-ack")
             {
                 var context = new DefaultHttpContext();
                 context.Request.ContentType = "multipart/form-data; boundary=metarill-test";
@@ -1040,6 +1108,19 @@ public sealed class FileCommandFactoryTests
                 {
                     ControllerContext = new ControllerContext { HttpContext = context }
                 };
+                if (failUploadWrite)
+                {
+                    var failureReceipt = await controller.Upload(41, default);
+                    Assert.Equal(500, failureReceipt.Code);
+                    Assert.Equal("文件上传失败，请稍后重试", failureReceipt.Msg);
+                    Assert.Equal(1, provider.Last!.Rollbacks);
+                    Assert.Equal(0, provider.Last.Commits);
+                    Assert.Equal(2, writes.Count);
+                    Assert.Equal(new byte[] { 1, 2 }, await File.ReadAllBytesAsync(Path.Combine(root, key)));
+                    failUploadWrite = false;
+                    writes.Clear();
+                    stream.Position = 0;
+                }
                 var response = JsonSerializer.SerializeToElement(await controller.Upload(41, CancellationToken.None), JsonDefaults.Options);
                 Assert.Equal(1, provider.Last!.Commits);
                 Assert.Equal(0, provider.Last.Rollbacks);
@@ -1235,6 +1316,7 @@ public sealed class FileCommandFactoryTests
     [InlineData("account-mismatch")]
     [InlineData("account-missing")]
     [InlineData("unlink-sync")]
+    [InlineData("unlink-driver-sync")]
     [InlineData("unlink-replace")]
     [InlineData("unlink-clear")]
     [InlineData("unlink-delete")]
@@ -1409,6 +1491,8 @@ public sealed class FileCommandFactoryTests
             {
                 var id = Convert.ToInt64(command.Parameters["record_id"].Value, CultureInfo.InvariantCulture);
                 removedReferences.Add(id);
+                if (rejectUnlink && id == secondReference && mode == "unlink-driver-sync")
+                    throw new FileWriteDbException("合成后续引用写入故障");
                 return rejectUnlink && id == secondReference ? 0 : 1;
             }
             if (command.CommandText.StartsWith("UPDATE `sync_record`", StringComparison.Ordinal)) return 1;
@@ -1422,8 +1506,17 @@ public sealed class FileCommandFactoryTests
         {
             var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, registry, authorization));
             var originalSync = mode.EndsWith("-sync", StringComparison.Ordinal);
-            var failure = await Assert.ThrowsAsync<BusinessRuleException>(ApplyAsync);
-            Assert.Equal("文件操作失败，请稍后重试", failure.Message);
+            if (mode == "unlink-driver-sync")
+            {
+                var failure = await controller.SyncReferences(requests, default);
+                Assert.Equal(500, failure.Code);
+                Assert.Equal("文件操作失败，请稍后重试", failure.Msg);
+            }
+            else
+            {
+                var failure = await Assert.ThrowsAsync<BusinessRuleException>(ApplyAsync);
+                Assert.Equal("文件操作失败，请稍后重试", failure.Message);
+            }
             Assert.Equal(new[] { firstReference, secondReference }, removedReferences);
             Assert.Equal(rejectInsertInitially ? selected : [], inserted);
             Assert.Equal(2 + (originalSync ? 0 : 1) + (rejectInsertInitially ? selected.Length : 0), mutations.Count);
@@ -5851,6 +5944,7 @@ public sealed class FileCommandFactoryTests
     private sealed class Provider:IDatabaseProvider
     {
         internal int Commands,Connections;internal Exception? Failure;internal Connection? Last;
+        internal DbException? BeginFailure,CommitFailure,RollbackFailure;
         internal Func<DbCommand,DbDataReader>? Read;
         internal Func<DbCommand,int>? Write;
         internal Func<DbCommand,object?>? Scalar;
@@ -5872,14 +5966,17 @@ public sealed class FileCommandFactoryTests
         public override string Database=>"offline";public override string DataSource=>"offline";public override string ServerVersion=>"fake";public override ConnectionState State=>ConnectionState.Open;
         public override void Open()=>Opens++;public override void Close(){}public override void ChangeDatabase(string name)=>throw new NotSupportedException();
         protected override DbCommand CreateDbCommand()=>Command=new(this,owner.Failure,owner.Read,owner.Write,owner.Scalar);
-        protected override DbTransaction BeginDbTransaction(IsolationLevel level)=>new Transaction(this,level);
+        protected override DbTransaction BeginDbTransaction(IsolationLevel level)=>owner.BeginFailure is { } error
+            ? throw error : new Transaction(this,level,owner);
         protected override void Dispose(bool disposing){IsDisposed=true;base.Dispose(disposing);}
     }
-    private sealed class Transaction(Connection connection,IsolationLevel level):DbTransaction
+    private sealed class Transaction(Connection connection,IsolationLevel level,Provider owner):DbTransaction
     {
         public override IsolationLevel IsolationLevel=>level;protected override DbConnection DbConnection=>connection;
-        public override void Commit()=>connection.Commits++;public override void Rollback()=>connection.Rollbacks++;
+        public override void Commit(){connection.Commits++;if(owner.CommitFailure is { } error)throw error;}
+        public override void Rollback(){connection.Rollbacks++;if(owner.RollbackFailure is { } error)throw error;}
     }
+    private sealed class FileWriteDbException(string message):DbException(message);
     /// <summary>仅复用MySQL参数集合，实际执行返回空reader或原异常；不解释SQL、不读写文件。</summary>
     private sealed class Command(Connection connection,Exception? failure,Func<DbCommand,DbDataReader>? read,Func<DbCommand,int>? write,Func<DbCommand,object?>? scalar):DbCommand
     {
