@@ -88,7 +88,7 @@
 
       <uni-load-more v-if="!showListSkeleton" @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
       <view class='bottom-buttons' v-if="!readOnlyCondition && page_is_new">
-        <button type="primary" @click="toDetail('')">新增</button>
+        <button size="mini" type="primary" @click="toDetail('')">新增</button>
       </view>
     </view>
     <yzp-popup ref="child_detail_popup" type="center" @change="onChildDetailPopupChange"><view class="select-page-dialog-view"><uni-section title='账户流水' class='select-page-uni-section' type='line'><view class='section-view'><view class="child-detail-dialog-view" :class="{ 'is-mobile': !$deviceInfo.is_pc }"><bank_transaction_detail_2096806070709260288 v-if="childDetailPopupVisible" :key="childDetailPopupKey" :is_props="true" :props_id="childDetailPopupId" :props_parent_id="parent_id" :props_parent_page_sn="parent_page_sn" :parentReadOnlyCondition="readOnlyCondition" @onChange="handleChildDetailChange" @onPopClose="closeChildDetailPopup"></bank_transaction_detail_2096806070709260288></view></view></uni-section></view></yzp-popup>

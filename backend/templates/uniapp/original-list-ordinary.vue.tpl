@@ -35,7 +35,7 @@
       </view>-->
 ##mobile_list_skeleton####mobile_list##
       <uni-load-more ##mobile_load_more_condition##@clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
-      ##mobile_new_button##
+      ##mobile_list_actions##
     </view>
     ##child_detail_popup##
     <yzp-popup class='filter-popup' ref="filter_popup" background-color="#fff">

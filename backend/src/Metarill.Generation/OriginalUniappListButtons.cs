@@ -7,7 +7,8 @@ namespace Metarill.Generation;
 /// <summary>恢复原列表导入导出、批量勾选与元数据按钮，不另建工具栏。</summary>
 internal static partial class OriginalUniappListRenderer
 {
-    private sealed record ListButtons(string Markup, string Grid, string Methods, bool HasGrid, bool Batch);
+    private sealed record ListButtons(string Markup, string Grid, string Methods, bool HasGrid, bool Batch,
+        string MobileMarkup, string MobileCondition);
 
     /// <summary>原按钮显示方案和确认文案属于页面合同，固定端点由后端再次鉴权。</summary>
     private static ListButtons Buttons(GenerationModel model, TableModel table, PageModel page, int kind)
@@ -17,6 +18,8 @@ internal static partial class OriginalUniappListRenderer
         var top = allowed.Where(button => ObjText(button,"place") == "List" && ObjText(button,"visibleScheme","Normal") is "Normal" or "AlwaysVisible").ToArray();
         var batch = kind == 2 || top.Any(button => ObjInt(button,"isBatchSelectButton") == 1);
         var markup = new StringBuilder(); var cells = new StringBuilder(); var methods = new StringBuilder();
+        var mobileButtons = new List<string>();
+        var mobileConditions = new List<string>();
         var endpoint = "/admin/auto/" + table.Source.TableName + "/" + page.Source.Id;
         var child = page.Scopes.Any(scope => scope.Source == "parent");
         var gridButtonUrl = child ? "'/admin/sys/config_button/execute?parentId='+encodeURIComponent(parentId ?? '')" : "'/admin/sys/config_button/execute'";
@@ -60,11 +63,20 @@ internal static partial class OriginalUniappListRenderer
         foreach (var button in top)
         {
             var id=ButtonId(button); var handler="customerButtonHandler"+id;
-            markup.Append("<button size='mini' type='").Append(ButtonType(button)).Append("' v-if=\"permissionVersion >= 0 && $yzp.hasButtonPermission('").Append(id).Append("')\" @click='").Append(handler).Append("'>").Append(Html(ObjText(button,"name"))).Append("</button>");
             var action=ObjInt(button,"actionType");
             var batchButton=ObjInt(button,"isBatchSelectButton")==1;
+            var condition = "$yzp.hasButtonPermission('" + id + "')";
+            if (action == 3) condition = "canOpenListWindow() && " + condition;
+            var listButton = $"<button size='mini' type='{ButtonType(button)}' v-if=\"permissionVersion >= 0 && {condition}\" @click='{handler}'>{Html(ObjText(button, "name"))}</button>";
+            markup.Append(listButton);
+            // 手机普通列表没有桌面的批选入口，直接复用无需选行的配置按钮和处理方法。
+            if (kind == 0 && !batchButton && action is 1 or 2 or 3)
+            {
+                mobileButtons.Add(listButton);
+                mobileConditions.Add(condition);
+            }
             methods.Append(handler).Append("(){const that=this,current=this.captureListActionContext();const available=()=>current()&&yzp.hasButtonPermission(")
-                .Append(J(id)).Append(");if(!available())return;");
+                .Append(J(id)).Append(')').Append(action == 3 ? "&&that.canOpenListWindow()" : "").Append(";if(!available())return;");
             if (batchButton) methods.Append("if(!that.selectedList.length){uni.showModal({showCancel:false,content:'请至少选择一条数据'});return;}");
             // 确认前固定列表范围和记录，等待确认期间的刷新及勾选变化不能改变提交目标。
             if (action==1) methods.Append("const parentId=this.parent_id;");
@@ -80,13 +92,34 @@ internal static partial class OriginalUniappListRenderer
                     methods.Append("yzp.request({url:").Append(J(target+"?parentId=")).Append('+').Append(parent).Append(",sendSessionId:true,method:'POST',isCurrent:current,");
                     if (batchButton) methods.Append("data:selected,");
                     methods.Append("success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,false,'list',current);}});"); break;
-                case 2: methods.Append("uni.navigateTo({url:").Append(J("/"+target)).Append(",success:()=>{if(available())project.").Append(handler).Append("(that.entity);}});"); break;
+                case 2:
+                    // 路由本身即可完成跳转，项目只在需要时提供成功回调。
+                    methods.Append("uni.navigateTo({url:").Append(J("/" + target.TrimStart('/'))).Append(",success:()=>{if(available())project.").Append(handler).Append("?.(that.entity);}});");
+                    break;
                 case 3: methods.Append("window.open(").Append(target.StartsWith("http",StringComparison.Ordinal) ? J(target) : "location.href.split('pages')[0]+"+J(target)).Append(",'_blank');"); break;
             }
             methods.Append(ConfirmEnd(button)).Append("},");
         }
+        if (top.Any(button => ObjInt(button, "actionType") == 3))
+            methods.Append("canOpenListWindow(){return typeof window!=='undefined'&&typeof window.open==='function';},");
         if(batch && kind!=2) methods.Append(BatchMethods);
-        return new(markup.ToString(),cells.ToString(),methods.ToString(),grid.Length>0,batch);
+        var mobileCondition = mobileConditions.Count == 0 ? "" : "permissionVersion >= 0 && (" + string.Join(" || ", mobileConditions) + ")";
+        return new(markup.ToString(), cells.ToString(), methods.ToString(), grid.Length > 0, batch,
+            string.Join("\n        ", mobileButtons), mobileCondition);
+    }
+
+    /// <summary>底栏按实际可用操作显示，配置按钮拥有自己的授权，并可用于不生成详情的列表。</summary>
+    private static string MobileFooter(ListButtons buttons, bool emitsDetail, string newVisible)
+    {
+        var hasConfiguredActions = buttons.MobileCondition.Length > 0;
+        if (!emitsDetail && !hasConfiguredActions) return "";
+        var visibility = !emitsDetail ? buttons.MobileCondition
+            : hasConfiguredActions ? $"({newVisible}) || ({buttons.MobileCondition})" : newVisible;
+        var newGuard = hasConfiguredActions ? $" v-if=\"{newVisible}\"" : "";
+        var footer = new StringBuilder($"<view class='bottom-buttons' v-if=\"{visibility}\">\n");
+        if (emitsDetail) footer.Append($"        <button size=\"mini\" type=\"primary\"{newGuard} @click=\"toDetail('')\">新增</button>\n");
+        if (hasConfiguredActions) footer.Append("        ").Append(buttons.MobileMarkup).Append('\n');
+        return footer.Append("      </view>").ToString();
     }
 
     private const string BatchMethods = """

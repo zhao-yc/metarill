@@ -77,8 +77,9 @@
       </uni-list>
 
       <uni-load-more v-if="!showListSkeleton" @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
-      <view class='bottom-buttons' v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')">
-        <button type="primary" @click="toDetail('')">新增</button>
+      <view class='bottom-buttons' v-if="(permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')) || (permissionVersion >= 0 && ($yzp.hasButtonPermission('2069009429197623296')))">
+        <button size="mini" type="primary" v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')" @click="toDetail('')">新增</button>
+        <button size='mini' type='primary' v-if="permissionVersion >= 0 && $yzp.hasButtonPermission('2069009429197623296')" @click='customerButtonHandler2069009429197623296'>全部项目同步运行时</button>
       </view>
     </view>
     <yzp-popup ref="child_detail_popup" type="center" @change="onChildDetailPopupChange"><view class="select-page-dialog-view"><uni-section title='项目' class='select-page-uni-section' type='line'><view class='section-view'><view class="child-detail-dialog-view" :class="{ 'is-mobile': !$deviceInfo.is_pc }"><yz_project_detail_6186303424888832 v-if="childDetailPopupVisible" :key="childDetailPopupKey" :is_props="true" :props_id="childDetailPopupId" :props_parent_id="parent_id" :props_parent_page_sn="parent_page_sn" :parentReadOnlyCondition="readOnlyCondition" @onChange="handleChildDetailChange" @onPopClose="closeChildDetailPopup"></yz_project_detail_6186303424888832></view></view></uni-section></view></yzp-popup>

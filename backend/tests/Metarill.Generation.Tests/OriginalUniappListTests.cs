@@ -254,6 +254,34 @@ public sealed class OriginalUniappListTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
+
+    /// <summary>实际生成并挂载原列表，验证手机底栏的单独授权和已配置的跳转行为。</summary>
+    [Fact]
+    public async Task Mobile_footer_runs_configured_actions_without_create_permission()
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var catalog = Catalog(1);
+            catalog.ConfigButtons.AddRange(new[]
+            {
+                (id: "api", name: "调接口", action: 1, batch: 0, path: "/admin/custom/example"),
+                (id: "route", name: "打开内部页", action: 2, batch: 0, path: "/pages/custom/example"),
+                (id: "newWindow", name: "打开新页面", action: 3, batch: 0, path: "https://example.test/portal"),
+                (id: "batch", name: "批量处理", action: 1, batch: 1, path: "/admin/custom/example")
+            }.Select((item, index) => JsonSerializer.SerializeToElement(new
+            {
+                item.id, item.name, configPageId = "101", place = "List", visibleScheme = "Normal",
+                actionType = item.action, isBatchSelectButton = item.batch, sql = item.path,
+                isNeedConfirm = item.action == 2 ? 1 : 0, sortNo = index
+            })));
+            new CSharpGenerator().Generate(catalog, output, "Example.MobileListActions");
+            await Probe(output, "{\"mobileActions\":true}");
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>主题配置不能逃出原属性边界，把代码注入待编译的Vue模板。</summary>
     [Theory]
     [InlineData("#0ab3ad\" @click=\"alert(1)")]

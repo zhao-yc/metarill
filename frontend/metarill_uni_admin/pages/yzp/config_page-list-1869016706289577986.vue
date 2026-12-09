@@ -68,7 +68,7 @@
       </uni-list>
       <uni-load-more @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
       <view class='bottom-buttons' v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')">
-        <button type="primary" @click="toDetail('')">新增</button>
+        <button size="mini" type="primary" @click="toDetail('')">新增</button>
       </view>
     </view>
 

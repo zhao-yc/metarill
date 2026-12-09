@@ -400,7 +400,7 @@ uni-main {
 	padding-bottom: calc(6px + env(safe-area-inset-bottom));
 }
 
-.list-page .bottom-buttons button {
+.list-page .bottom-buttons button:not([size=mini]) {
 	width: 100%;
 	margin: 0;
 	/*  border-radius: 0px; */

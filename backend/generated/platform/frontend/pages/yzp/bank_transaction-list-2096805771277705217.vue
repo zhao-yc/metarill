@@ -87,8 +87,9 @@
       </view>
 
       <uni-load-more v-if="!showListSkeleton" @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
-      <view class='bottom-buttons' v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')">
-        <button type="primary" @click="toDetail('')">新增</button>
+      <view class='bottom-buttons' v-if="(permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')) || (permissionVersion >= 0 && ($yzp.hasButtonPermission('2096812323774795776')))">
+        <button size="mini" type="primary" v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')" @click="toDetail('')">新增</button>
+        <button size='mini' type='primary' v-if="permissionVersion >= 0 && $yzp.hasButtonPermission('2096812323774795776')" @click='customerButtonHandler2096812323774795776'>导入银行 Excel</button>
       </view>
     </view>
     <yzp-popup ref="child_detail_popup" type="center" @change="onChildDetailPopupChange"><view class="select-page-dialog-view"><uni-section title='银行流水' class='select-page-uni-section' type='line'><view class='section-view'><view class="child-detail-dialog-view" :class="{ 'is-mobile': !$deviceInfo.is_pc }"><bank_transaction_detail_2096805771277705217 v-if="childDetailPopupVisible" :key="childDetailPopupKey" :is_props="true" :props_id="childDetailPopupId" :props_parent_id="parent_id" :props_parent_page_sn="parent_page_sn" :parentReadOnlyCondition="readOnlyCondition" @onChange="handleChildDetailChange" @onPopClose="closeChildDetailPopup"></bank_transaction_detail_2096805771277705217></view></view></uni-section></view></yzp-popup>
@@ -182,7 +183,7 @@ openChildDetailPopup(id){this.childDetailPopupId=id||'';this.childDetailPopupKey
 closeChildDetailPopup(){this.childDetailPopupVisible=false;this.childDetailPopupId='';this.$refs.child_detail_popup?.close();},
 onChildDetailPopupChange(e){if(!e.show){this.childDetailPopupVisible=false;this.childDetailPopupId='';}},
 handleChildDetailChange(change){this.handleDetailChange(change);},
-    customerButtonHandler2096812323774795776(){const that=this,current=this.captureListActionContext();const available=()=>current()&&yzp.hasButtonPermission("2096812323774795776");if(!available())return;uni.navigateTo({url:"/pages/custom/bank_transaction_import",success:()=>{if(available())project.customerButtonHandler2096812323774795776(that.entity);}});},
+    customerButtonHandler2096812323774795776(){const that=this,current=this.captureListActionContext();const available=()=>current()&&yzp.hasButtonPermission("2096812323774795776");if(!available())return;uni.navigateTo({url:"/pages/custom/bank_transaction_import",success:()=>{if(available())project.customerButtonHandler2096812323774795776?.(that.entity);}});},
     
     
     // 刷新权限快照后递增版本，触发按钮显示重新计算。

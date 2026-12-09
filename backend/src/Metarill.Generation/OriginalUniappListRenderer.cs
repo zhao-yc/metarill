@@ -59,11 +59,7 @@ internal static partial class OriginalUniappListRenderer
             ["mobile_selection_filter"] = kind == 1 ? MobileSelectionFilter + "\n" : "",
             ["filter_columns"] = filter.Markup,
             ["list_new_button"] = emitsDetail ? $"<button size=\"mini\" type='primary' @click=\"toDetail('')\" v-if=\"{newVisible}\">新增</button>" : "",
-            ["mobile_new_button"] = emitsDetail ? $"""
-                <view class='bottom-buttons' v-if="{newVisible}">
-                        <button type="primary" @click="toDetail('')">新增</button>
-                      </view>
-                """ : "",
+            ["mobile_list_actions"] = MobileFooter(buttons, emitsDetail, newVisible),
             ["list_buttons"] = buttons.Markup,
             ["list_main"] = desktop,
             ["list_body_aria"] = kind == 0 ? " :aria-busy=\"load_more_status === 'loading' ? 'true' : undefined\" :aria-label=\"showListSkeleton ? '正在加载列表' : undefined\"" : "",

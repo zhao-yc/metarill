@@ -19,10 +19,10 @@ function exported(name, symbol, globals = {}) {
 }
 
 /** 原完整template由Vue编译并挂载；uni组件仅替换底层渲染宿主。 */
-function fixture(page, props = {}, isPc = true) {
- const requests = [], events = [], dialogs = [], subscriptions = new Map(), navigations = [], filterPopupCalls = []
+function fixture(page, props = {}, isPc = true, { canCreate = true, buttonIds, browser = false } = {}) {
+ const requests = [], events = [], dialogs = [], subscriptions = new Map(), navigations = [], filterPopupCalls = [], windows = []
  const uni = { getStorageSync: key => key === 'loginStateId' ? '真实测试会话' : {}, $on(name,fn) { if(!subscriptions.has(name))subscriptions.set(name,new Set());subscriptions.get(name).add(fn) }, $off(name,fn) {subscriptions.get(name)?.delete(fn)}, $emit: (...args)=>events.push(args), showModal: value=>dialogs.push(value), navigateTo: value=>navigations.push(value), stopPullDownRefresh() {} }
- const yzp = { request(options){const request={options,aborted:false};requests.push(request);return{abort(){request.aborted=true}}}, hasPagePermission(){return true}, refreshCurrentPermissions(success){success()}, back(){}, showDetailPageSuccessToast(){}, hasButtonPermission(){return true} }
+ const yzp = { request(options){const request={options,aborted:false};requests.push(request);return{abort(){request.aborted=true}}}, hasPagePermission(_, right){return right !== 'is_new' || canCreate}, refreshCurrentPermissions(success){success()}, back(){}, showDetailPageSuccessToast(){}, hasButtonPermission(id){return !buttonIds || buttonIds.includes(id)} }
  const utils={isBlank:v=>v===undefined||v===null||v==='',getTodayDateAry:()=>['2026-10-20','2026-10-20']}
  const {createListPageMixin,isTextParentKey}=exported('listPageRuntime.js','{createListPageMixin,isTextParentKey}',{uni})
  const createOriginalListOptionsMixin=exported('originalListOptionsMixin.js','createOriginalListOptionsMixin',{uni,yzp,isTextParentKey})
@@ -37,7 +37,8 @@ function fixture(page, props = {}, isPc = true) {
   imports[match[1]] = {render(){return Vue.h('inline-detail')}}
  const template=compile(descriptor.template.content,{mode:'function',onError:error=>{throw error}})
  let script=descriptor.script.content.replace(/import\s+(.+?)\s+from\s+(['"])([^'"]+)\2\s*;/g,(_,name,q,id)=>`const ${name}=imports[${JSON.stringify(id)}]||{};`).replace('export default','return')
- const component=new Function('imports','uni','getApp',`'use strict';\n${script}`)(imports,uni,()=>({globalData:{readOnly:false}}))
+ const window = browser ? { open: (...args) => windows.push(args) } : undefined
+ const component=new Function('imports','uni','getApp','window',`'use strict';\n${script}`)(imports,uni,()=>({globalData:{readOnly:false}}),window)
  component.render=new Function('Vue',template.code)(Vue)
  const element=(tag,text='')=>({tag,text,props:{},children:[],parent:null})
  const renderer=Vue.createRenderer({createElement:tag=>element(tag),createText:text=>element('#text',text),createComment:text=>element('#comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,previous,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);node.parent=null},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
@@ -46,11 +47,52 @@ function fixture(page, props = {}, isPc = true) {
  app.component('yzp-popup',{setup(props,{slots,expose}){expose({open(type){filterPopupCalls.push(['open',type])},close(){filterPopupCalls.push(['close'])}});return()=>Vue.h('yzp-popup',{},slots.default?.())}});
  app.config.globalProperties.$deviceInfo={is_pc:isPc};app.config.globalProperties.$yzp=yzp
  const host=element('root');app.mount(host)
- return{vm:instance.value,app,input,requests,events,dialogs,navigations,filterPopupCalls,host,source}
+ return{vm:instance.value,app,input,requests,events,dialogs,navigations,filterPopupCalls,host,source,windows}
 }
 const success=(request,data)=>{request.options.success({code:200,data,map:{}});request.options.complete?.()}
 const pageRequests=f=>f.requests.filter(r=>r.options.url.endsWith('/page')||r.options.url.endsWith('/menu_options'))
 const findElement=(node,match)=>match(node)?node:node.children.map(child=>findElement(child,match)).find(Boolean)
+
+/** 编译并点击生成的原生底栏，分别覆盖按钮授权、确认取消、站内跳转及 H5 新窗口。 */
+async function verifyMobileActions() {
+ const cases = [
+  { canCreate: false, buttonIds: ['api','route','newWindow','batch'], browser: true, labels: ['调接口','打开内部页','打开新页面'] },
+  { canCreate: false, buttonIds: ['newWindow'], labels: [] },
+  { canCreate: false, buttonIds: ['batch'], browser: true, labels: [] },
+  { canCreate: true, buttonIds: [], browser: true, labels: ['新增'] }
+ ]
+ for (const { labels, ...options } of cases) {
+  const f = fixture('101', {}, false, options)
+  try {
+   await Vue.nextTick()
+   const footer = findElement(f.host, node => node.props.class === 'bottom-buttons')
+   assert.equal(Boolean(footer), labels.length > 0)
+   const buttons = footer?.children.filter(node => node.tag === 'button') ?? []
+   assert.deepEqual(buttons.map(node => node.text), labels)
+   assert.ok(buttons.every(node => node.props.size === 'mini'))
+   if (labels.includes('打开内部页')) {
+    buttons[0].props.onClick()
+    assert.equal(f.requests.at(-1).options.method, 'POST')
+    assert.match(f.requests.at(-1).options.url, /^\/admin\/custom\/example\?parentId=/)
+    buttons[1].props.onClick()
+    f.dialogs.at(-1).success({ confirm: false })
+    assert.equal(f.navigations.length, 0)
+    buttons[1].props.onClick()
+    f.dialogs.at(-1).success({ confirm: true })
+    const navigation = f.navigations[0]
+    assert.equal(navigation.url, '/pages/custom/example')
+    navigation.success()
+    buttons[2].props.onClick()
+    assert.deepEqual(f.windows, [['https://example.test/portal','_blank']])
+   }
+  } finally { f.app.unmount() }
+ }
+}
+
+if (expectedFilters?.mobileActions === true) {
+ await verifyMobileActions()
+ process.exit(0)
+}
 
 /** 使用原桌面表格和原移动操作，确认列表只在没有已确认记录时显示占位。 */
 async function verifyLoading(isPc, kind) {

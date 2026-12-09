@@ -120,6 +120,11 @@ test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM�
    for(const child of node.children||[])visit(child)
   }
   visit(descriptor.template.ast)
+  if(item.page.includes('-list-')){
+   // 仅归一已确认的手机新增尺寸，冻结对照仍覆盖列表的其它 DOM 和事件。
+   const mini=/(<view class='bottom-buttons'[^\r\n]*>\r?\n[ \t]*<button) size="mini"(?= type="primary" @click="toDetail\(''\)">新增<\/button>)/g
+   template=template.replace(mini,'$1')
+  }
   if(item.page.includes('-detail-')){
    // 归一移动端关闭按钮的显示条件，继续对照冻结版本的其余结构和事件。
    const closeButtons=/<button\b[^>]* @click="closeDetail\(\)">关闭<\/button>/g

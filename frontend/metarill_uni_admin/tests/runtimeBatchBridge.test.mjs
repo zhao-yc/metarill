@@ -193,9 +193,24 @@ test('真实原页面方法保留一次确认、旧POST、parentId和原customBu
  context.button.customerButtonHandler2069009429197623296();
  assert.equal(f.requests.length, 0); assert.match(f.dialogs[0].content, /同步当前设备全部项目/); f.dialogs[0].success({ confirm: false }); assert.equal(f.requests.length, 0); f.dialogs[0].success({ confirm: true });
  assert.equal(f.requests[0].options.url, url); f.reply(response([item('queued')])); await turn(); assert.equal(f.callbacks.length, 0); await f.tick(); f.reply(response([item('applied')])); await turn(); assert.equal(f.callbacks[0].code, 200);
- // 冻结已接入共享分页的项目列表，继续单独执行原批量同步按钮。
+ // 只归一已确认的手机底栏，并保持其余模板和原批次处理的冻结校验。
  assert.equal(source.split('项目主题色').length, 3);
- assert.equal(hash(source), '2a095b4dd088b08d6cd1d01eabcfc56030309b5591f241e76e123e54906b337d');
+ const newline = source.includes('\r\n') ? '\r\n' : '\n';
+ const createPermission = "permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')";
+ const buttonPermission = "$yzp.hasButtonPermission('2069009429197623296')";
+ const footer = [
+  `      <view class='bottom-buttons' v-if="(${createPermission}) || (permissionVersion >= 0 && (${buttonPermission}))">`,
+  `        <button size="mini" type="primary" v-if="${createPermission}" @click="toDetail('')">新增</button>`,
+  `        <button size='mini' type='primary' v-if="permissionVersion >= 0 && ${buttonPermission}" @click='customerButtonHandler2069009429197623296'>全部项目同步运行时</button>`,
+  '      </view>'
+ ].join(newline);
+ assert.ok(source.includes(footer));
+ const originalFooter = [
+  `      <view class='bottom-buttons' v-if="${createPermission}">`,
+  `        <button type="primary" @click="toDetail('')">新增</button>`,
+  '      </view>'
+ ].join(newline);
+ assert.equal(hash(source.replace(footer, originalFooter)), '2a095b4dd088b08d6cd1d01eabcfc56030309b5591f241e76e123e54906b337d');
 });
 
 test('原项目详情按钮仍确认一次并走中央路由，仅提交高位项目行ID，实际应用后沿旧字符串回调', async () => {
