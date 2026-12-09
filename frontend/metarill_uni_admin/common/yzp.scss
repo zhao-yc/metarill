@@ -407,15 +407,19 @@ uni-main {
 }
 
 .list-page .filter-popup .popup-footer {
-	/*  position: fixed; */
-	bottom: 0;
 	width: 100%;
+	box-sizing: border-box;
 	display: flex;
+	gap: $uni-spacing-sm;
+	padding: $uni-spacing-sm $uni-spacing-base;
+	/* 底部操作区保留系统安全区。 */
+	padding-bottom: calc(#{$uni-spacing-sm} + env(safe-area-inset-bottom, 0px));
 }
 
 .list-page .filter-popup .popup-footer button {
-	float: left;
-	flex: 1;
+	flex: 1 1 0;
+	min-width: 0;
+	margin: 0;
 }
 
 .list-page .filter-popup .section-view {

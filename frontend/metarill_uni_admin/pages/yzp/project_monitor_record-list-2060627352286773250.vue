@@ -105,7 +105,7 @@
         </view>
       </uni-section>
       <view class="popup-footer">
-        <!--<button class='cancel-btn' @click='resetFilter'>重置</button>-->
+        <button class='cancel-btn' @click='resetFilter'>重置</button>
         <button type="primary" @click='filterList'>确定</button>
       </view>
     </yzp-popup>

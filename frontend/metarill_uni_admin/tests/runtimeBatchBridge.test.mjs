@@ -195,7 +195,7 @@ test('真实原页面方法保留一次确认、旧POST、parentId和原customBu
  assert.equal(f.requests[0].options.url, url); f.reply(response([item('queued')])); await turn(); assert.equal(f.callbacks.length, 0); await f.tick(); f.reply(response([item('applied')])); await turn(); assert.equal(f.callbacks[0].code, 200);
  // 冻结已接入共享分页的项目列表，继续单独执行原批量同步按钮。
  assert.equal(source.split('项目主题色').length, 3);
- assert.equal(hash(source), 'd2caac3ca34a60a84b6d82e4143844eec6ffbe76cca403406b04390494b9c023');
+ assert.equal(hash(source), '2a095b4dd088b08d6cd1d01eabcfc56030309b5591f241e76e123e54906b337d');
 });
 
 test('原项目详情按钮仍确认一次并走中央路由，仅提交高位项目行ID，实际应用后沿旧字符串回调', async () => {
