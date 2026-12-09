@@ -45,7 +45,7 @@
 				<view class="actions">
 					<button v-if="!result.imported" :disabled="busy" @click="preview">重新校验</button>
 					<!-- 全部重复也允许确认，由服务端重新核验最终状态。 -->
-					<button v-if="!result.imported" type="primary" :disabled="busy || result.errors.length > 0" @click="confirmImport">确认导入 {{result.newCount}} 笔</button>
+					<button v-if="!result.imported" type="primary" :disabled="busy || !previewReady" @click="confirmImport">确认导入 {{result.newCount}} 笔</button>
 					<button v-else type="primary" @click="viewTransactions">查看银行流水</button>
 				</view>
 				<text class="footnote">重复流水会自动跳过，已手工修改的记录不会被原文件覆盖。</text>
@@ -55,14 +55,56 @@
 </template>
 
 <script>
+const bankScopeEvents = ['onChangeProject', 'onLoginLoadTop', 'onLogout'];
+
+/** 只把能完整展示的回执交给模板。原金额字段按原方式展示。 */
+function isBankImportResult(result) {
+	return typeof result?.imported === 'boolean' && Array.isArray(result.errors) && Array.isArray(result.warnings)
+		&& Array.isArray(result.files) && result.files.every(item => item?.account && typeof item.fileName === 'string')
+		&& [result.newCount, result.duplicateCount].every(count => Number.isSafeInteger(count) && count >= 0);
+}
+
 export default {
 	data() {
-		return { files: [], result: null, busy: false, error: '', loadingText: '' };
+		return { files: [], result: null, busy: false, previewReady: false, error: '', loadingText: '' };
 	},
+	created() {
+		this._bankScopeChanged = () => {
+			this.$yzp.resetOriginalDetailRequests(this);
+			this._bankScope = this.$yzp.captureOriginalDetailContext(this);
+			this._bankPicker = null;
+			this.replaceImportFiles([]);
+		};
+		this._bankScopeChanged();
+		for (const event of bankScopeEvents) uni.$on(event, this._bankScopeChanged);
+	},
+	onShow() { this.ensureImportScope(); },
+	onUnload() { this.disposeBankImport(); },
+	beforeUnmount() { this.disposeBankImport(); },
 	methods: {
-		// H5 直接保留 File 对象，预览和确认上传同一份原始文件，不在浏览器解析金额。
+		/** 离开时废弃原文件、待确认和回执，不能把原批次延续到另一个工作区。 */
+		disposeBankImport() {
+			if (!this._bankScopeChanged) return;
+			for (const event of bankScopeEvents) uni.$off(event, this._bankScopeChanged);
+			this._bankScopeChanged = this._bankScope = this._bankPicker = null;
+			this.$yzp.resetOriginalDetailRequests(this);
+			this.replaceImportFiles([]);
+		},
+		ensureImportScope() {
+			if (this._bankScope?.()) return true;
+			this._bankScopeChanged?.();
+			return false;
+		},
+		replaceImportFiles(files) {
+			this._bankReview = this._bankConfirmation = this._bankRequest = null;
+			this.files = files; this.result = null; this.error = ''; this.busy = this.previewReady = false;
+		},
+		// H5 保留 File 对象。新选择作废原预览及其确认框。
 		chooseFiles() {
+			if (!this.ensureImportScope() || this.busy) return;
 			// #ifdef H5
+			const context = this._bankScope;
+			const picker = this._bankPicker = Symbol();
 			const input = document.createElement('input');
 			input.type = 'file'; input.multiple = true; input.accept = '.xlsx';
 			// 挂载到文档后再打开选择器，兼容浏览器和原生文件选择流程。
@@ -70,10 +112,13 @@ export default {
 			document.body.appendChild(input);
 			input.addEventListener('cancel', () => input.remove(), { once: true });
 			input.onchange = () => {
-				this.files = Array.from(input.files || []); this.result = null; this.error = '';
 				input.remove();
-				if (!this.files.length) return;
-				if (this.files.length > 50 || this.files.reduce((sum, file) => sum + file.size, 0) > 50 * 1024 * 1024) {
+				if (this._bankPicker !== picker || !context() || this.busy) return;
+				this._bankPicker = null;
+				const files = Array.from(input.files || []);
+				this.replaceImportFiles(files);
+				if (!files.length) return;
+				if (files.length > 50 || files.reduce((sum, file) => sum + file.size, 0) > 50 * 1024 * 1024) {
 					this.error = '请选择不超过 50 个文件，总大小不超过 50 MB'; this.files = []; return;
 				}
 				this.preview();
@@ -85,47 +130,86 @@ export default {
 			// #endif
 		},
 		// 多文件使用 multipart 提交，沿用后台登录态；不手工设置 multipart 边界。
-		async request(action) {
+		async request(action, files) {
 			const loginStateId = uni.getStorageSync('loginStateId');
 			if (!loginStateId) { this.$yzp.goLoginWithRedirect(); throw new Error('请先登录'); }
 			const form = new FormData();
-			this.files.forEach(file => form.append('files', file, file.name));
+			files.forEach(file => form.append('files', file, file.name));
 			const response = await fetch(getApp().globalData.environment.base_url + '/admin/custom/bank_transaction/' + action, {
 				method: 'POST', headers: {loginStateId}, body: form
 			});
 			if (!response.ok) throw new Error('请求失败，请稍后重试（' + response.status + '）');
-			const payload = await response.json();
-			if (payload.data && Array.isArray(payload.data.files)) this.result = payload.data;
-			if (payload.code !== 200) throw new Error(payload.msg || '请求失败');
-			return payload.data;
+			return response.json();
 		},
-		// 重新校验前清除旧结果，网络失败时不能继续使用过期预览提交。
-		async preview() {
-			if (this.busy) return;
-			this.busy = true; this.error = ''; this.result = null; this.loadingText = '正在解析文件并核对收支…';
-			try { this.result = await this.request('preview'); }
-			catch (error) { this.error = error.message || '预览失败'; }
-			finally { this.busy = false; }
+		/** 文件和上下文取自这次预览，旧请求的完成回调也不能释放当前操作。 */
+		async runImportRequest(action, files, context) {
+			const request = this._bankRequest = Symbol();
+			const importing = action === 'import';
+			this.busy = true; this.error = '';
+			this.loadingText = importing ? '正在导入，请稍候…' : '正在解析文件并核对收支…';
+			try {
+				const payload = await this.request(action, files);
+				if (this._bankRequest !== request || !context()) return;
+				const result = payload?.data;
+				const valid = isBankImportResult(result);
+				if (payload?.code !== 200) {
+					// 确认失败时仍展示服务器返回的原文件与行号，不接受失败回执中的成功标识。
+					if (valid && !result.imported) this.result = result;
+					throw new Error(payload?.msg || '请求失败');
+				}
+				if (!valid || result.imported !== importing || importing && result.errors.length)
+					throw new Error(importing ? '导入结果未确认，请重新校验。' : '预览结果不完整，请重新校验。');
+				this.result = result;
+				if (!importing && !result.errors.length) {
+					this._bankReview = { files, context };
+					this.previewReady = true;
+				}
+			} catch (error) {
+				if (this._bankRequest === request && context())
+					this.error = error.message || (importing ? '导入失败，请重新校验后重试' : '预览失败');
+			} finally {
+				if (this._bankRequest === request) {
+					this._bankRequest = null;
+					if (context()) this.busy = false;
+					else this.ensureImportScope();
+				}
+			}
 		},
-		// 有余额断点时显式展示确认，提交端仍会重新校验和去重。
+		// 重新校验前清除旧结果与旧确认。确认回调只能引用当前预览。
+		preview() {
+			if (!this.ensureImportScope() || this.busy || !this.files.length) return;
+			this._bankReview = this._bankConfirmation = null;
+			this.previewReady = false; this.result = null;
+			return this.runImportRequest('preview', this.files.slice(), this._bankScope);
+		},
+		// 有余额断点时沿用原提示。提交只发送确认框对应的原始文件，不从当前文件输入重新取值。
 		confirmImport() {
-			if (this.busy || !this.result || this.result.errors.length || this.result.imported) return;
+			if (!this.ensureImportScope() || this.busy || !this.previewReady || this._bankConfirmation) return;
+			const review = this._bankReview;
+			const confirmation = this._bankConfirmation = Symbol();
+			const finish = () => {
+				if (this._bankConfirmation === confirmation) this._bankConfirmation = null;
+			};
 			uni.showModal({title: '确认导入', content: this.result.warnings.length
 				? '存在历史余额核对提示，是否仍按原文件导入 ' + this.result.newCount + ' 笔流水？'
 				: '将导入 ' + this.result.newCount + ' 笔流水，重复记录自动跳过。',
-				success: async modal => {
-					if (!modal.confirm || this.busy) return;
-					this.busy = true; this.error = ''; this.loadingText = '正在导入，请稍候…';
-					try { this.result = await this.request('import'); }
-					catch (error) { this.error = error.message || '导入失败，请重新校验后重试'; }
-					finally { this.busy = false; }
-				}
+				success: modal => {
+					if (this._bankConfirmation !== confirmation) return;
+					finish();
+					if (!modal.confirm || !this.ensureImportScope() || !review.context() || this._bankReview !== review || this.busy) return;
+					this._bankReview = null;
+					this.previewReady = false;
+					return this.runImportRequest('import', review.files, review.context);
+				}, complete: finish
 			});
 		},
-		// 仅格式化服务端返回的金额用于展示，入库计算使用 BigDecimal。
+		// 仅格式化服务端返回的金额用于展示，入库计算保留十进制精度。
 		money(value) { return Number(value || 0).toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2}); },
 		// 导入成功后进入标准流水列表，可继续筛选和维护。
-		viewTransactions() { uni.redirectTo({url: '/pages/yzp/bank_transaction-list-2096805771277705217'}); }
+		viewTransactions() {
+			if (this.ensureImportScope())
+				uni.redirectTo({url: '/pages/yzp/bank_transaction-list-2096805771277705217'});
+		}
 	}
 };
 </script>

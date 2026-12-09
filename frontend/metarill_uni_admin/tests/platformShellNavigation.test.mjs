@@ -149,8 +149,8 @@ test('原银行流水列表可以打开导入页并调用项目导航回调', as
  const route=document.pages.find(item=>item.path===path)
  assert.equal(route?.style?.navigationStyle,'custom')
  const imported=await read(path+'.vue')
- assert.match(imported,/request\('preview'\)/)
- assert.match(imported,/request\('import'\)/)
+ assert.match(imported,/@click="preview"/)
+ assert.match(imported,/@click="confirmImport"/)
  const module=await import('data:text/javascript,'+encodeURIComponent(await read('common/project.js')))
  const callback='customerButtonHandler2096812323774795776'
  assert.ok(list.includes('url:"/'+path+'"'))
