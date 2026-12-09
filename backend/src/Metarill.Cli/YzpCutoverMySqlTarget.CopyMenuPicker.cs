@@ -76,14 +76,19 @@ internal sealed partial class YzpCutoverMySqlTarget
                 StringValue(row.GetValueOrDefault("linkConfigPageId")) == StringValue(seed.Values.GetValueOrDefault("link_config_page_id")) &&
                 (StringValue(row.GetValueOrDefault("controlKind")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("control_kind")) ?? "") &&
                 Equals(row.GetValueOrDefault("visibleConditionSha256"),
-                    YzpCutoverDataCommand.ColumnVisibilityDigest(StringValue(seed.Values.GetValueOrDefault("visible_condition")))));
+                    YzpCutoverDataCommand.ColumnVisibilityDigest(StringValue(seed.Values.GetValueOrDefault("visible_condition")))) &&
+                Equals(row.GetValueOrDefault("controlDetailSha256"),
+                    YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))));
 
             var boundColumns = rebound["config_column"].ToDictionary(row => Text(row.Id));
             foreach (var row in columns)
                 if (row["id"] is string id && originalColumns.TryGetValue(id, out var old) && boundColumns.TryGetValue(id, out var bound) &&
                     Equals(row.GetValueOrDefault("configTableId"), StringValue(bound.Values.GetValueOrDefault("config_table_id"))) &&
                     Equals(row.GetValueOrDefault("columnName"), StringValue(bound.Values.GetValueOrDefault("column_name"))))
+                {
                     Restore(row, old, bound, "linkConfigPageId", "link_config_page_id");
+                    Restore(row, old, bound, "controlDetailSha256", "control_detail", YzpCutoverDataCommand.ButtonSettingDigest);
+                }
         }
         if (!source.TryGetProperty("configPageColumns", out _)) return;
         var original = LegacyPageFields(source);
@@ -100,15 +105,17 @@ internal sealed partial class YzpCutoverMySqlTarget
             Restore(row, before, expected, "isInEdit", "is_in_edit");
             Restore(row, before, expected, "isInGrid", "is_in_grid");
             Restore(row, before, expected, "isInFilter", "is_in_filter");
-            Restore(row, before, expected, "defaultValueSha256", "default_value", useDigest: true);
+            Restore(row, before, expected, "defaultValueSha256", "default_value", YzpCutoverDataCommand.ButtonSettingDigest);
+            Restore(row, before, expected, "controlDetailSha256", "control_detail", YzpCutoverDataCommand.PageFieldValueDigest);
         }
 
         static void Restore(Dictionary<string, object?> row, JsonElement before, Row expected, string property, string column,
-            bool useDigest = false)
+            Func<string?, string?>? digest = null)
         {
-            if (expected.Values.TryGetValue(column, out var value) && before.TryGetProperty(property, out var old) &&
-                row.TryGetValue(property, out var liveValue) &&
-                StringValue(liveValue) == (useDigest ? YzpCutoverDataCommand.ButtonSettingDigest(StringValue(value)) : StringValue(value)))
+            if (!expected.Values.TryGetValue(column, out var value) || !before.TryGetProperty(property, out var old) ||
+                !row.TryGetValue(property, out var liveValue)) return;
+            var expectedValue = StringValue(value);
+            if (StringValue(liveValue) == (digest is null ? expectedValue : digest(expectedValue)))
                 row[property] = old.Clone();
         }
 
@@ -118,6 +125,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Equals(row.GetValueOrDefault("initValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("init_value")))) &&
             Equals(row.GetValueOrDefault("queryDefaultValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("query_default_value")))) &&
             Equals(row.GetValueOrDefault("defaultValueSha256"), YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("default_value")))) &&
+            Equals(row.GetValueOrDefault("controlDetailSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))) &&
             (StringValue(row.GetValueOrDefault("detailGroupKey")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("detail_group_key")) ?? "") &&
             Enabled(row.GetValueOrDefault("isInEdit")) == Enabled(seed.Values.GetValueOrDefault("is_in_edit")) &&
             Enabled(row.GetValueOrDefault("isInGrid")) == Enabled(seed.Values.GetValueOrDefault("is_in_grid")) &&

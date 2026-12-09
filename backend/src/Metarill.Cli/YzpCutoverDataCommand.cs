@@ -60,7 +60,7 @@ internal static class YzpCutoverDataCommand
         string.Join(' ', ButtonSettings.Select(item => item.Column)),
         ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
     private static readonly Query PageFields = new("configPageColumns", "config_page_column",
-        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_grid is_in_filter is_read_only is_auto_save_after_change",
+        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_grid is_in_filter is_read_only is_auto_save_after_change control_detail",
         "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
@@ -73,7 +73,7 @@ internal static class YzpCutoverDataCommand
             "id yz_project_id config_first_menu_id parent_config_second_menu_id name sort_no icon_name config_table_id config_page_id config_custom_page_id navigate_url is_show_count visible_scheme " + Audit,
             ProjectScope + " OR CAST(t.config_first_menu_id AS BINARY) IN (" + Roots + ")"),
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table is_view is_rongyu", ProjectScope),
-        new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id control_kind visible_condition",
+        new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id control_kind visible_condition control_detail",
             "CAST(t.config_table_id AS BINARY) IN (" + Tables + ")"),
         new("configPages", "config_page",
             "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save",
@@ -258,6 +258,14 @@ internal static class YzpCutoverDataCommand
                 if (query.Table == "config_button" && ButtonSettingUsesDigest(field))
                 {
                     row.Add(names[index] + "Sha256", value == DBNull.Value ? null : ButtonSettingDigest(Convert.ToString(value, CultureInfo.InvariantCulture)));
+                    continue;
+                }
+                if (field == "control_detail" && query.Table is ("config_column" or "config_page_column"))
+                {
+                    // 表级选项保留文案原文，页级纯空白表示继承原表设置。
+                    var detail = value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+                    row.Add(names[index] + "Sha256", query.Table == "config_page_column"
+                        ? PageFieldValueDigest(detail) : ButtonSettingDigest(detail));
                     continue;
                 }
                 if (query.Table == "config_column" && field == "visible_condition")

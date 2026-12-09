@@ -511,6 +511,7 @@ internal sealed partial class YzpCutoverWritePlan
                         CompareGrid();
                         CompareDetailReadOnly();
                         CompareDetailColumnSettings();
+                        CompareConstantOptions();
                         continue;
                     }
                 }
@@ -527,6 +528,7 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareDetailDefault();
                 CompareDetailReadOnly();
                 CompareDetailColumnSettings();
+                CompareConstantOptions();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
                     (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
                     Changed("detail_group_key");
@@ -598,6 +600,38 @@ internal sealed partial class YzpCutoverWritePlan
                         Text(original, "visibleConditionSha256") !=
                         YzpCutoverDataCommand.ColumnVisibilityDigest(column.Extra.GetValueOrDefault("visibleCondition").ToString()))
                         Changed("visible_condition");
+                }
+
+                // 列表和只读详情使用表级标签，编辑选项可继承或由本页覆盖。
+                void CompareConstantOptions()
+                {
+                    if (oldColumns is null || oldColumnId is null || !oldColumns.TryGetValue(oldColumnId, out var original) ||
+                        Text(original, "controlKind") is not ("ConstList" or "ConstDownList") ||
+                        !columns.TryGetValue(field.ConfigColumnId, out var column))
+                        return;
+
+                    var detail = RetainsDetailField();
+                    var grid = LegacyFlag("isInGrid") && field.IsVisibleInGrid() &&
+                        releasedTables.TryGetValue(page.ConfigTableId, out var table) && table.IsFunctionTable != 1;
+                    if (!detail && !grid) return;
+                    if (Text(original, "controlKind") != column.ControlKind)
+                    {
+                        if (!detail) Changed("control_kind");
+                        return;
+                    }
+                    if (!original.TryGetProperty("controlDetailSha256", out _)) return;
+
+                    var originalOptions = Text(original, "controlDetailSha256");
+                    var publishedOptions = YzpCutoverDataCommand.ButtonSettingDigest(column.ControlDetail);
+                    if (originalOptions != publishedOptions)
+                    {
+                        Changed("control_detail");
+                        return;
+                    }
+                    if (detail && old.TryGetProperty("controlDetailSha256", out _) &&
+                        (Text(old, "controlDetailSha256") ?? originalOptions) !=
+                        (YzpCutoverDataCommand.PageFieldValueDigest(field.Extra.GetValueOrDefault("controlDetail").ToString()) ?? publishedOptions))
+                        Changed("control_detail");
                 }
 
                 // 详情表单的默认值及后端新建初始值各有来源，详情继承表列时核对实际值。

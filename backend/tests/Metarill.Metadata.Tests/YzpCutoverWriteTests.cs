@@ -496,6 +496,53 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>常量映射保留原标签、值和顺序，详情只核对实际生效的覆盖值。</summary>
+    [Theory]
+    [InlineData("ConstList", 1, 0, null, " \t", null, false)]
+    [InlineData("ConstDownList", 1, 0, null, "新页面|1,弹出层|2", null, false)]
+    [InlineData("ConstList", 1, 0, null, "新页面|1,弹出层|1", null, true)]
+    [InlineData("ConstDownList", 1, 0, "弹出层|2", null, null, true)]
+    [InlineData("ConstList", 1, 0, "弹出层|2", "弹出层|2", null, false)]
+    [InlineData("ConstDownList", 0, 1, null, null, "弹出层|2,新页面|1", true)]
+    [InlineData("ConstList", 0, 1, null, "其它|3", null, false)]
+    [InlineData("ConstList", 0, 0, null, null, "其它|3", false)]
+    public void Publication_preserves_retained_constant_options(string kind, int detail, int grid,
+        string? oldOverride, string? newOverride, string? newBase, bool rejected)
+    {
+        const string options = "新页面|1,弹出层|2";
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119"}""")!;
+        oldField["isInEdit"] = detail;
+        oldField["isInGrid"] = grid;
+        var field = oldField.DeepClone();
+        oldField["controlDetailSha256"] = YzpCutoverDataCommand.PageFieldValueDigest(oldOverride);
+        field["controlDetail"] = newOverride;
+        var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"open_type","isVirtualColumn":0}""")!;
+        oldColumn["controlKind"] = kind;
+        var column = oldColumn.DeepClone();
+        oldColumn["controlDetailSha256"] = YzpCutoverDataCommand.ButtonSettingDigest(options);
+        column["controlDetail"] = newBase ?? options;
+        source["configPageColumns"] = new JsonArray(oldField);
+        source["configColumns"] = new JsonArray(oldColumn);
+        published["configPageColumns"] = new JsonArray(field);
+        published["configColumns"] = new JsonArray(column);
+
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        Assert.Equal(!rejected, review.PublicationAligned);
+        if (rejected)
+        {
+            Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+                OriginalParentId: "105", OriginalTargetId: "119", Action: "control_detail"), Assert.Single(review.Issues));
+            Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+            Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+        }
+        else Read(snapshot, plan, metadata);
+    }
+
     /// <summary>原已发布字段须能在同一页面定位。同表、同列重建时继续核对实际展示规则。</summary>
     [Theory]
     [InlineData("removed", "legacy-page-field-not-published", null)]
@@ -555,6 +602,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("link-drift", 2)]
     [InlineData("control-drift", 2)]
     [InlineData("visibility-drift", 2)]
+    [InlineData("options-drift", 2)]
     public void Snapshot_omits_only_verified_column_seeds(string scenario, int remaining)
     {
         using var source = JsonDocument.Parse("""{"configColumns":[{"id":"119","configTableId":"103","columnName":"original_id","isVirtualColumn":0}]}""");
@@ -569,6 +617,7 @@ public sealed partial class YzpCutoverWriteTests
             ["linkConfigPageId"] = scenario == "link-drift" ? "106" : "105",
             ["controlKind"] = scenario == "control-drift" ? "Text" : null,
             ["visibleConditionSha256"] = scenario == "visibility-drift" ? YzpCutoverDataCommand.ButtonSettingDigest("synthetic-drift") : null,
+            ["controlDetailSha256"] = scenario == "options-drift" ? YzpCutoverDataCommand.ButtonSettingDigest("synthetic-drift") : null,
         };
         var columns = new List<Dictionary<string, object?>> { existing, seed };
         var live = new Dictionary<string, object> { ["configColumns"] = columns };
@@ -615,6 +664,8 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("seed-filter-drift")]
     [InlineData("seed-grid-drift")]
     [InlineData("seed-read-only-drift")]
+    [InlineData("seed-options-drift")]
+    [InlineData("picker-options-drift")]
     [InlineData("filter-drift")]
     [InlineData("unreviewed-binding")]
     [InlineData("existing-seed")]
@@ -624,7 +675,7 @@ public sealed partial class YzpCutoverWriteTests
         var baseline = JsonNode.Parse(Source)!;
         var original = JsonNode.Parse("""
             {"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1,"isInFilter":0,
-             "initValueSha256":null,"queryDefaultValueSha256":null,"detailGroupKey":null,"isAutoSaveAfterChange":0}
+             "initValueSha256":null,"queryDefaultValueSha256":null,"detailGroupKey":null,"isAutoSaveAfterChange":0,"controlDetailSha256":null}
             """)!;
         var originalFields = new JsonArray(original);
         baseline["configPageColumns"] = originalFields;
@@ -632,11 +683,13 @@ public sealed partial class YzpCutoverWriteTests
             originalFields.Add(JsonNode.Parse("""{"id":"116","configPageId":"105","configColumnId":"117"}"""));
         using var source = JsonDocument.Parse(baseline.ToJsonString());
         var digest = YzpCutoverDataCommand.PageFieldValueDigest("changed original field");
+        const string installedDetail = "受审选择页";
         var actual = new Dictionary<string, object?>
         {
             ["id"] = fieldId, ["configPageId"] = "105", ["configColumnId"] = scenario == "unreviewed-binding" ? "999" : newColumn,
             ["isInEdit"] = 0, ["initValueSha256"] = scenario == "rule-drift" ? digest : null, ["queryDefaultValueSha256"] = null,
             ["detailGroupKey"] = null, ["isAutoSaveAfterChange"] = 0, ["isInFilter"] = scenario == "filter-drift" ? 2 : 1,
+            ["controlDetailSha256"] = scenario == "picker-options-drift" ? digest : YzpCutoverDataCommand.PageFieldValueDigest(installedDetail),
         };
         var seed = new Dictionary<string, object?>(actual)
         {
@@ -645,17 +698,22 @@ public sealed partial class YzpCutoverWriteTests
             ["isInGrid"] = scenario == "seed-grid-drift" ? 1 : 0,
             ["isReadOnly"] = scenario == "seed-read-only-drift" ? 1 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
+            ["controlDetailSha256"] = scenario == "seed-options-drift" ? digest : null,
         };
         var fields = new List<Dictionary<string, object?>> { actual, seed };
         var live = new Dictionary<string, object> { ["configPageColumns"] = fields };
         var binding = new PickerBinding(new("config_page_column", 114, new()
         {
             ["config_page_id"] = "105", ["config_column_id"] = newColumn, ["is_in_edit"] = 0, ["is_in_filter"] = 1,
+            ["control_detail"] = installedDetail,
         }), new() { ["config_column_id"] = oldColumn, ["is_in_edit"] = 1, ["is_in_filter"] = 0 });
         Row[] seeds = [new("config_page_column", 116, new() { ["config_page_id"] = 105L, ["config_column_id"] = 117L, ["is_in_edit"] = 1 })];
 
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
-        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-grid-drift" or "seed-read-only-drift" or "existing-seed" ? 2 : 1, fields.Count);
+        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-grid-drift" or "seed-read-only-drift" or
+            "seed-options-drift" or "existing-seed" ? 2 : 1, fields.Count);
+        if (scenario == "picker-options-drift") Assert.Equal(digest, actual["controlDetailSha256"]);
+        else Assert.Equal(JsonValueKind.Null, Assert.IsType<JsonElement>(actual["controlDetailSha256"]).ValueKind);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
         else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
         Assert.Equal(1, Assert.IsType<JsonElement>(actual["isInEdit"]).GetInt32());
