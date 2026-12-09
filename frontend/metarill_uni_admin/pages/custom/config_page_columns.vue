@@ -206,10 +206,8 @@
 					success: res => {
 						if (res.code != 200) { yzp.showErrorModal(res.msg); return; }
 						const saved = metadataWorkbenchSaveResult(res, submitted, pageFieldPatchPayload(this.list));
-						if (saved.hasPendingEdits) {
-							if (!saved.revision) { yzp.showErrorModal('无法核对保存回执，当前编辑已保留。'); return; }
-							this.revision = saved.revision;
-						}
+						if (!saved.revision) { yzp.showErrorModal('无法核对保存回执，当前编辑已保留。'); return; }
+						this.revision = saved.revision;
 						yzp.showSuccessToast();
 						if (!saved.hasPendingEdits) uni.navigateBack();
 					},

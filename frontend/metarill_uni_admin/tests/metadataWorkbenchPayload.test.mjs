@@ -105,6 +105,33 @@ for (const [page, query] of workbenches) {
   assert.equal(toasts.length, 2);
  });
 
+ test(page + ' 没有后续编辑时仍核对整批回执，缺失或错配不会关闭原页', async () => {
+  const { definition, instance, requests, errors, toasts, navigation } = await mountWorkbench(page);
+  definition.onLoad.call(instance, { [query]: '42' });
+  const second = { ...row, id: '9007199254742010', sortNo: '200' };
+  settle(requests[0], { code: 200, data: [{ ...row }, second], map: { revision } });
+  instance.list[0][field] = firstValue;
+  const savedRows = [{ ...second }, { ...row, [field]: firstValue }];
+  for (const receipt of [
+   { data: savedRows },
+   { data: [], map: { revision: nextRevision } },
+   { data: [second, second], map: { revision: nextRevision } }
+  ]) {
+   instance.save();
+   settle(requests.at(-1), { code: 200, ...receipt });
+   assert.deepEqual(navigation, []);
+   assert.deepEqual(toasts, []);
+   assert.equal(instance.revision, revision);
+   assert.equal(instance.list[0][field], firstValue);
+  }
+  assert.equal(errors.length, 3);
+
+  instance.save();
+  settle(requests.at(-1), { code: 200, data: savedRows, map: { revision: nextRevision } });
+  assert.deepEqual(navigation, ['返回']);
+  assert.equal(toasts.length, 1);
+ });
+
  test(page + ' 保存回执缺版本或字段不符时保留后续草稿', async () => {
   const { definition, instance, requests, errors, toasts, navigation } = await mountWorkbench(page);
   definition.onLoad.call(instance, { [query]: '42' });
@@ -174,7 +201,7 @@ for(const [page,query]of workbenches) {
   assert.equal(instance.list.length,0);
   settle(requests[1],{code:200,data:[{...row}],map:{revision}});
   instance.save();
-  settle(requests[2],{code:200,data:[]});
+  settle(requests[2],{code:200,data:[{...row}],map:{revision:nextRevision}});
   assert.equal(toasts.length,1);
   assert.equal(navigation.length,1);
  });

@@ -13,9 +13,9 @@ export function metadataWorkbenchDraftChanged(submitted, draft) {
  return JSON.stringify(submitted) !== JSON.stringify(draft);
 }
 
-/** 保存期间有新编辑时保留整份草稿。只从字段身份齐全的回执接受新的并发版本。 */
+/** 所有保存都核对回执的字段和版本。保存期间有新编辑时保留整份草稿。 */
 export function metadataWorkbenchSaveResult(response, submitted, draft) {
- if (!metadataWorkbenchDraftChanged(submitted, draft)) return { hasPendingEdits: false };
+ const hasPendingEdits = metadataWorkbenchDraftChanged(submitted, draft);
 
  const revision = response.map?.revision;
  const rows = response.data;
@@ -23,9 +23,9 @@ export function metadataWorkbenchSaveResult(response, submitted, draft) {
  if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
      !Array.isArray(rows) || ids.size !== submitted.length ||
      rows.length !== ids.size || !rows.every(row => ids.delete(row?.id))) {
-  return { hasPendingEdits: true };
+  return { hasPendingEdits };
  }
- return { hasPendingEdits: true, revision };
+ return { hasPendingEdits, revision };
 }
 
 /** 整批新建只接受完整且不重复的字符串主键，避免把缺行或数值舍入当作成功。 */
