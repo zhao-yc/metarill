@@ -605,6 +605,47 @@ public sealed partial class YzpCutoverWriteTests
             Assert.Single(review.Issues));
     }
 
+    /// <summary>未从菜单或授权引用的原选择页仍可被关联字段使用，接管须拒绝换绑或改变入口类型。</summary>
+    [Theory]
+    [InlineData(1, "configTableId", "\"118\"", "binding-changed", null)]
+    [InlineData(1, "yzProjectId", "\"119\"", "binding-changed", null)]
+    [InlineData(1, "yzAdminTypeId", "\"120\"", "binding-changed", null)]
+    [InlineData(1, "type", "0", "legacy-page-entry-changed", "type")]
+    [InlineData(2, "type", "1", "legacy-page-entry-changed", "type")]
+    public void Publication_preserves_independent_selection_page(int type, string property, string changedValue, string reason, string? action)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var original = JsonNode.Parse("""
+            {"id":"113","configFirstMenuId":"109","configTableId":"103"}
+            """)!;
+        original["type"] = type;
+        source["configPages"]!.AsArray().Add(original);
+        var snapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(snapshot))!;
+        conversion["pageOwners"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"113","kind":"GENERATED_PAGE","yzAdminTypeId":"102"}
+            """));
+        var plan = Bytes(conversion.ToJsonString());
+        var published = JsonNode.Parse(Published)!;
+        published["configTables"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"118","tableName":"other_record","yzProjectId":"101"}
+            """));
+        var selection = JsonNode.Parse("""
+            {"id":"113","configTableId":"103","yzProjectId":"101","yzAdminTypeId":"102"}
+            """)!;
+        selection["type"] = type;
+        published["configPages"]!.AsArray().Add(selection);
+
+        Assert.True(CheckPublication(snapshot, plan, Bytes(published.ToJsonString())).PublicationAligned);
+        selection[property] = JsonNode.Parse(changedValue);
+        var changed = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, changed);
+        Assert.False(review.PublicationAligned);
+        Assert.Equal(new PublicationIssue("page", "113", reason, OriginalTargetId: "103", Action: action),
+            Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
     /// <summary>原关闭动作不能因目标默认值开启，已对齐的目录只在本项目回填原 NULL 开关。</summary>
     [Fact]
     public async Task Legacy_null_standard_page_actions_stay_closed_through_cutover()

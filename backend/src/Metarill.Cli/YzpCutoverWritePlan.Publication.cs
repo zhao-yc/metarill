@@ -22,7 +22,7 @@ internal sealed partial class YzpCutoverWritePlan
         public bool PublicationAligned => Issues.Length == 0;
     }
 
-    /// <summary>只报告受菜单或权限引用的发布差异。预检和正式写入共用同一套绑定校验。</summary>
+    /// <summary>核对引用资源及留用选择页的发布配置，预检和正式写入共用同一套校验。</summary>
     private static PublicationReview ComparePublication(JsonElement source, Conversion plan, MetadataCatalog catalog,
         IReadOnlyDictionary<string, Owner> owners, MenuWorkbenchReplacement? workbench, IReadOnlyList<PickerBinding>? picker,
         bool expectsCustomPicker, CustomPickerPlan? customPicker, string planSha256, string publishedSha256,
@@ -126,7 +126,10 @@ internal sealed partial class YzpCutoverWritePlan
                     issues.Add(new("custom-page-directory", id, "binding-changed", OriginalTargetId: directory));
             }
         }
-        foreach (var id in referencedPages)
+        // 独立选择页可能只被字段引用。按原类型识别留用选择页，已审核的替换选择器继续走专用检查。
+        var retainedSelectionPages = oldPages.Where(item => item.Key != replacedPicker && releasedPages.ContainsKey(item.Key) &&
+            item.Value.TryGetProperty("type", out _) && LegacyPageActionValue(item.Value, "type") is 1 or 2).Select(item => item.Key);
+        foreach (var id in referencedPages.Union(retainedSelectionPages, StringComparer.Ordinal))
         {
             var owner = owners[id];
             if (owner.Kind == "CUSTOM_PAGE")
