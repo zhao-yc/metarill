@@ -496,6 +496,56 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>原已发布字段须能在同一页面定位。同表、同列重建时继续核对实际展示规则。</summary>
+    [Theory]
+    [InlineData("removed", "legacy-page-field-not-published", null)]
+    [InlineData("removed-with-column", "legacy-page-field-not-published", null)]
+    [InlineData("recreated", null, null)]
+    [InlineData("substituted", "legacy-page-field-not-published", null)]
+    [InlineData("recreated-hidden", "legacy-page-field-rule-changed", "is_in_grid")]
+    [InlineData("unused", null, null)]
+    public void Publication_preserves_active_fields_when_mapping_id_is_missing(string scenario, string? reason, string? action)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldField = JsonNode.Parse("""
+            {"id":"114","configPageId":"105","configColumnId":"119","isInGrid":1,"isInEdit":1,"isInFilter":0}
+            """)!;
+        if (scenario == "unused")
+        {
+            oldField["isInGrid"] = 0;
+            oldField["isInEdit"] = 0;
+        }
+        var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
+        source["configPageColumns"] = new JsonArray(oldField);
+        source["configColumns"] = new JsonArray(oldColumn);
+
+        var column = oldColumn.DeepClone();
+        if (scenario == "substituted") column["columnName"] = "another_id";
+        published["configColumns"] = scenario == "removed-with-column" ? new JsonArray() : new JsonArray(column);
+        var field = oldField.DeepClone();
+        field["id"] = "115";
+        if (scenario == "recreated-hidden") field["isInGrid"] = 0;
+        published["configPageColumns"] = scenario is "recreated" or "substituted" or "recreated-hidden"
+            ? new JsonArray(field) : new JsonArray();
+
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (reason is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "114", reason, OriginalParentId: "105",
+            OriginalTargetId: "119", Action: action), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>幂等重跑只排除同一项目接管所建的准确字段种子，其他字段仍受快照核对。</summary>
     [Theory]
     [InlineData("reviewed", 1)]

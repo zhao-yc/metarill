@@ -442,6 +442,7 @@ internal sealed partial class YzpCutoverWritePlan
         {
             if (!source.TryGetProperty("configPageColumns", out _)) return;
             var fields = catalog.ConfigPageColumns.ToDictionary(field => field.Id, StringComparer.Ordinal);
+            var fieldsByPage = catalog.ConfigPageColumns.ToLookup(field => field.ConfigPageId, StringComparer.Ordinal);
             var oldColumns = source.TryGetProperty("configColumns", out _) ? LegacyColumns(source) : null;
             var columns = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
             var pickerFields = (picker ?? []).Where(binding => binding.Target.Table == "config_page_column" &&
@@ -452,11 +453,35 @@ internal sealed partial class YzpCutoverWritePlan
                 .Select(binding => binding.Target.Id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
             foreach (var (id, old) in LegacyPageFields(source))
             {
-                if (!fields.TryGetValue(id, out var field) || Text(old, "configPageId") is not { } oldPageId ||
+                if (Text(old, "configPageId") is not { } oldPageId ||
                     !oldPages.TryGetValue(oldPageId, out var oldPage) || !releasedPages.TryGetValue(oldPageId, out var page) ||
                     page.YzProjectId != plan.YzProjectId || page.YzAdminTypeId != owners[page.Id].YzAdminTypeId)
                     continue;
                 var oldColumnId = Text(old, "configColumnId");
+                var mappingRecreated = false;
+                if (!fields.TryGetValue(id, out var field))
+                {
+                    if (oldColumns is null || oldColumnId is null || !oldColumns.TryGetValue(oldColumnId, out var original) ||
+                        page.ConfigTableId != Text(oldPage, "configTableId") || Text(original, "configTableId") != page.ConfigTableId ||
+                        Text(original, "columnName") is not { } columnName || !releasedTables.TryGetValue(page.ConfigTableId, out var table))
+                        continue;
+
+                    // 只接续同页、同物理列及同存储性质的重建映射。其它列即使名称相近也不能替代。
+                    field = fieldsByPage[page.Id].SingleOrDefault(candidate =>
+                        columns.TryGetValue(candidate.ConfigColumnId, out var column) && column.ConfigTableId == page.ConfigTableId &&
+                        column.ColumnName == columnName && original.TryGetProperty("isVirtualColumn", out var storage) &&
+                        storage.ToString() == column.IsVirtualColumn.ToString(CultureInfo.InvariantCulture));
+                    if (field is null)
+                    {
+                        var used = table.IsFunctionTable != 1 && (LegacyFlag("isInGrid") || LegacyFlag("isInFilter")) ||
+                            LegacyDetailEnabled() && LegacyFlag("isInEdit");
+                        if (used && !HasReviewedFieldRemoval(table, page, columnName))
+                            issues.Add(new("page-field", id, "legacy-page-field-not-published",
+                                OriginalParentId: page.Id, OriginalTargetId: oldColumnId));
+                        continue;
+                    }
+                    mappingRecreated = true;
+                }
                 if (field.ConfigPageId != oldPageId)
                 {
                     BindingChanged("config_page_id");
@@ -474,16 +499,20 @@ internal sealed partial class YzpCutoverWritePlan
 
                 if (oldColumnId != field.ConfigColumnId)
                 {
-                    // 已发布的同列重建沿原配置接管，具体表单改动仍按其发布规则处理。
-                    if (oldColumns is null || !SameColumnIdentity(checkStorageMode: true)) BindingChanged("config_column_id");
-                    else
+                    if (oldColumns is null || !SameColumnIdentity(checkStorageMode: true))
+                    {
+                        BindingChanged("config_column_id");
+                        continue;
+                    }
+                    // 已审核的列 ID 重建保留已发布规则。原页面字段 ID 也重建时，须重新核对全部原字段设置。
+                    if (!mappingRecreated)
                     {
                         CompareFilter();
                         CompareGrid();
                         CompareDetailReadOnly();
                         CompareDetailColumnSettings();
+                        continue;
                     }
-                    continue;
                 }
                 if (oldColumns is not null && !SameColumnIdentity(checkStorageMode: false))
                 {
@@ -540,10 +569,13 @@ internal sealed partial class YzpCutoverWritePlan
                         ("2122976772874321921", "is_update") or ("2122976773155340289", "is_delete") or
                         ("2122976773369249794", "is_export");
 
+                bool LegacyFlag(string key) => old.TryGetProperty(key, out _) && LegacyPageActionValue(old, key) == 1;
+                bool LegacyDetailEnabled() => !oldPage.TryGetProperty("isNotGenerateDetailPage", out _) ||
+                    LegacyPageActionValue(oldPage, "isNotGenerateDetailPage") != 1;
+
                 // 只核对两侧实际生成的详情字段，保留列表专用字段和已审核控件替换的边界。
-                bool RetainsDetailField() => old.TryGetProperty("isInEdit", out _) && LegacyPageActionValue(old, "isInEdit") == 1 &&
-                    field.IsVisibleInEdit() && MetadataFormDefault.EmitsDetail(page) &&
-                    (!oldPage.TryGetProperty("isNotGenerateDetailPage", out _) || LegacyPageActionValue(oldPage, "isNotGenerateDetailPage") != 1);
+                bool RetainsDetailField() => LegacyFlag("isInEdit") && LegacyDetailEnabled() &&
+                    field.IsVisibleInEdit() && MetadataFormDefault.EmitsDetail(page);
 
                 void CompareDetailReadOnly()
                 {
@@ -721,6 +753,13 @@ internal sealed partial class YzpCutoverWritePlan
             referencedPages.Add(id);
         }
     }
+
+    // 原主键由生成器固定发布。平台原一级菜单归属已切换为后台，项目库密码沿用宿主私有配置。
+    private static bool HasReviewedFieldRemoval(TableMetadata table, PageMetadata page, string columnName) =>
+        columnName == "id" ||
+        page.YzProjectId == PlatformProjectId &&
+        ((table.TableName is "config_table" or "config_page") && columnName == "config_first_menu_id" ||
+            table.TableName == "yz_project" && page.Id == ProjectVersionPageId && columnName == "db_password");
 
     private static Dictionary<string, JsonElement> Index(JsonElement root, string field) =>
         root.GetProperty(field).EnumerateArray().Where(Active).ToDictionary(row => Text(row, "id") ?? "", StringComparer.Ordinal);
