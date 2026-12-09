@@ -487,6 +487,8 @@ internal sealed partial class YzpCutoverWritePlan
             if (!source.TryGetProperty("configPageColumns", out _)) return;
             var fields = catalog.ConfigPageColumns.ToDictionary(field => field.Id, StringComparer.Ordinal);
             var fieldsByPage = catalog.ConfigPageColumns.ToLookup(field => field.ConfigPageId, StringComparer.Ordinal);
+            var oldFields = LegacyPageFields(source);
+            var matchedFields = new HashSet<string>(StringComparer.Ordinal);
             var oldColumns = source.TryGetProperty("configColumns", out _) ? LegacyColumns(source) : null;
             var columns = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
             var pickerFields = (picker ?? []).Where(binding => binding.Target.Table == "config_page_column" &&
@@ -498,7 +500,7 @@ internal sealed partial class YzpCutoverWritePlan
             var approvedControlChanges = (picker ?? []).Concat(customPicker?.Bindings ?? [])
                 .Where(binding => binding.Legacy.ContainsKey("control_detail") && binding.Target.Values.ContainsKey("control_detail"))
                 .ToDictionary(binding => (binding.Target.Table, binding.Target.Id.ToString(CultureInfo.InvariantCulture)));
-            foreach (var (id, old) in LegacyPageFields(source))
+            foreach (var (id, old) in oldFields)
             {
                 if (Text(old, "configPageId") is not { } oldPageId ||
                     !oldPages.TryGetValue(oldPageId, out var oldPage) || !releasedPages.TryGetValue(oldPageId, out var page) ||
@@ -520,15 +522,16 @@ internal sealed partial class YzpCutoverWritePlan
                         storage.ToString() == column.IsVirtualColumn.ToString(CultureInfo.InvariantCulture));
                     if (field is null)
                     {
-                        var used = table.IsFunctionTable != 1 && (LegacyFlag("isInGrid") || LegacyFlag("isInFilter")) ||
-                            LegacyDetailEnabled() && LegacyFlag("isInEdit");
-                        if (used && !HasReviewedFieldRemoval(table, page, columnName))
+                        var usedInList = table.IsFunctionTable != 1 && (LegacyFlag("isInGrid") || LegacyFlag("isInFilter"));
+                        var used = usedInList || LegacyDetailEnabled() && LegacyFlag("isInEdit");
+                        if (used && !HasReviewedFieldRemoval(table, page, columnName, usedInList))
                             issues.Add(new("page-field", id, "legacy-page-field-not-published",
                                 OriginalParentId: page.Id, OriginalTargetId: oldColumnId));
                         continue;
                     }
                     mappingRecreated = true;
                 }
+                matchedFields.Add(field.Id);
                 if (field.ConfigPageId != oldPageId)
                 {
                     BindingChanged("config_page_id");
@@ -611,7 +614,7 @@ internal sealed partial class YzpCutoverWritePlan
 
                     var original = LegacyPageActionValue(old, "isInGrid");
                     var enabled = field.IsVisibleInGrid();
-                    if ((original == 1) != enabled && !(enabled && original is (null or 0) && IsReviewedCustomAction()))
+                    if ((original == 1) != enabled && !(enabled && original is (null or 0) && IsReviewedCustomAction(page, field)))
                         Changed("is_in_grid");
 
                     // 页脚只使用两侧可见、统计开关已开启的字段。
@@ -622,13 +625,6 @@ internal sealed partial class YzpCutoverWritePlan
                     if ((originalKind is 1 or 2 or 3 ? originalKind.Value : 0) != field.ListStatisticKind())
                         Changed("sum_kind");
                 }
-
-                bool IsReviewedCustomAction() => page.YzProjectId == PlatformProjectId && page.Id == CustomEditorPageId &&
-                    page.ConfigTableId == CustomEditorTableId && columns.TryGetValue(field.ConfigColumnId, out var column) &&
-                    (field.Id, column.ColumnName) is
-                        ("2122976772341645313", "is_query") or ("2122976772647829505", "is_new") or
-                        ("2122976772874321921", "is_update") or ("2122976773155340289", "is_delete") or
-                        ("2122976773369249794", "is_export");
 
                 bool LegacyFlag(string key) => old.TryGetProperty(key, out _) && LegacyPageActionValue(old, key) == 1;
                 bool LegacyDetailEnabled() => !oldPage.TryGetProperty("isNotGenerateDetailPage", out _) ||
@@ -840,6 +836,52 @@ internal sealed partial class YzpCutoverWritePlan
                         original.TryGetProperty("isVirtualColumn", out var isVirtual) &&
                         isVirtual.ToString() == target.IsVirtualColumn.ToString(CultureInfo.InvariantCulture));
             }
+
+            if (oldColumns is null) return;
+            // 原字段绑定已逐一核对。反查发布列表中额外可见的映射，避免未配置的补充列进入列表。
+            foreach (var field in catalog.ConfigPageColumns.Where(field => field.IsVisibleInGrid() && !matchedFields.Contains(field.Id)))
+            {
+                if (field.ConfigPageId == replacedPicker || !releasedPages.TryGetValue(field.ConfigPageId, out var page) ||
+                    !oldPages.TryGetValue(page.Id, out var oldPage) || page.ConfigTableId != Text(oldPage, "configTableId") ||
+                    page.YzProjectId != plan.YzProjectId || page.YzAdminTypeId != owners[page.Id].YzAdminTypeId ||
+                    !releasedTables.TryGetValue(page.ConfigTableId, out var table) || table.IsFunctionTable == 1 ||
+                    !columns.TryGetValue(field.ConfigColumnId, out var column) || column.ConfigTableId != table.Id)
+                    continue;
+                if (!IsReviewedGridAddition(page, field, column, oldColumns))
+                    issues.Add(new("page-field", field.Id, "legacy-page-grid-field-added", OriginalParentId: page.Id,
+                        OriginalTargetId: column.Id, Action: "is_in_grid"));
+            }
+
+            bool IsReviewedCustomAction(PageMetadata page, PageColumnMetadata field) =>
+                page.YzProjectId == PlatformProjectId && page.Id == CustomEditorPageId && page.ConfigTableId == CustomEditorTableId &&
+                columns.TryGetValue(field.ConfigColumnId, out var column) && (field.Id, column.ColumnName) is
+                    ("2122976772341645313", "is_query") or ("2122976772647829505", "is_new") or
+                    ("2122976772874321921", "is_update") or ("2122976773155340289", "is_delete") or
+                    ("2122976773369249794", "is_export");
+
+            // 只接受已经发布的菜单归属替换及工作台映射，候选身份必须与审核的原页面一致。
+            bool IsReviewedGridAddition(PageMetadata page, PageColumnMetadata field, ColumnMetadata column,
+                IReadOnlyDictionary<string, JsonElement> originalColumns)
+            {
+                if (page.YzProjectId != PlatformProjectId) return false;
+                if (IsReviewedCustomAction(page, field) ||
+                    customPicker is not null && field.Id == customPicker.AdminField.Id && column.Id == customPicker.AdminColumn.Id)
+                    return true;
+                if (column is { Id: "2300000000013020001", ColumnName: "config_custom_page_id", ControlKind: "List", LinkConfigTableId: CustomEditorTableId } &&
+                    (page.Id, field.Id) is ("7097193256583168", "2122976756965326849") or ("1870796062470516738", "2122976756994686977"))
+                    return true;
+                if (column is not { ColumnName: "yz_admin_type_id", LogicalType: "int64", IsVirtualColumn: 0 } ||
+                    (page.Id, field.Id, column.Id) is not (
+                        ("6191083005411328", "2200000000000000577", "2200000000000000087") or
+                        ("6191175925956608", "2200000000000000594", "2200000000000000105") or
+                        ("1868973685063311361", "2200000000000000610", "2200000000000000105") or
+                        ("1869016706289577986", "2200000000000000626", "2200000000000000105")))
+                    return false;
+                return oldFields.Values.Any(old => Text(old, "configPageId") == page.Id &&
+                    old.TryGetProperty("isInGrid", out _) && LegacyPageActionValue(old, "isInGrid") == 1 &&
+                    Text(old, "configColumnId") is { } id && originalColumns.TryGetValue(id, out var directory) &&
+                    Text(directory, "configTableId") == page.ConfigTableId && Text(directory, "columnName") == "config_first_menu_id");
+            }
         }
 
         // 列表点开详情与修改权限分别配置，选择页类型和详情文件也必须与原入口对应。
@@ -941,9 +983,9 @@ internal sealed partial class YzpCutoverWritePlan
         }
     }
 
-    // 原主键由生成器固定发布。平台原一级菜单归属已切换为后台，项目库密码沿用宿主私有配置。
-    private static bool HasReviewedFieldRemoval(TableMetadata table, PageMetadata page, string columnName) =>
-        columnName == "id" ||
+    // 隐式主键保证记录定位。明确配置的编号列和筛选仍须保留实际映射。
+    private static bool HasReviewedFieldRemoval(TableMetadata table, PageMetadata page, string columnName, bool usedInList) =>
+        columnName == "id" && !usedInList ||
         page.YzProjectId == PlatformProjectId &&
         ((table.TableName is "config_table" or "config_page") && columnName == "config_first_menu_id" ||
             table.TableName == "yz_project" && page.Id == ProjectVersionPageId && columnName == "db_password");

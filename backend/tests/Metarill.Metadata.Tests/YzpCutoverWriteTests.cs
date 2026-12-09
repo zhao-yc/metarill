@@ -929,8 +929,81 @@ public sealed partial class YzpCutoverWriteTests
             return;
         }
 
-        Assert.Equal(new PublicationIssue("page-field", "114", reason, OriginalParentId: "105",
-            OriginalTargetId: "119", Action: action), Assert.Single(review.Issues));
+        var expected = new List<PublicationIssue>
+        {
+            new("page-field", "114", reason, OriginalParentId: "105", OriginalTargetId: "119", Action: action),
+        };
+        if (scenario == "substituted")
+            expected.Add(new("page-field", "115", "legacy-page-grid-field-added", OriginalParentId: "105",
+                OriginalTargetId: "119", Action: "is_in_grid"));
+        Assert.Equal(expected, review.Issues);
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
+    /// <summary>默认回执中的主键不能替代原列表已配置的编号列或编号筛选。</summary>
+    [Theory]
+    [InlineData(1, 0, true)]
+    [InlineData(0, 1, true)]
+    [InlineData(0, 0, false)]
+    public void Publication_requires_original_id_grid_and_filter_mappings(int grid, int filter, bool blocked)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var field = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1}""")!;
+        field["isInGrid"] = grid;
+        field["isInFilter"] = filter;
+        var column = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"id","isVirtualColumn":0}""")!;
+        source["configColumns"] = new JsonArray(column);
+        source["configPageColumns"] = new JsonArray(field);
+        published["configColumns"] = new JsonArray(column.DeepClone());
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (!blocked)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-not-published",
+            OriginalParentId: "105", OriginalTargetId: "119"), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
+    /// <summary>原列表未配置的补充列可留给详情，只有新增列表显示会阻止接管。</summary>
+    [Theory]
+    [InlineData(1, false, true)]
+    [InlineData(1, true, true)]
+    [InlineData(0, false, false)]
+    public void Publication_checks_unmapped_grid_fields(int show, bool newColumn, bool blocked)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var name = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"name","isVirtualColumn":0}""")!;
+        var extra = JsonNode.Parse("""{"id":"120","configTableId":"103","columnName":"update_time","isVirtualColumn":0}""")!;
+        var nameMapping = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInGrid":1}""")!;
+        var addedMapping = JsonNode.Parse("""{"id":"115","configPageId":"105","configColumnId":"120","isInEdit":1}""")!;
+        addedMapping["isShow"] = show;
+        source["configColumns"] = newColumn ? new JsonArray(name) : new JsonArray(name, extra);
+        source["configPageColumns"] = new JsonArray(nameMapping);
+        published["configColumns"] = new JsonArray(name.DeepClone(), extra.DeepClone());
+        published["configPageColumns"] = new JsonArray(nameMapping.DeepClone(), addedMapping);
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (!blocked)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "115", "legacy-page-grid-field-added",
+            OriginalParentId: "105", OriginalTargetId: "120", Action: "is_in_grid"), Assert.Single(review.Issues));
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
