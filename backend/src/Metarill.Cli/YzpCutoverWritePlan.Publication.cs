@@ -167,6 +167,7 @@ internal sealed partial class YzpCutoverWritePlan
 
         CompareRetainedTableSettings();
         CompareRetainedPageSettings();
+        CompareRetainedSelectionLinks();
         CompareRetainedPageFieldRules();
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal)
@@ -316,6 +317,27 @@ internal sealed partial class YzpCutoverWritePlan
                 // 报告字段和归属，避免在 CLI 差异中输出原业务规则或授权值。
                 void Changed(string field, string reason = "legacy-page-query-changed") => issues.Add(new("page", page.Id, reason,
                     OriginalTargetId: page.ConfigTableId, Action: field));
+            }
+        }
+
+        // 原列明确绑定单选或多选页时，目标页须继续发布，且原列仍指向它。
+        void CompareRetainedSelectionLinks()
+        {
+            if (!source.TryGetProperty("configColumns", out _)) return;
+            var original = LegacyColumns(source);
+            foreach (var column in catalog.ConfigColumns)
+            {
+                if (column.YzProjectId != plan.YzProjectId || !original.TryGetValue(column.Id, out var old) ||
+                    Text(old, "configTableId") != column.ConfigTableId || Text(old, "linkConfigPageId") is not { } selectionId ||
+                    !oldPages.TryGetValue(selectionId, out var selection) || !selection.TryGetProperty("type", out _) ||
+                    LegacyPageActionValue(selection, "type") is not (1 or 2))
+                    continue;
+
+                var reason = !releasedPages.ContainsKey(selectionId) ? "legacy-selection-page-not-published" :
+                    column.Extra.GetValueOrDefault("linkConfigPageId").ToString() != selectionId ? "legacy-selection-page-link-changed" : null;
+                if (reason is not null)
+                    issues.Add(new("column", column.Id, reason, OriginalParentId: column.ConfigTableId, OriginalTargetId: selectionId,
+                        Action: "link_config_page_id"));
             }
         }
 

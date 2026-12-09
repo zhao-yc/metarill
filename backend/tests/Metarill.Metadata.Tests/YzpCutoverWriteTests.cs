@@ -316,6 +316,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("renamed", 2)]
     [InlineData("other-table", 2)]
     [InlineData("virtual", 2)]
+    [InlineData("link-drift", 2)]
     public void Snapshot_omits_only_verified_column_seeds(string scenario, int remaining)
     {
         using var source = JsonDocument.Parse("""{"configColumns":[{"id":"119","configTableId":"103","columnName":"original_id","isVirtualColumn":0}]}""");
@@ -327,13 +328,43 @@ public sealed partial class YzpCutoverWriteTests
         {
             ["id"] = "128", ["configTableId"] = scenario == "other-table" ? "122" : "103",
             ["columnName"] = scenario == "renamed" ? "unreviewed_id" : "new_id", ["isVirtualColumn"] = scenario == "virtual" ? 1 : 0,
+            ["linkConfigPageId"] = scenario == "link-drift" ? "106" : "105",
         };
         var columns = new List<Dictionary<string, object?>> { existing, seed };
         var live = new Dictionary<string, object> { ["configColumns"] = columns };
-        Row[] seeds = [new("config_column", 128, new() { ["config_table_id"] = 103L, ["column_name"] = "new_id", ["is_virtual_column"] = 0 })];
-        YzpCutoverMySqlTarget.RestorePageFieldSnapshotProjection(live, source.RootElement, [], seeds);
+        Row[] seeds = [new("config_column", 128, new()
+        {
+            ["config_table_id"] = 103L, ["column_name"] = "new_id", ["is_virtual_column"] = 0, ["link_config_page_id"] = 105L,
+        })];
+        YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [], seeds);
         Assert.Equal(remaining, columns.Count);
         Assert.Same(existing, columns[0]);
+    }
+
+    /// <summary>只还原已审核写入的原列选择页链接，现场改绑不能通过相同快照的复核。</summary>
+    [Theory]
+    [InlineData("103", "target_id", "105", true)]
+    [InlineData("103", "target_id", "106", false)]
+    [InlineData("122", "target_id", "105", false)]
+    [InlineData("103", "other_id", "105", false)]
+    public void Snapshot_restores_only_confirmed_column_selection_link(string table, string name, string page, bool restored)
+    {
+        using var source = JsonDocument.Parse("""
+            {"configColumns":[{"id":"119","configTableId":"103","columnName":"target_id","linkConfigPageId":null}]}
+            """);
+        var actual = new Dictionary<string, object?>
+        {
+            ["id"] = "119", ["configTableId"] = table, ["columnName"] = name, ["linkConfigPageId"] = page,
+        };
+        var live = new Dictionary<string, object> { ["configColumns"] = new List<Dictionary<string, object?>> { actual } };
+        var binding = new PickerBinding(new("config_column", 119, new()
+        {
+            ["config_table_id"] = 103L, ["column_name"] = "target_id", ["link_config_page_id"] = 105L,
+        }), new());
+
+        YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], []);
+        Assert.Equal(restored, JsonElement.DeepEquals(JsonSerializer.SerializeToElement(live), source.RootElement));
+        if (!restored) Assert.Equal(page, actual["linkConfigPageId"]);
     }
 
     /// <summary>幂等重跑只还原审核过的选档列及确实新增的种子，现场规则变更仍进入快照比较。</summary>
@@ -376,7 +407,7 @@ public sealed partial class YzpCutoverWriteTests
         }), new() { ["config_column_id"] = oldColumn, ["is_in_edit"] = 1 });
         Row[] seeds = [new("config_page_column", 116, new() { ["config_page_id"] = 105L, ["config_column_id"] = 117L, ["is_in_edit"] = 1 })];
 
-        YzpCutoverMySqlTarget.RestorePageFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
+        YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
         Assert.Equal(scenario is "seed-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
         else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
@@ -644,6 +675,52 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Equal(new PublicationIssue("page", "113", reason, OriginalTargetId: "103", Action: action),
             Assert.Single(review.Issues));
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
+    /// <summary>原字段指向的独立选择页必须发布，并且留用字段继续指向同一选择页。</summary>
+    [Theory]
+    [InlineData(1, false, "113", null)]
+    [InlineData(1, true, "113", "legacy-selection-page-not-published")]
+    [InlineData(1, false, "104", "legacy-selection-page-link-changed")]
+    [InlineData(2, false, null, "legacy-selection-page-link-changed")]
+    public void Publication_preserves_original_selection_page_links(int type, bool omitPage, string? publishedLink, string? difference)
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["configPages"]!.AsArray().Add(new JsonObject
+        {
+            ["id"] = "113", ["configFirstMenuId"] = "109", ["configTableId"] = "103", ["type"] = type,
+        });
+        source["configColumns"] = JsonNode.Parse("""
+            [{"id":"119","configTableId":"103","columnName":"target_id","linkConfigPageId":"113"}]
+            """);
+        var snapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(snapshot))!;
+        conversion["pageOwners"]!.AsArray().Add(JsonNode.Parse("""
+            {"id":"113","kind":"GENERATED_PAGE","yzAdminTypeId":"102"}
+            """));
+        var plan = Bytes(conversion.ToJsonString());
+        var published = JsonNode.Parse(Published)!;
+        if (!omitPage)
+            published["configPages"]!.AsArray().Add(new JsonObject
+            {
+                ["id"] = "113", ["configTableId"] = "103", ["yzProjectId"] = "101", ["yzAdminTypeId"] = "102", ["type"] = type,
+            });
+        published["configColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "119", ["configTableId"] = "103", ["yzProjectId"] = "101", ["columnName"] = "target_id",
+            ["linkConfigPageId"] = publishedLink,
+        });
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (difference is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+        Assert.Equal(new PublicationIssue("column", "119", difference, OriginalParentId: "103", OriginalTargetId: "113",
+            Action: "link_config_page_id"), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
     /// <summary>原关闭动作不能因目标默认值开启，已对齐的目录只在本项目回填原 NULL 开关。</summary>

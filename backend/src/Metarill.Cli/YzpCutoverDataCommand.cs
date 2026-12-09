@@ -73,7 +73,7 @@ internal static class YzpCutoverDataCommand
             "id yz_project_id config_first_menu_id parent_config_second_menu_id name sort_no icon_name config_table_id config_page_id config_custom_page_id navigate_url is_show_count visible_scheme " + Audit,
             ProjectScope + " OR CAST(t.config_first_menu_id AS BINARY) IN (" + Roots + ")"),
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table is_view is_rongyu", ProjectScope),
-        new("configColumns", "config_column", "id config_table_id column_name is_virtual_column",
+        new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id",
             "CAST(t.config_table_id AS BINARY) IN (" + Tables + ")"),
         new("configPages", "config_page",
             "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save",
@@ -251,6 +251,7 @@ internal static class YzpCutoverDataCommand
                 // 原快照应用与结构改型一致的空值编码，保留其它历史值供接管检查。
                 if (value is "" && (query.Table, field) is
                     ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id") or
+                    ("config_column", "link_config_page_id") or
                     ("config_page_column", "config_column_id" or "detail_group_key") or
                     ("config_child", "sort_no") or ("config_button", "type"))
                     value = DBNull.Value;

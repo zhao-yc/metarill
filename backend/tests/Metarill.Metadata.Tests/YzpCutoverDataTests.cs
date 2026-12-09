@@ -119,21 +119,26 @@ public sealed class YzpCutoverDataTests
 
     /// <summary>从项目的活动父表采集列身份，兼容原文本 ID 和改型后的 BIGINT。</summary>
     [Fact]
-    public async Task Column_capture_keeps_only_identity_and_storage_kind()
+    public async Task Column_capture_preserves_identity_storage_kind_and_selection_link()
     {
         var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configColumns");
         Assert.Contains("CAST(t.config_table_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_table", query.Sql);
-        Assert.Equal(new[] { "id", "config_table_id", "column_name", "is_virtual_column" }, query.Fields);
+        Assert.Equal(new[] { "id", "config_table_id", "column_name", "is_virtual_column", "link_config_page_id" }, query.Fields);
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
-        table.Rows.Add(9007199254740993L, "9007199254740995", "related_id", (byte)0);
-        table.Rows.Add(9007199254740993L, 9007199254740995L, "related_id", false);
+        table.Rows.Add(9007199254740993L, "9007199254740995", "related_id", (byte)0, "9007199254740997");
+        table.Rows.Add(9007199254740993L, 9007199254740995L, "related_id", false, 9007199254740997L);
+        table.Rows.Add(9007199254740998L, 9007199254740995L, "customer_id", 0, "");
+        table.Rows.Add(9007199254740998L, 9007199254740995L, "customer_id", 0, DBNull.Value);
         await using var reader = table.CreateDataReader();
         var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
         Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
         Assert.Equal("9007199254740993", rows[0]["id"]);
         Assert.Equal("9007199254740995", rows[0]["configTableId"]);
         Assert.Equal(0, rows[0]["isVirtualColumn"]);
+        Assert.Equal("9007199254740997", rows[0]["linkConfigPageId"]);
+        Assert.Null(rows[2]["linkConfigPageId"]);
+        Assert.Equal(JsonSerializer.Serialize(rows[2]), JsonSerializer.Serialize(rows[3]));
     }
 
     /// <summary>从实际页归属读取字段，只保留初始值和筛选默认值的摘要及完整标识。</summary>
