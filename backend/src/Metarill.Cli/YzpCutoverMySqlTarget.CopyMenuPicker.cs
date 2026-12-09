@@ -95,12 +95,15 @@ internal sealed partial class YzpCutoverMySqlTarget
                 !Equals(row.GetValueOrDefault("configPageId"), StringValue(expected.Values.GetValueOrDefault("config_page_id")))) continue;
             Restore(row, before, expected, "configColumnId", "config_column_id");
             Restore(row, before, expected, "isInEdit", "is_in_edit");
+            Restore(row, before, expected, "defaultValueSha256", "default_value", useDigest: true);
         }
 
-        static void Restore(Dictionary<string, object?> row, JsonElement before, Row expected, string property, string column)
+        static void Restore(Dictionary<string, object?> row, JsonElement before, Row expected, string property, string column,
+            bool useDigest = false)
         {
             if (expected.Values.TryGetValue(column, out var value) && before.TryGetProperty(property, out var old) &&
-                row.TryGetValue(property, out var liveValue) && StringValue(liveValue) == StringValue(value))
+                row.TryGetValue(property, out var liveValue) &&
+                StringValue(liveValue) == (useDigest ? YzpCutoverDataCommand.ButtonSettingDigest(StringValue(value)) : StringValue(value)))
                 row[property] = old.Clone();
         }
 
@@ -109,6 +112,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Equals(row.GetValueOrDefault("configColumnId"), StringValue(seed.Values.GetValueOrDefault("config_column_id"))) &&
             Equals(row.GetValueOrDefault("initValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("init_value")))) &&
             Equals(row.GetValueOrDefault("queryDefaultValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("query_default_value")))) &&
+            Equals(row.GetValueOrDefault("defaultValueSha256"), YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("default_value")))) &&
             (StringValue(row.GetValueOrDefault("detailGroupKey")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("detail_group_key")) ?? "") &&
             Enabled(row.GetValueOrDefault("isInEdit")) == Enabled(seed.Values.GetValueOrDefault("is_in_edit")) &&
             Enabled(row.GetValueOrDefault("isAutoSaveAfterChange")) == Enabled(seed.Values.GetValueOrDefault("is_auto_save_after_change"));

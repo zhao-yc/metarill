@@ -614,6 +614,52 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>详情按发布规则取页字段或表字段默认值。空字符串覆盖表默认，空格保留，数组和未渲染字段不取标量默认。</summary>
+    [Theory]
+    [InlineData("原值", "原值", "其它值", "Text", true, true)]
+    [InlineData("原值", "错误值", "原值", "Text", true, false)]
+    [InlineData("原值", null, "原值", "Text", true, true)]
+    [InlineData("原值", null, "错误值", "Text", true, false)]
+    [InlineData("", "", "原值", "Text", true, true)]
+    [InlineData(" ", "", "", "Text", true, false)]
+    [InlineData("原值", "错误值", "", "FileLibrary", true, true)]
+    [InlineData("原值", "错误值", "", "Text", false, true)]
+    public void Publication_preserves_effective_detail_default(string original, string? fieldDefault, string tableDefault,
+        string control, bool visible, bool aligned)
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["configPageColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "114", ["configPageId"] = "105", ["configColumnId"] = "119", ["isInEdit"] = visible ? 1 : 0,
+            ["defaultValueSha256"] = YzpCutoverDataCommand.ButtonSettingDigest(original),
+        });
+        var published = JsonNode.Parse(Published)!;
+        published["configColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "119", ["configTableId"] = "103", ["columnName"] = "name", ["controlKind"] = control,
+            ["defaultValue"] = tableDefault,
+        });
+        published["configPageColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = "114", ["configPageId"] = "105", ["configColumnId"] = "119", ["isInEdit"] = visible ? 1 : 0,
+            ["defaultValue"] = fieldDefault,
+        });
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        Assert.Equal(aligned, review.PublicationAligned);
+        if (aligned)
+        {
+            Read(snapshot, plan, metadata);
+            return;
+        }
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed", OriginalParentId: "105",
+            OriginalTargetId: "119", Action: "default_value"), Assert.Single(review.Issues));
+        Assert.DoesNotContain("错误值", JsonSerializer.Serialize(review.Issues, YzpCutoverDataCommand.Json));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>独立选择页可以被表单引用，即使没有菜单或角色直接授权也须保持查询范围。</summary>
     [Fact]
     public void Publication_compares_query_for_a_retained_page_without_direct_grants()

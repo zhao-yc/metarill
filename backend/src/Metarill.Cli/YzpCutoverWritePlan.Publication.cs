@@ -387,6 +387,7 @@ internal sealed partial class YzpCutoverWritePlan
 
                 CompareDefault("initValue", "init_value");
                 CompareDefault("queryDefaultValue", "query_default_value");
+                CompareDetailDefault();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
                     (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
                     Changed("detail_group_key");
@@ -397,6 +398,31 @@ internal sealed partial class YzpCutoverWritePlan
                     var autoSave = field.Extra.GetValueOrDefault("isAutoSaveAfterChange");
                     if ((LegacyPageActionValue(old, "isAutoSaveAfterChange") == 1) != (autoSave.ValueKind == JsonValueKind.True || autoSave.ToString() == "1"))
                         Changed("is_auto_save_after_change");
+                }
+
+                // 详情表单的默认值及后端新建初始值各有来源，详情继承表列时核对实际值。
+                void CompareDetailDefault()
+                {
+                    if (!old.TryGetProperty("defaultValueSha256", out _) || !field.IsVisibleInEdit() ||
+                        old.TryGetProperty("isInEdit", out _) && LegacyPageActionValue(old, "isInEdit") != 1 ||
+                        !MetadataFormDefault.EmitsDetail(page) ||
+                        oldPage.TryGetProperty("isNotGenerateDetailPage", out _) && LegacyPageActionValue(oldPage, "isNotGenerateDetailPage") == 1 ||
+                        !columns.TryGetValue(field.ConfigColumnId, out var column) || MetadataFormDefault.StartsWithEmptyArray(column) ||
+                        column.ControlKind is "CascadeTree" or "Title" or "Tab")
+                        return;
+
+                    var original = Text(old, "defaultValueSha256");
+                    var configured = MetadataFormDefault.ConfiguredValue(column, field);
+                    if (original == YzpCutoverDataCommand.ButtonSettingDigest(configured)) return;
+
+                    // 项目版本的原下拉已有固定 C# 替换，例外仅接受已审核的原值和目标值。
+                    if (page.YzProjectId == PlatformProjectId && page.Id == ProjectVersionPageId && field.Id == ProjectVersionFieldId &&
+                        field.ConfigColumnId == TemplateVersionCatalog.VersionColumnId &&
+                        field.Extra.GetValueOrDefault("defaultValue").ValueKind == JsonValueKind.String &&
+                        original == YzpCutoverDataCommand.ButtonSettingDigest(LegacyProjectVersionDefault) &&
+                        configured == TemplateVersionCatalog.CurrentId)
+                        return;
+                    Changed("default_value");
                 }
 
                 void CompareDefault(string key, string column)

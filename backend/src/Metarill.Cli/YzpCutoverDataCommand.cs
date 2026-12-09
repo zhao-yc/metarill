@@ -60,7 +60,7 @@ internal static class YzpCutoverDataCommand
         string.Join(' ', ButtonSettings.Select(item => item.Column)),
         ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
     private static readonly Query PageFields = new("configPageColumns", "config_page_column",
-        "id config_page_id config_column_id init_value query_default_value detail_group_key is_in_edit is_auto_save_after_change",
+        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_auto_save_after_change",
         "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
@@ -260,9 +260,11 @@ internal static class YzpCutoverDataCommand
                     row.Add(names[index] + "Sha256", value == DBNull.Value ? null : ButtonSettingDigest(Convert.ToString(value, CultureInfo.InvariantCulture)));
                     continue;
                 }
-                if (query.Table == "config_page_column" && field is ("init_value" or "query_default_value"))
+                if (query.Table == "config_page_column" && field is ("init_value" or "query_default_value" or "default_value"))
                 {
-                    row.Add(names[index] + "Sha256", value == DBNull.Value ? null : PageFieldValueDigest(Convert.ToString(value, CultureInfo.InvariantCulture)));
+                    var valueText = value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+                    // 原详情文本默认值保留空格，初始值和筛选默认值才按 Java 空白规则折叠。
+                    row.Add(names[index] + "Sha256", field == "default_value" ? ButtonSettingDigest(valueText) : PageFieldValueDigest(valueText));
                     continue;
                 }
                 row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)

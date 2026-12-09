@@ -49,6 +49,27 @@ public sealed partial class YzpCutoverWriteTests
         Assert.True((await PreviewAsync(plan, Database, db, default)).Changes.Empty);
     }
 
+    /// <summary>重复执行只认可计划写入的 C# 模板默认值，现场异值仍需重新核对。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Snapshot_only_restores_approved_project_version_default(bool approved)
+    {
+        var (source, conversion, published) = PlatformVersionPickerInputs();
+        var plan = Read(source, conversion, published, switchTemplateVersion: true);
+        var original = plan.Source.GetProperty("configPageColumns")[0];
+        var currentDigest = YzpCutoverDataCommand.ButtonSettingDigest(approved ? TemplateVersionCatalog.CurrentId : "9007199254740994");
+        var liveRow = new Dictionary<string, object?>
+        {
+            ["id"] = ProjectVersionFieldId, ["configPageId"] = ProjectVersionPage, ["configColumnId"] = TemplateVersionCatalog.VersionColumnId,
+            ["defaultValueSha256"] = currentDigest,
+        };
+        var live = new Dictionary<string, object> { ["configPageColumns"] = new List<Dictionary<string, object?>> { liveRow } };
+        YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, plan.Source, plan.TemplatePickerBindings, []);
+        var restored = JsonSerializer.SerializeToElement(liveRow["defaultValueSha256"]);
+        Assert.Equal(approved ? original.GetProperty("defaultValueSha256").GetString() : currentDigest, restored.GetString());
+    }
+
     private static MemoryTarget VersionPickerTarget(YzpCutoverWritePlan plan)
     {
         var target = new MemoryTarget(plan) { Template = new(OldV8Version, "v8") };
@@ -82,6 +103,11 @@ public sealed partial class YzpCutoverWriteTests
             ["tableName"] = "yz_project", ["configFirstMenuId"] = "109" });
         source["configPages"]!.AsArray().Add(new JsonObject { ["id"] = ProjectVersionPage,
             ["configTableId"] = TemplateVersionCatalog.ProjectTableId, ["configFirstMenuId"] = "109" });
+        source["configPageColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = ProjectVersionFieldId, ["configPageId"] = ProjectVersionPage, ["configColumnId"] = TemplateVersionCatalog.VersionColumnId,
+            ["defaultValueSha256"] = YzpCutoverDataCommand.ButtonSettingDigest(JavaDefault),
+        });
         page["yzAdminTypeId"] = "102";
         catalog["configTables"]!.AsArray().Add(table);
         catalog["configPages"]!.AsArray().Add(page);

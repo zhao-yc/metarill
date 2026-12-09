@@ -141,7 +141,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(JsonSerializer.Serialize(rows[2]), JsonSerializer.Serialize(rows[3]));
     }
 
-    /// <summary>从实际页归属读取字段，只保留初始值和筛选默认值的摘要及完整标识。</summary>
+    /// <summary>从实际页归属读取字段，默认值仅保存摘要，原详情文本保留空格差异。</summary>
     [Fact]
     public async Task Page_field_capture_preserves_rule_identity_without_copying_values()
     {
@@ -152,8 +152,9 @@ public sealed class YzpCutoverDataTests
             YzpCutoverDataCommand.PageFieldCaptureSql(false));
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
-        table.Rows.Add(9007199254740993L, "9007199254740995", 9007199254740997L, "synthetic-init", "synthetic-filter", "base", true, (short)1);
-        table.Rows.Add(9007199254740999L, "9007199254740995", "", " \t", DBNull.Value, "", 1, 0);
+        table.Rows.Add(9007199254740993L, "9007199254740995", 9007199254740997L, "synthetic-init", "synthetic-filter",
+            "synthetic-detail", "base", true, (short)1);
+        table.Rows.Add(9007199254740999L, "9007199254740995", "", " \t", DBNull.Value, " \t", "", 1, 0);
         await using var reader = table.CreateDataReader();
         var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
         Assert.Equal("9007199254740993", rows[0]["id"]);
@@ -161,12 +162,15 @@ public sealed class YzpCutoverDataTests
         Assert.Equal("9007199254740997", rows[0]["configColumnId"]);
         Assert.Equal(YzpCutoverDataCommand.PageFieldValueDigest("synthetic-init"), rows[0]["initValueSha256"]);
         Assert.Equal(YzpCutoverDataCommand.PageFieldValueDigest("synthetic-filter"), rows[0]["queryDefaultValueSha256"]);
+        Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest("synthetic-detail"), rows[0]["defaultValueSha256"]);
         Assert.Equal("base", rows[0]["detailGroupKey"]);
         Assert.Equal(1, rows[0]["isInEdit"]);
         Assert.Equal(1, rows[0]["isAutoSaveAfterChange"]);
         Assert.Null(rows[1]["configColumnId"]);
         Assert.Null(rows[1]["initValueSha256"]);
         Assert.Null(rows[1]["queryDefaultValueSha256"]);
+        Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest(" \t"), rows[1]["defaultValueSha256"]);
+        Assert.NotNull(rows[1]["defaultValueSha256"]);
         Assert.Null(rows[1]["detailGroupKey"]);
         Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rows));
     }

@@ -7,6 +7,7 @@ internal sealed partial class YzpCutoverWritePlan
 {
     internal const string ProjectVersionPageId = "6186303424888832";
     internal const string ProjectVersionFieldId = "1669606903854936066";
+    private const string LegacyProjectVersionDefault = "2104907095303213057";
     private const string JavaProjectVersionPicker = """
         {"table":"yz_yzp_version","orderBy":"","tableId":"6186338421112832","whereSql":"","nameField":"name"}
         """;
@@ -59,7 +60,7 @@ internal sealed partial class YzpCutoverWritePlan
                 ["default_value"] = TemplateVersionCatalog.CurrentId, ["hint"] = hint,
             }), new()
             {
-                ["default_value"] = "2104907095303213057",
+                ["default_value"] = LegacyProjectVersionDefault,
                 ["hint"] = "新项目默认使用 v8；旧项目保留原版本。已有生成目录不能直接切换版本。",
             }, ["default_value", "hint"]),
         ];
