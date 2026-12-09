@@ -14,7 +14,7 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
         {
             await SeedRows("config_table",catalog.ConfigTables,cancellationToken);
             await SeedRows("config_column",catalog.ConfigColumns,cancellationToken);
-            await SeedRows("config_page",catalog.ConfigPages,cancellationToken);
+            await SeedRows("config_page",catalog.ConfigPages,cancellationToken,catalog);
             await SeedRows("config_page_column",catalog.ConfigPageColumns,cancellationToken);
             await SeedRows("yz_admin_type",catalog.YzAdminTypes,cancellationToken);
             await SeedRows("config_menu",catalog.ConfigMenus,cancellationToken);
@@ -26,7 +26,7 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             return true;
         },cancellationToken);
     }
-    private async Task SeedRows<T>(string table,IEnumerable<T> records,CancellationToken cancellationToken)
+    private async Task SeedRows<T>(string table,IEnumerable<T> records,CancellationToken cancellationToken,MetadataCatalog? pageCatalog=null)
     {
         // 窄种子不触碰空集合对应的其它配置表，避免无关读取和范围扩大。
         var pending=records.ToArray();if(pending.Length==0)return;
@@ -36,18 +36,18 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             var json=JsonSerializer.SerializeToElement(record,JsonDefaults.Options);
             if(!json.TryGetProperty("id",out var idValue)||!long.TryParse(idValue.ToString(),out var id))throw new InvalidOperationException("种子记录缺少合法标识。");
             if(existing.Contains(id))continue;
-            var values=BuildSeedValues(table,record,json,registry.Platform);
+            var values=BuildSeedValues(table,record,json,registry.Platform,pageCatalog);
             values.TryAdd("insert_time",BusinessCalendar.Now);values.TryAdd("update_time",BusinessCalendar.Now);
             await store.InsertAsync(table,values,cancellationToken);
         }
     }
 
     /// <summary>初始化与显式接管共用原页面开关及字段默认。执行时由各自事务写入审计时间。</summary>
-    internal static Dictionary<string,object?> BuildSeedValues<T>(string table,T record,JsonElement json,MetadataCatalog platform)
+    internal static Dictionary<string,object?> BuildSeedValues<T>(string table,T record,JsonElement json,MetadataCatalog platform,MetadataCatalog? pageCatalog=null)
     {
         var values=json.EnumerateObject().ToDictionary(p=>MetadataRegistry.Snake(p.Name),p=>(object?)p.Value.Clone());
         if(record is ColumnMetadata)ConfigurationColumnDefaults.FillLayout(values);
-        if(record is PageMetadata page)SetPageSeedFlags(page,values);
+        if(record is PageMetadata page)SetPageSeedFlags(page,values,pageCatalog??platform);
         if(record is PageColumnMetadata field)SetPageColumnSeedFlags(field,values);
         var physical=platform.ConfigTables.Single(t=>t.TableName==table);
         foreach(var required in platform.ConfigColumns.Where(c=>c.ConfigTableId==physical.Id&&c.IsDbNotNull==1&&!values.ContainsKey(c.ColumnName)))
@@ -55,10 +55,11 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             else if(required.LogicalType=="bool")values[required.ColumnName]=false;
         return values;
     }
-    /// <summary>原列表入口与原修改开关独立写入，空修改标志沿用发布的保存设置。</summary>
-    internal static void SetPageSeedFlags(PageMetadata page, Dictionary<string,object?> values)
+    /// <summary>物化原列表入口、筛选和修改开关，使种子读回与生成配置一致。</summary>
+    internal static void SetPageSeedFlags(PageMetadata page, Dictionary<string,object?> values, MetadataCatalog catalog)
     {
         values["is_edit"] = page.AllowsListDetail() ? 1 : 0;
+        values["is_search"] = page.AllowsListSearch(catalog.HasListFilterFields(page.Id)) ? 1 : 0;
         values["is_update"] = PageUpdatePolicy.CanUpdate(page) ? 1 : 0;
     }
 

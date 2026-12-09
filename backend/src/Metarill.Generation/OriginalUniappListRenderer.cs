@@ -26,6 +26,7 @@ internal static partial class OriginalUniappListRenderer
         if (layout is < 1 or > 3) throw new InvalidOperationException("原移动列表布局只支持1、2、3，不得静默换成新布局。");
         var fields = page.ListColumns;
         var filter = Filters(model, table, page, textParent);
+        var allowsSearch = page.Source.AllowsListSearch(filter.Count > 0);
         // 默认筛选整组应用，避免字段顺序触发级联清理或用半组条件回读远程选项。
         var filterDefaults = filter.Defaults;
         if (filterDefaults.Length > 0 &&
@@ -37,7 +38,7 @@ internal static partial class OriginalUniappListRenderer
         var newVisible = child ? "!readOnlyCondition && page_is_new" : "permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')";
         var (desktop, mobile) = Rows(model, table, page, fields, layout, kind, action, queryVisible, buttons, detail, listEdit, emitsDetail);
         var nav = child || kind != 0 ? "" : "<uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar :border=\"false\" title=\"" + Html(page.Source.Name) + "\"></uni-nav-bar>";
-        var mobileNav = child || kind != 0 ? "" : nav.Replace("></uni-nav-bar>", (Flag(page.Source.Extra, "isSearch", filter.Count > 0) ? " rightText=\"筛选\" @clickRight=\"openFilterPopup('bottom')\"" : "") + "></uni-nav-bar>");
+        var mobileNav = child || kind != 0 ? "" : nav.Replace("></uni-nav-bar>", (allowsSearch ? " rightText=\"筛选\" @clickRight=\"openFilterPopup('bottom')\"" : "") + "></uni-nav-bar>");
         var section = child || kind != 0;
         // 原单选页在移动端点整行即回填，复用桌面选择按钮发出的事件。
         var mobileRowAction = kind == 1 || menuPicker ? " @click='selectThis(item)'" : emitsDetail ? " @click='toDetail(item.id)'" : "";
@@ -45,7 +46,7 @@ internal static partial class OriginalUniappListRenderer
             .Append("page_is_new:").Append(B(page.Source.IsNew == 1)).Append(',')
             .Append("page_is_update:").Append(B(ChildrenCompilation.CanUpdate(page))).Append(',')
             .Append("page_is_edit:").Append(B(page.Source.AllowsListDetail())).Append(',')
-            .Append("page_is_filter:").Append(B(Flag(page.Source.Extra, "isSearch", filter.Count > 0) && filter.Count > 0)).Append(",permissionVersion:0,");
+            .Append("page_is_filter:").Append(B(allowsSearch && filter.Count > 0)).Append(",permissionVersion:0,");
         if (canPopup) data.Append("childDetailPopupVisible:false,childDetailPopupId:'',childDetailPopupKey:0,");
         if (buttons.Batch && !selection) data.Append("selectedList:[],isSelectAll:false,showSelectedOnly:false,");
         data.Append(filter.Data);

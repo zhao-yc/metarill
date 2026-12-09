@@ -50,4 +50,36 @@ public sealed class ConfigurationIdRowDecodingTests
         Assert.False(resource.CanDelete);
         Assert.True(resource.CanUpdate);
     }
+
+    /// <summary>数据库空开关表示关闭，省略列的独立元数据仍保留原缺省。</summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void Database_list_entries_keep_the_persisted_switches(int? stored, bool enabled)
+    {
+        var page = MetadataRepository.DecodeRow<PageMetadata>(new() { ["is_edit"] = stored, ["is_search"] = stored });
+        Assert.Equal(enabled, page.AllowsListDetail());
+        Assert.Equal(enabled, page.AllowsListSearch(hasFilterFields: true));
+    }
+
+    /// <summary>种子使用业务目录的筛选字段补足独立元数据的缺省，明确关闭值仍保留。</summary>
+    [Theory]
+    [InlineData(true, "omitted", true)]
+    [InlineData(false, "omitted", false)]
+    [InlineData(true, "null", false)]
+    [InlineData(false, "1", true)]
+    public void Page_seed_stores_the_same_search_switch_as_generation(bool hasFields, string switchValue, bool enabled)
+    {
+        var page = new PageMetadata { Id = "105" };
+        if (switchValue != "omitted") page.Extra["isSearch"] = JsonSerializer.Deserialize<JsonElement>(switchValue);
+        var schema = new MetadataCatalog { ConfigTables = [new TableMetadata { TableName = "config_page" }] };
+        var catalog = new MetadataCatalog();
+        if (hasFields)
+            catalog.ConfigPageColumns.Add(new PageColumnMetadata { ConfigPageId = page.Id, Extra = new() { ["isInFilter"] = JsonSerializer.SerializeToElement(1) } });
+
+        var seed = MetadataRepository.BuildSeedValues("config_page", page, JsonSerializer.SerializeToElement(page, JsonDefaults.Options), schema, catalog);
+        Assert.Equal(enabled ? 1 : 0, seed["is_search"]);
+        Assert.Equal(enabled, MetadataRepository.DecodeRow<PageMetadata>(seed).AllowsListSearch(hasFilterFields: !hasFields));
+    }
 }

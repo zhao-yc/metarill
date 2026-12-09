@@ -291,7 +291,7 @@ public sealed class YzpCutoverDataTests
         table.Rows.Add(9007199254740993L, "9007199254740994", 9007199254740995L,
             DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite", DBNull.Value, (byte)1, (byte)1, "Tab",
             "visible_name='甲 乙'", "number_no asc", "store_id", " status == '已 归档' ", (byte)1, (short)1, (short)2, (byte)1,
-            """{"groups":[{"key":"base","name":"synthetic-group"}],"mode":"tabs","version":1}""", 0, (short)2);
+            """{"groups":[{"key":"base","name":"synthetic-group"}],"mode":"tabs","version":1}""", 0, (short)2, DBNull.Value);
         await using var reader = table.CreateDataReader();
         using var result = JsonDocument.Parse(JsonSerializer.Serialize(await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default)));
         var row = Assert.Single(result.RootElement.EnumerateArray());
@@ -317,6 +317,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(1, row.GetProperty("detailPageButtonsPosition").GetInt32());
         Assert.Equal(0, row.GetProperty("pageSize").GetInt32());
         Assert.Equal(2, row.GetProperty("mobileListPageStyleType").GetInt32());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("isSearch").ValueKind);
         var digest = YzpCutoverDataCommand.DetailLayoutDigest(
             """{"version":1,"mode":"tabs","groups":[{"key":"base","name":"synthetic-group"}]}""");
         Assert.NotNull(digest);

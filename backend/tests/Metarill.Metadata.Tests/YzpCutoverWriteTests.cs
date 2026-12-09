@@ -499,6 +499,40 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>页级筛选总开关单独核对，有字段时保留独立元数据的兼容缺省。</summary>
+    [Theory]
+    [InlineData(1, "0", true)]
+    [InlineData(0, "1", true)]
+    [InlineData(null, "omitted", true)]
+    [InlineData(null, "null", false)]
+    [InlineData(1, "omitted", false)]
+    [InlineData(1, "true", false)]
+    public void Publication_preserves_original_page_search_switch(int? original, string published, bool changed)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var catalog = JsonNode.Parse(Published)!;
+        var oldPage = source["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        var page = catalog["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        oldPage["isSearch"] = original;
+        if (published != "omitted") page["isSearch"] = JsonNode.Parse(published);
+        catalog["configPageColumns"] = new JsonArray(JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1}"""));
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(catalog.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (!changed)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page", "105", "legacy-page-list-changed",
+            OriginalTargetId: "103", Action: "is_search"), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>接管核对原列表的有效分页和移动布局，保留关闭分页的零值。</summary>
     [Theory]
     [InlineData(null, 20, 1, 1, "page_size")]

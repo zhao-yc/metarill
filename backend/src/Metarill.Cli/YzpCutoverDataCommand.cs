@@ -65,7 +65,7 @@ internal static class YzpCutoverDataCommand
         "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
     private static readonly Query StandardPages = new("configPages", "config_page",
-        "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save is_sum cols detail_page_buttons_position detail_layout page_size mobile_list_page_style_type",
+        "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save is_sum cols detail_page_buttons_position detail_layout page_size mobile_list_page_style_type is_search",
         PageScope);
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。

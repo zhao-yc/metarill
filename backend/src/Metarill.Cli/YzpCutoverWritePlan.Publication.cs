@@ -411,6 +411,9 @@ internal sealed partial class YzpCutoverWritePlan
                 }
                 if (releasedTables.TryGetValue(page.ConfigTableId, out var table) && table.IsFunctionTable != 1)
                 {
+                    if (old.TryGetProperty("isSearch", out _) &&
+                        (LegacyPageActionValue(old, "isSearch") == 1) != page.AllowsListSearch(catalog.HasListFilterFields(page.Id)))
+                        Changed("is_search", "legacy-page-list-changed");
                     if (old.TryGetProperty("isSum", out _) && (LegacyPageActionValue(old, "isSum") == 1) != page.HasListStatistics())
                         Changed("is_sum", "legacy-page-statistics-changed");
                     CompareListOption("pageSize", "page_size", PageMetadata.DefaultPageSize, page.PageSize, 0, PageRequest.MaximumPageSize);

@@ -78,6 +78,8 @@ public sealed partial class MetadataRepository
                 // SQL NULL 是旧页面明确的关闭值，不能沿用缺少设置时的新页面默认值。
                 if (row.TryGetValue("is_new", out var create) && create is null) page.IsNew = 0;
                 if (row.TryGetValue("is_delete", out var delete) && delete is null) page.IsDelete = 0;
+                if (row.TryGetValue("is_edit", out var listDetail) && listDetail is null) page.Extra["isEdit"] = JsonSerializer.SerializeToElement(0);
+                if (row.TryGetValue("is_search", out var search) && search is null) page.Extra["isSearch"] = JsonSerializer.SerializeToElement(0);
                 page.IsSave=MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_update")??row.GetValueOrDefault("is_save"))==1?1:0;
             }
             if(record is PageColumnMetadata field)

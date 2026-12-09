@@ -25,6 +25,10 @@ public sealed class MetadataCatalog
     public List<JsonElement> ConfigChildren { get; set; } = [];
     public List<JsonElement> ConfigIndexes { get; set; } = [];
     public List<JsonElement> ConfigIndexColumns { get; set; } = [];
+
+    /// <summary>独立元数据省略筛选总开关时，按照实际页面字段决定缺省值。</summary>
+    public bool HasListFilterFields(string pageId) =>
+        ConfigPageColumns.Any(field => field.ConfigPageId == pageId && field.IsListFilterEnabled());
 }
 public class MetadataRecord
 {
@@ -87,6 +91,10 @@ public sealed class PageMetadata : MetadataRecord
     /// <summary>原列表详情入口独立于修改开关。仅省略该设置时沿用默认开启。</summary>
     public bool AllowsListDetail() =>
         !Extra.TryGetValue("isEdit", out var value) || value.ValueKind == JsonValueKind.True || value.ToString() == "1";
+
+    /// <summary>显式空值与关闭等价。只有独立元数据省略开关时才沿用筛选字段缺省。</summary>
+    public bool AllowsListSearch(bool hasFilterFields) =>
+        Extra.TryGetValue("isSearch", out var value) ? value.ValueKind == JsonValueKind.True || value.ToString() == "1" : hasFilterFields;
 
     /// <summary>列表页脚、后端聚合及发布核对共享原统计总开关。</summary>
     public bool HasListStatistics() =>
