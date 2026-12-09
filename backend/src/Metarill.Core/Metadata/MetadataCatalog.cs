@@ -69,6 +69,9 @@ public sealed class ColumnMetadata : MetadataRecord
 }
 public sealed class PageMetadata : MetadataRecord
 {
+    public const int DefaultPageSize = 15;
+    public const int DefaultMobileListLayout = 1;
+
     public string ConfigTableId { get; set; } = "";
     public string YzAdminTypeId { get; set; } = "";
     public int IsNew { get; set; } = 1;
@@ -77,7 +80,7 @@ public sealed class PageMetadata : MetadataRecord
     public int IsCopy { get; set; }
     public int IsImport { get; set; }
     public int IsExport { get; set; }
-    public int PageSize { get; set; } = 20;
+    public int PageSize { get; set; } = DefaultPageSize;
     public string OrderBy { get; set; } = "";
     public string WhereSql { get; set; } = "";
 
@@ -88,6 +91,10 @@ public sealed class PageMetadata : MetadataRecord
     /// <summary>列表页脚、后端聚合及发布核对共享原统计总开关。</summary>
     public bool HasListStatistics() =>
         Extra.TryGetValue("isSum", out var value) && (value.ValueKind == JsonValueKind.True || value.ToString() == "1");
+
+    /// <summary>移动列表继续使用配置指定的原模板，省略时沿用普通列表。</summary>
+    public int MobileListLayout() => int.TryParse(Extra.GetValueOrDefault("mobileListPageStyleType").ToString(), out var layout)
+        ? layout : DefaultMobileListLayout;
 }
 public sealed class PageColumnMetadata : MetadataRecord
 {

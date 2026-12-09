@@ -51,9 +51,11 @@ const restoredLegacyPages=new Set(input.configPages.filter(page=>restoredLegacyT
 const copyTableId='1762697476550234114',copyTableMenuPageId='2092484830187962370',copyTableMenuFieldId='1762697713180282881';
 let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(t=>({...t, yzProjectId:projectId, configFirstMenuId:undefined, configFirstMenuName:undefined}));
 const allowedTables=new Set(tables.map(t=>t.id));
+const functionTables=new Set(tables.filter(t=>Number(t.isFunctionTable)===1).map(t=>t.id));
 let columns=input.configColumns.filter(c=>c.isVirtualColumn!==1 && allowedTables.has(c.configTableId) && c.columnName!=='config_first_menu_id' && c.columnName!=='config_first_menu_name').map(c=>({...c}));
 // 旧角色权限明细由权限工作台取代，保留权限表及业务授权。
-let pages=input.configPages.filter(p=>allowedTables.has(p.configTableId)&&p.id!==retiredRolePermissionPageId).map(p=>({...p, yzAdminTypeId:adminId, configFirstMenuId:undefined, configFirstMenuName:undefined, pageSize:Number(p.pageSize||20), sortNo:Number(p.sortNo||0)}));
+// 原列表未设置时每页 15 条，显式零继续关闭分页。功能表只有表单。
+let pages=input.configPages.filter(p=>allowedTables.has(p.configTableId)&&p.id!==retiredRolePermissionPageId).map(p=>({...p, yzAdminTypeId:adminId, configFirstMenuId:undefined, configFirstMenuName:undefined, pageSize:Number(String(p.pageSize??'').trim()||(functionTables.has(p.configTableId)?20:15)), sortNo:Number(p.sortNo||0)}));
 const allowedPages=new Set(pages.map(p=>p.id));
 const oldPageColumns=input.configPageColumns.filter(p=>allowedPages.has(p.configPageId));
 let menus=mapLegacyMenus(input.configFirstMenus,input.configSecondMenus.filter(menu=>!menu.configPageId||allowedPages.has(menu.configPageId)),adminId);
@@ -247,7 +249,7 @@ const restoredManagerFields=[];
 const restoredAdminFields=[];
 for(const p of pages){
  const t=tables.find(t=>t.id===p.configTableId);
- p.yzProjectId=projectId;p.yzAdminTypeId=adminId;p.pageSize=Number(p.pageSize||20);
+ p.yzProjectId=projectId;p.yzAdminTypeId=adminId;p.pageSize=Number(p.pageSize??20);
  p.isSave=Number(p.isEdit??1)===1&&Number(p.isUpdate??p.isSave??1)===1?1:0;
  // 原页的正数收入及父级条件交由固定条件编译器核验。
  if(p.whereSql && !restoredLegacyPages.has(p.id) && !/^[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId)(?:\s+and\s+[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId))*$/i.test(p.whereSql))p.whereSql='yz_project_id=@current_yz_project_id';

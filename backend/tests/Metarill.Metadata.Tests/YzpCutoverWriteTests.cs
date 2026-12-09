@@ -499,6 +499,42 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>接管核对原列表的有效分页和移动布局，保留关闭分页的零值。</summary>
+    [Theory]
+    [InlineData(null, 20, 1, 1, "page_size")]
+    [InlineData(14, 20, 1, 1, "page_size")]
+    [InlineData(0, 15, 1, 1, "page_size")]
+    [InlineData(14, 14, 2, 1, "mobile_list_page_style_type")]
+    [InlineData(null, 15, 1, null, null)]
+    [InlineData(0, 0, 3, 3, null)]
+    public void Publication_preserves_original_list_pagination_and_layout(
+        int? originalSize, int publishedSize, int originalLayout, int? publishedLayout, string? difference)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldPage = source["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        var page = published["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        oldPage["pageSize"] = originalSize;
+        oldPage["mobileListPageStyleType"] = originalLayout;
+        page["pageSize"] = publishedSize;
+        page["mobileListPageStyleType"] = publishedLayout;
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (difference is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page", "105", "legacy-page-list-changed",
+            OriginalTargetId: "103", Action: difference), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>详情发布保留有效列数、按钮位置和分组顺序，兼容原空布局并拦截坏定义。</summary>
     [Theory]
     [InlineData("rename", "detail_layout")]

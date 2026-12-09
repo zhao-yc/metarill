@@ -22,7 +22,7 @@ internal static partial class OriginalUniappListRenderer
         var canPopup = kind == 0 && emitsDetail;
         // 关闭详情时原普通列表仍可用，嵌入式编辑也依赖同一个详情文件。
         var listEdit = emitsDetail && Flag(page.Source.Extra, "isListEdit");
-        var layout = Integer(page.Source.Extra, "mobileListPageStyleType", 1);
+        var layout = page.Source.MobileListLayout();
         if (layout is < 1 or > 3) throw new InvalidOperationException("原移动列表布局只支持1、2、3，不得静默换成新布局。");
         var fields = page.ListColumns;
         var filter = Filters(model, table, page, textParent);

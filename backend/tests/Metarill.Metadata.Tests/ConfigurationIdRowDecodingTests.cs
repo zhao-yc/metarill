@@ -9,6 +9,17 @@ namespace Metarill.Metadata.Tests;
 /// <summary>实际仓储加载继续输出字符串配置ID；物理long不改变Core元数据合同。</summary>
 public sealed class ConfigurationIdRowDecodingTests
 {
+    /// <summary>已存的空页大小沿用原列表默认值，显式零和自定义大小原样读取。</summary>
+    [Theory]
+    [InlineData(null, 15)]
+    [InlineData(0, 0)]
+    [InlineData(14, 14)]
+    public void Database_page_size_keeps_the_effective_legacy_value(int? stored, int expected)
+    {
+        var page = MetadataRepository.DecodeRow<PageMetadata>(new() { ["page_size"] = stored });
+        Assert.Equal(expected, page.PageSize);
+    }
+
     /// <summary>字段、页字段和子页三种真实解码类型均保留大整数精度。</summary>
     [Theory][InlineData(9007199254740993L)][InlineData(long.MaxValue)]
     public void Database_integer_references_decode_to_the_original_string_metadata(long id)

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -408,9 +409,14 @@ internal sealed partial class YzpCutoverWritePlan
                     CompareLayoutOption("cols", "cols", DetailLayoutConfiguration.GridColumns);
                     CompareLayoutOption("detailPageButtonsPosition", "detail_page_buttons_position", DetailLayoutConfiguration.ButtonsPosition);
                 }
-                if (old.TryGetProperty("isSum", out _) && releasedTables.TryGetValue(page.ConfigTableId, out var table) &&
-                    table.IsFunctionTable != 1 && (LegacyPageActionValue(old, "isSum") == 1) != page.HasListStatistics())
-                    Changed("is_sum", "legacy-page-statistics-changed");
+                if (releasedTables.TryGetValue(page.ConfigTableId, out var table) && table.IsFunctionTable != 1)
+                {
+                    if (old.TryGetProperty("isSum", out _) && (LegacyPageActionValue(old, "isSum") == 1) != page.HasListStatistics())
+                        Changed("is_sum", "legacy-page-statistics-changed");
+                    CompareListOption("pageSize", "page_size", PageMetadata.DefaultPageSize, page.PageSize, 0, PageRequest.MaximumPageSize);
+                    CompareListOption("mobileListPageStyleType", "mobile_list_page_style_type", PageMetadata.DefaultMobileListLayout,
+                        page.MobileListLayout(), 1, 3);
+                }
                 if (!old.TryGetProperty("exactDataManageMatchField", out _)) continue;
                 var originalMatch = ExactDataManageValues.Field(Text(old, "exactDataManageMatchField"));
                 if (originalMatch != ExactDataManageValues.Field(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()))
@@ -432,6 +438,17 @@ internal sealed partial class YzpCutoverWritePlan
                     }
                     catch (InvalidOperationException) { }
                     Changed(field, "legacy-page-detail-changed");
+                }
+
+                // 留用选择页也有原列表。零页大小表示关闭分页，不能用缺省值覆盖。
+                void CompareListOption(string key, string field, int fallback, int published, int minimum, int maximum)
+                {
+                    if (!old.TryGetProperty(key, out var value)) return;
+                    int? original;
+                    try { original = LegacyIntegerSetting(value, fallback, allowEmpty: true); }
+                    catch (InvalidOperationException) { original = null; }
+                    if (original != published || published < minimum || published > maximum)
+                        Changed(field, "legacy-page-list-changed");
                 }
 
                 // 报告字段和归属，避免在 CLI 差异中输出原业务规则或授权值。

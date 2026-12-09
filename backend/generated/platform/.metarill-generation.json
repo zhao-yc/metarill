@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "60602ea650feb55e236106e24fae3933ee5cc97112ff81da3eee3b337c441ec3",
+  "metadataSha256": "4ba7ae05e956cd582e3ea845ba50ef0ea9d31379c15940b2fd7510585757fcc7",
   "files": [
     {
       "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
@@ -442,7 +442,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "30d9ac2d6439e1f9e954922756cc04a29f5e2d0f9ac858893063fd451565034d"
+      "sha256": "348f908098fb74312fb8070733f67292518bd410bcdc968713e9adf468e1423f"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
@@ -882,7 +882,7 @@
     },
     {
       "path": "frontend/pages/yzp/bank_account-list-2096805747772825601.vue",
-      "sha256": "91760e05deea828baf06a24bd0a64f6da0076360dfb58ab807de13f63083cedf"
+      "sha256": "c90e2e53b3699884633d2d3c11c4cfd04185c857d54177ea1504eab572de1a1c"
     },
     {
       "path": "frontend/pages/yzp/bank_transaction-detail-2096805771277705217.vue",
@@ -894,7 +894,7 @@
     },
     {
       "path": "frontend/pages/yzp/bank_transaction-list-2096805771277705217.vue",
-      "sha256": "e550f8e108666129f1dfe15e0546b7ba704e18d7ec7b71dc39420f350c14a257"
+      "sha256": "927410992bdd7790c45d5a39ffc63741d4435310bfdef93e18372a326f439971"
     },
     {
       "path": "frontend/pages/yzp/bank_transaction-list-2096806070709260288.vue",
@@ -918,7 +918,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_button-list-1870796062470516738.vue",
-      "sha256": "979452e8df95ce083ea5e200f7d0943e98e9d85b5ab90ab3b5ae841976ea068f"
+      "sha256": "0fd1cbb503e5404fbc7e33c09859b44af08d0a111e295a2c03a08aeccb06834d"
     },
     {
       "path": "frontend/pages/yzp/config_button-list-2123324900609867777.vue",
@@ -926,7 +926,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_button-list-7097193256583168.vue",
-      "sha256": "8f4bcdde834c39a16704a25272f9242aed5b236ffc6706be9d03d45b8eed7955"
+      "sha256": "e08db823deef1528bf19a8f1aeed0e1e87611c213998036a1d1c796804cc7ca7"
     },
     {
       "path": "frontend/pages/yzp/config_child-detail-1679390851298631682.vue",
@@ -934,7 +934,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_child-list-1679390851298631682.vue",
-      "sha256": "064c04074fcd5c04f2d6fb8e249c770afbae568664352330db705dffa9e2ebbd"
+      "sha256": "82e557e434aaf0afdf74323d82b6157659d5f0a35954b734ff37853516e7c2b7"
     },
     {
       "path": "frontend/pages/yzp/config_column-detail-6217715532627968.vue",
@@ -942,7 +942,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_column-list-6217715532627968.vue",
-      "sha256": "7ea31d0263e57213c302fa5608621c27cf2859681ef592c3fa52ce787bd9f657"
+      "sha256": "300af8a93625b3d7e10b797b884af9480cd7e07feaf46b28436495b6254bf284"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
@@ -950,7 +950,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue",
-      "sha256": "a335e87ace27ee42a0e7b32172f1be7ace879082381bc8de7c07e661514b0bce"
+      "sha256": "ee6945bd999f0631980bbb8d6bf3452d916dfa446f0d720787eba21fd21af46c"
     },
     {
       "path": "frontend/pages/yzp/config_index-detail-2076977531071803393.vue",
@@ -958,7 +958,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_index-list-2076977531071803393.vue",
-      "sha256": "c5a1f28848850f337cf408519411b4ce46a63e2d45b67b8887c9e199b23ffa81"
+      "sha256": "8324a4710af25e8955856f90e8a081ca7799768c88f3f3acf08e5c377538e215"
     },
     {
       "path": "frontend/pages/yzp/config_index_column-detail-2076977554350190593.vue",
@@ -966,7 +966,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_index_column-list-2076977554350190593.vue",
-      "sha256": "8fb144ef21fd7543bca01c0e4afc4c3682682c5b101a0bf2115f1f591e796c3e"
+      "sha256": "9841cd87df2b9b2543c6359a415677492038dd18f38d56974a7946adad3accf4"
     },
     {
       "path": "frontend/pages/yzp/config_menu-detail-2200000000000099000.vue",
@@ -1010,7 +1010,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_page_column-list-6218036784398336.vue",
-      "sha256": "073827fe8d72c4835bf2d4a0f100a74e318e6f55ea6af7c2d5ea117aa14cf00b"
+      "sha256": "c8964ab690abd099b0efd249c3ee8948327ba003214dc7dc34b548662007d045"
     },
     {
       "path": "frontend/pages/yzp/config_table-detail-6191083005411328.vue",
@@ -1034,11 +1034,11 @@
     },
     {
       "path": "frontend/pages/yzp/project_contract-list-2064211306860253185.vue",
-      "sha256": "9f0e0dfab11d52cc9cb6a4ee7261387cd2935104ba4112977453c738b77004b9"
+      "sha256": "94f5d81b93be1600b6036e72e16618b3bbcd3f348e3ed3d0b3930482f5cc2221"
     },
     {
       "path": "frontend/pages/yzp/project_contract-list-2071000000000001001.vue",
-      "sha256": "f851b24cb8e608e73e9ef70cf246d0c3651f7387c6be2b0e8482a6729f39fe4e"
+      "sha256": "50b3a6ce531ee9a13cf4f86148542bb87b758e1b9c58dd9e0a36b94a9b9ad048"
     },
     {
       "path": "frontend/pages/yzp/project_customer-detail-2071000000000001005.vue",
@@ -1046,7 +1046,7 @@
     },
     {
       "path": "frontend/pages/yzp/project_customer-list-2071000000000001005.vue",
-      "sha256": "6d22db5e180cd13f5947eeb40561d9bb1c244a5672e25458e2111cd07abc6e49"
+      "sha256": "25f2cd2e624009a90c073b834643459ef5590f60b07cdaf94da63dcb7c480e78"
     },
     {
       "path": "frontend/pages/yzp/project_invoice_record-detail-2071000000000001003.vue",
@@ -1054,7 +1054,7 @@
     },
     {
       "path": "frontend/pages/yzp/project_invoice_record-list-2071000000000001003.vue",
-      "sha256": "e4df1354498e19955240fd6e602a682a6ad299cac6ac61890280b8086fc73bcc"
+      "sha256": "58cc97b8414071eff8aaf6866d14dc98076109f78818d5b6aee7a48daf7b2a5e"
     },
     {
       "path": "frontend/pages/yzp/project_monitor_record-detail-2060627352286773250.vue",
@@ -1066,7 +1066,7 @@
     },
     {
       "path": "frontend/pages/yzp/project_monitor_record-list-2060627352286773250.vue",
-      "sha256": "0f121b669fa9e5c0f9f1ce2a5d505f1c630426ad66e20fba4057f823a67e955b"
+      "sha256": "81f1082565a39f5791a93177f8fd060ad01beadd454edbfcca08419129d93059"
     },
     {
       "path": "frontend/pages/yzp/project_monitor_record-list-2060723920222425088.vue",
@@ -1078,7 +1078,7 @@
     },
     {
       "path": "frontend/pages/yzp/project_monitor_target-list-2060627326382751746.vue",
-      "sha256": "3ac8d07ea33ea3cb4e7b5bbc4444826297431c51cbeb094971b68f9c0f504cd7"
+      "sha256": "d75f769f4d239953f365ea5d59957fc9512bf40312b4f57b99aec316539f3298"
     },
     {
       "path": "frontend/pages/yzp/project_payment_plan-detail-2071000000000001002.vue",
@@ -1086,7 +1086,7 @@
     },
     {
       "path": "frontend/pages/yzp/project_payment_plan-list-2071000000000001002.vue",
-      "sha256": "5457fb2cbdbc3b2dc716602172dfca60ceab89117a64ec441b3c79ea3ed30b32"
+      "sha256": "65283809345cb7a20108dbc62fa733924fbf80feb707923417be278dfe6cfc3f"
     },
     {
       "path": "frontend/pages/yzp/project_payment_record-detail-2064229779845943298.vue",
@@ -1106,11 +1106,11 @@
     },
     {
       "path": "frontend/pages/yzp/project_payment_record-list-2064229779845943298.vue",
-      "sha256": "7ff280f54c819f623014e76c0fc57f84cb08bf0477184cc4f7216685a11753dd"
+      "sha256": "3610b1a70a0834dddf93eb1e902cb5da2acb03972440221baa4710e9808aba9a"
     },
     {
       "path": "frontend/pages/yzp/project_payment_record-list-2071000000000001004.vue",
-      "sha256": "659a107bc628aaca0f1ab9c5f2df4ab72bc5b4119ee866eee50be34873a06f0f"
+      "sha256": "848f32007b74a38da6296a80ff41c93ad5d52a62f0b1e5c3ffca9185ebbfb5f7"
     },
     {
       "path": "frontend/pages/yzp/project_payment_record-list-2097212944302608384.vue",
@@ -1126,7 +1126,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_admin_type-list-1696799309006348290.vue",
-      "sha256": "97cb913d4e3332db631063d2e14ebe844593d9897793dc823cb5cdc995178532"
+      "sha256": "8522b1d2090c8d3212cdce9f55942f602c3e6ad9defefd204ba783cf9ea58531"
     },
     {
       "path": "frontend/pages/yzp/yz_manager-detail-6031906822946816.vue",
@@ -1134,7 +1134,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager-list-6031906822946816.vue",
-      "sha256": "a561c1e8422102addaed063781d182576fa2df6d127e115ca563a878e3c07280"
+      "sha256": "ddf0ae4f62fb02063d1d980da72b55252f938b4e68a2a2c91513169bdcaf462c"
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices-detail-6220589291798528.vue",
@@ -1142,7 +1142,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices-list-6220589291798528.vue",
-      "sha256": "949835b766a36a58dc083416728cb63da56e9356bdb1749a21ab01333a60dff2"
+      "sha256": "ec3f6c8c751216031b677fdbcf3ddeb11782acf2ba31b0893e9872c32850759d"
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-detail-6220608155484160.vue",
@@ -1150,7 +1150,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-list-6220608155484160.vue",
-      "sha256": "5f74ac90d9a026259ddce48ae2bec10404be429965f7b9f0f4dde63590f247c1"
+      "sha256": "66e190f7d127d9d4df41ee7bbb3bedd28c0e3d5b3e8d005533100c62964a27c9"
     },
     {
       "path": "frontend/pages/yzp/yz_project-detail-6186303424888832.vue",
@@ -1158,7 +1158,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_project-list-6186303424888832.vue",
-      "sha256": "ffcc4a5431f0827be654891c01a11a7f3a15bc8cdecc0aa1f5447c8ea2c319b1"
+      "sha256": "b6dfb265293e49d3ea3956e8c3243a2975eec92a4f58ab9d1b75e6634775456f"
     },
     {
       "path": "frontend/pages/yzp/yz_role-detail-1692532858529329154.vue",
@@ -1166,7 +1166,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_role-list-1692532858529329154.vue",
-      "sha256": "f5609cb76ae0df3976be9dc25c11451d0b86e9d922e7a698bb3e0996918d1f79"
+      "sha256": "a98d85abe78930e6741fee939257929cf0605da6c88636685378af023c284396"
     },
     {
       "path": "frontend/pages/yzp/yz_yzp_version-detail-6186339797041152.vue",
@@ -1174,7 +1174,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_yzp_version-list-6186339797041152.vue",
-      "sha256": "c1de5f0d948428f91f71939f8363c13d1e10d39e9a4327d6266f9e6fbcae4c98"
+      "sha256": "dc6e73de6bc836cc2c0eb8d118ded8b317b9bf9d916a7db2b1918ac060f87d06"
     },
     {
       "path": "generation-capabilities.json",
