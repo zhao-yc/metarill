@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "f6cdc27cdb7f43d3ddbd246133218fdb362775f3baa229b9a26c7899fea22f8c",
+  "metadataSha256": "ca26da1bf959d6e9c6e997be6942d8ec20e619619c6db61b81627f62dc9b1be5",
   "files": [
     {
       "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
@@ -950,7 +950,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue",
-      "sha256": "5240579dd5286ac9187d588f2584dc23f08a29fad2ec16c1f2fee51c87565d15"
+      "sha256": "286e31bd9877576c6d101afaa80d55cdfb82e43542808f2d4adab2514348e741"
     },
     {
       "path": "frontend/pages/yzp/config_index-detail-2076977531071803393.vue",

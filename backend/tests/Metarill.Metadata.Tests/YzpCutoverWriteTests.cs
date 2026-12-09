@@ -419,6 +419,9 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("same-column-alias", null)]
     [InlineData("same-column-legacy-filter", null)]
     [InlineData("same-column-lost-filter", "is_in_filter")]
+    [InlineData("same-column-lost-grid", "is_in_grid")]
+    [InlineData("same-id-opened-grid", "is_in_grid")]
+    [InlineData("same-column-grid-alias", null)]
     [InlineData("same-column-lost-read-only", "is_read_only")]
     [InlineData("same-id-changed-control", "control_kind")]
     [InlineData("same-column-changed-visibility", "visible_condition")]
@@ -435,7 +438,7 @@ public sealed partial class YzpCutoverWriteTests
     {
         var source = JsonNode.Parse(Source)!;
         var published = JsonNode.Parse(Published)!;
-        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1,"isInEdit":1,"isReadOnly":1}""")!;
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1,"isInEdit":1,"isInGrid":1,"isReadOnly":1}""")!;
         var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
         const string visibility = """{"logic":"AND","conditions":[{"field":"stage","operator":"eq","value":"synthetic-stage"}]}""";
         var field = oldField.DeepClone();
@@ -448,7 +451,7 @@ public sealed partial class YzpCutoverWriteTests
         if (scenario != "missing-column-proof") source["configColumns"] = new JsonArray(oldColumn);
         published["configPageColumns"] = new JsonArray(field);
         published["configColumns"] = new JsonArray(column);
-        if (scenario is not ("same-column-id" or "same-id-different-name" or "same-id-changed-control" or "different-page"))
+        if (scenario is not ("same-column-id" or "same-id-different-name" or "same-id-changed-control" or "same-id-opened-grid" or "different-page"))
         {
             column["id"] = "128";
             field["configColumnId"] = "128";
@@ -457,6 +460,9 @@ public sealed partial class YzpCutoverWriteTests
         {
             case "same-column-legacy-filter": field.AsObject().Remove("isInFilter"); field["isSearch"] = 1; break;
             case "same-column-lost-filter": field["isInFilter"] = 0; break;
+            case "same-column-lost-grid": field["isInGrid"] = 0; break;
+            case "same-id-opened-grid": oldField["isInGrid"] = 0; break;
+            case "same-column-grid-alias": field.AsObject().Remove("isInGrid"); field["isShow"] = 1; break;
             case "same-column-lost-read-only": field["isReadOnly"] = 0; break;
             case "same-id-changed-control": column["controlKind"] = "Text"; break;
             case "same-column-changed-visibility": column["visibleCondition"] = ""; break;
@@ -481,7 +487,7 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(difference is "is_in_filter" or "is_read_only" or "control_kind" or "visible_condition"
+        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "control_kind" or "visible_condition"
                 ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
                     OriginalParentId: "105", OriginalTargetId: field["configColumnId"]!.GetValue<string>(), Action: difference)
                 : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
@@ -557,6 +563,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("rule-drift")]
     [InlineData("seed-drift")]
     [InlineData("seed-filter-drift")]
+    [InlineData("seed-grid-drift")]
     [InlineData("seed-read-only-drift")]
     [InlineData("filter-drift")]
     [InlineData("unreviewed-binding")]
@@ -585,6 +592,7 @@ public sealed partial class YzpCutoverWriteTests
         {
             ["id"] = seedId, ["configColumnId"] = "117", ["isInEdit"] = 1,
             ["isInFilter"] = scenario == "seed-filter-drift" ? 1 : 0,
+            ["isInGrid"] = scenario == "seed-grid-drift" ? 1 : 0,
             ["isReadOnly"] = scenario == "seed-read-only-drift" ? 1 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
         };
@@ -597,7 +605,7 @@ public sealed partial class YzpCutoverWriteTests
         Row[] seeds = [new("config_page_column", 116, new() { ["config_page_id"] = 105L, ["config_column_id"] = 117L, ["is_in_edit"] = 1 })];
 
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
-        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-read-only-drift" or "existing-seed" ? 2 : 1, fields.Count);
+        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-grid-drift" or "seed-read-only-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
         else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
         Assert.Equal(1, Assert.IsType<JsonElement>(actual["isInEdit"]).GetInt32());

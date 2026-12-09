@@ -5,6 +5,7 @@ import { mountGenerated } from '../../../backend/tests/Metarill.Generation.Tests
 const detail=await readFile(process.env.METARILL_CUSTOM_PAGE_DETAIL ??
  new URL('../pages/yzp/config_custom_page-detail-2062361618137833473.vue',import.meta.url),'utf8')
 const list=await readFile(new URL('../pages/yzp/config_custom_page-list-2062361618137833473.vue',import.meta.url),'utf8')
+const generatedList=await readFile(new URL('../../../backend/generated/platform/frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue',import.meta.url),'utf8')
 const field='2200000000000101010',endpoint='/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType'+field
 /** 编译并挂载真实原详情及分页mixin，复用现有Vue宿主，不复制生产状态或替代候选控件。 */
 function fixture(){return mountGenerated(detail,{}, {})}
@@ -107,6 +108,16 @@ test('PC与移动列表都展示后台名称并复用原一级菜单筛选控件
   assert.match(selector,/:localdata='config_first_menu_list' filterable/)
   assert.match(selector,/show-option-detail/)
   assert.match(selector,/@loadMore="moreOriginalRemoteOptions/)
+ }
+})
+
+test('导航样式和下拉刷新沿用原详情控件，不出现在桌面和移动列表',()=>{
+ for (const currentList of [list, generatedList]) {
+  assert.doesNotMatch(currentList,/item\.(navigationStyle|enablePullDownRefresh)|<text>(导航样式|下拉刷新)<\/text>|<uni-th[^>]*>(导航样式|下拉刷新)<\/uni-th>/)
+ }
+ for (const [label, field] of [['导航样式','navigationStyle'],['下拉刷新','enablePullDownRefresh']]) {
+  assert.ok(detail.includes("label='"+label+"' name='"+field+"'"))
+  assert.ok(detail.includes("v-model='entity."+field+"'"))
  }
 })
 

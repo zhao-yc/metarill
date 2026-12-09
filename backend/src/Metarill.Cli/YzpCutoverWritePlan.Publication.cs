@@ -479,6 +479,7 @@ internal sealed partial class YzpCutoverWritePlan
                     else
                     {
                         CompareFilter();
+                        CompareGrid();
                         CompareDetailReadOnly();
                         CompareDetailColumnSettings();
                     }
@@ -493,6 +494,7 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareDefault("initValue", "init_value");
                 CompareDefault("queryDefaultValue", "query_default_value");
                 CompareFilter();
+                CompareGrid();
                 CompareDetailDefault();
                 CompareDetailReadOnly();
                 CompareDetailColumnSettings();
@@ -517,6 +519,26 @@ internal sealed partial class YzpCutoverWritePlan
                     if ((original == 1) != enabled && !(enabled && original is (null or 0) && approvedFilters.Contains(id)))
                         Changed("is_in_filter");
                 }
+
+                // 原列表和选择页以页面字段开关决定展示。功能表无列表，原动作回显已有明确接管配置。
+                void CompareGrid()
+                {
+                    if (!old.TryGetProperty("isInGrid", out _) || !releasedTables.TryGetValue(page.ConfigTableId, out var table) ||
+                        table.IsFunctionTable == 1)
+                        return;
+
+                    var original = LegacyPageActionValue(old, "isInGrid");
+                    var enabled = field.IsVisibleInGrid();
+                    if ((original == 1) != enabled && !(enabled && original is (null or 0) && IsReviewedCustomAction()))
+                        Changed("is_in_grid");
+                }
+
+                bool IsReviewedCustomAction() => page.YzProjectId == PlatformProjectId && page.Id == CustomEditorPageId &&
+                    page.ConfigTableId == CustomEditorTableId && columns.TryGetValue(field.ConfigColumnId, out var column) &&
+                    (field.Id, column.ColumnName) is
+                        ("2122976772341645313", "is_query") or ("2122976772647829505", "is_new") or
+                        ("2122976772874321921", "is_update") or ("2122976773155340289", "is_delete") or
+                        ("2122976773369249794", "is_export");
 
                 // 只核对两侧实际生成的详情字段，保留列表专用字段和已审核控件替换的边界。
                 bool RetainsDetailField() => old.TryGetProperty("isInEdit", out _) && LegacyPageActionValue(old, "isInEdit") == 1 &&

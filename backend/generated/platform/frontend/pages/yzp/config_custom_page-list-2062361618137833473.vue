@@ -28,8 +28,6 @@
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="page_is_edit" width="90">操作</uni-th>
 <uni-th >页面名称</uni-th>
 <uni-th >页面路径</uni-th>
-<uni-th >导航样式</uni-th>
-<uni-th >下拉刷新</uni-th>
 <uni-th >显示左侧</uni-th>
 <uni-th >显示顶部</uni-th>
 <uni-th >创建时间</uni-th>
@@ -52,13 +50,11 @@
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 22" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 20" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.name}}</text></uni-td>
 <uni-td><text >{{item.pagePath}}</text></uni-td>
-<uni-td><text >{{item.navigationStyle}}</text></uni-td>
-<uni-td>{{item.enablePullDownRefresh === true || item.enablePullDownRefresh === 1 || item.enablePullDownRefresh === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isShowLeft === true || item.isShowLeft === 1 || item.isShowLeft === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isShowTop === true || item.isShowTop === 1 || item.isShowTop === '1' ? '是' : '否'}}</uni-td>
 <uni-td><text >{{item.insertTime}}</text></uni-td>
@@ -102,7 +98,7 @@
 </view>
       <view class="yz-row-container">
             <view class='yz-row' v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
-              <view class='row-item'><text>页面名称</text><text >{{item.name}}</text></view><view class='row-item'><text>页面路径</text><text >{{item.pagePath}}</text></view><view class='row-item'><text>导航样式</text><text >{{item.navigationStyle}}</text></view><view class='row-item'><text>下拉刷新</text>{{item.enablePullDownRefresh === true || item.enablePullDownRefresh === 1 || item.enablePullDownRefresh === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示左侧</text>{{item.isShowLeft === true || item.isShowLeft === 1 || item.isShowLeft === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示顶部</text>{{item.isShowTop === true || item.isShowTop === 1 || item.isShowTop === '1' ? '是' : '否'}}</view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>一级菜单</text><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></view><view class='row-item'><text>查看</text>{{item.isQuery === true || item.isQuery === 1 || item.isQuery === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改时间</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>创建账号</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>新建</text>{{item.isNew === true || item.isNew === 1 || item.isNew === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改</text>{{item.isUpdate === true || item.isUpdate === 1 || item.isUpdate === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改账号</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>创建账号名</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>删除</text>{{item.isDelete === true || item.isDelete === 1 || item.isDelete === '1' ? '是' : '否'}}</view><view class='row-item'><text>导出</text>{{item.isExport === true || item.isExport === 1 || item.isExport === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改账号名</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>创建姓名</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>修改姓名</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
+              <view class='row-item'><text>页面名称</text><text >{{item.name}}</text></view><view class='row-item'><text>页面路径</text><text >{{item.pagePath}}</text></view><view class='row-item'><text>显示左侧</text>{{item.isShowLeft === true || item.isShowLeft === 1 || item.isShowLeft === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示顶部</text>{{item.isShowTop === true || item.isShowTop === 1 || item.isShowTop === '1' ? '是' : '否'}}</view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>一级菜单</text><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></view><view class='row-item'><text>查看</text>{{item.isQuery === true || item.isQuery === 1 || item.isQuery === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改时间</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>创建账号</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>新建</text>{{item.isNew === true || item.isNew === 1 || item.isNew === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改</text>{{item.isUpdate === true || item.isUpdate === 1 || item.isUpdate === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改账号</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>创建账号名</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>删除</text>{{item.isDelete === true || item.isDelete === 1 || item.isDelete === '1' ? '是' : '否'}}</view><view class='row-item'><text>导出</text>{{item.isExport === true || item.isExport === 1 || item.isExport === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改账号名</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>创建姓名</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>修改姓名</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
             </view>
       </view>
 
