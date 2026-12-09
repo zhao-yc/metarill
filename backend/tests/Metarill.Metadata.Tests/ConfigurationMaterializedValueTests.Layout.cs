@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Metarill.Core.Metadata;
+using Metarill.Generation;
 using Metarill.Runtime.Metadata;
 using Xunit;
 
@@ -7,6 +10,84 @@ namespace Metarill.Metadata.Tests;
 /// <summary>实际SqlRowStore/观察器与事务执行分组规则，仅数据库传输使用既有内存驱动。</summary>
 public sealed partial class ConfigurationMaterializedValueTests
 {
+    /// <summary>从实际排序工作台保存再生成，验证旧缓存、空值及负数不会覆盖表字段顺序。</summary>
+    [Fact]
+    public async Task Stored_column_order_is_used_when_regenerating_the_page()
+    {
+        using var f = new Fixture();
+        f.Get("config_page_column", 40)["is_in_grid"] = 1;
+        AddField(21, 41, "id", "编号", 0, "int64");
+        AddField(22, 42, "z_last_by_name", "空排序字段", null);
+        AddField(23, 43, "beta", "负排序字段", int.MinValue);
+        AddField(24, 44, "alpha", "同排序字段", int.MinValue);
+        var repository = new MetadataRepository(f.Store, f.Registry);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var output = Directory.CreateTempSubdirectory("metarill-live-column-order-");
+        try
+        {
+            Assert.Equal(new[] { "空排序字段", "负排序字段", "同排序字段", "编号", "源字段" }, await GeneratedHeaders());
+            var snapshot = await workbench.ColumnOrderAsync("10");
+            var order = new long[] { 24, 20, 21, 22, 23 };
+            var request = JsonSerializer.SerializeToElement(order.Select((id, index) => new { id, sortNo = index }));
+            await workbench.SaveColumnOrderAsync(request, snapshot.Revision);
+            Assert.Equal(new[] { "同排序字段", "源字段", "编号", "空排序字段", "负排序字段" }, await GeneratedHeaders());
+        }
+        finally
+        {
+            var temporaryRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+            if (Path.GetDirectoryName(output.FullName) == temporaryRoot && output.LinkTarget is null)
+                output.Delete(recursive: true);
+        }
+
+        void AddField(long id, long mapping, string name, string label, int? sort, string logicalType = "string")
+        {
+            f.Add("config_column", Row(("id", id), ("yz_project_id", 1L), ("config_table_id", 10L),
+                ("column_name", name), ("name", label), ("sort_no", sort), ("logical_type", logicalType),
+                ("column_type", name == "id" ? "bigint" : "nvarchar"), ("is_db_not_null", name == "id" ? 1 : 0)));
+            f.Add("config_page_column", Row(("id", mapping), ("yz_project_id", 1L), ("config_column_id", id),
+                ("config_page_id", 30L), ("is_in_grid", 1), ("is_in_edit", 1), ("config_column_sort_no", 99)));
+        }
+
+        async Task<string[]> GeneratedHeaders()
+        {
+            var catalog = await repository.LoadProjectAsync("1");
+            new CSharpGenerator().Generate(catalog, output.FullName, "Example.StoredFieldOrder");
+            var page = await File.ReadAllTextAsync(Path.Combine(output.FullName, "frontend/pages/yzp/actual_table-list-30.vue"));
+            return Regex.Matches(page, "<uni-th[^>]*>([^<]+)</uni-th>")
+                .Select(match => match.Groups[1].Value).Where(label => label != "操作").ToArray();
+        }
+    }
+
+    /// <summary>平台从随包种子读取时保留原表头顺序，真实排序修改后使用修改结果。</summary>
+    [Fact]
+    public async Task Published_configuration_header_order_is_retained_until_the_table_is_reordered()
+    {
+        using var f = new Fixture();
+        var repository = new MetadataRepository(f.Store, f.Registry);
+        var published = f.Registry.Platform;
+        await repository.SeedAsync(published);
+        var root = await repository.LoadProjectAsync(published.YzProjectId);
+        const string pageId = "6191083005411328";
+        var original = Fields(published);
+        Assert.Equal(new[] { "id", "yz_admin_type_id", "name", "table_name" }, original);
+        Assert.Equal(original, Fields(root));
+
+        var table = published.ConfigPages.Single(page => page.Id == pageId).ConfigTableId;
+        var typeField = published.ConfigColumns.Single(column => column.ConfigTableId == table && column.ColumnName == "yz_admin_type_id");
+        var stored = f.Get("config_column", long.Parse(typeField.Id, System.Globalization.CultureInfo.InvariantCulture));
+        stored["sort_no"] = -10;
+        var reordered = await repository.LoadProjectAsync(published.YzProjectId);
+        Assert.Equal(new[] { "yz_admin_type_id", "id", "name", "table_name" }, Fields(reordered));
+
+        static string[] Fields(MetadataCatalog catalog)
+        {
+            var columns = catalog.ConfigColumns.ToDictionary(column => column.Id, column => column.ColumnName);
+            return catalog.ConfigPageColumns.Where(field => field.ConfigPageId == pageId && field.IsVisibleInGrid())
+                .OrderBy(field => field.SortNo).ThenBy(field => columns[field.ConfigColumnId], StringComparer.Ordinal)
+                .Select(field => columns[field.ConfigColumnId]).ToArray();
+        }
+    }
+
     /// <summary>普通页面更新不能删除仍在使用的组或保存无法生成的布局，失败还原整行。</summary>
     [Theory]
     [InlineData("remove")][InlineData("noneRemove")][InlineData("invalidJson")][InlineData("longKey")]

@@ -1,4 +1,5 @@
 using Metarill.Core.Contracts;
+using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Runtime.Persistence;
@@ -92,11 +93,13 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
         TemplateVersionCatalog.ValidateStoredProjectVersion(projectRow?.GetValueOrDefault("yz_yzp_version_id"));
         var projectName=projectRow is null?"":SqlRowStore.Text(projectRow,"name");
         var primaryColor=projectRow is null?"":SqlRowStore.Text(projectRow,"primary_color");
+        var tables=await Read<TableMetadata>("config_table");
+        var columnRows=await Rows("config_column",filters);
         var result=new MetadataCatalog
         {
             YzProjectId=projectId,YzProjectName=string.IsNullOrWhiteSpace(projectName)?projectId==registry.Platform.YzProjectId?"Metarill":"业务项目":projectName,
             PrimaryColor=string.IsNullOrWhiteSpace(primaryColor)?"#0ab3ad":primaryColor,
-            ConfigTables=await Read<TableMetadata>("config_table"),ConfigColumns=await Read<ColumnMetadata>("config_column"),
+            ConfigTables=tables,ConfigColumns=columnRows.Select(DecodeRow<ColumnMetadata>).ToList(),
             ConfigPages=await Read<PageMetadata>("config_page"),ConfigPageColumns=await Read<PageColumnMetadata>("config_page_column"),
             YzAdminTypes=await Read<AdminTypeMetadata>("yz_admin_type"),ConfigMenus=await Read<MenuMetadata>("config_menu"),
             ConfigCustomPages=await Read<CustomPageMetadata>("config_custom_page"),
@@ -110,7 +113,42 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             ResolveCustomMenuRoutes(result);
         }
         MetadataValidation.Validate(result);
+        var published = projectId == registry.Platform.YzProjectId ? registry.Platform :
+            projectId == registry.Demo.YzProjectId ? registry.Demo : null;
+        ApplyPageFieldOrder(result, columnRows, published);
         return result;
+    }
+
+    /// <summary>页面映射没有独立物理排序列。生成使用真实表字段的当前顺序，字段排序缓存仅供配置页回显。</summary>
+    private static void ApplyPageFieldOrder(MetadataCatalog catalog, IReadOnlyList<Dictionary<string, object?>> columnRows,
+        MetadataCatalog? published)
+    {
+        var columns = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
+        var databaseOrder = columnRows.ToDictionary(row => SqlRowStore.Text(row, "id"),
+            row => row.GetValueOrDefault("sort_no") is { } value ? Convert.ToInt32(value, CultureInfo.InvariantCulture) : (int?)null,
+            StringComparer.Ordinal);
+        var publishedColumns = (published?.ConfigColumns ?? []).ToDictionary(column => column.Id, StringComparer.Ordinal);
+        var publishedFields = (published?.ConfigPageColumns ?? []).ToDictionary(field => field.Id, StringComparer.Ordinal);
+        // 随包内置页面在表字段排序仍与发布时一致时保留原表头。表排序发生变化时使用真实字段值。
+        var reorderedTables = catalog.ConfigColumns
+            .Where(column => publishedColumns.TryGetValue(column.Id, out var original) &&
+                original.ConfigTableId == column.ConfigTableId && databaseOrder[column.Id] != original.SortNo)
+            .Select(column => column.ConfigTableId).ToHashSet(StringComparer.Ordinal);
+        foreach (var fields in catalog.ConfigPageColumns.GroupBy(field => field.ConfigPageId, StringComparer.Ordinal))
+        {
+            var tableId = columns[fields.First().ConfigColumnId].ConfigTableId;
+            var usePublished = !reorderedTables.Contains(tableId) &&
+                published?.ConfigPages.Any(page => page.Id == fields.Key && page.ConfigTableId == tableId) == true;
+            var ordered = fields.OrderBy(field => usePublished &&
+                    publishedFields.TryGetValue(field.Id, out var original) && original.ConfigPageId == field.ConfigPageId &&
+                    original.ConfigColumnId == field.ConfigColumnId ? original.SortNo : databaseOrder[field.ConfigColumnId])
+                .ThenBy(field => usePublished ? columns[field.ConfigColumnId].ColumnName : "", StringComparer.Ordinal)
+                .ThenBy(field => long.Parse(field.ConfigColumnId, CultureInfo.InvariantCulture));
+            // 生成模型使用整数，按已排序顺序编号可区分原 NULL 与实际最小整数。
+            var index = 0;
+            foreach (var field in ordered)
+                field.SortNo = index++;
+        }
     }
 
     /// <summary>从同项目实际页面登记还原菜单兼容路由，旧数据库缓存不能覆盖当前注册路径。</summary>
