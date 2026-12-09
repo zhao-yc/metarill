@@ -117,6 +117,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             (StringValue(row.GetValueOrDefault("detailGroupKey")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("detail_group_key")) ?? "") &&
             Enabled(row.GetValueOrDefault("isInEdit")) == Enabled(seed.Values.GetValueOrDefault("is_in_edit")) &&
             Enabled(row.GetValueOrDefault("isInFilter")) == Enabled(seed.Values.GetValueOrDefault("is_in_filter")) &&
+            Enabled(row.GetValueOrDefault("isReadOnly")) == Enabled(seed.Values.GetValueOrDefault("is_read_only")) &&
             Enabled(row.GetValueOrDefault("isAutoSaveAfterChange")) == Enabled(seed.Values.GetValueOrDefault("is_auto_save_after_change"));
 
         static bool Enabled(object? value) => value is true || StringValue(value) == "1";

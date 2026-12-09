@@ -60,7 +60,7 @@ internal static class YzpCutoverDataCommand
         string.Join(' ', ButtonSettings.Select(item => item.Column)),
         ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
     private static readonly Query PageFields = new("configPageColumns", "config_page_column",
-        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_filter is_auto_save_after_change",
+        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_filter is_read_only is_auto_save_after_change",
         "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。

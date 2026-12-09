@@ -476,7 +476,11 @@ internal sealed partial class YzpCutoverWritePlan
                 {
                     // 已发布的同列重建沿原配置接管，具体表单改动仍按其发布规则处理。
                     if (oldColumns is null || !SameColumnIdentity(checkStorageMode: true)) BindingChanged("config_column_id");
-                    else CompareFilter();
+                    else
+                    {
+                        CompareFilter();
+                        CompareDetailReadOnly();
+                    }
                     continue;
                 }
                 if (oldColumns is not null && !SameColumnIdentity(checkStorageMode: false))
@@ -489,6 +493,7 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareDefault("queryDefaultValue", "query_default_value");
                 CompareFilter();
                 CompareDetailDefault();
+                CompareDetailReadOnly();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
                     (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
                     Changed("detail_group_key");
@@ -509,6 +514,20 @@ internal sealed partial class YzpCutoverWritePlan
                     var enabled = field.IsListFilterEnabled();
                     if ((original == 1) != enabled && !(enabled && original is (null or 0) && approvedFilters.Contains(id)))
                         Changed("is_in_filter");
+                }
+
+                // 只核对两侧实际生成的详情字段，列表专用字段的旧标志不影响编辑。
+                void CompareDetailReadOnly()
+                {
+                    if (!old.TryGetProperty("isReadOnly", out _) ||
+                        !old.TryGetProperty("isInEdit", out _) || LegacyPageActionValue(old, "isInEdit") != 1 ||
+                        !field.IsVisibleInEdit() || !MetadataFormDefault.EmitsDetail(page) ||
+                        oldPage.TryGetProperty("isNotGenerateDetailPage", out _) && LegacyPageActionValue(oldPage, "isNotGenerateDetailPage") == 1)
+                        return;
+
+                    var originalWritable = LegacyPageActionValue(old, "isReadOnly") != 1;
+                    if (originalWritable != field.IsWritableInEdit())
+                        Changed("is_read_only");
                 }
 
                 // 详情表单的默认值及后端新建初始值各有来源，详情继承表列时核对实际值。

@@ -147,14 +147,15 @@ public sealed class YzpCutoverDataTests
     {
         var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configPageColumns");
         Assert.Contains("CAST(t.config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", query.Sql);
+        Assert.Contains("t.`is_read_only`", query.Sql);
         Assert.Equal(query.Sql, YzpCutoverDataCommand.PageFieldCaptureSql(true));
         Assert.Equal(query.Sql.Replace("t.`detail_group_key`", "NULL AS `detail_group_key`", StringComparison.Ordinal),
             YzpCutoverDataCommand.PageFieldCaptureSql(false));
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
         table.Rows.Add(9007199254740993L, "9007199254740995", 9007199254740997L, "synthetic-init", "synthetic-filter",
-            "synthetic-detail", "base", true, (byte)1, (short)1);
-        table.Rows.Add(9007199254740999L, "9007199254740995", "", " \t", DBNull.Value, " \t", "", 1, DBNull.Value, 0);
+            "synthetic-detail", "base", true, (byte)1, (short)1, (short)1);
+        table.Rows.Add(9007199254740999L, "9007199254740995", "", " \t", DBNull.Value, " \t", "", 1, DBNull.Value, DBNull.Value, 0);
         await using var reader = table.CreateDataReader();
         var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
         Assert.Equal("9007199254740993", rows[0]["id"]);
@@ -166,6 +167,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal("base", rows[0]["detailGroupKey"]);
         Assert.Equal(1, rows[0]["isInEdit"]);
         Assert.Equal(1, rows[0]["isInFilter"]);
+        Assert.Equal(1, rows[0]["isReadOnly"]);
         Assert.Equal(1, rows[0]["isAutoSaveAfterChange"]);
         Assert.Null(rows[1]["configColumnId"]);
         Assert.Null(rows[1]["initValueSha256"]);
@@ -173,6 +175,7 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest(" \t"), rows[1]["defaultValueSha256"]);
         Assert.NotNull(rows[1]["defaultValueSha256"]);
         Assert.Null(rows[1]["isInFilter"]);
+        Assert.Null(rows[1]["isReadOnly"]);
         Assert.Null(rows[1]["detailGroupKey"]);
         Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rows));
     }

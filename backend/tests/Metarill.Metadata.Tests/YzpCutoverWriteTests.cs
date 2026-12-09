@@ -379,11 +379,47 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>原详情字段的实际可编辑状态必须保留，列表专用字段不受详情开关影响。</summary>
+    [Theory]
+    [InlineData("1", "0", true, true)]
+    [InlineData("null", "true", true, true)]
+    [InlineData("1", "true", true, false)]
+    [InlineData("1", "0", false, false)]
+    public void Publication_preserves_retained_detail_field_read_only(string original, string published, bool inEdit, bool blocked)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var released = JsonNode.Parse(Published)!;
+        var before = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119"}""")!;
+        before["isInEdit"] = inEdit ? 1 : 0;
+        var field = before.DeepClone();
+        before["isReadOnly"] = JsonNode.Parse(original);
+        field["isReadOnly"] = JsonNode.Parse(published);
+        source["configPageColumns"] = new JsonArray(before);
+        released["configPageColumns"] = new JsonArray(field);
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+
+        if (!blocked)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+            OriginalParentId: "105", OriginalTargetId: "119", Action: "is_read_only"), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
     [Theory]
     [InlineData("same-column-alias", null)]
     [InlineData("same-column-legacy-filter", null)]
     [InlineData("same-column-lost-filter", "is_in_filter")]
+    [InlineData("same-column-lost-read-only", "is_read_only")]
     [InlineData("same-column-id", null)]
     [InlineData("different-page", "config_page_id")]
     [InlineData("different-column", "config_column_id")]
@@ -395,7 +431,7 @@ public sealed partial class YzpCutoverWriteTests
     {
         var source = JsonNode.Parse(Source)!;
         var published = JsonNode.Parse(Published)!;
-        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1}""")!;
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1,"isInEdit":1,"isReadOnly":1}""")!;
         var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
         var field = oldField.DeepClone();
         var column = oldColumn.DeepClone();
@@ -412,6 +448,7 @@ public sealed partial class YzpCutoverWriteTests
         {
             case "same-column-legacy-filter": field.AsObject().Remove("isInFilter"); field["isSearch"] = 1; break;
             case "same-column-lost-filter": field["isInFilter"] = 0; break;
+            case "same-column-lost-read-only": field["isReadOnly"] = 0; break;
             case "different-page": field["configPageId"] = "104"; break;
             case "different-column" or "same-id-different-name": column["columnName"] = "different_id"; break;
             case "different-table": column["configTableId"] = "122"; break;
@@ -427,7 +464,7 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(difference == "is_in_filter"
+        Assert.Equal(difference is "is_in_filter" or "is_read_only"
                 ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
                     OriginalParentId: "105", OriginalTargetId: "128", Action: difference)
                 : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
@@ -499,6 +536,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("rule-drift")]
     [InlineData("seed-drift")]
     [InlineData("seed-filter-drift")]
+    [InlineData("seed-read-only-drift")]
     [InlineData("filter-drift")]
     [InlineData("unreviewed-binding")]
     [InlineData("existing-seed")]
@@ -526,6 +564,7 @@ public sealed partial class YzpCutoverWriteTests
         {
             ["id"] = seedId, ["configColumnId"] = "117", ["isInEdit"] = 1,
             ["isInFilter"] = scenario == "seed-filter-drift" ? 1 : 0,
+            ["isReadOnly"] = scenario == "seed-read-only-drift" ? 1 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
         };
         var fields = new List<Dictionary<string, object?>> { actual, seed };
@@ -537,7 +576,7 @@ public sealed partial class YzpCutoverWriteTests
         Row[] seeds = [new("config_page_column", 116, new() { ["config_page_id"] = 105L, ["config_column_id"] = 117L, ["is_in_edit"] = 1 })];
 
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
-        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "existing-seed" ? 2 : 1, fields.Count);
+        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-read-only-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
         else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
         Assert.Equal(1, Assert.IsType<JsonElement>(actual["isInEdit"]).GetInt32());
