@@ -653,6 +653,23 @@ internal sealed partial class YzpCutoverWritePlan
                         Text(original, "visibleConditionSha256") !=
                         YzpCutoverDataCommand.ColumnVisibilityDigest(column.Extra.GetValueOrDefault("visibleCondition").ToString()))
                         Changed("visible_condition");
+
+                    ComparePostBack("isAutoPostBack", "is_auto_post_back");
+                    ComparePostBack("isAutoPostBackQuery", "is_auto_post_back_query");
+
+                    // 原详情的触发列和依赖列分别保存开关。只允许既定目录选择器开启候选回发。
+                    void ComparePostBack(string key, string storage)
+                    {
+                        if (!original.TryGetProperty(key, out _)) return;
+                        var oldFlag = LegacyPageActionValue(original, key);
+                        var value = column.Extra.GetValueOrDefault(key);
+                        var enabled = value.ValueKind == JsonValueKind.True || value.ToString() == "1";
+                        var approvedDirectory = storage == "is_auto_post_back_query" && oldFlag == 0 && enabled &&
+                            customPicker is not null && page.Id == CustomEditorPageId && field.Id == CustomDirectoryFieldId &&
+                            oldColumnId == CustomDirectoryColumnId && column.Id == CustomDirectoryColumnId;
+                        if ((oldFlag == 1) != enabled && !approvedDirectory)
+                            Changed(storage);
+                    }
                 }
 
                 // 列表和只读详情使用表级标签，编辑选项可继承或由本页覆盖。

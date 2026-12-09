@@ -563,6 +563,44 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>留用详情的表单参数触发与候选刷新分别核对，原关闭值兼容空值。</summary>
+    [Theory]
+    [InlineData("isAutoPostBack", "is_auto_post_back", "1", "0", true)]
+    [InlineData("isAutoPostBackQuery", "is_auto_post_back_query", "1", "0", true)]
+    [InlineData("isAutoPostBackQuery", "is_auto_post_back_query", "null", "true", true)]
+    [InlineData("isAutoPostBack", "is_auto_post_back", "1", "true", false)]
+    [InlineData("isAutoPostBackQuery", "is_auto_post_back_query", "null", "0", false)]
+    public void Publication_preserves_detail_column_form_postback(
+        string key, string storage, string oldFlag, string newFlag, bool blocked)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var field = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1}""")!;
+        var original = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0,"controlKind":"List"}""")!;
+        var target = original.DeepClone();
+        original[key] = JsonNode.Parse(oldFlag);
+        target[key] = JsonNode.Parse(newFlag);
+        source["configPageColumns"] = new JsonArray(field);
+        source["configColumns"] = new JsonArray(original);
+        published["configPageColumns"] = new JsonArray(field.DeepClone());
+        published["configColumns"] = new JsonArray(target);
+
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (!blocked)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+            OriginalParentId: "105", OriginalTargetId: "119", Action: storage), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
     [Theory]
     [InlineData("same-column-alias", null)]
@@ -574,6 +612,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("same-column-lost-read-only", "is_read_only")]
     [InlineData("same-column-lost-required", "is_must")]
     [InlineData("same-column-changed-statistic", "sum_kind")]
+    [InlineData("same-column-lost-postback", "is_auto_post_back")]
     [InlineData("same-id-changed-control", "control_kind")]
     [InlineData("same-column-changed-visibility", "visible_condition")]
     [InlineData("list-only-visibility", null)]
@@ -616,6 +655,7 @@ public sealed partial class YzpCutoverWriteTests
             case "same-column-grid-alias": field.AsObject().Remove("isInGrid"); field["isShow"] = 1; break;
             case "same-column-lost-read-only": field["isReadOnly"] = 0; break;
             case "same-column-lost-required": oldField["isMust"] = 1; break;
+            case "same-column-lost-postback": oldColumn["isAutoPostBack"] = 1; break;
             case "same-column-changed-statistic":
                 source["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!["isSum"] = 1;
                 published["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!["isSum"] = 1;
@@ -645,7 +685,8 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "is_must" or "sum_kind" or "control_kind" or "visible_condition"
+        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "is_must" or "sum_kind" or
+            "control_kind" or "visible_condition" or "is_auto_post_back"
                 ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
                     OriginalParentId: "105", OriginalTargetId: field["configColumnId"]!.GetValue<string>(), Action: difference)
                 : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
@@ -834,6 +875,8 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("control-drift", 2)]
     [InlineData("visibility-drift", 2)]
     [InlineData("options-drift", 2)]
+    [InlineData("postback-drift", 2)]
+    [InlineData("query-drift", 2)]
     public void Snapshot_omits_only_verified_column_seeds(string scenario, int remaining)
     {
         using var source = JsonDocument.Parse("""{"configColumns":[{"id":"119","configTableId":"103","columnName":"original_id","isVirtualColumn":0}]}""");
@@ -847,6 +890,8 @@ public sealed partial class YzpCutoverWriteTests
             ["columnName"] = scenario == "renamed" ? "unreviewed_id" : "new_id", ["isVirtualColumn"] = scenario == "virtual" ? 1 : 0,
             ["linkConfigPageId"] = scenario == "link-drift" ? "106" : "105",
             ["controlKind"] = scenario == "control-drift" ? "Text" : null,
+            ["isAutoPostBack"] = scenario == "postback-drift" ? 1 : 0,
+            ["isAutoPostBackQuery"] = scenario == "query-drift" ? 1 : 0,
             ["visibleConditionSha256"] = scenario == "visibility-drift" ? YzpCutoverDataCommand.ButtonSettingDigest("synthetic-drift") : null,
             ["controlDetailSha256"] = scenario == "options-drift" ? YzpCutoverDataCommand.ButtonSettingDigest("synthetic-drift") : null,
         };
@@ -885,6 +930,29 @@ public sealed partial class YzpCutoverWriteTests
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], []);
         Assert.Equal(restored, JsonElement.DeepEquals(JsonSerializer.SerializeToElement(live), source.RootElement));
         if (!restored) Assert.Equal(page, actual["linkConfigPageId"]);
+    }
+
+    /// <summary>已经写定的原目录联动可还原为审核旧值，现场修改的开关仍进入快照复核。</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void Snapshot_restores_only_confirmed_column_postback_query(int current, bool restored)
+    {
+        using var source = JsonDocument.Parse("""
+            {"configColumns":[{"id":"119","configTableId":"103","columnName":"target_id","isAutoPostBackQuery":0}]}
+            """);
+        var actual = new Dictionary<string, object?>
+        {
+            ["id"] = "119", ["configTableId"] = "103", ["columnName"] = "target_id", ["isAutoPostBackQuery"] = current,
+        };
+        var live = new Dictionary<string, object> { ["configColumns"] = new List<Dictionary<string, object?>> { actual } };
+        var binding = new PickerBinding(new("config_column", 119, new()
+        {
+            ["config_table_id"] = 103L, ["column_name"] = "target_id", ["is_auto_post_back_query"] = 1,
+        }), new() { ["is_auto_post_back_query"] = 0 });
+        YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], []);
+        Assert.Equal(restored, JsonElement.DeepEquals(JsonSerializer.SerializeToElement(live), source.RootElement));
+        if (!restored) Assert.Equal(current, actual["isAutoPostBackQuery"]);
     }
 
     /// <summary>幂等重跑只还原审核过的选档列及确实新增的种子，现场规则变更仍进入快照比较。</summary>

@@ -75,6 +75,8 @@ internal sealed partial class YzpCutoverMySqlTarget
                 StringValue(row.GetValueOrDefault("isVirtualColumn")) == StringValue(seed.Values.GetValueOrDefault("is_virtual_column")) &&
                 StringValue(row.GetValueOrDefault("linkConfigPageId")) == StringValue(seed.Values.GetValueOrDefault("link_config_page_id")) &&
                 (StringValue(row.GetValueOrDefault("controlKind")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("control_kind")) ?? "") &&
+                (StringValue(row.GetValueOrDefault("isAutoPostBack")) ?? "0") == (StringValue(seed.Values.GetValueOrDefault("is_auto_post_back")) ?? "0") &&
+                (StringValue(row.GetValueOrDefault("isAutoPostBackQuery")) ?? "0") == (StringValue(seed.Values.GetValueOrDefault("is_auto_post_back_query")) ?? "0") &&
                 Equals(row.GetValueOrDefault("visibleConditionSha256"),
                     YzpCutoverDataCommand.ColumnVisibilityDigest(StringValue(seed.Values.GetValueOrDefault("visible_condition")))) &&
                 Equals(row.GetValueOrDefault("controlDetailSha256"),
@@ -89,6 +91,8 @@ internal sealed partial class YzpCutoverMySqlTarget
                     Equals(row.GetValueOrDefault("columnName"), StringValue(bound.Values.GetValueOrDefault("column_name"))))
                 {
                     Restore(row, old, bound, "linkConfigPageId", "link_config_page_id");
+                    Restore(row, old, bound, "isAutoPostBack", "is_auto_post_back");
+                    Restore(row, old, bound, "isAutoPostBackQuery", "is_auto_post_back_query");
                     Restore(row, old, bound, "controlDetailSha256", "control_detail", YzpCutoverDataCommand.ButtonSettingDigest);
                     Restore(row, old, bound, "relationControlDetailSha256", "control_detail", YzpCutoverDataCommand.RelationControlDigest);
                 }

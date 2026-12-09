@@ -78,7 +78,7 @@ internal static class YzpCutoverDataCommand
             "id yz_project_id config_first_menu_id parent_config_second_menu_id name sort_no icon_name config_table_id config_page_id config_custom_page_id navigate_url is_show_count visible_scheme " + Audit,
             ProjectScope + " OR CAST(t.config_first_menu_id AS BINARY) IN (" + Roots + ")"),
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table is_view is_rongyu", ProjectScope),
-        new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id control_kind visible_condition control_detail",
+        new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id control_kind visible_condition control_detail is_auto_post_back is_auto_post_back_query",
             "CAST(t.config_table_id AS BINARY) IN (" + Tables + ")"),
         StandardPages,
         PageFields,
