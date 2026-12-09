@@ -443,6 +443,7 @@
 <script>
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import { isBlankValue, parseJsonWithExactNumbers } from "@/common/yzp_runtime/buttonVisibleRule";
+import { readWorkbenchIdentity } from "@/common/menuWorkbench";
 
 const CASCADE_TREE = 'CascadeTree'
 const LIST = 'List'
@@ -610,6 +611,8 @@ export default {
 				linkConfigPageId: ''
 			},
 			lastFetchedConfigColumnId: '',
+			lastFetchedColumnIdentity: '',
+			columnMetadataRead: 0,
 			configTableOptions: [{
 				id: '',
 				name: '--',
@@ -654,6 +657,11 @@ export default {
 		}
 	},
 	computed: {
+		// 复用详情组件时，旧字段回显不会参与新字段的控件类型、标题或明细。
+		currentColumnMeta() {
+			return this.controlMetadataColumnId && this.controlMetadataColumnId === this.lastFetchedConfigColumnId &&
+				this.columnMetadataIdentity() === this.lastFetchedColumnIdentity ? this.fetchedColumnMeta : null
+		},
 		resolvedControlKind() {
 			if (this.controlKind) {
 				return this.controlKind
@@ -661,8 +669,8 @@ export default {
 			if (this.entity && this.entity.controlKind) {
 				return this.entity.controlKind
 			}
-			if (this.fetchedColumnMeta.controlKind) {
-				return this.fetchedColumnMeta.controlKind
+			if (this.currentColumnMeta?.controlKind) {
+				return this.currentColumnMeta.controlKind
 			}
 			return this.inferControlKind(this.entity && this.entity.controlDetail)
 		},
@@ -744,8 +752,8 @@ export default {
 			if (this.entity && this.entity.name) {
 				return this.entity.name
 			}
-			if (this.fetchedColumnMeta.name) {
-				return this.fetchedColumnMeta.name
+			if (this.currentColumnMeta?.name) {
+				return this.currentColumnMeta.name
 			}
 			return ''
 		},
@@ -781,7 +789,7 @@ export default {
 			immediate: true,
 			handler(configColumnId) {
 				this.ensureConfigColumnMeta(configColumnId)
-				if (this.isSelectPage) this.syncFromEntity()
+				this.syncFromEntity()
 			}
 		},
 		listOptionFieldsRequestKey: {
@@ -851,7 +859,13 @@ export default {
 			}
 		}
 	},
+	beforeUnmount() {
+		this.columnMetadataRead++
+	},
 	methods: {
+		columnMetadataIdentity() {
+			return readWorkbenchIdentity(key => uni.getStorageSync(key))
+		},
 		inferControlKind(controlDetail) {
 			if (!controlDetail) {
 				return ''
@@ -885,7 +899,9 @@ export default {
 		ensureConfigColumnMeta(configColumnId) {
 			if (configColumnId !== this.controlMetadataColumnId) return
 			if (!configColumnId) {
+				this.columnMetadataRead++
 				this.lastFetchedConfigColumnId = ''
+				this.lastFetchedColumnIdentity = ''
 				this.fetchedColumnMeta = {
 					controlKind: '',
 					columnName: '',
@@ -896,24 +912,23 @@ export default {
 				}
 				return
 			}
-			if (configColumnId === this.lastFetchedConfigColumnId && this.fetchedColumnMeta.controlKind) {
-				return
-			}
-			const that = this
+			const identity = this.columnMetadataIdentity()
+			if (this.lastFetchedColumnIdentity !== identity) this.lastFetchedConfigColumnId = ''
+			if (configColumnId === this.lastFetchedConfigColumnId && this.fetchedColumnMeta.controlKind) return
+			const request = ++this.columnMetadataRead
+			const current = () => this.columnMetadataRead === request && this.controlMetadataColumnId === configColumnId &&
+				this.columnMetadataIdentity() === identity
 			yzp.request({
 				url: CONFIG_COLUMN_DETAIL_URL,
 				method: 'POST',
 				data: { id: configColumnId },
 				sendSessionId: true,
-				success(res) {
-					if (res.code !== 200 || !res.data) {
-						return
-					}
-					if (that.controlMetadataColumnId !== configColumnId) {
-						return
-					}
-					that.lastFetchedConfigColumnId = configColumnId
-					that.fetchedColumnMeta = {
+				isCurrent: current,
+				success: res => {
+					if (!current() || res.code !== 200 || !res.data) return
+					this.lastFetchedConfigColumnId = configColumnId
+					this.lastFetchedColumnIdentity = identity
+					this.fetchedColumnMeta = {
 						controlKind: res.data.controlKind || '',
 						columnName: res.data.columnName || '',
 						columnType: res.data.columnType || '',
@@ -921,10 +936,8 @@ export default {
 						controlDetail: res.data.controlDetail || '',
 						linkConfigPageId: res.data.linkConfigPageId || ''
 					}
-					// 同控件类型换字段时，类型监听不会触发，依然要读回当前继承定义。
-					if (that.isCascadeTree || that.isListControl || that.isSelectPage) {
-						that.syncFromEntity()
-					}
+					// 同控件类型换字段时也刷新继承明细，用户已有的页面覆盖优先。
+					this.syncFromEntity()
 				}
 			})
 		},
@@ -1066,8 +1079,9 @@ export default {
 		},
 		syncFromEntity() {
 			const controlDetail = (this.entity && this.entity.controlDetail) || ''
-			const resolvedFileLibraryControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
-			const resolvedImageUploadControlDetail = controlDetail || this.fetchedColumnMeta.controlDetail || ''
+			const metadata = this.currentColumnMeta
+			const inherited = metadata?.controlKind === this.resolvedControlKind ? metadata.controlDetail : ''
+			const resolvedUploadDetail = controlDetail || inherited
 			if (!this.isCascadeTree && !this.isListControl && !this.isSelectPage && !this.isFileLibrary && !this.isImageUploadControl) {
 				if (controlDetail === this.plainControlDetail) {
 					return
@@ -1081,7 +1095,7 @@ export default {
 			}
 			if (this.isImageUploadControl) {
 				if (this.isMultiImage) {
-					const nextForm = this.parseMultiImageForm(resolvedImageUploadControlDetail)
+					const nextForm = this.parseMultiImageForm(resolvedUploadDetail)
 					const nextSerialized = this.serializeMultiImageFormForCompare(nextForm)
 					const currentSerialized = this.serializeMultiImageFormForCompare(this.multiImageForm)
 					if (nextSerialized === currentSerialized) {
@@ -1094,7 +1108,7 @@ export default {
 					})
 					return
 				}
-				const nextForm = this.parseImageUploadForm(resolvedImageUploadControlDetail)
+				const nextForm = this.parseImageUploadForm(resolvedUploadDetail)
 				const nextSerialized = this.serializeImageUploadFormForCompare(nextForm)
 				const currentSerialized = this.serializeImageUploadFormForCompare(this.imageUploadForm)
 				if (nextSerialized === currentSerialized) {
@@ -1108,7 +1122,7 @@ export default {
 				return
 			}
 			if (this.isFileLibrary) {
-				const nextForm = this.parseFileLibraryForm(resolvedFileLibraryControlDetail)
+				const nextForm = this.parseFileLibraryForm(resolvedUploadDetail)
 				const nextSerialized = this.serializeFileLibraryFormForCompare(nextForm)
 				const currentSerialized = this.serializeFileLibraryFormForCompare(this.fileLibraryForm)
 				if (nextSerialized === currentSerialized) {
@@ -1151,9 +1165,7 @@ export default {
 				return
 			}
 
-			const inheritedCascade = this.resolvedConfigColumnId === this.lastFetchedConfigColumnId
-				? this.fetchedColumnMeta.controlDetail : ''
-			const nextForm = this.parseCascadeForm(controlDetail || inheritedCascade)
+			const nextForm = this.parseCascadeForm(controlDetail || inherited)
 			const nextSerialized = this.serializeCascadeFormForCompare(nextForm)
 			const currentSerialized = this.serializeCascadeFormForCompare(this.cascadeForm)
 			if (nextSerialized === currentSerialized) {
@@ -1168,7 +1180,7 @@ export default {
 		// 候选请求与表单使用同一目标声明；读取目标不依赖候选回执。
 		readListTarget(controlDetail) {
 			const page = readRelationDefinition(controlDetail)
-			const inherited = this.lastFetchedConfigColumnId === this.resolvedConfigColumnId ? this.fetchedColumnMeta.controlDetail : ''
+			const inherited = this.resolvedConfigColumnId ? this.currentColumnMeta?.controlDetail : ''
 			const base = readRelationDefinition(inherited)
 			return { page, base, tableId: page.tableId || base.tableId || '',
 				table: page.table || (page.tableId ? '' : base.table) || '' }
@@ -1213,8 +1225,8 @@ export default {
 			const form = createDefaultSelectPageForm()
 			const page = readRelationDefinition(controlDetail)
 			// 回执必须对应当前字段和类型。编辑表字段时只取旧关联，不继承该记录之前的明细。
-			const metadata = this.controlMetadataColumnId === this.lastFetchedConfigColumnId &&
-				this.resolvedControlKind === this.fetchedColumnMeta.controlKind ? this.fetchedColumnMeta : null
+			const current = this.currentColumnMeta
+			const metadata = this.resolvedControlKind === current?.controlKind ? current : null
 			const inherited = this.resolvedConfigColumnId && metadata ? readRelationDefinition(metadata.controlDetail) : {}
 			for (const key of Object.keys(form)) {
 				const value = [page[key], inherited[key]].find(item =>

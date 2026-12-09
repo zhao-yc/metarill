@@ -7,18 +7,22 @@ const source = await readFile(new URL('../components/yzp-control-detail-editor/y
 const ruleSource = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
 const ruleScript = ruleSource.replace(/^import .*$/m, '').replace(/export\s*\{([\s\S]*?)\}/, 'globalThis.ruleExports = {$1}')
 const { isBlankValue, parseJsonWithExactNumbers } = vm.runInNewContext(ruleScript)
+const identitySource = await readFile(new URL('../common/menuWorkbench.js', import.meta.url), 'utf8')
+const { readWorkbenchIdentity } = await import('data:text/javascript;base64,' + Buffer.from(identitySource).toString('base64'))
 
 /** 执行真实组件方法与 computed，仅替换 uni 宿主和 HTTP 回调，不另造字段继承实现。 */
 function fixture() {
 	const requests = []
-	const context = { isBlankValue, parseJsonWithExactNumbers, yzp: { request: options => requests.push(options) } }
+	const storage = new Map([['loginStateId', '当前登录'], ['sysParams', { yzProjectId: '101' }]])
+	const context = { isBlankValue, parseJsonWithExactNumbers, readWorkbenchIdentity,
+		uni: { getStorageSync: key => storage.get(key) }, yzp: { request: options => requests.push(options) } }
 	const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/gm, '').replace('export default', 'globalThis.options=')
 	vm.runInNewContext(script, context)
 	const options = context.options
 	const state = { ...options.data(), entity: { configColumnId: '字段甲', controlDetail: '' }, controlKind: '', columnName: '', columnType: '', $nextTick: callback => callback() }
 	for (const [name, method] of Object.entries(options.methods)) state[name] = method.bind(state)
 	for (const [name, getter] of Object.entries(options.computed)) Object.defineProperty(state, name, { get: () => getter.call(state) })
-	return { state, requests, options }
+	return { state, requests, options, storage }
 }
 
 test('字段继承使用专用认证接口和明确 id，不放宽标准页面父范围', () => {
@@ -72,7 +76,9 @@ test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧�
 	state.listForm.optionDetailField = 'alias'
 	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '', optionDetailField: 'alias' })
 	state.entity.configColumnId = '字段乙'
-	state.listForm.tableId = '400'
+	// 新字段先收到自己的控件类型和字典，再按新目标读取辅助字段。
+	state.ensureConfigColumnMeta('字段乙')
+	requests.at(-1).success({ code: 200, data: { controlKind: 'List', controlDetail: '{"tableId":"400"}' } })
 	state.loadListOptionFields(state.listOptionFieldsRequestKey)
 	const active = requests.at(-1)
 	pending.success({ code: 200, data: { supported: true, fields: [{ value: 'alias', text: '旧字段' }] } })
@@ -475,6 +481,71 @@ test('迟到及失败响应不污染新字段，显式控件类型继续使用�
 	delete state.entity.controlKind
 	state.ensureConfigColumnMeta('')
 	assert.equal(state.fetchedColumnMeta.controlDetail, '')
+})
+
+for (const [kind, form, key, first, second, saved] of [
+	['FileLibrary', 'fileLibraryForm', 'maxCount', 3, 4, 7],
+	['Image', 'imageUploadForm', 'cropImages', false, true, false],
+	['MultiImage', 'multiImageForm', 'limit', 2, 5, 8]
+]) {
+	test(`同类 ${kind} 字段更换时按各自明细回显，页面覆盖保留`, () => {
+		const { state, requests, options } = fixture()
+		const events = []
+		state.$emit = (...args) => events.push(args)
+		function respond(index, name, value) {
+			requests[index].success({ code: 200, data: { controlKind: kind, name, controlDetail: JSON.stringify({ [key]: value }) } })
+		}
+
+		state.ensureConfigColumnMeta('字段甲')
+		respond(0, '字段甲', first)
+		assert.equal(state[form][key], first)
+
+		state.entity = { configColumnId: '字段乙', controlDetail: '' }
+		options.watch.controlMetadataColumnId.handler.call(state, '字段乙')
+		assert.equal(state.resolvedFieldTitle, '')
+		assert.notEqual(state.resolvedControlKind, kind)
+		respond(1, '字段乙', second)
+		assert.equal(state[form][key], second)
+
+		state.entity = { configColumnId: '字段丙', controlDetail: JSON.stringify({ [key]: saved }) }
+		options.watch.controlMetadataColumnId.handler.call(state, '字段丙')
+		respond(2, '字段丙', second)
+		assert.equal(state[form][key], saved)
+		assert.equal(state.entity.controlDetail, JSON.stringify({ [key]: saved }))
+		assert.deepEqual(events, [])
+	})
+}
+
+test('继承回执绑定字段请求和当前工作区，同 ID 的迟到回执不会替换明细', () => {
+	const { state, requests, storage } = fixture()
+	const respond = (index, name) => requests[index].success({
+		code: 200, data: { controlKind: 'FileLibrary', name, controlDetail: '{"maxCount":3}' }
+	})
+
+	state.ensureConfigColumnMeta('字段甲')
+	state.entity.configColumnId = '字段乙'
+	state.ensureConfigColumnMeta('字段乙')
+	state.entity.configColumnId = '字段甲'
+	state.ensureConfigColumnMeta('字段甲')
+	respond(2, '当前字段')
+	respond(0, '首次请求的旧字段')
+	assert.equal(state.resolvedFieldTitle, '当前字段')
+
+	state.entity.configColumnId = '字段乙'
+	state.ensureConfigColumnMeta('字段乙')
+	storage.set('sysParams', { yzProjectId: '202' })
+	respond(3, '上一工作区的字段')
+	assert.equal(state.resolvedFieldTitle, '')
+	state.ensureConfigColumnMeta('字段乙')
+	respond(4, '当前工作区的字段')
+	assert.equal(state.resolvedFieldTitle, '当前工作区的字段')
+
+	storage.set('loginStateId', '另一登录')
+	state.ensureConfigColumnMeta('字段乙')
+	assert.equal(requests.length, 6)
+	assert.equal(state.resolvedFieldTitle, '')
+	respond(5, '重新登录的字段')
+	assert.equal(state.resolvedFieldTitle, '重新登录的字段')
 })
 
 test('单选和多选择页使用同一专用候选接口并显式绑定类型，迟到结果不能混用', () => {
