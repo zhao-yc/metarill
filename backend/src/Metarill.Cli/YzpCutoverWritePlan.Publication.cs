@@ -316,18 +316,49 @@ internal sealed partial class YzpCutoverWritePlan
             }
         }
 
-        // 只比较页面和物理字段绑定都保留的控件规则，已审核的选择器重新绑列走各自校验。
+        // 先核对留用字段的绑定。列 ID 重建须能证明同一实体、列名及物理属性。
         void CompareRetainedPageFieldRules()
         {
             if (!source.TryGetProperty("configPageColumns", out _)) return;
             var fields = catalog.ConfigPageColumns.ToDictionary(field => field.Id, StringComparer.Ordinal);
+            var oldColumns = source.TryGetProperty("configColumns", out _) ? LegacyColumns(source) : null;
+            var columns = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
+            var pickerFields = (picker ?? []).Where(binding => binding.Target.Table == "config_page_column" &&
+                binding.Legacy.ContainsKey("config_column_id"))
+                .ToDictionary(binding => binding.Target.Id.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal);
             foreach (var (id, old) in LegacyPageFields(source))
             {
-                if (!fields.TryGetValue(id, out var field) || field.ConfigPageId != Text(old, "configPageId") ||
-                    field.ConfigColumnId != Text(old, "configColumnId") || !oldPages.TryGetValue(field.ConfigPageId, out var oldPage) ||
-                    !releasedPages.TryGetValue(field.ConfigPageId, out var page) || page.YzProjectId != plan.YzProjectId ||
-                    page.ConfigTableId != Text(oldPage, "configTableId") || page.YzAdminTypeId != owners[page.Id].YzAdminTypeId)
+                if (!fields.TryGetValue(id, out var field) || Text(old, "configPageId") is not { } oldPageId ||
+                    !oldPages.TryGetValue(oldPageId, out var oldPage) || !releasedPages.TryGetValue(oldPageId, out var page) ||
+                    page.YzProjectId != plan.YzProjectId || page.YzAdminTypeId != owners[page.Id].YzAdminTypeId)
                     continue;
+                var oldColumnId = Text(old, "configColumnId");
+                if (field.ConfigPageId != oldPageId)
+                {
+                    BindingChanged("config_page_id");
+                    continue;
+                }
+                if (pickerFields.TryGetValue(id, out var confirmedPicker))
+                {
+                    if (!Equals(confirmedPicker.Target.Values["config_page_id"], oldPageId) ||
+                        !Equals(confirmedPicker.Legacy["config_column_id"], oldColumnId) ||
+                        !Equals(confirmedPicker.Target.Values["config_column_id"], field.ConfigColumnId))
+                        BindingChanged("config_column_id");
+                    continue;
+                }
+                if (page.ConfigTableId != Text(oldPage, "configTableId")) continue;
+
+                if (oldColumnId != field.ConfigColumnId)
+                {
+                    // 已发布的同列重建沿原配置接管，具体表单改动仍按其发布规则处理。
+                    if (oldColumns is null || !SameColumnIdentity(checkStorageMode: true)) BindingChanged("config_column_id");
+                    continue;
+                }
+                if (oldColumns is not null && !SameColumnIdentity(checkStorageMode: false))
+                {
+                    BindingChanged("config_column_id");
+                    continue;
+                }
 
                 CompareDefault("initValue", "init_value");
                 CompareDefault("queryDefaultValue", "query_default_value");
@@ -360,6 +391,16 @@ internal sealed partial class YzpCutoverWritePlan
 
                 void Changed(string column) => issues.Add(new("page-field", id, "legacy-page-field-rule-changed",
                     OriginalParentId: field.ConfigPageId, OriginalTargetId: field.ConfigColumnId, Action: column));
+
+                void BindingChanged(string column) => issues.Add(new("page-field", id, "legacy-page-field-binding-changed",
+                    OriginalParentId: oldPageId, OriginalTargetId: oldColumnId, Action: column));
+
+                bool SameColumnIdentity(bool checkStorageMode) => oldColumnId is not null &&
+                    oldColumns!.TryGetValue(oldColumnId, out var original) && columns.TryGetValue(field.ConfigColumnId, out var target) &&
+                    Text(original, "configTableId") == page.ConfigTableId && target.ConfigTableId == page.ConfigTableId &&
+                    Text(original, "columnName") == target.ColumnName && (!checkStorageMode ||
+                        original.TryGetProperty("isVirtualColumn", out var isVirtual) &&
+                        isVirtual.ToString() == target.IsVirtualColumn.ToString(CultureInfo.InvariantCulture));
             }
         }
 

@@ -261,6 +261,81 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
+    [Theory]
+    [InlineData("same-column-alias", null)]
+    [InlineData("same-column-id", null)]
+    [InlineData("different-page", "config_page_id")]
+    [InlineData("different-column", "config_column_id")]
+    [InlineData("different-table", "config_column_id")]
+    [InlineData("physical-to-virtual", "config_column_id")]
+    [InlineData("same-id-different-name", "config_column_id")]
+    [InlineData("missing-column-proof", "config_column_id")]
+    public void Publication_verifies_retained_page_field_bindings(string scenario, string? difference)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119"}""")!;
+        var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
+        var field = oldField.DeepClone();
+        var column = oldColumn.DeepClone();
+        source["configPageColumns"] = new JsonArray(oldField);
+        if (scenario != "missing-column-proof") source["configColumns"] = new JsonArray(oldColumn);
+        published["configPageColumns"] = new JsonArray(field);
+        published["configColumns"] = new JsonArray(column);
+        if (scenario is not ("same-column-id" or "same-id-different-name" or "different-page"))
+        {
+            column["id"] = "128";
+            field["configColumnId"] = "128";
+        }
+        switch (scenario)
+        {
+            case "different-page": field["configPageId"] = "104"; break;
+            case "different-column" or "same-id-different-name": column["columnName"] = "different_id"; break;
+            case "different-table": column["configTableId"] = "122"; break;
+            case "physical-to-virtual": column["isVirtualColumn"] = 1; break;
+        }
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (difference is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
+            OriginalParentId: "105", OriginalTargetId: "119", Action: difference), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
+    /// <summary>幂等重跑只排除同一项目接管所建的准确字段种子，其他字段仍受快照核对。</summary>
+    [Theory]
+    [InlineData("reviewed", 1)]
+    [InlineData("renamed", 2)]
+    [InlineData("other-table", 2)]
+    [InlineData("virtual", 2)]
+    public void Snapshot_omits_only_verified_column_seeds(string scenario, int remaining)
+    {
+        using var source = JsonDocument.Parse("""{"configColumns":[{"id":"119","configTableId":"103","columnName":"original_id","isVirtualColumn":0}]}""");
+        var existing = new Dictionary<string, object?>
+        {
+            ["id"] = "119", ["configTableId"] = "103", ["columnName"] = "original_id", ["isVirtualColumn"] = 0,
+        };
+        var seed = new Dictionary<string, object?>
+        {
+            ["id"] = "128", ["configTableId"] = scenario == "other-table" ? "122" : "103",
+            ["columnName"] = scenario == "renamed" ? "unreviewed_id" : "new_id", ["isVirtualColumn"] = scenario == "virtual" ? 1 : 0,
+        };
+        var columns = new List<Dictionary<string, object?>> { existing, seed };
+        var live = new Dictionary<string, object> { ["configColumns"] = columns };
+        Row[] seeds = [new("config_column", 128, new() { ["config_table_id"] = 103L, ["column_name"] = "new_id", ["is_virtual_column"] = 0 })];
+        YzpCutoverMySqlTarget.RestorePageFieldSnapshotProjection(live, source.RootElement, [], seeds);
+        Assert.Equal(remaining, columns.Count);
+        Assert.Same(existing, columns[0]);
+    }
+
     /// <summary>幂等重跑只还原审核过的选档列及确实新增的种子，现场规则变更仍进入快照比较。</summary>
     [Theory]
     [InlineData("installed")]

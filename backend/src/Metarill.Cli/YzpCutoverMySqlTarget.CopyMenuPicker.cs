@@ -58,14 +58,25 @@ internal sealed partial class YzpCutoverMySqlTarget
         }
     }
 
-    /// <summary>保留字段规则的现场变更检查，只还原本次确认的绑定列，并排除完全匹配的新增种子。</summary>
+    /// <summary>只还原本次确认的绑定列，并排除经核验的新增表字段和页面字段种子。</summary>
     internal static void RestorePageFieldSnapshotProjection(Dictionary<string, object> live, JsonElement source,
         IReadOnlyList<PickerBinding> picker, IEnumerable<Row> seeds)
     {
+        var installedSeeds = seeds.ToArray();
+        if (source.TryGetProperty("configColumns", out _))
+        {
+            var originalColumns = LegacyColumns(source);
+            var seededColumns = installedSeeds.Where(row => row.Table == "config_column").ToDictionary(row => Text(row.Id));
+            var columns = (List<Dictionary<string, object?>>)live["configColumns"];
+            columns.RemoveAll(row => row["id"] is string id && !originalColumns.ContainsKey(id) && seededColumns.TryGetValue(id, out var seed) &&
+                Equals(row.GetValueOrDefault("configTableId"), StringValue(seed.Values.GetValueOrDefault("config_table_id"))) &&
+                Equals(row.GetValueOrDefault("columnName"), StringValue(seed.Values.GetValueOrDefault("column_name"))) &&
+                StringValue(row.GetValueOrDefault("isVirtualColumn")) == StringValue(seed.Values.GetValueOrDefault("is_virtual_column")));
+        }
         if (!source.TryGetProperty("configPageColumns", out _)) return;
         var original = LegacyPageFields(source);
         var fields = (List<Dictionary<string, object?>>)live["configPageColumns"];
-        var seeded = seeds.Where(row => row.Table == "config_page_column").ToDictionary(row => Text(row.Id));
+        var seeded = installedSeeds.Where(row => row.Table == "config_page_column").ToDictionary(row => Text(row.Id));
         fields.RemoveAll(row => row["id"] is string id && !original.ContainsKey(id) && seeded.TryGetValue(id, out var seed) &&
             MatchesSeed(row, seed));
         var rebound = picker.Select(binding => binding.Target).Where(row => row.Table == "config_page_column")

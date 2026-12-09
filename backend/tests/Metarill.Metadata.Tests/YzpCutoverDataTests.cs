@@ -77,9 +77,9 @@ public sealed class YzpCutoverDataTests
 
     /// <summary>导出固定项目字段与原权限制品，补充授权表仅在原宿主实际启用时读取。</summary>
     [Theory]
-    [InlineData(false, false, 11)]
-    [InlineData(false, true, 12)]
-    [InlineData(true, false, 12)]
+    [InlineData(false, false, 12)]
+    [InlineData(false, true, 13)]
+    [InlineData(true, false, 13)]
     public void Projects_and_roles_are_bound_without_selecting_account_data(bool supplemental, bool child, int count)
     {
         var queries = YzpCutoverDataCommand.Queries(new(supplemental, child, true));
@@ -115,6 +115,25 @@ public sealed class YzpCutoverDataTests
         Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND CAST(yz_project_id AS BINARY) = CAST(@project AS BINARY)",
             queries.Single(query => query.Property == "yzRolePermissions").Sql);
         Assert.Equal(supplemental || child, queries.Any(query => query.Table == "yz_role_page_grant"));
+    }
+
+    /// <summary>从项目的活动父表采集列身份，兼容原文本 ID 和改型后的 BIGINT。</summary>
+    [Fact]
+    public async Task Column_capture_keeps_only_identity_and_storage_kind()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configColumns");
+        Assert.Contains("CAST(t.config_table_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_table", query.Sql);
+        Assert.Equal(new[] { "id", "config_table_id", "column_name", "is_virtual_column" }, query.Fields);
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, "9007199254740995", "related_id", (byte)0);
+        table.Rows.Add(9007199254740993L, 9007199254740995L, "related_id", false);
+        await using var reader = table.CreateDataReader();
+        var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
+        Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
+        Assert.Equal("9007199254740993", rows[0]["id"]);
+        Assert.Equal("9007199254740995", rows[0]["configTableId"]);
+        Assert.Equal(0, rows[0]["isVirtualColumn"]);
     }
 
     /// <summary>从实际页归属读取字段，只保留初始值和筛选默认值的摘要及完整标识。</summary>

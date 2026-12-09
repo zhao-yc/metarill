@@ -330,6 +330,7 @@ internal sealed partial class YzpCutoverWritePlan
 
     internal static IReadOnlyDictionary<string, JsonElement> LegacyPages(JsonElement source) => Index(source, "configPages");
     internal static IReadOnlyDictionary<string, JsonElement> LegacyPageFields(JsonElement source) => Index(source, "configPageColumns");
+    internal static IReadOnlyDictionary<string, JsonElement> LegacyColumns(JsonElement source) => Index(source, "configColumns");
 
     internal static int? LegacyPageActionValue(JsonElement page, string key)
     {
