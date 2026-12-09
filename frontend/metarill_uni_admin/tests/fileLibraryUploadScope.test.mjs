@@ -375,6 +375,89 @@ for (const kind of ['文件', '文件夹']) {
  })
 }
 
+for (const target of ['9007199254741971', '']) {
+ test(`文件移动后已选附件可定位到${target ? '新目录' : '根目录'}，旧解析不能恢复旧位置`, async () => {
+  const f = fixture()
+  try {
+   const fileId = '9007199254741980'
+   const oldFolder = '9007199254741970'
+   const item = { fileId, name: '已选附件.pdf', folderId: oldFolder }
+   f.state.openManagerDialog()
+   f.state.folders = [{ id: oldFolder, name: '原目录' }, { id: '9007199254741971', name: '新目录' }]
+   f.state.dialogFiles = [item, { fileId: '93', name: '其它附件.pdf', folderId: oldFolder }]
+   f.state.resolveDialogFiles()
+   const stale = f.calls('resolve').at(-1)
+   f.state.chooseMoveTarget(item)
+   f.state.selectMoveTarget(target)
+   f.state.confirmMoveTarget()
+   f.respond(f.calls('move').at(-1), '移动成功')
+   await tick()
+   assert.equal(f.state.dialogFiles[0].folderId, target)
+   assert.equal(f.state.dialogFiles[1].folderId, oldFolder)
+   const current = f.calls('resolve').at(-1)
+   assert.notEqual(current, stale)
+   stale.success({ code: 200, data: [{ fileId, folderId: oldFolder, url: '/old' }] })
+   f.respond(current, [{ fileId, folderId: target || null, url: '/current' }])
+   await tick()
+   assert.equal(f.state.dialogFiles[0].folderId, target)
+   f.state.locateDialogFileFolder(f.state.dialogFiles[0])
+   assert.equal(f.calls('list').at(-1).data.folderId, target)
+   assert.equal(f.events.length, 0)
+  } finally { f.app.unmount() }
+ })
+}
+
+for (const finalFolder of ['49', '47']) {
+ test(`两次移动回执乱序时按实际目录定位已选附件（${finalFolder}）`, async () => {
+  const f = fixture()
+  try {
+   f.state.openManagerDialog()
+   const item = { fileId: '91', name: '已选附件.pdf', folderId: '47' }
+   f.state.dialogFiles = [item]
+   for (const folderId of ['48', finalFolder]) {
+    f.state.chooseMoveTarget(item)
+    f.state.selectMoveTarget(folderId)
+    f.state.confirmMoveTarget()
+   }
+   const [older, newer] = f.calls('move')
+   f.respond(newer, '移动成功')
+   await tick()
+   assert.equal(f.state.dialogFiles[0].folderId, finalFolder)
+   const superseded = f.calls('resolve').at(-1)
+   f.respond(older, '移动成功')
+   await tick()
+   assert.equal(f.state.dialogFiles[0].folderId, finalFolder)
+   const current = f.calls('resolve').at(-1)
+   assert.notEqual(current, superseded)
+   f.respond(current, [{ fileId: '91', folderId: finalFolder, url: '/current' }])
+   superseded.success({ code: 200, data: [{ fileId: '91', folderId: '47', url: '/old' }] })
+   await tick()
+   assert.equal(f.state.dialogFiles[0].folderId, finalFolder)
+   assert.equal(f.events.length, 0)
+  } finally { f.app.unmount() }
+ })
+}
+
+test('重新解析已选附件时，明确的空目录表示已移动到根目录', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.dialogFiles = [
+   { fileId: '91', name: '根目录附件.pdf', folderId: '47' },
+   { fileId: '92', name: '原目录附件.pdf', folderId: '47' }
+  ]
+  f.state.resolveDialogFiles()
+  f.respond(f.calls('resolve').at(-1), [
+   { fileId: '91', folderId: null, url: '/first' },
+   { fileId: '92', url: '/second' }
+  ])
+  await tick()
+  assert.equal(f.state.dialogFiles[0].folderId, '')
+  assert.equal(f.state.dialogFiles[1].folderId, '47')
+  assert.equal(f.events.length, 0)
+ } finally { f.app.unmount() }
+})
+
 test('当前删除拒绝仍保留后端业务提示和目录', async () => {
  const f = fixture()
  try {

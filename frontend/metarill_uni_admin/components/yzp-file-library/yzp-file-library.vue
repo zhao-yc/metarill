@@ -500,6 +500,7 @@ export default {
       folderNameDialogFolderId: '',
       folderNameDialogFileId: '',
       moveDialogVisible: false,
+      fileMoveTickets: new Map(),
       movingFile: null,
       movingFolder: null,
       moveTargetFolderId: '',
@@ -905,7 +906,8 @@ export default {
         previewUrl: file.previewUrl || '',
         mode: resolved.mode || '',
         mimeType: resolved.mimeType || file.mimeType,
-        folderId: resolved.folderId || file.folderId || ''
+        // 明确的 null 表示根目录，旧回执省略目录时才沿用当前值。
+        folderId: resolved.folderId === undefined ? (file.folderId || '') : (resolved.folderId || '')
       })
       this.prepareImageThumbnail(merged, previewReady)
       return merged
@@ -1806,6 +1808,8 @@ export default {
      * 移动文件只改变展示目录，后端不会迁移云存储对象。
      */
     moveLibraryFile(fileId, targetFolderId, isCurrent) {
+      const ticket = Symbol()
+      this.fileMoveTickets.set(fileId, ticket)
       // 文件移动失败由原公共请求提示处理。
       return this.submitLibraryChange({
         url: '/admin/sys/file-library/move',
@@ -1815,8 +1819,16 @@ export default {
           targetFolderId: targetFolderId || ''
         }
       }, isCurrent, () => {
+        const selected = this.dialogFiles.find(file => file.fileId === fileId)
+        if (selected) {
+          // 最新移动的回执可立即更新弹窗定位，每次成功都复核服务端实际目录。
+          if (this.fileMoveTickets.get(fileId) === ticket) selected.folderId = targetFolderId || ''
+          this.resolveDialogFiles()
+        }
         this.loadFolders()
         this.loadLibraryFiles()
+      }).finally(() => {
+        if (this.fileMoveTickets.get(fileId) === ticket) this.fileMoveTickets.delete(fileId)
       })
     },
     /**
@@ -1910,6 +1922,7 @@ export default {
       this.foldersLoadError = ''
       this.rootDirectFolderFileCount = 0
       this.rootFolderFileCount = 0
+      this.fileMoveTickets.clear()
       this.resetFolderNameDialog()
       this.cancelMoveTarget()
     },
