@@ -96,6 +96,92 @@ test('菜单排序保存期间继续编辑，后续提交采用前一笔已写�
   assert.deepEqual(events.map(event => event[0]), ['onChange', 'onMenuConfigurationChanged', 'onChange', 'onMenuConfigurationChanged'])
 })
 
+test('工作台菜单排序只接受本次项目和后台的成功回执，原入口空回执保持兼容', async () => {
+  const calls = [], events = [], errors = []
+  let returns = 0, successes = 0
+  const uni = { getStorageSync: key => key === 'loginStateId' ? 'web-login-a' : null,
+    $emit: (...args) => events.push(args), navigateBack() { returns++ } }
+  const yzp = { request(options) { calls.push(options); return { abort() {} } },
+    showErrorModal: message => errors.push(message), showSuccessToast() { successes++ } }
+  const { instance: page, options } = await view('../pages/custom/config_columns_sort.vue', { ...menus, ...columns, uni, yzp })
+  page.getOpenerEventChannel = () => ({ emit: (...args) => events.push(args) })
+  const row = { id: '9007199254747998', name: '菜单一', sortNo: 3 }
+  const start = async scope => {
+    options.onLoad.call(page, { first_menu_id: root, ...scope })
+    calls.at(-1).success({ code: 200, data: [row] })
+    await new Promise(resolve => setImmediate(resolve))
+    page.list[0].sortNo = '10'
+  }
+  await start({ project_id: project, admin_type_id: admin })
+  for (const data of [null, { projectId: root, adminTypeId: admin }, { projectId: project, adminTypeId: root }]) {
+    const save = page.save()
+    calls.at(-1).success({ code: 200, data })
+    await save
+    assert.equal(page.list[0].previousSortNo, 3)
+    assert.equal(page.list[0].sortNo, '10')
+    assert.equal(returns, 0)
+    assert.equal(successes, 0)
+    assert.deepEqual(events, [])
+    assert.match(errors.at(-1), /无法核对菜单排序回执/)
+  }
+  const save = page.save()
+  calls.at(-1).success({ code: 200, data: { projectId: project, adminTypeId: admin } })
+  await save
+  assert.equal(page.list[0].previousSortNo, 10)
+  assert.equal(returns, 1)
+  assert.equal(successes, 1)
+  assert.deepEqual(events, [['onChange'], ['onMenuConfigurationChanged', { projectId: project, adminTypeId: admin }]])
+
+  await start({})
+  const legacy = page.save()
+  calls.at(-1).success({ code: 200, data: null })
+  await legacy
+  assert.equal(returns, 2)
+  assert.equal(successes, 2)
+  assert.deepEqual(events.at(-1), ['onChange'])
+})
+
+test('菜单排序回执已到达但旧页面被替换时不改动新工作台', async () => {
+  const calls = [], events = [], errors = []
+  let returns = 0, successes = 0
+  const uni = { getStorageSync: () => null, $emit: (...args) => events.push(args), navigateBack() { returns++ } }
+  const yzp = { request(options) { calls.push(options); return { abort() {} } },
+    showErrorModal: message => errors.push(message), showSuccessToast() { successes++ } }
+  const { instance: page, options } = await view('../pages/custom/config_columns_sort.vue', { ...menus, ...columns, uni, yzp })
+  page.getOpenerEventChannel = () => ({ emit: (...args) => events.push(args) })
+  const row = { id: '9007199254747998', name: '菜单一', sortNo: 3 }
+  const menu = { first_menu_id: root, project_id: project, admin_type_id: admin }
+  const openColumns = () => {
+    options.onLoad.call(page, { config_table_id: root })
+    calls.at(-1).success({ code: 200, data: [{ ...row, name: '配置表字段' }], map: { revision: 'a'.repeat(64) } })
+    calls.at(-1).complete()
+  }
+
+  options.onLoad.call(page, menu)
+  calls.at(-1).success({ code: 200, data: [row] })
+  openColumns()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.list[0].name, '配置表字段')
+
+  options.onLoad.call(page, menu)
+  calls.at(-1).success({ code: 200, data: [row] })
+  await new Promise(resolve => setImmediate(resolve))
+  page.list[0].sortNo = '10'
+  const save = page.save()
+  calls.at(-1).success({ code: 200, data: { projectId: project, adminTypeId: admin } })
+  openColumns()
+  page.list[0].sortNo = '20'
+  page.save()
+  await save
+  assert.equal(page.list[0].sortNo, '20')
+  assert.equal(page.list[0].previousSortNo, undefined)
+  assert.equal(page.savingSort, true)
+  assert.equal(returns, 0)
+  assert.equal(successes, 0)
+  assert.deepEqual(events, [])
+  assert.deepEqual(errors, [])
+})
+
 test('工作台打开原菜单排序，返回更新快照并保留一级菜单输入', async () => {
   const calls = [], nav = []
   const { instance: panel } = await view('../components/yzp-menu-workbench/yzp-menu-workbench.vue', {

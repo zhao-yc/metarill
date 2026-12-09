@@ -96,6 +96,7 @@ public sealed class MenuSortHttpTests
             var scoped = await Post(client, $"&action=save&projectId={fixture.PlatformProject}&adminTypeId={fixture.PlatformAdmin}",
                 fixture.Token, new[] { new { id = "9007199254740994", previousSortNo = 7, sortNo = "9" } });
             Assert.Equal(200, scoped.GetProperty("code").GetInt32());
+            Assert.Equal(fixture.PlatformProject, scoped.GetProperty("data").GetProperty("projectId").GetString());
             Assert.Equal(fixture.PlatformAdmin, scoped.GetProperty("data").GetProperty("adminTypeId").GetString());
             Assert.Equal(9, fixture.Row("config_menu", First)["sort_no"]);
         });

@@ -41,6 +41,7 @@
 			this._columnRequests?.close();
 			this._columnRequests = null;
 			this._menuSortLane?.invalidate();
+			this._menuSortLane = null;
 			this.firstMenuId = '';
 			this.list = [];
 			this.revision = '';
@@ -80,16 +81,28 @@
 		onUnload() {
 			this._columnRequests?.close();
 			this._menuSortLane?.invalidate();
+			this._menuSortLane = null;
 		},
 		methods: {
+			// 异步回执返回后再次确认原入口与登录范围，页面复用时不能写入新表单。
+			isCurrentMenuSort(lane) {
+				return lane === this._menuSortLane && this._readSortIdentity() === this._sortIdentity;
+			},
 			// 按一级菜单读取完整批次，记录原排序号以识别并发修改。
 			async loadMenuSort() {
+				const lane = this._menuSortLane;
 				try {
-					const result = await this._menuSortLane.run(menuSortQuery(this._menuSortScope, 'list'));
-					if (!result.current) return;
+					const result = await lane.run(menuSortQuery(this._menuSortScope, 'list'));
+					if (!result.current || !this.isCurrentMenuSort(lane)) return;
+					if (!Array.isArray(result.data)) {
+						yzp.showErrorModal('未取得有效的菜单排序列表，请重新打开。');
+						return;
+					}
 					this.list = result.data.map(item => ({ ...item, previousSortNo: item.sortNo }));
 					this.listLoaded = true;
-				} catch (error) { yzp.showErrorModal(error.message); }
+				} catch (error) {
+					if (this.isCurrentMenuSort(lane)) yzp.showErrorModal(error.message);
+				}
 			},
 			// 只提交改变的排序号。成功后通知来源页重载子表，保留一级菜单表单的输入。
 			async saveMenuSort() {
@@ -114,10 +127,17 @@
 					return;
 				}
 				const submitted = columnOrderPatchPayload(this.list);
+				const lane = this._menuSortLane;
+				const scope = this._menuSortScope;
 				this.savingSort = true;
 				try {
-					const result = await this._menuSortLane.run(menuSortQuery(this._menuSortScope, 'save'), changes);
-					if (!result.current) return;
+					const result = await lane.run(menuSortQuery(scope, 'save'), changes);
+					if (!result.current || !this.isCurrentMenuSort(lane)) return;
+					// 原入口允许成功空回执，显式工作台须核对本次项目和后台再刷新导航。
+					if (scope.projectId && (result.data?.projectId !== scope.projectId || result.data.adminTypeId !== scope.adminTypeId)) {
+						yzp.showErrorModal('无法核对菜单排序回执，当前编辑已保留。');
+						return;
+					}
 					const hasPendingEdits = metadataWorkbenchDraftChanged(submitted, columnOrderPatchPayload(this.list));
 					// 服务器保存请求值，更新下一次比较的旧值，保留用户这期间输入的新排序。
 					const savedSort = new Map(changes.map(change => [change.id, Number(change.sortNo)]));
@@ -126,11 +146,14 @@
 						if (sortNo !== undefined) item.previousSortNo = sortNo;
 					}
 					this.getOpenerEventChannel?.()?.emit('onChange');
-					if (result.data) uni.$emit('onMenuConfigurationChanged', result.data);
+					if (scope.projectId) uni.$emit('onMenuConfigurationChanged', result.data);
 					yzp.showSuccessToast();
 					if (!hasPendingEdits) uni.navigateBack();
-				} catch (error) { yzp.showErrorModal(error.message); }
-				finally { this.savingSort = false; }
+				} catch (error) {
+					if (this.isCurrentMenuSort(lane)) yzp.showErrorModal(error.message);
+				} finally {
+					if (lane === this._menuSortLane) this.savingSort = false;
+				}
 			},
 			// 两种排序都防止重复提交，列排序仍按原接口传入完整列定义。
 			save() {
