@@ -79,6 +79,34 @@ public sealed partial class FixedConfigurationAdminNameTests
         }
     }
 
+    /// <summary>生成的表和页面列表复用管理端原筛选位置、控件和值类型。</summary>
+    [Theory]
+    [InlineData(TablePage, "<uni-easyinput", "yzAdminTypeName")]
+    [InlineData(RootPage, "<zxz-uni-data-select", "yzAdminTypeId")]
+    public void Regenerated_configuration_list_preserves_admin_filter(string id, string component, string key)
+    {
+        var model = GenerationModel.Create(Catalog(), "Example.ConfigurationAdminFilter");
+        var table = model.Tables.Single(item => item.Pages.Any(page => page.Source.Id == id));
+        var page = table.Pages.Single(item => item.Source.Id == id);
+        var relative = $"pages/yzp/{table.Source.TableName}-list-{id}.vue";
+        var original = File.ReadAllText(Path.Combine(NonRedundantApplicationFixture.Root(), "frontend/metarill_uni_admin", relative));
+        var generated = OriginalUniappListRenderer.Render(model, table, page);
+        static IEnumerable<string> FilterLabels(string text) => Regex.Matches(text, "<uni-forms-item label='([^']+)'")
+            .Select(match => match.Groups[1].Value);
+
+        Assert.Equal(FilterLabels(original), FilterLabels(generated));
+        Assert.Equal(2, Regex.Matches(generated, $@"{component}[^>]*v-model='filters\.{key}'").Count);
+        if (id == TablePage)
+            Assert.DoesNotContain("filters.yzAdminTypeId", generated);
+        else
+        {
+            const string endpoint = "findNameIdYzAdminType2200000000000000105";
+            var controller = BackendRenderer.Render(model).Single(file => file.Path == $"Controllers/{page.Name}Controller.g.cs");
+            Assert.Contains($"/admin/auto/config_page/{id}/{endpoint}", generated);
+            Assert.Contains($"""[HttpPost("{endpoint}")]""", controller.Content);
+        }
+    }
+
     /// <summary>用当前平台元数据重新生成原详情，执行与平台保留页面相同的后台切换场景。</summary>
     [Fact]
     public async Task Generated_custom_page_preserves_admin_name_and_directory_scope_on_change()

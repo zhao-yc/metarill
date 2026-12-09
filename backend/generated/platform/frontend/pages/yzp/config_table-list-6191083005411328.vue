@@ -6,7 +6,10 @@
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="表"></uni-nav-bar>
       <view class="list-page-pc-body" :aria-busy="load_more_status === 'loading' ? 'true' : undefined" :aria-label="showListSkeleton ? '正在加载列表' : undefined">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
-            <uni-forms-item label='名称'>
+            <uni-forms-item label='后台类型'>
+<uni-easyinput primaryColor="#0ab3ad" v-model='filters.yzAdminTypeName' confirm-type='search' @confirm='filterList' />
+</uni-forms-item>
+<uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
 <uni-forms-item label='表名'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.tableName' confirm-type='search' @confirm='filterList' focus /></uni-forms-item>
@@ -85,7 +88,10 @@
       <uni-section title='筛选条件' type='line'>
         <view class='section-view'>
           <uni-forms :modelValue='filters'>
-            <uni-forms-item label='名称'>
+            <uni-forms-item label='后台类型'>
+<uni-easyinput primaryColor="#0ab3ad" v-model='filters.yzAdminTypeName' confirm-type='search' @confirm='filterList' />
+</uni-forms-item>
+<uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
 <uni-forms-item label='表名'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.tableName' confirm-type='search' @confirm='filterList' focus /></uni-forms-item>

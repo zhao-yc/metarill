@@ -23,7 +23,26 @@ internal static partial class OriginalUniappListRenderer
         // 原名称输入框与查询使用同一个已编译的键，包括未进入列表投影的自动名称。
         var nameFilters = SelectionNameFilterCompilation.ForPage(model, table, page).Bindings
             .ToDictionary(binding => binding.Source.Source.Id, binding => binding.FilterKey, StringComparer.Ordinal);
-        foreach (var column in CustomPageMenuDisplayRenderer.FilterOrder(table, page))
+        // 两个留用配置页沿用后端已发布的兼容筛选。表按后台名称搜索，页面按实际后台 ID 选取。
+        var legacyName = FixedRoleAdminNameCompilation.LegacyNameFilter(model, table, page);
+        var legacyId = FixedRoleAdminNameCompilation.LegacyIdFilter(model, table, page);
+        var filterCount = page.Searchable.Count;
+        if (legacyName is not null)
+        {
+            markup.AppendLine("<uni-forms-item label='后台类型'>")
+                .AppendLine($"<uni-easyinput primaryColor=\"{Html(model.Catalog.PrimaryColor)}\" v-model='filters.{FixedRoleAdminNameModel.Alias}' confirm-type='search' @confirm='filterList' />")
+                .AppendLine("</uni-forms-item>");
+            filterCount++;
+        }
+        var filterColumns = CustomPageMenuDisplayRenderer.FilterOrder(table, page);
+        if (legacyId is not null)
+        {
+            // 下拉跟在原编号之后，保留其它筛选的相对顺序。
+            filterColumns = filterColumns.Append(legacyId.Source)
+                .OrderBy(column => column.IsId ? 0 : column == legacyId.Source ? 1 : 2);
+            filterCount++;
+        }
+        foreach (var column in filterColumns)
         {
             var field = Field(model, page, column); var key = column.JsonName;
             var kind = SelectionNameFilterCompilation.EffectiveFilterKind(column, field);
@@ -32,7 +51,8 @@ internal static partial class OriginalUniappListRenderer
             var value = Text(field.Extra, "queryDefaultValue");
             // 原筛选跳过纯空白默认值，保留有内容的配置原文供候选匹配。
             if (JavaWhitespace.IsBlank(value)) value = "";
-            markup.Append("<uni-forms-item label='").Append(Html(column.Source.Name)).AppendLine("'>");
+            var label = column == legacyId?.Source ? ListColumnLabel(table, page, column) : column.Source.Name;
+            markup.Append("<uni-forms-item label='").Append(Html(label)).AppendLine("'>");
             if (PlatformTableCopy.IsMenuPicker(table.Source, page.Source) && key is ("yzProjectId" or "yzAdminTypeId"))
             {
                 var name = key + "Options";
@@ -166,7 +186,7 @@ internal static partial class OriginalUniappListRenderer
                 defaults.Append("this.filters.").Append(inputKey).Append('=').Append(literal).Append(';');
             }
         }
-        return new(markup.ToString(), data.ToString(), defaults.ToString(), methods.ToString(), requests.ToString(), reset.ToString(), page.Searchable.Count, optionFields.Distinct(StringComparer.Ordinal).ToArray(), remoteOptions, checkboxOptions);
+        return new(markup.ToString(), data.ToString(), defaults.ToString(), methods.ToString(), requests.ToString(), reset.ToString(), filterCount, optionFields.Distinct(StringComparer.Ordinal).ToArray(), remoteOptions, checkboxOptions);
     }
 
     /// <summary>候选走目标多选页的授权分页；精确名称沿用原已选回读的文本合同。</summary>

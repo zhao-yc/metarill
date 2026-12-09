@@ -1002,7 +1002,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_page-list-6191175925956608.vue",
-      "sha256": "35a8e1c9d144e329de6b6121ade03388af1a8c46c5dca92c230610c13b34df2a"
+      "sha256": "06764e2e46ad8d704a493dd3b3abf55af1ab5f594121e157740e7e4d115d0d8b"
     },
     {
       "path": "frontend/pages/yzp/config_page_column-detail-6218036784398336.vue",
@@ -1018,7 +1018,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_table-list-6191083005411328.vue",
-      "sha256": "76045e80ab990e21f9b473e78a577deba8f492e535da8e926ca18d2e192fc498"
+      "sha256": "69a1f6d76bbd470c6718a0420fe369aa704dbf54a994e03790564735e76fdeed"
     },
     {
       "path": "frontend/pages/yzp/copy_table-detail-1762697476680257537.vue",
