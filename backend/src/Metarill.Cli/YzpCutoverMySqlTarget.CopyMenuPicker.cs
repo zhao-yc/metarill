@@ -95,6 +95,7 @@ internal sealed partial class YzpCutoverMySqlTarget
                 !Equals(row.GetValueOrDefault("configPageId"), StringValue(expected.Values.GetValueOrDefault("config_page_id")))) continue;
             Restore(row, before, expected, "configColumnId", "config_column_id");
             Restore(row, before, expected, "isInEdit", "is_in_edit");
+            Restore(row, before, expected, "isInFilter", "is_in_filter");
             Restore(row, before, expected, "defaultValueSha256", "default_value", useDigest: true);
         }
 
@@ -115,6 +116,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Equals(row.GetValueOrDefault("defaultValueSha256"), YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("default_value")))) &&
             (StringValue(row.GetValueOrDefault("detailGroupKey")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("detail_group_key")) ?? "") &&
             Enabled(row.GetValueOrDefault("isInEdit")) == Enabled(seed.Values.GetValueOrDefault("is_in_edit")) &&
+            Enabled(row.GetValueOrDefault("isInFilter")) == Enabled(seed.Values.GetValueOrDefault("is_in_filter")) &&
             Enabled(row.GetValueOrDefault("isAutoSaveAfterChange")) == Enabled(seed.Values.GetValueOrDefault("is_auto_save_after_change"));
 
         static bool Enabled(object? value) => value is true || StringValue(value) == "1";

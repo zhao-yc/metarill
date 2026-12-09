@@ -231,13 +231,14 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("queryDefaultValue", "query_default_value", "\" synthetic-filter \"")]
     [InlineData("detailGroupKey", "detail_group_key", "\"another\"")]
     [InlineData("isInEdit", "is_in_edit", "0")]
+    [InlineData("isInFilter", "is_in_filter", "0")]
     [InlineData("isAutoSaveAfterChange", "is_auto_save_after_change", "false")]
     public void Publication_preserves_retained_page_field_rules(string key, string column, string change)
     {
         var source = JsonNode.Parse(Source)!;
         var released = JsonNode.Parse(Published)!;
         var before = JsonNode.Parse("""
-            {"id":"114","configPageId":"105","configColumnId":"119","detailGroupKey":"base","isInEdit":1,"isAutoSaveAfterChange":1}
+            {"id":"114","configPageId":"105","configColumnId":"119","detailGroupKey":"base","isInEdit":1,"isInFilter":1,"isAutoSaveAfterChange":1}
             """)!;
         var field = before.DeepClone();
         source["configPageColumns"] = new JsonArray(before);
@@ -264,6 +265,8 @@ public sealed partial class YzpCutoverWriteTests
     /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
     [Theory]
     [InlineData("same-column-alias", null)]
+    [InlineData("same-column-legacy-filter", null)]
+    [InlineData("same-column-lost-filter", "is_in_filter")]
     [InlineData("same-column-id", null)]
     [InlineData("different-page", "config_page_id")]
     [InlineData("different-column", "config_column_id")]
@@ -275,7 +278,7 @@ public sealed partial class YzpCutoverWriteTests
     {
         var source = JsonNode.Parse(Source)!;
         var published = JsonNode.Parse(Published)!;
-        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119"}""")!;
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInFilter":1}""")!;
         var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
         var field = oldField.DeepClone();
         var column = oldColumn.DeepClone();
@@ -290,6 +293,8 @@ public sealed partial class YzpCutoverWriteTests
         }
         switch (scenario)
         {
+            case "same-column-legacy-filter": field.AsObject().Remove("isInFilter"); field["isSearch"] = 1; break;
+            case "same-column-lost-filter": field["isInFilter"] = 0; break;
             case "different-page": field["configPageId"] = "104"; break;
             case "different-column" or "same-id-different-name": column["columnName"] = "different_id"; break;
             case "different-table": column["configTableId"] = "122"; break;
@@ -305,8 +310,12 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
-            OriginalParentId: "105", OriginalTargetId: "119", Action: difference), Assert.Single(review.Issues));
+        Assert.Equal(difference == "is_in_filter"
+                ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+                    OriginalParentId: "105", OriginalTargetId: "128", Action: difference)
+                : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
+                    OriginalParentId: "105", OriginalTargetId: "119", Action: difference),
+            Assert.Single(review.Issues));
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
@@ -372,6 +381,8 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("installed")]
     [InlineData("rule-drift")]
     [InlineData("seed-drift")]
+    [InlineData("seed-filter-drift")]
+    [InlineData("filter-drift")]
     [InlineData("unreviewed-binding")]
     [InlineData("existing-seed")]
     public void Snapshot_replays_only_confirmed_seed_and_picker_field_changes(string scenario)
@@ -379,7 +390,7 @@ public sealed partial class YzpCutoverWriteTests
         const string fieldId = "114", seedId = "116", oldColumn = "119", newColumn = "888";
         var baseline = JsonNode.Parse(Source)!;
         var original = JsonNode.Parse("""
-            {"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1,
+            {"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1,"isInFilter":0,
              "initValueSha256":null,"queryDefaultValueSha256":null,"detailGroupKey":null,"isAutoSaveAfterChange":0}
             """)!;
         var originalFields = new JsonArray(original);
@@ -392,26 +403,29 @@ public sealed partial class YzpCutoverWriteTests
         {
             ["id"] = fieldId, ["configPageId"] = "105", ["configColumnId"] = scenario == "unreviewed-binding" ? "999" : newColumn,
             ["isInEdit"] = 0, ["initValueSha256"] = scenario == "rule-drift" ? digest : null, ["queryDefaultValueSha256"] = null,
-            ["detailGroupKey"] = null, ["isAutoSaveAfterChange"] = 0,
+            ["detailGroupKey"] = null, ["isAutoSaveAfterChange"] = 0, ["isInFilter"] = scenario == "filter-drift" ? 2 : 1,
         };
         var seed = new Dictionary<string, object?>(actual)
         {
             ["id"] = seedId, ["configColumnId"] = "117", ["isInEdit"] = 1,
+            ["isInFilter"] = scenario == "seed-filter-drift" ? 1 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
         };
         var fields = new List<Dictionary<string, object?>> { actual, seed };
         var live = new Dictionary<string, object> { ["configPageColumns"] = fields };
         var binding = new PickerBinding(new("config_page_column", 114, new()
         {
-            ["config_page_id"] = "105", ["config_column_id"] = newColumn, ["is_in_edit"] = 0,
-        }), new() { ["config_column_id"] = oldColumn, ["is_in_edit"] = 1 });
+            ["config_page_id"] = "105", ["config_column_id"] = newColumn, ["is_in_edit"] = 0, ["is_in_filter"] = 1,
+        }), new() { ["config_column_id"] = oldColumn, ["is_in_edit"] = 1, ["is_in_filter"] = 0 });
         Row[] seeds = [new("config_page_column", 116, new() { ["config_page_id"] = 105L, ["config_column_id"] = 117L, ["is_in_edit"] = 1 })];
 
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
-        Assert.Equal(scenario is "seed-drift" or "existing-seed" ? 2 : 1, fields.Count);
+        Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
         else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
         Assert.Equal(1, Assert.IsType<JsonElement>(actual["isInEdit"]).GetInt32());
+        if (scenario == "filter-drift") Assert.Equal(2, actual["isInFilter"]);
+        else Assert.Equal(0, Assert.IsType<JsonElement>(actual["isInFilter"]).GetInt32());
         Assert.Equal(scenario == "rule-drift" ? digest : null, actual["initValueSha256"]);
         if (scenario == "installed")
             Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(fields), source.RootElement.GetProperty("configPageColumns")));

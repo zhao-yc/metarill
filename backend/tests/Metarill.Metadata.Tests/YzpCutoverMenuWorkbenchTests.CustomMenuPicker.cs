@@ -62,6 +62,30 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
     }
 
+    /// <summary>原自定义页固定筛选可补齐关闭或缺省的开关，未知旧配置不能作为审核依据。</summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(0, true)]
+    [InlineData(2, false)]
+    public void Publication_preserves_the_reviewed_custom_page_filter_upgrade(int? original, bool aligned)
+    {
+        var (source, conversion, published) = CustomPickerFixture();
+        var (id, column, _, _) = CustomTextFilters[0];
+        source["configPageColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = id, ["configPageId"] = CustomEditorPageId, ["configColumnId"] = column,
+            ["isInFilter"] = original is { } value ? JsonValue.Create(value) : null,
+        });
+        var snapshot = Bytes(source);
+        var plan = PlanBytes(conversion, snapshot);
+        var metadata = Bytes(published);
+        var review = CheckPublication(snapshot, plan, metadata);
+        Assert.Equal(aligned, review.PublicationAligned);
+        if (aligned) Read(snapshot, plan, metadata);
+        else Assert.Equal(new PublicationIssue("page-field", id, "legacy-page-field-rule-changed",
+            OriginalParentId: CustomEditorPageId, OriginalTargetId: column, Action: "is_in_filter"), Assert.Single(review.Issues));
+    }
+
     [Theory]
     [InlineData("route")]
     [InlineData("option")]

@@ -351,6 +351,9 @@ internal sealed partial class YzpCutoverWritePlan
             var pickerFields = (picker ?? []).Where(binding => binding.Target.Table == "config_page_column" &&
                 binding.Legacy.ContainsKey("config_column_id"))
                 .ToDictionary(binding => binding.Target.Id.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal);
+            var approvedFilters = (customPicker?.Bindings ?? []).Where(binding => binding.Target.Table == "config_page_column" &&
+                Equals(binding.Target.Values.GetValueOrDefault("is_in_filter"), 1))
+                .Select(binding => binding.Target.Id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
             foreach (var (id, old) in LegacyPageFields(source))
             {
                 if (!fields.TryGetValue(id, out var field) || Text(old, "configPageId") is not { } oldPageId ||
@@ -377,6 +380,7 @@ internal sealed partial class YzpCutoverWritePlan
                 {
                     // 已发布的同列重建沿原配置接管，具体表单改动仍按其发布规则处理。
                     if (oldColumns is null || !SameColumnIdentity(checkStorageMode: true)) BindingChanged("config_column_id");
+                    else CompareFilter();
                     continue;
                 }
                 if (oldColumns is not null && !SameColumnIdentity(checkStorageMode: false))
@@ -387,6 +391,7 @@ internal sealed partial class YzpCutoverWritePlan
 
                 CompareDefault("initValue", "init_value");
                 CompareDefault("queryDefaultValue", "query_default_value");
+                CompareFilter();
                 CompareDetailDefault();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
                     (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
@@ -398,6 +403,16 @@ internal sealed partial class YzpCutoverWritePlan
                     var autoSave = field.Extra.GetValueOrDefault("isAutoSaveAfterChange");
                     if ((LegacyPageActionValue(old, "isAutoSaveAfterChange") == 1) != (autoSave.ValueKind == JsonValueKind.True || autoSave.ToString() == "1"))
                         Changed("is_auto_save_after_change");
+                }
+
+                // 原表单配置决定是否生成筛选项。仅已审核的自定义页入口可补开原关闭项。
+                void CompareFilter()
+                {
+                    if (!old.TryGetProperty("isInFilter", out _)) return;
+                    var original = LegacyPageActionValue(old, "isInFilter");
+                    var enabled = field.IsListFilterEnabled();
+                    if ((original == 1) != enabled && !(enabled && original is (null or 0) && approvedFilters.Contains(id)))
+                        Changed("is_in_filter");
                 }
 
                 // 详情表单的默认值及后端新建初始值各有来源，详情继承表列时核对实际值。
