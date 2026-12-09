@@ -800,25 +800,15 @@ uni-page-body > .detail-page.ismobile {
 			display: none;
 		}
 
-		> .list-page-mobile:has(> .yz-row-container:empty + .uni-load-more) {
+		/* 子表的操作跟随内容，父详情在区块外为自己的固定底栏留空间。 */
+		> .list-page-mobile {
 			padding-bottom: 0;
 
-			/* 空表的新增入口留在状态行下方，避免与父详情的固定底栏重叠。 */
 			> .bottom-buttons {
 				position: static;
 				padding-bottom: 6px;
 				background-color: transparent;
 			}
-		}
-	}
-
-	/* 表单按钮和子表按钮都不贴底时，缩短空列表下的留白。 */
-	&:has(> .base-info > .bottom-buttons.is-before-child) {
-		> .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
-		> :is(.yzp-detail-children, .yzp-child-inline-actions) > .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
-		> .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)),
-		> uni-view > .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page > .list-page-mobile:not(:has(> .bottom-buttons)) {
-			padding-bottom: 0;
 		}
 	}
 }
