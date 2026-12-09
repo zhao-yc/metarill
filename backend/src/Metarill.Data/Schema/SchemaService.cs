@@ -13,9 +13,11 @@ namespace Metarill.Data.Schema;
 public sealed partial class SchemaService(DatabaseSession session, ISchemaChangeJournal? journal = null, string? expectedServerUuid = null,
     Func<CancellationToken, Task<DatabaseTargetIdentity>>? protectedDropTableTarget = null)
 {
+    private sealed record ProjectPreviewScope(string ProjectId, string? TableId);
+
     private sealed record PendingPlan(SchemaChangePlan Plan, DatabaseSchema Desired, string Identity, string Signature,
         DateTimeOffset ExpiresAt, SchemaOperationScope? Operation, DatabaseSchema Before, string? CutoverPlatformFingerprint = null,
-        IReadOnlyList<YzpCutoverReferenceReview>? CutoverReferences = null)
+        IReadOnlyList<YzpCutoverReferenceReview>? CutoverReferences = null, ProjectPreviewScope? ProjectScope = null)
     {
         public bool LegacyCutover => CutoverPlatformFingerprint is not null;
     }
@@ -24,7 +26,14 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     public IReadOnlyList<SchemaApplyResult> History => _history.ToArray();
 
     /// <summary>读取实际库并编译差异，只展示计划，绝不执行 DDL。</summary>
-    public async Task<SchemaChangePlan> PreviewAsync(MetadataCatalog catalog, CancellationToken cancellationToken = default)
+    public Task<SchemaChangePlan> PreviewAsync(MetadataCatalog catalog, CancellationToken cancellationToken = default) =>
+        PreviewCoreAsync(catalog, null, cancellationToken);
+
+    /// <summary>网页计划保存原项目和可选表配置标识，确认时才能重读完全相同的配置范围。</summary>
+    public Task<SchemaChangePlan> PreviewProjectAsync(MetadataCatalog catalog, string? tableId, CancellationToken cancellationToken = default) =>
+        PreviewCoreAsync(catalog, new(catalog.YzProjectId, tableId), cancellationToken);
+
+    private async Task<SchemaChangePlan> PreviewCoreAsync(MetadataCatalog catalog, ProjectPreviewScope? projectScope, CancellationToken cancellationToken)
     {
         EnsureMySql();
         var desired = MySqlSchemaPlanner.Compile(catalog, session.Options.ExpectedDatabase);
@@ -33,13 +42,13 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         var identity = await ValidateTargetAsync(connection, cancellationToken);
         RequireIndexDirectionSupport(connection,desired);
         var current = await ReadSchemaAsync(connection, desired.Tables.Select(t => t.Name).ToArray(), cancellationToken);
-        return RegisterPlan(current, desired, MySqlSchemaPlanner.Compare(current, desired), identity).Plan;
+        return RegisterPlan(current, desired, MySqlSchemaPlanner.Compare(current, desired), identity, projectScope: projectScope).Plan;
     }
 
     /// <summary>全库预览和定向预览共用不可变计划存储及过期策略。</summary>
     private PendingPlan RegisterPlan(DatabaseSchema current, DatabaseSchema desired, IReadOnlyList<SchemaChange> changes,
         string identity, SchemaOperationScope? operation = null, string? cutoverPlatformFingerprint = null,
-        IReadOnlyList<YzpCutoverReferenceReview>? cutoverReferences = null)
+        IReadOnlyList<YzpCutoverReferenceReview>? cutoverReferences = null, ProjectPreviewScope? projectScope = null)
     {
         var plan = new SchemaChangePlan(Guid.NewGuid().ToString("N"), "mysql", desired.Database,
             MySqlSchemaPlanner.Fingerprint(current), MySqlSchemaPlanner.Fingerprint(desired), changes);
@@ -48,7 +57,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         foreach (var expired in _pending.Where(x => x.Value.ExpiresAt <= DateTimeOffset.UtcNow).Select(x => x.Key)) _pending.TryRemove(expired, out _);
         if (_pending.Count >= 1000) throw new InvalidOperationException("未执行计划过多，请稍后重新预览。");
         var pending = new PendingPlan(copy, desired, identity, Sign(copy), DateTimeOffset.UtcNow.AddMinutes(30), operation, current,
-            cutoverPlatformFingerprint, cutoverReferences);
+            cutoverPlatformFingerprint, cutoverReferences, projectScope);
         _pending[plan.Id] = pending;
         // 返回单独副本，已注册计划的SQL不会因调用者持有的集合而变化。
         return pending with { Plan = plan };
@@ -59,13 +68,33 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     {
         ArgumentNullException.ThrowIfNull(plan);
         EnsureMySql();
-        if (!_pending.TryGetValue(plan.Id, out var pending) || pending.Operation is not null || pending.LegacyCutover)
+        if (!_pending.TryGetValue(plan.Id, out var pending) || pending.Operation is not null || pending.LegacyCutover || pending.ProjectScope is not null)
             throw new InvalidOperationException("计划不存在、已使用或属于独立操作，请通过原入口重新预览。");
         return await ApplyPendingAsync(pending, cancellationToken, Sign(plan));
     }
 
+    /// <summary>消费网页原计划后按服务端保存的配置范围再次编译，配置变化时在开启目标连接前停止。</summary>
+    public Task<SchemaApplyResult> ApplyProjectAsync(string projectId, SchemaChangePlan plan,
+        Func<string?, CancellationToken, Task<MetadataCatalog>> loadCatalog, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(loadCatalog);
+        EnsureMySql();
+        if (!_pending.TryGetValue(plan.Id, out var pending) || pending.ProjectScope is not { } scope || scope.ProjectId != projectId)
+            throw new InvalidOperationException("结构计划不属于当前项目预览，请重新预览。");
+
+        return ApplyPendingAsync(pending, cancellationToken, Sign(plan), async token =>
+        {
+            var catalog = await loadCatalog(scope.TableId, token);
+            if (catalog.YzProjectId != scope.ProjectId ||
+                MySqlSchemaPlanner.Fingerprint(MySqlSchemaPlanner.Compile(catalog, pending.Plan.Database)) != pending.Plan.DesiredFingerprint)
+                throw new InvalidOperationException("配置结构在预览后发生变化，必须重新预览。");
+        });
+    }
+
     /// <summary>已核验归属和内容的计划只领取一次，所有入口共用实际执行和历史记录。</summary>
-    private async Task<SchemaApplyResult> ApplyPendingAsync(PendingPlan pending, CancellationToken cancellationToken, string? submittedSignature = null)
+    private async Task<SchemaApplyResult> ApplyPendingAsync(PendingPlan pending, CancellationToken cancellationToken,
+        string? submittedSignature = null, Func<CancellationToken, Task>? verifyConfiguration = null)
     {
         var plan = pending.Plan;
         if (!_pending.TryRemove(new KeyValuePair<string, PendingPlan>(plan.Id, pending)))
@@ -74,6 +103,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         if (submittedSignature is not null && pending.Signature != submittedSignature)
             throw new InvalidOperationException("预览计划被修改，必须重新预览。");
         if (session.CurrentTransaction is not null) throw new InvalidOperationException("结构变更不能加入业务事务。");
+        if (verifyConfiguration is not null) await verifyConfiguration(cancellationToken);
         var started = DateTimeOffset.UtcNow;
         var applied = 0;
         await using var connection = session.Provider.CreateConnection(session.Options);

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using Metarill.Runtime.Agent;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Data.Schema;
 using Metarill.Generation;
 using Metarill.Runtime;
@@ -23,23 +24,46 @@ public sealed record GenerateRequest(string ProjectId,string? RootNamespace);
 public sealed class DatabaseController(MetadataRepository metadata,HttpRuntimeAuthorization authorization,ProjectSchemaService schemas,ProjectPhysicalModels physicalModels):ControllerBase
 {
     private SchemaService Resolve(string project)=>schemas.Resolve(project);
-    [HttpPost("preview")]public async Task<R<SchemaChangePlan>> Preview(SchemaPreviewRequest request,CancellationToken cancellationToken)
+    /// <summary>网页预览保留原配置范围，由业务库连接生成只读计划。</summary>
+    [HttpPost("preview")]
+    public async Task<R<SchemaChangePlan>> Preview(SchemaPreviewRequest request, CancellationToken cancellationToken)
     {
-        authorization.RequireAdministrator();var catalog=await metadata.LoadProjectAsync(request.ProjectId,cancellationToken);
-        if(request.TableId is{}table)
-        {
-            catalog.ConfigTables=catalog.ConfigTables.Where(t=>t.Id==table).ToList();var ids=catalog.ConfigTables.Select(t=>t.Id).ToHashSet();
-            catalog.ConfigColumns=catalog.ConfigColumns.Where(c=>ids.Contains(c.ConfigTableId)).ToList();catalog.ConfigPages=[];catalog.ConfigPageColumns=[];
-            catalog.ConfigIndexes=catalog.ConfigIndexes.Where(i=>i.TryGetProperty("configTableId",out var id)&&ids.Contains(id.ToString())).ToList();
-            var indexIds=catalog.ConfigIndexes.Select(i=>i.GetProperty("id").ToString()).ToHashSet();
-            catalog.ConfigIndexColumns=catalog.ConfigIndexColumns.Where(i=>i.TryGetProperty("configIndexId",out var id)&&indexIds.Contains(id.ToString())).ToList();
-        }
-        // 完整项目与独立应用共用文件/安全/Agent基础结构；单表预览仍只展示指定业务表。
-        else catalog=physicalModels.Compose(catalog);
-        return R<SchemaChangePlan>.Success(await Resolve(request.ProjectId).PreviewAsync(catalog,cancellationToken));
+        authorization.RequireAdministrator();
+        var catalog = await LoadSchemaCatalogAsync(request.ProjectId, request.TableId, cancellationToken);
+        var plan = await Resolve(request.ProjectId).PreviewProjectAsync(catalog, request.TableId, cancellationToken);
+        return R<SchemaChangePlan>.Success(plan);
     }
-    [HttpPost("apply")]public async Task<R<SchemaApplyResult>> Apply(SchemaApplyRequest request,CancellationToken cancellationToken)
-    {authorization.RequireAdministrator();return R<SchemaApplyResult>.Success(await Resolve(request.ProjectId).ApplyAsync(request.Plan,cancellationToken));}
+
+    /// <summary>确认按已签发计划保存的范围重读配置，避免展示后修改目录仍执行旧 SQL。</summary>
+    [HttpPost("apply")]
+    public async Task<R<SchemaApplyResult>> Apply(SchemaApplyRequest request, CancellationToken cancellationToken)
+    {
+        authorization.RequireAdministrator();
+        var result = await Resolve(request.ProjectId).ApplyProjectAsync(request.ProjectId, request.Plan,
+            (tableId, token) => LoadSchemaCatalogAsync(request.ProjectId, tableId, token), cancellationToken);
+        return R<SchemaApplyResult>.Success(result);
+    }
+
+    /// <summary>预览和确认使用相同的结构投影。全库合并平台基础表，单表只包含指定实体定义。</summary>
+    private async Task<MetadataCatalog> LoadSchemaCatalogAsync(string projectId, string? tableId, CancellationToken token)
+    {
+        var catalog = await metadata.LoadProjectAsync(projectId, token);
+        if (tableId is null) return physicalModels.Compose(catalog);
+
+        var table = catalog.ConfigTables.SingleOrDefault(item => item.Id == tableId)
+            ?? throw new InvalidOperationException("配置表不存在于当前项目，请重新打开结构预览。");
+        if (table.IsFunctionTable != 0 || table.IsView != 0)
+            throw new InvalidOperationException("结构同步仅支持已登记的实体表。");
+
+        catalog.ConfigTables = [table];
+        catalog.ConfigColumns = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id).ToList();
+        catalog.ConfigPages = [];
+        catalog.ConfigPageColumns = [];
+        catalog.ConfigIndexes = catalog.ConfigIndexes.Where(index => index.TryGetProperty("configTableId", out var id) && id.ToString() == table.Id).ToList();
+        var indexIds = catalog.ConfigIndexes.Select(index => index.GetProperty("id").ToString()).ToHashSet(StringComparer.Ordinal);
+        catalog.ConfigIndexColumns = catalog.ConfigIndexColumns.Where(column => column.TryGetProperty("configIndexId", out var id) && indexIds.Contains(id.ToString())).ToList();
+        return catalog;
+    }
 
     /// <summary>从原按钮选中的配置生成只读计划，SQL 和数据库目标由服务端推导。</summary>
     [HttpPost("operation/preview"), RequestSizeLimit(4096)]

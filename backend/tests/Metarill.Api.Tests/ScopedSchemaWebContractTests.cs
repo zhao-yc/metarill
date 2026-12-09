@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Metarill.Api.Controllers;
 using Metarill.Core.Security;
@@ -69,6 +71,48 @@ public sealed class ScopedSchemaWebContractTests
             Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<SchemaOperationApplyRequest>(body, JsonDefaults.Options));
         }
     }
+
+    /// <summary>失效目录在解析业务库前返回原业务回执，其他项目与已删除记录不能成为同步目标。</summary>
+    [Fact]
+    public Task Project_preview_rejects_stale_and_nonphysical_table_ids() =>
+        PlatformWebRealmTestHost.RunAsync(async (fixture, client) =>
+        {
+            const long project = 9007199254743191;
+            const long valid = 9007199254743193;
+            const long deleted = 9007199254743195;
+            const long foreign = 9007199254743197;
+            const long view = 9007199254743199;
+            const long form = 9007199254743201;
+            fixture.Add("yz_project", ("id", project), ("name", "未绑定业务库的合成项目"));
+            fixture.Add("config_table", ("id", valid), ("yz_project_id", project), ("table_name", "ordinary_table"));
+            fixture.Add("config_table", ("id", deleted), ("yz_project_id", project), ("table_name", "former_table"), ("delete_no", DateTime.UnixEpoch));
+            fixture.Add("config_table", ("id", foreign), ("yz_project_id", long.Parse(fixture.DemoProject)), ("table_name", "foreign_table"));
+            fixture.Add("config_table", ("id", view), ("yz_project_id", project), ("table_name", "read_view"), ("is_view", 1));
+            fixture.Add("config_table", ("id", form), ("yz_project_id", project), ("table_name", "function_form"), ("is_function_table", 1));
+            client.DefaultRequestHeaders.Add("loginStateId", fixture.Token);
+
+            async Task<string?> Preview(long? id)
+            {
+                using var response = await client.PostAsJsonAsync("/api/admin/sys/database/preview", new
+                {
+                    projectId = project.ToString(), tableId = id?.ToString()
+                });
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                Assert.Equal(500, result.RootElement.GetProperty("code").GetInt32());
+                Assert.Equal(JsonValueKind.Null, result.RootElement.GetProperty("data").ValueKind);
+                return result.RootElement.GetProperty("msg").GetString();
+            }
+
+            foreach (var id in new[] { deleted, foreign, 9007199254743203L })
+                Assert.Equal("配置表不存在于当前项目，请重新打开结构预览。", await Preview(id));
+            foreach (var id in new[] { view, form })
+                Assert.Equal("结构同步仅支持已登记的实体表。", await Preview(id));
+
+            // 有效单表和全库请求通过目录校验，随后明确报告这个合成项目未配置业务库。
+            Assert.Contains("项目尚未配置", await Preview(valid));
+            Assert.Contains("项目尚未配置", await Preview(null));
+        });
 
     private static DatabaseController Controller(string? transport = "web", bool administrator = true, string project = "777",
         long sessionId = 14, long? grantId = null)
