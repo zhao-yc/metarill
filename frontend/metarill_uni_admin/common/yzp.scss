@@ -769,15 +769,20 @@ uni-page-body > .detail-page.ismobile {
 	> :is(.yzp-detail-children, .yzp-child-inline-actions) > .list-page.main-page,
 	> .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page,
 	> uni-view > .yzp-child-tabs + .yzp-child-content > * > .list-page.main-page {
-		/* 子表用行分隔线替代逐条描边，容器留出与卡片外框的距离。 */
+		/* 子表由列表容器统一留出左右间距，记录内容与分隔线对齐。 */
 		> .list-page-mobile > :is(.uni-list, .yz-row-container) {
-			padding: 0 $uni-spacing-sm;
+			padding: 0 $uni-spacing-base;
 			gap: 0;
 			background-color: transparent;
 
 			> :is(.uni-list-item, .yz-row, .yz-row3) {
 				margin-top: 0;
 				border-radius: 0;
+			}
+
+			> :is(.yz-row, .yz-row3),
+			> .uni-list-item > .uni-list-item__container {
+				padding-inline: 0;
 			}
 
 			> :is(.uni-list-item, .yz-row, .yz-row3) ~ :is(.uni-list-item, .yz-row, .yz-row3) {
@@ -790,7 +795,7 @@ uni-page-body > .detail-page.ismobile {
 			}
 
 			&:has(> :is(.uni-list-item, .yz-row, .yz-row3)) + .uni-load-more {
-				margin-inline: $uni-spacing-sm;
+				margin-inline: $uni-spacing-base;
 				border-top: 1px solid $uni-border-2;
 			}
 		}
