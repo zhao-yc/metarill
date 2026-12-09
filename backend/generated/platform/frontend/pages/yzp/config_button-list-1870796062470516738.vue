@@ -28,23 +28,12 @@
 <uni-th >sql</uni-th>
 <uni-th >创建时间</uni-th>
 <uni-th >视图</uni-th>
-<uni-th >config_table_name</uni-th>
-<uni-th >config_page_name</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >update_user_name</uni-th>
-<uni-th >yz_project_name</uni-th>
 <uni-th >多选按钮</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 18" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 7" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.name}}</text></uni-td>
@@ -53,17 +42,6 @@
 <uni-td><text >{{item.sql}}</text></uni-td>
 <uni-td><text >{{item.insertTime}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.configPageName)}}</text></uni-td>
-<uni-td><text >{{item.configTableName}}</text></uni-td>
-<uni-td><text >{{item.configPageName}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
 <uni-td>{{item.isBatchSelectButton === true || item.isBatchSelectButton === 1 || item.isBatchSelectButton === '1' ? '是' : '否'}}</uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
@@ -92,7 +70,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>自定义页面</text><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></view><view class='row-item'><text>行为类型</text>{{item.actionTypeShow}}</view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>视图</text><text>{{$yzp.relationDisplayText(item.configPageName)}}</text></view><view class='row-item'><text>config_table_name</text><text >{{item.configTableName}}</text></view><view class='row-item'><text>config_page_name</text><text >{{item.configPageName}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>多选按钮</text>{{item.isBatchSelectButton === true || item.isBatchSelectButton === 1 || item.isBatchSelectButton === '1' ? '是' : '否'}}</view>
+              <view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>自定义页面</text><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></view><view class='row-item'><text>行为类型</text>{{item.actionTypeShow}}</view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>视图</text><text>{{$yzp.relationDisplayText(item.configPageName)}}</text></view><view class='row-item'><text>多选按钮</text>{{item.isBatchSelectButton === true || item.isBatchSelectButton === 1 || item.isBatchSelectButton === '1' ? '是' : '否'}}</view>
             </view>
           </template>
         </uni-list-item>

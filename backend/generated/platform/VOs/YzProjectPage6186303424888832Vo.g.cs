@@ -34,22 +34,6 @@ public sealed partial class YzProjectPage6186303424888832Vo
     public string? PrimaryColor { get; init; }
     [JsonPropertyName("isSmall")]
     public int? IsSmall { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
     [JsonPropertyName("yzProjectId")]
     public long? YzProjectId { get; init; }
     [JsonPropertyName("id")]
@@ -75,14 +59,6 @@ public sealed partial class YzProjectPage6186303424888832Vo
         DbUsername = entity.DbUsername,
         PrimaryColor = entity.PrimaryColor,
         IsSmall = entity.IsSmall,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
         YzProjectId = entity.YzProjectId,
         Id = entity.Id,
         YzYzpVersionName = Metarill.Core.Metadata.TemplateVersionCatalog.DisplayName(entity.YzYzpVersionId),

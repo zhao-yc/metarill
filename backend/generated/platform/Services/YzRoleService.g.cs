@@ -155,7 +155,7 @@ public partial class YzRoleService
         var query = Query1692532858529329154(request, actor);
         var total = await query.CountAsync(cancellationToken);
         var ordered = Order1692532858529329154(query, request);
-        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.YzRole { Id = entity.Id, IsSuper = entity.IsSuper, YzAdminTypeId = entity.YzAdminTypeId, IsBuiltIn = entity.IsBuiltIn, Name = entity.Name, SortNo = entity.SortNo, IsScope = entity.IsScope, InsertTime = entity.InsertTime, UpdateTime = entity.UpdateTime, InsertManagerId = entity.InsertManagerId, UpdateManagerId = entity.UpdateManagerId, InsertUserName = entity.InsertUserName, UpdateUserName = entity.UpdateUserName, InsertManagerRealName = entity.InsertManagerRealName, UpdateManagerRealName = entity.UpdateManagerRealName, YzProjectId = entity.YzProjectId }, cancellationToken);
+        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.YzRole { Id = entity.Id, IsSuper = entity.IsSuper, YzAdminTypeId = entity.YzAdminTypeId, IsBuiltIn = entity.IsBuiltIn, Name = entity.Name, SortNo = entity.SortNo, IsScope = entity.IsScope, YzProjectId = entity.YzProjectId }, cancellationToken);
         return new(await ProjectRoleAdminNames1692532858529329154Async(entities, actor, "list", cancellationToken), total, unpaged ? 0 : (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
     }
     /// <summary>数量查询复用相同的数据范围和筛选白名单。</summary>
@@ -164,7 +164,7 @@ public partial class YzRoleService
     public async Task<YzRolePage1692532858529329154Vo?> Detail1692532858529329154Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
     {
 
-        var entity = await Scope1692532858529329154(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.YzRole { Id = entity.Id, IsSuper = entity.IsSuper, YzAdminTypeId = entity.YzAdminTypeId, IsBuiltIn = entity.IsBuiltIn, Name = entity.Name, SortNo = entity.SortNo, IsScope = entity.IsScope, InsertTime = entity.InsertTime, UpdateTime = entity.UpdateTime, InsertManagerId = entity.InsertManagerId, UpdateManagerId = entity.UpdateManagerId, InsertUserName = entity.InsertUserName, UpdateUserName = entity.UpdateUserName, InsertManagerRealName = entity.InsertManagerRealName, UpdateManagerRealName = entity.UpdateManagerRealName, YzProjectId = entity.YzProjectId }, cancellationToken);
+        var entity = await Scope1692532858529329154(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.YzRole { Id = entity.Id, IsSuper = entity.IsSuper, YzAdminTypeId = entity.YzAdminTypeId, IsBuiltIn = entity.IsBuiltIn, Name = entity.Name, SortNo = entity.SortNo, IsScope = entity.IsScope, YzProjectId = entity.YzProjectId }, cancellationToken);
         return entity is null ? null : (await ProjectRoleAdminNames1692532858529329154Async([entity], actor, "detail", cancellationToken))[0];
     }
     /// <summary>仅供宿主Agent记录写预检，路径及操作来自固定发布能力，不暴露HTTP读接口。</summary>

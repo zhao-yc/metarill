@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "4ba7ae05e956cd582e3ea845ba50ef0ea9d31379c15940b2fd7510585757fcc7",
+  "metadataSha256": "b462ea31a5db65d1d93c0f4bbf935ab2175b9afd934c4078605fad022d5f208f",
   "files": [
     {
       "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
@@ -22,7 +22,7 @@
     },
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
-      "sha256": "3a74d03548f9143bea05df105b66264b59f1f124c77351a99d9057cae1453abd"
+      "sha256": "201e6b53bcd9097be7aff29c14d3bd738af05225428d13dab15804eddf521257"
     },
     {
       "path": "Controllers/ConfigButtonPage2123324900609867777Controller.g.cs",
@@ -30,15 +30,15 @@
     },
     {
       "path": "Controllers/ConfigButtonPage7097193256583168Controller.g.cs",
-      "sha256": "4c8de371501e65fc500d344926b7b3b238498e11a3a285f4e25ac109a8652922"
+      "sha256": "a756ddee27c743d8d7ab67e35ce821464885b784f3727269e8563c8a0b5d7258"
     },
     {
       "path": "Controllers/ConfigChildPage1679390851298631682Controller.g.cs",
-      "sha256": "9a14d50322930fa6efec99746c737b4e3d2245b6e09e6c5b45dc0784ad6e0b3d"
+      "sha256": "c740a4eb03b50acf68f4c31b754de6b425eab867a2478c275ab17eac5e9e15d3"
     },
     {
       "path": "Controllers/ConfigColumnPage6217715532627968Controller.g.cs",
-      "sha256": "4af7c582a3bc228d0c124675a5477439bda296531d8c6239c965e762f9d0b578"
+      "sha256": "2cea2cd9691c1f0376c7b552d6c7181069268c8f24d65e94e6f42cba9d3629b4"
     },
     {
       "path": "Controllers/ConfigCustomPagePage2062361618137833473Controller.g.cs",
@@ -46,11 +46,11 @@
     },
     {
       "path": "Controllers/ConfigIndexColumnPage2076977554350190593Controller.g.cs",
-      "sha256": "14513bc68df8cc5528831c7f6589aadffc3ad95c09f591d2a447d6228f39a38a"
+      "sha256": "96d421ecdd4c34f4bda9d09460b1ea0f4c86384d43dffd629e8f94958d06a914"
     },
     {
       "path": "Controllers/ConfigIndexPage2076977531071803393Controller.g.cs",
-      "sha256": "47c72acfe9e4c606535d87430116a00facc4a7ca69ac7e0b4273299125875cd3"
+      "sha256": "f99fb63648f71875e392cb3a16a4dc1e4c39e8692c7624b3cbd93cf2e2438860"
     },
     {
       "path": "Controllers/ConfigMenuPage2092484830187962370Controller.g.cs",
@@ -62,23 +62,23 @@
     },
     {
       "path": "Controllers/ConfigPageColumnPage6218036784398336Controller.g.cs",
-      "sha256": "f12542fa0bc5e09c66e555d4fa6f0dc32fc28489cefb7dbb08041de3c4117386"
+      "sha256": "d2686eca994b073d778c164400e4a85ef7a5fabd88566a052ee70fe668a3df0e"
     },
     {
       "path": "Controllers/ConfigPagePage1868973685063311361Controller.g.cs",
-      "sha256": "61c6b062e77107673bd719b166fc99d34a68ebf3b839158f488dc6162b167383"
+      "sha256": "9e1f92e5ca8ee593ac22115077426fc8c48a9d3645a13d7ece814901448ecae2"
     },
     {
       "path": "Controllers/ConfigPagePage1869016706289577986Controller.g.cs",
-      "sha256": "9864e52073d9b39bd4d5748734d2e02f7f896de45737316d161f7fb911b55745"
+      "sha256": "cf4394788224ffe9e181a6e31099e1d884d15e13632559ba6864f5653558e061"
     },
     {
       "path": "Controllers/ConfigPagePage6191175925956608Controller.g.cs",
-      "sha256": "00c066cc124be21afc5c6ff5dc08fc818e91ce7f9de6bad524c55bac879593fa"
+      "sha256": "e3aa299186a917702298c3e140c99abf53fa6a58fff1f2738fe329e281765c81"
     },
     {
       "path": "Controllers/ConfigTablePage6191083005411328Controller.g.cs",
-      "sha256": "e3390948165c3322cb97f33a895d0bcd9d44a7a5712e1be2ad83d1ab485f7557"
+      "sha256": "02769be84c1c8af6d0c9a3f0559b19bf7d176585e20f890269a7ace6e0e37ddb"
     },
     {
       "path": "Controllers/ProjectContractPage2064211306860253185Controller.g.cs",
@@ -130,27 +130,27 @@
     },
     {
       "path": "Controllers/YzAdminTypePage1696799309006348290Controller.g.cs",
-      "sha256": "ebc3309b15830a25a318f12a263c02741605a471b3fa51d3bf7f730f8c98bbe7"
+      "sha256": "f73044c508a04c14d539acb22a169d0af33f9787c97dba897b453d6cbd256131"
     },
     {
       "path": "Controllers/YzManagerDevicesPage6220589291798528Controller.g.cs",
-      "sha256": "9c35ba3afd68e8a27d8b17fd9ca74fb121ac13e076226a6d4204a5c7e025861f"
+      "sha256": "24c02aace29427e094c4f50403a78bbc7e32284f9914387a8d2b662d235237e7"
     },
     {
       "path": "Controllers/YzManagerDevicesProjectPage6220608155484160Controller.g.cs",
-      "sha256": "abb466b381412d665882dec79b918e43690ef9fd5642760050b891b7e042d77d"
+      "sha256": "4edfcd665983e427c109c270d02496922b87c32caa5722cfd318cadd4218082d"
     },
     {
       "path": "Controllers/YzManagerPage6031906822946816Controller.g.cs",
-      "sha256": "67f13f863402d8723be7ac447225210f9e46fffd83ce1313f70be0bf602c9eb4"
+      "sha256": "6947583fbf412743f9371b1bf5916a13582ef6fad2435d1f2698c7aa565ef91d"
     },
     {
       "path": "Controllers/YzProjectPage6186303424888832Controller.g.cs",
-      "sha256": "e363ec4ec504e6d29e9300af00d4f0043eece5ebc65036f8fe02e125979a3faa"
+      "sha256": "d14cebf08c296677d7bef65149943bbd67421d359785c061babfb0b913d722b4"
     },
     {
       "path": "Controllers/YzRolePage1692532858529329154Controller.g.cs",
-      "sha256": "a49bf47ca26d3932486914b6f7a6bcf85db4946138bb45640aebe43b42328e7f"
+      "sha256": "a3fa0e57f0196c0543936d8f488383500542fb352f38e6e04317063c8d984b1e"
     },
     {
       "path": "Controllers/YzYzpVersionPage6186339797041152Controller.g.cs",
@@ -214,7 +214,7 @@
     },
     {
       "path": "DTOs/ConfigPageColumnPage6218036784398336Requests.g.cs",
-      "sha256": "9e6770f0851707c12d366aa4d0ad76b136ec661c3ba29a33ae28c4381efe11a2"
+      "sha256": "cf43e66bee8706a81fdffd9221b602bd8bbd18b840d396eb055ee4b19279e139"
     },
     {
       "path": "DTOs/ConfigPagePage1868973685063311361Requests.g.cs",
@@ -446,7 +446,7 @@
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
-      "sha256": "243dab431d48d20765ac9cfa2344e992b081145eb58088dcd54a1bee911f8b63"
+      "sha256": "7eecaee10cae6651fee53ea59f3fad27356034946c024b03e1df631ea9b6c488"
     },
     {
       "path": "Mappers/BankAccountMapper.g.cs",
@@ -590,15 +590,15 @@
     },
     {
       "path": "Services/ConfigButtonService.g.cs",
-      "sha256": "f96f05470c5fef53710d383215ef8babd75952ff8ecb7080c31457ab88c2b4c6"
+      "sha256": "23fa9feea7487bcc255c81b1c414357de0d3497efcf69c04438b87a0ee5c0337"
     },
     {
       "path": "Services/ConfigChildService.g.cs",
-      "sha256": "ddd9a311bfdc83eb0ac2c325fcc73da8bd24f0c853fd812939deae8e31e966d0"
+      "sha256": "60b81c250a639717ea0d09bc2ce1e08a7f9c7664c71367be1853580b3e4303fb"
     },
     {
       "path": "Services/ConfigColumnService.g.cs",
-      "sha256": "eca2d48ff961bdcad982662481cb7d20bdd63574f657997121f5b7662ac173cc"
+      "sha256": "79f16b6728aec3fb5790f760d7bac6e165a7c6469cfefb8c58f9d63b0e93ded7"
     },
     {
       "path": "Services/ConfigCustomPageService.g.cs",
@@ -606,11 +606,11 @@
     },
     {
       "path": "Services/ConfigIndexColumnService.g.cs",
-      "sha256": "2e6767e382003f79b9d2b15f4862e20b9e83a145693c6c0aaa719ae660a3d90f"
+      "sha256": "1dd6f1eba9056be43720d12cf7c640846dec93c70ea04a2310899e8caef10d02"
     },
     {
       "path": "Services/ConfigIndexService.g.cs",
-      "sha256": "6fc3390c4a1eb67665f2fcc8a4ce07ccf4cc390409c97ca13a775faa2fa72dd9"
+      "sha256": "28d801b3f36feafd78442bfb55cae947f6151ce826a9ec1673c0e8e7eabea55f"
     },
     {
       "path": "Services/ConfigMenuService.g.cs",
@@ -618,15 +618,15 @@
     },
     {
       "path": "Services/ConfigPageColumnService.g.cs",
-      "sha256": "d7fb5ee9cf57fb1cffc1ce0313ed18642fb96ac4bb5147d962d0d2907dbdf862"
+      "sha256": "fc04d0e1784d909a320a29835f8e8224471da8b3adc6daa444d950310822f56e"
     },
     {
       "path": "Services/ConfigPageService.g.cs",
-      "sha256": "8a5287fd04b769ed7ed6a2ac82c670606f23edb25be1762f633ee70607dd9441"
+      "sha256": "26c93acda4178bd77cf9712c5cdb27f40276b5bf28d3164e3f1817ae6be5bedd"
     },
     {
       "path": "Services/ConfigTableService.g.cs",
-      "sha256": "54a41809dcc79ca8d0af4eeffd23ea5e963628e465e338514bce3066dbca2959"
+      "sha256": "2c148ae18757e80e184e3769dec3194c602d489bcc8ac3675e07a115f4fae920"
     },
     {
       "path": "Services/ProjectContractService.g.cs",
@@ -670,7 +670,7 @@
     },
     {
       "path": "Services/YzAdminTypeService.g.cs",
-      "sha256": "b9d578911ee8d6b00efc844c9a571576cb7c9392ed5dc2e1fc73814b7564cb83"
+      "sha256": "5ff11edca5b1a3a569f26eca1debe09decb6a837fd6521f1c9cfbb5c20f37c46"
     },
     {
       "path": "Services/YzFileLibraryFolderService.g.cs",
@@ -686,19 +686,19 @@
     },
     {
       "path": "Services/YzManagerDevicesProjectService.g.cs",
-      "sha256": "93e9fae9d9ad3205e081b24ccdfbb0290954d5459fb6cb166d397cb2bf8e3600"
+      "sha256": "8b209aa80098644fed8a84daab442ddd24e5c076a236bf842d4c1db38fb66fed"
     },
     {
       "path": "Services/YzManagerDevicesService.g.cs",
-      "sha256": "79b12883c56416699a5df0ceb83ad6be89b898472f8e42a4b10d558336d4295e"
+      "sha256": "6785de27ed05cfd50429804c3203a7ee2ad188c724a57882ed18af4b3d39e508"
     },
     {
       "path": "Services/YzManagerService.g.cs",
-      "sha256": "13d74a14c7b489f213cd8cebc70eae1c7e5eac59a8070e3a815651f0a2e8d902"
+      "sha256": "6c24b833b45f57b1ace7e13e512ce9c16bae70b1e071ab81bc8284ab274d0415"
     },
     {
       "path": "Services/YzProjectService.g.cs",
-      "sha256": "604d0c29a6aee56e5fe9c539c654374b9c2a0be9dc798e3c09a74ac2d5be0de8"
+      "sha256": "b5b210a61dcdc56340517212236827fd067c2107bc7dce3646a428eefb1dc232"
     },
     {
       "path": "Services/YzRolePermissionService.g.cs",
@@ -706,7 +706,7 @@
     },
     {
       "path": "Services/YzRoleService.g.cs",
-      "sha256": "c4f7f50d09e475c05bf33003d6ff954cf400d794d3e3c534d14cabd806af00c5"
+      "sha256": "ae06dc9cc3c7904e46009f977bce68850708e47e837f5485a5fa9a2181a535a3"
     },
     {
       "path": "Services/YzYzpVersionService.g.cs",
@@ -730,7 +730,7 @@
     },
     {
       "path": "VOs/ConfigButtonPage1870796062470516738Vo.g.cs",
-      "sha256": "9368e679e73c5bf9923d9efba83752eea4c3970b9268370e25008b7f86f73b39"
+      "sha256": "1308d41273da834542ffbf6bbde4ac1d0200b5b60504e8185ce73dc9eacb9b39"
     },
     {
       "path": "VOs/ConfigButtonPage2123324900609867777Vo.g.cs",
@@ -738,15 +738,15 @@
     },
     {
       "path": "VOs/ConfigButtonPage7097193256583168Vo.g.cs",
-      "sha256": "54c94f8856c828bced467ebd2cf16634c930f250f6cb8a7896335f5485e3c5dc"
+      "sha256": "168f4d35a3b2f0fa920e6f87c2b9c96712b92bc6eb4aa297a763bde9a1e755ac"
     },
     {
       "path": "VOs/ConfigChildPage1679390851298631682Vo.g.cs",
-      "sha256": "b01842c9c7b66e262ca6e7613c161a55346b47f1f41b4b4701d3368ca6f6e2fa"
+      "sha256": "b3c7fecf0fd717d3d31165689325de2968bc24635dbb2d1574a5c27f04aeaf37"
     },
     {
       "path": "VOs/ConfigColumnPage6217715532627968Vo.g.cs",
-      "sha256": "f774d1362c965c9be1476060a3a0f34fd08672c4389b775fc6d472677224ea29"
+      "sha256": "6951e774cee6f242db5a4e7aca6130df633206b17f18635472ad5797e7391bcd"
     },
     {
       "path": "VOs/ConfigCustomPagePage2062361618137833473Vo.g.cs",
@@ -754,11 +754,11 @@
     },
     {
       "path": "VOs/ConfigIndexColumnPage2076977554350190593Vo.g.cs",
-      "sha256": "29d4391ad4970d7e19b9a2721af23c717f9542bcbbba66e63515339c90252ad1"
+      "sha256": "df70e25cb1c20881e6110bca7287ac81c428d5f82c47b0327a5f5dcf2e175517"
     },
     {
       "path": "VOs/ConfigIndexPage2076977531071803393Vo.g.cs",
-      "sha256": "1c95ed790de92485fa27e129ada481504c19b9304001ca6aeb7b7b23835c0e18"
+      "sha256": "901ec6a46d3481820a8af50ccd4ddb6aea6f2cc60e3cf149237b26c5f48c3ba8"
     },
     {
       "path": "VOs/ConfigMenuPage2092484830187962370Vo.g.cs",
@@ -770,23 +770,23 @@
     },
     {
       "path": "VOs/ConfigPageColumnPage6218036784398336Vo.g.cs",
-      "sha256": "37a3398112c01b7af21a9339e03d71e51bed892bf0c2e7b3ef37697dac5d923d"
+      "sha256": "0a01ca43c2d56439de9ee46a2767bab90ce9dc10735dfe551ebbb37211004a7d"
     },
     {
       "path": "VOs/ConfigPagePage1868973685063311361Vo.g.cs",
-      "sha256": "f8c6113f7854f5937d85e2a883531b2f7c94bf575b1532bae168468e59f91be5"
+      "sha256": "bc90b3b1f2929465621e20f41bf275f4977d7df4d9b329a3773d84f5b3af730b"
     },
     {
       "path": "VOs/ConfigPagePage1869016706289577986Vo.g.cs",
-      "sha256": "c4a28e85d318689ff4f0e23f840790e883451513b62dbb06510570c80ac833e6"
+      "sha256": "482c78fcf276c8164b7a2bf9509decb366b56099562e619da3b3b3e2c16bae7b"
     },
     {
       "path": "VOs/ConfigPagePage6191175925956608Vo.g.cs",
-      "sha256": "a653a53c213147a4048d13db15f6c08fd4acd56a48b662e2434064c0e1f51c8a"
+      "sha256": "4d7e5c69bc8039ce7ae45325d03678aadab0de8773d1feb6adba8067b0a90756"
     },
     {
       "path": "VOs/ConfigTablePage6191083005411328Vo.g.cs",
-      "sha256": "bb558570722c028472b0f1f1ffb21391f2e68bd960acf1c25c303c5b8a09f88c"
+      "sha256": "95d7c782ff9433ac72d13a30bbaba269fc2189f47abefcaf10d59643783a1452"
     },
     {
       "path": "VOs/GeneratedOption.g.cs",
@@ -842,27 +842,27 @@
     },
     {
       "path": "VOs/YzAdminTypePage1696799309006348290Vo.g.cs",
-      "sha256": "54de108c2d8595a5a8222d8d5cf3eb41c9b989f806a67ee1b0a85eaaccdfc368"
+      "sha256": "4ddea39223f714ff52428a2ef1494e9a4f5da297f3f8d3fb7297810c392b1bed"
     },
     {
       "path": "VOs/YzManagerDevicesPage6220589291798528Vo.g.cs",
-      "sha256": "c68ede708d0ed56f183809dad883295f4b4284eeff38dfcea2cd57c463b7aee6"
+      "sha256": "3fff25ed0dd0e47f2dda911725a09f9075d924d529fd9c3632d1f91ffa88c9a1"
     },
     {
       "path": "VOs/YzManagerDevicesProjectPage6220608155484160Vo.g.cs",
-      "sha256": "acb15ed5faa5ca35c4118bf055c68323f1cdddda4d6114393daf8baf7d2e19b8"
+      "sha256": "7a7aa1af21c798f9425992d6faa7a63cf902175679f209d9f27d1a34b3b7f5a3"
     },
     {
       "path": "VOs/YzManagerPage6031906822946816Vo.g.cs",
-      "sha256": "6b58ee84569e61b9fb00e0a52e9f3b91e396a25b9e8287829207ab45ef3f0da7"
+      "sha256": "d292b70a165ff0982f8cb3a7e26ed5415cc00a819d56a267acded0c811869e94"
     },
     {
       "path": "VOs/YzProjectPage6186303424888832Vo.g.cs",
-      "sha256": "0d8a673fe7ee58f781721ea0304fc95c661c15a24f7d4af2d4403d617b10a1a6"
+      "sha256": "40b2707d025bbbbc050e7d390344066c391a68191d2dbeda7591a4139f94eef3"
     },
     {
       "path": "VOs/YzRolePage1692532858529329154Vo.g.cs",
-      "sha256": "2a35c65f3ce91af08217e1d96779313ead565756a560e99c4464626410dc914b"
+      "sha256": "939456d8396553c6185b8974048fcc48de6cd16159fc8de2413b67d19bc8e9c2"
     },
     {
       "path": "VOs/YzYzpVersionPage6186339797041152Vo.g.cs",
@@ -870,7 +870,7 @@
     },
     {
       "path": "frontend/common/yzp_runtime/page-write-schema.generated.json",
-      "sha256": "d3d28b8cb9cd57f06f22248e54c643e383bc6c42d9d24481e23c42b2ee34e75f"
+      "sha256": "273e4b99b32dffd61e558ac2b52d0d48022045ab1e89a3a002c51eded1645b85"
     },
     {
       "path": "frontend/pages.generated.json",
@@ -918,7 +918,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_button-list-1870796062470516738.vue",
-      "sha256": "0fd1cbb503e5404fbc7e33c09859b44af08d0a111e295a2c03a08aeccb06834d"
+      "sha256": "103462fcf9173c13d958dc68aecf84ba15553cac66b9fd2fa53dea4344650b8a"
     },
     {
       "path": "frontend/pages/yzp/config_button-list-2123324900609867777.vue",
@@ -926,7 +926,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_button-list-7097193256583168.vue",
-      "sha256": "e08db823deef1528bf19a8f1aeed0e1e87611c213998036a1d1c796804cc7ca7"
+      "sha256": "34cc1deae08e978551a0e691517a1aef5aaab3daca72895a183d81737e04280e"
     },
     {
       "path": "frontend/pages/yzp/config_child-detail-1679390851298631682.vue",
@@ -934,7 +934,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_child-list-1679390851298631682.vue",
-      "sha256": "82e557e434aaf0afdf74323d82b6157659d5f0a35954b734ff37853516e7c2b7"
+      "sha256": "920eeefd62c3fab500784087a60028b0857fcda333f452f8354890e919423e5d"
     },
     {
       "path": "frontend/pages/yzp/config_column-detail-6217715532627968.vue",
@@ -942,7 +942,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_column-list-6217715532627968.vue",
-      "sha256": "300af8a93625b3d7e10b797b884af9480cd7e07feaf46b28436495b6254bf284"
+      "sha256": "545003c62a97428145dc1eabf6f4bbe62c47c0d352545b3a78ade33efeacc616"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
@@ -958,7 +958,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_index-list-2076977531071803393.vue",
-      "sha256": "8324a4710af25e8955856f90e8a081ca7799768c88f3f3acf08e5c377538e215"
+      "sha256": "80c847a0176e27bbabaf770cf8677aa3efb887e90874a36455681067df96d5a3"
     },
     {
       "path": "frontend/pages/yzp/config_index_column-detail-2076977554350190593.vue",
@@ -966,7 +966,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_index_column-list-2076977554350190593.vue",
-      "sha256": "9841cd87df2b9b2543c6359a415677492038dd18f38d56974a7946adad3accf4"
+      "sha256": "514aa665706342caac1d1f6588641c880630fd6d61c821f6b277defa54e501cf"
     },
     {
       "path": "frontend/pages/yzp/config_menu-detail-2200000000000099000.vue",
@@ -994,23 +994,23 @@
     },
     {
       "path": "frontend/pages/yzp/config_page-list-1868973685063311361.vue",
-      "sha256": "fdf1d856c93458fd77cb3876f9b6240a8d6051492244855bd58d11cf7f8fbb6c"
+      "sha256": "e7f9e82921ecfc47e71350246bc27dcabd12a1de6874cfced6570e3956c1b4f4"
     },
     {
       "path": "frontend/pages/yzp/config_page-list-1869016706289577986.vue",
-      "sha256": "460b2e8ef7fb0784b215d0c24cb18fb192ece7dc78c7aacc4db87bacde60e1bd"
+      "sha256": "7f4c0718a58dbc3594798f768dd139864b21d11d6abf429b93c271c6d0a415fc"
     },
     {
       "path": "frontend/pages/yzp/config_page-list-6191175925956608.vue",
-      "sha256": "23677842447795371713218c3b2973c9f840721120383ca7663a74190230bcb7"
+      "sha256": "972b2367beed6a067d20c9728a82c0ab4d05b70202eb74d80994974b97b2c42b"
     },
     {
       "path": "frontend/pages/yzp/config_page_column-detail-6218036784398336.vue",
-      "sha256": "12b5e9f54a78277a1fabdd6efcb60efac9a7aa075a32608133ab51bd30c1b664"
+      "sha256": "b2e769400641e51821d55bd726940acbeec0cb99f1a830b6f2b39b78c5ff9c0d"
     },
     {
       "path": "frontend/pages/yzp/config_page_column-list-6218036784398336.vue",
-      "sha256": "c8964ab690abd099b0efd249c3ee8948327ba003214dc7dc34b548662007d045"
+      "sha256": "b8c9e02100c8dc90c813804aed672f295e4222745f3b3ab1393b981d3429e58a"
     },
     {
       "path": "frontend/pages/yzp/config_table-detail-6191083005411328.vue",
@@ -1018,7 +1018,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_table-list-6191083005411328.vue",
-      "sha256": "4cb369f2275d9a3e244c481842dff3cc5a024976efb54830d51d1bc8751c39c5"
+      "sha256": "39419abada4540d487f29a431628acfee668147fdd8a00b0b1fd0cf83b293ecd"
     },
     {
       "path": "frontend/pages/yzp/copy_table-detail-1762697476680257537.vue",
@@ -1126,7 +1126,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_admin_type-list-1696799309006348290.vue",
-      "sha256": "8522b1d2090c8d3212cdce9f55942f602c3e6ad9defefd204ba783cf9ea58531"
+      "sha256": "cc4415017e37deb77d22290b769b3daa4effdb0bbcfbcdbb4429690174752b24"
     },
     {
       "path": "frontend/pages/yzp/yz_manager-detail-6031906822946816.vue",
@@ -1134,7 +1134,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager-list-6031906822946816.vue",
-      "sha256": "ddf0ae4f62fb02063d1d980da72b55252f938b4e68a2a2c91513169bdcaf462c"
+      "sha256": "1d394074dfcc3c1f2618fb56a7d29e4db7d3acc46b5f6921a18918368c25a707"
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices-detail-6220589291798528.vue",
@@ -1142,7 +1142,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices-list-6220589291798528.vue",
-      "sha256": "ec3f6c8c751216031b677fdbcf3ddeb11782acf2ba31b0893e9872c32850759d"
+      "sha256": "25825eeddf382f2f605eede718e06b5382ccd219e3a071b254b69be218224703"
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-detail-6220608155484160.vue",
@@ -1150,7 +1150,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-list-6220608155484160.vue",
-      "sha256": "66e190f7d127d9d4df41ee7bbb3bedd28c0e3d5b3e8d005533100c62964a27c9"
+      "sha256": "3acdb0a4c67a4b058379c88940b3912852e3545097a9938d5ed85aab4aea1dc3"
     },
     {
       "path": "frontend/pages/yzp/yz_project-detail-6186303424888832.vue",
@@ -1158,7 +1158,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_project-list-6186303424888832.vue",
-      "sha256": "b6dfb265293e49d3ea3956e8c3243a2975eec92a4f58ab9d1b75e6634775456f"
+      "sha256": "639b686c3c408b03bf424668393187a230d28e7b97c568831f52589377eaec08"
     },
     {
       "path": "frontend/pages/yzp/yz_role-detail-1692532858529329154.vue",
@@ -1166,7 +1166,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_role-list-1692532858529329154.vue",
-      "sha256": "a98d85abe78930e6741fee939257929cf0605da6c88636685378af023c284396"
+      "sha256": "1e008b1fd38afae2067799a09c10a27c38f69fac7a40f759a52e471278a0abda"
     },
     {
       "path": "frontend/pages/yzp/yz_yzp_version-detail-6186339797041152.vue",

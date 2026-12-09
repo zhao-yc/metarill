@@ -243,6 +243,13 @@ columns=columns.filter((c,i,all)=>all.findIndex(x=>x.configTableId===c.configTab
 for(const t of tables)if(t.tableName==='yz_project')t.scopeKind='global';
 const byTable=new Map(tables.map(t=>[t.id,columns.filter(c=>c.configTableId===t.id)]));
 const oldFields=new Map(oldPageColumns.map(f=>[f.configPageId+':'+f.configColumnId,f]));
+const originalPageIds=new Set(input.configPages.map(page=>page.id));
+// 原目录归属已换成后台类型，这些已恢复的列表列有明确的发布映射。
+const originalAdminListFields=new Map([
+ ['2062361618137833473','2200000000000101010'],
+ ['6191083005411328','2200000000000000087'],
+ ...['6191175925956608','1868973685063311361','1869016706289577986'].map(page=>[page,'2200000000000000105']),
+]);
 for(const c of columns){if(c.columnName==='config_second_menu_id'){c.columnName='config_menu_id';c.name='菜单';c.logicalType='int64';}if(c.joinTable==='config_second_menu'){c.joinTable='config_menu';c.linkConfigTableId=menuTable.id;c.linkConfigPageId='2200000000000099000';c.controlDetail=JSON.stringify({table:'config_menu',tableId:menuTable.id,nameField:'name'});}if(c.linkConfigTableId&&!tables.some(t=>t.id===c.linkConfigTableId)){c.linkConfigTableId='';c.linkConfigPageId='';c.controlKind='';c.controlDetail='';}}
 let pageColumns=[];
 const restoredManagerFields=[];
@@ -269,9 +276,11 @@ for(const p of pages){
   if(c.columnName==='id'&&!customTextField||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
   // 原页面字段缺省必填表示关闭。只有新建页面字段才以物理列的不可空标记初始化。
   const required=old?(old.isRequired??old.isMust??0):c.isDbNotNull;
-  const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??1,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:required};
-  // 审计列仍由平台维护。未配置在原自定义页的系统列不应被默认加进生成列表。
-  if(p.id===customPageId&&!old&&standard.some(([name])=>name===c.columnName))field.isShow=0;
+  // 留用列表仅显示原配置列；补齐的物理列和关联列继续供各自详情使用。
+  const showByDefault=Number(!originalPageIds.has(p.id)||originalAdminListFields.get(p.id)===c.id);
+  const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??showByDefault,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:required};
+  // 原页面字段的「名称」和「着重显示」共用排序 10，按原发布顺序显式区分。
+  if(p.id==='6218036784398336'&&c.id==='1697194471872204801'&&old?.sortNo==null&&field.sortNo===10)field.sortNo=11;
   if(customTextField)field.isInFilter=1;
   if(c.id===copyTableMenuFieldId)delete field.controlDetail;
   if(managerCredential)restoredManagerFields.push(field);else if(adminPassword)restoredAdminFields.push(field);else pageColumns.push(field);

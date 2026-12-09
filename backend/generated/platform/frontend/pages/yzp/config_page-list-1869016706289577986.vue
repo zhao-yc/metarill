@@ -23,43 +23,13 @@
 <uni-th >名称</uni-th>
 <uni-th >Where</uni-th>
 <uni-th >精确数据管理匹配字段</uni-th>
-<uni-th >config_table_name</uni-th>
-<uni-th >parent_config_table_id</uni-th>
-<uni-th >parent_config_table_name</uni-th>
 <uni-th >页面类型</uni-th>
-<uni-th >parent_config_page_id</uni-th>
-<uni-th >parent_config_page_name</uni-th>
-<uni-th >yz_project_name</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_user_name</uni-th>
 <uni-th >所属后台</uni-th>
 </uni-tr>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' @click='selectThis(item)'>选择</view></view></uni-td><uni-td><text class='list-column-important'>{{item.name}}</text></uni-td>
 <uni-td><text >{{item.whereSql}}</text></uni-td>
 <uni-td><text >{{item.exactDataManageMatchField}}</text></uni-td>
-<uni-td><text >{{item.configTableName}}</text></uni-td>
-<uni-td><text >{{item.parentConfigTableId}}</text></uni-td>
-<uni-td><text >{{item.parentConfigTableName}}</text></uni-td>
 <uni-td>{{item.typeShow}}</uni-td>
-<uni-td><text >{{item.parentConfigPageId}}</text></uni-td>
-<uni-td><text >{{item.parentConfigPageName}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
@@ -86,7 +56,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='selectThis(item)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>Where</text><text >{{item.whereSql}}</text></view><view class='row-item'><text>精确数据管理匹配字段</text><text >{{item.exactDataManageMatchField}}</text></view><view class='row-item'><text>config_table_name</text><text >{{item.configTableName}}</text></view><view class='row-item'><text>parent_config_table_id</text><text >{{item.parentConfigTableId}}</text></view><view class='row-item'><text>parent_config_table_name</text><text >{{item.parentConfigTableName}}</text></view><view class='row-item'><text>页面类型</text>{{item.typeShow}}</view><view class='row-item'><text>parent_config_page_id</text><text >{{item.parentConfigPageId}}</text></view><view class='row-item'><text>parent_config_page_name</text><text >{{item.parentConfigPageName}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
+              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>Where</text><text >{{item.whereSql}}</text></view><view class='row-item'><text>精确数据管理匹配字段</text><text >{{item.exactDataManageMatchField}}</text></view><view class='row-item'><text>页面类型</text>{{item.typeShow}}</view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
             </view>
           </template>
         </uni-list-item>

@@ -26,38 +26,14 @@
 <uni-th >数据类型</uni-th>
 <uni-th >长度</uni-th>
 <uni-th >列名称</uni-th>
-<uni-th >config_table_name</uni-th>
-<uni-th >is_in_grid</uni-th>
-<uni-th >is_in_filter</uni-th>
-<uni-th >is_in_edit</uni-th>
-<uni-th >is_read_only</uni-th>
-<uni-th >is_must</uni-th>
-<uni-th >link_config_table_name</uni-th>
-<uni-th >link_config_page_name</uni-th>
 <uni-th >排序号</uni-th>
-<uni-th >yz_project_id</uni-th>
-<uni-th >yz_project_name</uni-th>
-<uni-th >is_print</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_user_name</uni-th>
 <uni-th >开启排序</uni-th>
-<uni-th >sum_kind</uni-th>
 <uni-th >虚拟字段</uni-th>
-<uni-th >逻辑类型</uni-th>
-<uni-th >数值精度</uni-th>
-<uni-th >小数位数</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="true"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 31" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 7" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view>
@@ -66,33 +42,9 @@
 <uni-td>{{item.columnTypeShow}}</uni-td>
 <uni-td><text >{{item.columnLength}}</text></uni-td>
 <uni-td><text class='list-column-important'>{{item.columnName}}</text></uni-td>
-<uni-td><text >{{item.configTableName}}</text></uni-td>
-<uni-td><text >{{item.isInGrid}}</text></uni-td>
-<uni-td><text >{{item.isInFilter}}</text></uni-td>
-<uni-td><text >{{item.isInEdit}}</text></uni-td>
-<uni-td><text >{{item.isReadOnly}}</text></uni-td>
-<uni-td><text >{{item.isMust}}</text></uni-td>
-<uni-td><text >{{item.linkConfigTableName}}</text></uni-td>
-<uni-td><text >{{item.linkConfigPageName}}</text></uni-td>
 <uni-td><text >{{item.sortNo}}</text></uni-td>
-<uni-td><text >{{item.yzProjectId}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
-<uni-td><text >{{item.isPrint}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
 <uni-td>{{item.isSort === true || item.isSort === 1 || item.isSort === '1' ? '是' : '否'}}</uni-td>
-<uni-td><text >{{item.sumKind}}</text></uni-td>
 <uni-td>{{item.isVirtualColumn === true || item.isVirtualColumn === 1 || item.isVirtualColumn === '1' ? '是' : '否'}}</uni-td>
-<uni-td><text >{{item.logicalType}}</text></uni-td>
-<uni-td><text >{{item.precision}}</text></uni-td>
-<uni-td><text >{{item.scale}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -120,7 +72,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>数据类型</text>{{item.columnTypeShow}}</view><view class='row-item'><text>长度</text><text >{{item.columnLength}}</text></view><view class='row-item'><text>列名称</text><text class='list-column-important'>{{item.columnName}}</text></view><view class='row-item'><text>config_table_name</text><text >{{item.configTableName}}</text></view><view class='row-item'><text>is_in_grid</text><text >{{item.isInGrid}}</text></view><view class='row-item'><text>is_in_filter</text><text >{{item.isInFilter}}</text></view><view class='row-item'><text>is_in_edit</text><text >{{item.isInEdit}}</text></view><view class='row-item'><text>is_read_only</text><text >{{item.isReadOnly}}</text></view><view class='row-item'><text>is_must</text><text >{{item.isMust}}</text></view><view class='row-item'><text>link_config_table_name</text><text >{{item.linkConfigTableName}}</text></view><view class='row-item'><text>link_config_page_name</text><text >{{item.linkConfigPageName}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>yz_project_id</text><text >{{item.yzProjectId}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>is_print</text><text >{{item.isPrint}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>开启排序</text>{{item.isSort === true || item.isSort === 1 || item.isSort === '1' ? '是' : '否'}}</view><view class='row-item'><text>sum_kind</text><text >{{item.sumKind}}</text></view><view class='row-item'><text>虚拟字段</text>{{item.isVirtualColumn === true || item.isVirtualColumn === 1 || item.isVirtualColumn === '1' ? '是' : '否'}}</view><view class='row-item'><text>逻辑类型</text><text >{{item.logicalType}}</text></view><view class='row-item'><text>数值精度</text><text >{{item.precision}}</text></view><view class='row-item'><text>小数位数</text><text >{{item.scale}}</text></view>
+              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>数据类型</text>{{item.columnTypeShow}}</view><view class='row-item'><text>长度</text><text >{{item.columnLength}}</text></view><view class='row-item'><text>列名称</text><text class='list-column-important'>{{item.columnName}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>开启排序</text>{{item.isSort === true || item.isSort === 1 || item.isSort === '1' ? '是' : '否'}}</view><view class='row-item'><text>虚拟字段</text>{{item.isVirtualColumn === true || item.isVirtualColumn === 1 || item.isVirtualColumn === '1' ? '是' : '否'}}</view>
             </view>
           </template>
         </uni-list-item>

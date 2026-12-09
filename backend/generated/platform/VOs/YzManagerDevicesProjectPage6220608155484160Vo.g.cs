@@ -17,22 +17,6 @@ public sealed partial class YzManagerDevicesProjectPage6220608155484160Vo
     public int? IsUniapp { get; init; }
     [JsonPropertyName("uniappPath")]
     public string? UniappPath { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
     [JsonPropertyName("id")]
     public long Id { get; init; }
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
@@ -44,14 +28,6 @@ public sealed partial class YzManagerDevicesProjectPage6220608155484160Vo
         JavaPath = entity.JavaPath,
         IsUniapp = entity.IsUniapp,
         UniappPath = entity.UniappPath,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
         Id = entity.Id,
     };
 }

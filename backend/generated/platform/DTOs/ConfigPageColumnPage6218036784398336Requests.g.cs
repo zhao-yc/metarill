@@ -7,10 +7,10 @@ namespace Metarill.Platform.Generated.DTOs;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPageColumnPage6218036784398336CreateRequest
 {
-    [JsonPropertyName("isImportant")]
-    public Optional<int?> IsImportant { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
+    [JsonPropertyName("isImportant")]
+    public Optional<int?> IsImportant { get; set; }
     [JsonPropertyName("configColumnId")]
     public Optional<long?> ConfigColumnId { get; set; }
     [JsonPropertyName("configPageId")]
@@ -78,10 +78,10 @@ public sealed partial class ConfigPageColumnPage6218036784398336CreateRequest
 public sealed partial class ConfigPageColumnPage6218036784398336UpdateRequest
 {
     public long Id { get; set; }
-    [JsonPropertyName("isImportant")]
-    public Optional<int?> IsImportant { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
+    [JsonPropertyName("isImportant")]
+    public Optional<int?> IsImportant { get; set; }
     [JsonPropertyName("configColumnId")]
     public Optional<long?> ConfigColumnId { get; set; }
     [JsonPropertyName("configPageId")]

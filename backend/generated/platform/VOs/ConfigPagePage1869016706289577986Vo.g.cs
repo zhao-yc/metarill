@@ -89,22 +89,6 @@ public sealed partial class ConfigPagePage1869016706289577986Vo
     public string? YzProjectName { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("yzAdminTypeId")]
     public long? YzAdminTypeId { get; init; }
     [JsonPropertyName("id")]
@@ -159,14 +143,6 @@ public sealed partial class ConfigPagePage1869016706289577986Vo
         ParentConfigPageName = entity.ParentConfigPageName,
         YzProjectName = entity.YzProjectName,
         ImportNo = entity.ImportNo,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
         YzAdminTypeId = entity.YzAdminTypeId,
         Id = entity.Id,
         YzAdminTypeName = roleAdminName,

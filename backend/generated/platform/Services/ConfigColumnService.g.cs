@@ -222,7 +222,7 @@ public partial class ConfigColumnService
         var query = Query6217715532627968(request, actor);
         var total = await query.CountAsync(cancellationToken);
         var ordered = Order6217715532627968(query, request);
-        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigColumn { Id = entity.Id, Name = entity.Name, ColumnName = entity.ColumnName, MatchType = entity.MatchType, Width = entity.Width, ControlKind = entity.ControlKind, ControlDetail = entity.ControlDetail, SortNo = entity.SortNo, DefaultValue = entity.DefaultValue, QueryDefaultValue = entity.QueryDefaultValue, InitValue = entity.InitValue, ControlWidth = entity.ControlWidth, ColSpan = entity.ColSpan, Align = entity.Align, IsAutoPostBack = entity.IsAutoPostBack, VisibleCondition = entity.VisibleCondition, IsAutoPostBackQuery = entity.IsAutoPostBackQuery, JoinTable = entity.JoinTable, IsHideSelectGrid = entity.IsHideSelectGrid, IsJoinColumn = entity.IsJoinColumn, ColumnType = entity.ColumnType, ColumnConstrain = entity.ColumnConstrain, ColumnLength = entity.ColumnLength, ColumnFullName = entity.ColumnFullName, SaveOption = entity.SaveOption, DisplayOption = entity.DisplayOption, Description = entity.Description, DeveloperRemarks = entity.DeveloperRemarks, IsAutoUpdate = entity.IsAutoUpdate, IsCopy = entity.IsCopy, IsSort = entity.IsSort, FilterControlKind = entity.FilterControlKind, IsVirtualColumn = entity.IsVirtualColumn, MobileListPageColSpan = entity.MobileListPageColSpan, IsDbNotNull = entity.IsDbNotNull, ConfigTableName = entity.ConfigTableName, IsInGrid = entity.IsInGrid, IsInFilter = entity.IsInFilter, IsInEdit = entity.IsInEdit, IsReadOnly = entity.IsReadOnly, IsMust = entity.IsMust, LinkConfigTableName = entity.LinkConfigTableName, LinkConfigPageName = entity.LinkConfigPageName, YzProjectId = entity.YzProjectId, YzProjectName = entity.YzProjectName, IsPrint = entity.IsPrint, ImportNo = entity.ImportNo, InsertTime = entity.InsertTime, UpdateTime = entity.UpdateTime, InsertManagerId = entity.InsertManagerId, UpdateManagerId = entity.UpdateManagerId, InsertManagerRealName = entity.InsertManagerRealName, UpdateManagerRealName = entity.UpdateManagerRealName, InsertUserName = entity.InsertUserName, UpdateUserName = entity.UpdateUserName, SumKind = entity.SumKind, LogicalType = entity.LogicalType, Precision = entity.Precision, Scale = entity.Scale }, cancellationToken);
+        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigColumn { Id = entity.Id, Name = entity.Name, ColumnName = entity.ColumnName, MatchType = entity.MatchType, Width = entity.Width, ControlKind = entity.ControlKind, ControlDetail = entity.ControlDetail, SortNo = entity.SortNo, DefaultValue = entity.DefaultValue, QueryDefaultValue = entity.QueryDefaultValue, InitValue = entity.InitValue, ControlWidth = entity.ControlWidth, ColSpan = entity.ColSpan, Align = entity.Align, IsAutoPostBack = entity.IsAutoPostBack, VisibleCondition = entity.VisibleCondition, IsAutoPostBackQuery = entity.IsAutoPostBackQuery, JoinTable = entity.JoinTable, IsHideSelectGrid = entity.IsHideSelectGrid, IsJoinColumn = entity.IsJoinColumn, ColumnType = entity.ColumnType, ColumnConstrain = entity.ColumnConstrain, ColumnLength = entity.ColumnLength, ColumnFullName = entity.ColumnFullName, SaveOption = entity.SaveOption, DisplayOption = entity.DisplayOption, Description = entity.Description, DeveloperRemarks = entity.DeveloperRemarks, IsAutoUpdate = entity.IsAutoUpdate, IsCopy = entity.IsCopy, IsSort = entity.IsSort, FilterControlKind = entity.FilterControlKind, IsVirtualColumn = entity.IsVirtualColumn, MobileListPageColSpan = entity.MobileListPageColSpan, IsDbNotNull = entity.IsDbNotNull, ConfigTableName = entity.ConfigTableName, IsInGrid = entity.IsInGrid, IsInFilter = entity.IsInFilter, IsInEdit = entity.IsInEdit, IsReadOnly = entity.IsReadOnly, IsMust = entity.IsMust, LinkConfigTableName = entity.LinkConfigTableName, LinkConfigPageName = entity.LinkConfigPageName, YzProjectId = entity.YzProjectId, YzProjectName = entity.YzProjectName, IsPrint = entity.IsPrint, ImportNo = entity.ImportNo, SumKind = entity.SumKind, LogicalType = entity.LogicalType, Precision = entity.Precision, Scale = entity.Scale }, cancellationToken);
         return new(entities.Select(ConfigColumnPage6217715532627968Vo.FromEntity).ToArray(), total, unpaged ? 0 : (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
     }
     /// <summary>数量查询复用相同的数据范围和筛选白名单。</summary>
@@ -231,7 +231,7 @@ public partial class ConfigColumnService
     public async Task<ConfigColumnPage6217715532627968Vo?> Detail6217715532627968Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
     {
 
-        var entity = await Scope6217715532627968(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigColumn { Id = entity.Id, Name = entity.Name, ColumnName = entity.ColumnName, MatchType = entity.MatchType, Width = entity.Width, ControlKind = entity.ControlKind, ControlDetail = entity.ControlDetail, SortNo = entity.SortNo, DefaultValue = entity.DefaultValue, QueryDefaultValue = entity.QueryDefaultValue, InitValue = entity.InitValue, ControlWidth = entity.ControlWidth, ColSpan = entity.ColSpan, Align = entity.Align, IsAutoPostBack = entity.IsAutoPostBack, VisibleCondition = entity.VisibleCondition, IsAutoPostBackQuery = entity.IsAutoPostBackQuery, JoinTable = entity.JoinTable, IsHideSelectGrid = entity.IsHideSelectGrid, IsJoinColumn = entity.IsJoinColumn, ColumnType = entity.ColumnType, ColumnConstrain = entity.ColumnConstrain, ColumnLength = entity.ColumnLength, ColumnFullName = entity.ColumnFullName, SaveOption = entity.SaveOption, DisplayOption = entity.DisplayOption, Description = entity.Description, DeveloperRemarks = entity.DeveloperRemarks, IsAutoUpdate = entity.IsAutoUpdate, IsCopy = entity.IsCopy, IsSort = entity.IsSort, FilterControlKind = entity.FilterControlKind, IsVirtualColumn = entity.IsVirtualColumn, MobileListPageColSpan = entity.MobileListPageColSpan, IsDbNotNull = entity.IsDbNotNull, ConfigTableName = entity.ConfigTableName, IsInGrid = entity.IsInGrid, IsInFilter = entity.IsInFilter, IsInEdit = entity.IsInEdit, IsReadOnly = entity.IsReadOnly, IsMust = entity.IsMust, LinkConfigTableName = entity.LinkConfigTableName, LinkConfigPageName = entity.LinkConfigPageName, YzProjectId = entity.YzProjectId, YzProjectName = entity.YzProjectName, IsPrint = entity.IsPrint, ImportNo = entity.ImportNo, InsertTime = entity.InsertTime, UpdateTime = entity.UpdateTime, InsertManagerId = entity.InsertManagerId, UpdateManagerId = entity.UpdateManagerId, InsertManagerRealName = entity.InsertManagerRealName, UpdateManagerRealName = entity.UpdateManagerRealName, InsertUserName = entity.InsertUserName, UpdateUserName = entity.UpdateUserName, SumKind = entity.SumKind, LogicalType = entity.LogicalType, Precision = entity.Precision, Scale = entity.Scale }, cancellationToken);
+        var entity = await Scope6217715532627968(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigColumn { Id = entity.Id, Name = entity.Name, ColumnName = entity.ColumnName, MatchType = entity.MatchType, Width = entity.Width, ControlKind = entity.ControlKind, ControlDetail = entity.ControlDetail, SortNo = entity.SortNo, DefaultValue = entity.DefaultValue, QueryDefaultValue = entity.QueryDefaultValue, InitValue = entity.InitValue, ControlWidth = entity.ControlWidth, ColSpan = entity.ColSpan, Align = entity.Align, IsAutoPostBack = entity.IsAutoPostBack, VisibleCondition = entity.VisibleCondition, IsAutoPostBackQuery = entity.IsAutoPostBackQuery, JoinTable = entity.JoinTable, IsHideSelectGrid = entity.IsHideSelectGrid, IsJoinColumn = entity.IsJoinColumn, ColumnType = entity.ColumnType, ColumnConstrain = entity.ColumnConstrain, ColumnLength = entity.ColumnLength, ColumnFullName = entity.ColumnFullName, SaveOption = entity.SaveOption, DisplayOption = entity.DisplayOption, Description = entity.Description, DeveloperRemarks = entity.DeveloperRemarks, IsAutoUpdate = entity.IsAutoUpdate, IsCopy = entity.IsCopy, IsSort = entity.IsSort, FilterControlKind = entity.FilterControlKind, IsVirtualColumn = entity.IsVirtualColumn, MobileListPageColSpan = entity.MobileListPageColSpan, IsDbNotNull = entity.IsDbNotNull, ConfigTableName = entity.ConfigTableName, IsInGrid = entity.IsInGrid, IsInFilter = entity.IsInFilter, IsInEdit = entity.IsInEdit, IsReadOnly = entity.IsReadOnly, IsMust = entity.IsMust, LinkConfigTableName = entity.LinkConfigTableName, LinkConfigPageName = entity.LinkConfigPageName, YzProjectId = entity.YzProjectId, YzProjectName = entity.YzProjectName, IsPrint = entity.IsPrint, ImportNo = entity.ImportNo, SumKind = entity.SumKind, LogicalType = entity.LogicalType, Precision = entity.Precision, Scale = entity.Scale }, cancellationToken);
         return entity is null ? null : ConfigColumnPage6217715532627968Vo.FromEntity(entity);
     }
     /// <summary>只供固定业务动作读取实际实体，不暴露HTTP查询/锁定开关。</summary>
@@ -294,33 +294,9 @@ public partial class ConfigColumnService
             ColumnType = entity.ColumnType,
             ColumnLength = entity.ColumnLength,
             ColumnName = entity.ColumnName,
-            ConfigTableName = entity.ConfigTableName,
-            IsInGrid = entity.IsInGrid,
-            IsInFilter = entity.IsInFilter,
-            IsInEdit = entity.IsInEdit,
-            IsReadOnly = entity.IsReadOnly,
-            IsMust = entity.IsMust,
-            LinkConfigTableName = entity.LinkConfigTableName,
-            LinkConfigPageName = entity.LinkConfigPageName,
             SortNo = entity.SortNo,
-            YzProjectId = entity.YzProjectId,
-            YzProjectName = entity.YzProjectName,
-            IsPrint = entity.IsPrint,
-            ImportNo = entity.ImportNo,
-            InsertTime = entity.InsertTime,
-            UpdateTime = entity.UpdateTime,
-            InsertManagerId = entity.InsertManagerId,
-            UpdateManagerId = entity.UpdateManagerId,
-            InsertManagerRealName = entity.InsertManagerRealName,
-            UpdateManagerRealName = entity.UpdateManagerRealName,
-            InsertUserName = entity.InsertUserName,
-            UpdateUserName = entity.UpdateUserName,
             IsSort = entity.IsSort,
-            SumKind = entity.SumKind,
             IsVirtualColumn = entity.IsVirtualColumn,
-            LogicalType = entity.LogicalType,
-            Precision = entity.Precision,
-            Scale = entity.Scale,
             Id = entity.Id,
         }, cancellationToken);
         if (entities.Count > maxRows) throw new InvalidOperationException("导出记录数量超过服务端上限，请缩小筛选范围后重试。");
@@ -330,35 +306,11 @@ public partial class ConfigColumnService
             entity.ColumnType switch { null => null, "nvarchar" => "\u5B57\u7B26", "int" => "\u6574\u6570", "decimal" => "\u5C0F\u6570", "datetime" => "\u65E5\u671F\u65F6\u95F4", "varbinary" => "\u4E8C\u8FDB\u5236\u6570\u636E", "point" => "Point", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },
             entity.ColumnLength,
             entity.ColumnName,
-            entity.ConfigTableName,
-            entity.IsInGrid,
-            entity.IsInFilter,
-            entity.IsInEdit,
-            entity.IsReadOnly,
-            entity.IsMust,
-            entity.LinkConfigTableName,
-            entity.LinkConfigPageName,
             entity.SortNo,
-            entity.YzProjectId?.ToString(CultureInfo.InvariantCulture),
-            entity.YzProjectName,
-            entity.IsPrint,
-            entity.ImportNo,
-            entity.InsertTime is { } calendarInsertTime ? global::Metarill.Core.Contracts.BusinessCalendar.FormatExcel(calendarInsertTime, false) : null,
-            entity.UpdateTime is { } calendarUpdateTime ? global::Metarill.Core.Contracts.BusinessCalendar.FormatExcel(calendarUpdateTime, false) : null,
-            entity.InsertManagerId?.ToString(CultureInfo.InvariantCulture),
-            entity.UpdateManagerId?.ToString(CultureInfo.InvariantCulture),
-            entity.InsertManagerRealName,
-            entity.UpdateManagerRealName,
-            entity.InsertUserName,
-            entity.UpdateUserName,
             entity.IsSort,
-            entity.SumKind,
             entity.IsVirtualColumn,
-            entity.LogicalType,
-            entity.Precision,
-            entity.Scale,
         }).ToArray();
-        return new("6217715532627968", "\u5217", ["\u540D\u79F0", "\u6570\u636E\u7C7B\u578B", "\u957F\u5EA6", "\u5217\u540D\u79F0", "config_table_name", "is_in_grid", "is_in_filter", "is_in_edit", "is_read_only", "is_must", "link_config_table_name", "link_config_page_name", "\u6392\u5E8F\u53F7", "yz_project_id", "yz_project_name", "is_print", "import_no", "insert_time", "update_time", "insert_manager_id", "update_manager_id", "insert_manager_real_name", "update_manager_real_name", "insert_user_name", "update_user_name", "\u5F00\u542F\u6392\u5E8F", "sum_kind", "\u865A\u62DF\u5B57\u6BB5", "\u903B\u8F91\u7C7B\u578B", "\u6570\u503C\u7CBE\u5EA6", "\u5C0F\u6570\u4F4D\u6570"], rows);
+        return new("6217715532627968", "\u5217", ["\u540D\u79F0", "\u6570\u636E\u7C7B\u578B", "\u957F\u5EA6", "\u5217\u540D\u79F0", "\u6392\u5E8F\u53F7", "\u5F00\u542F\u6392\u5E8F", "\u865A\u62DF\u5B57\u6BB5"], rows);
     }
     /// <summary>按存在性更新指定字段，省略不修改，显式 null 清空。</summary>
     public Task<ConfigColumnPage6217715532627968Vo> Update6217715532627968Async(ConfigColumnPage6217715532627968UpdateRequest request,string? parentId,RuntimeActor actor,CancellationToken cancellationToken)=>Update6217715532627968CoreAsync(request,parentId,actor,null,cancellationToken);

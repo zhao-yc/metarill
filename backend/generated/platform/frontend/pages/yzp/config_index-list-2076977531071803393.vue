@@ -22,41 +22,17 @@
 <uni-th >索引名称</uni-th>
 <uni-th >索引类型</uni-th>
 <uni-th >是否启用</uni-th>
-<uni-th >config_table_name</uni-th>
-<uni-th >yz_project_name</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_user_name</uni-th>
-<uni-th >唯一索引</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 16" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 4" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text>{{$yzp.relationDisplayText(item.configTableName)}}</text></uni-td>
 <uni-td><text >{{item.indexName}}</text></uni-td>
 <uni-td>{{item.indexTypeShow}}</uni-td>
 <uni-td>{{item.isEnabled === true || item.isEnabled === 1 || item.isEnabled === '1' ? '是' : '否'}}</uni-td>
-<uni-td><text >{{item.configTableName}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
-<uni-td><text >{{item.isUnique}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -82,7 +58,7 @@
 </view>
       <view class="yz-row-container">
             <view class='yz-row' v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
-              <view class='row-item'><text>所属配置表</text><text>{{$yzp.relationDisplayText(item.configTableName)}}</text></view><view class='row-item'><text>索引名称</text><text >{{item.indexName}}</text></view><view class='row-item'><text>索引类型</text>{{item.indexTypeShow}}</view><view class='row-item'><text>是否启用</text>{{item.isEnabled === true || item.isEnabled === 1 || item.isEnabled === '1' ? '是' : '否'}}</view><view class='row-item'><text>config_table_name</text><text >{{item.configTableName}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>唯一索引</text><text >{{item.isUnique}}</text></view>
+              <view class='row-item'><text>所属配置表</text><text>{{$yzp.relationDisplayText(item.configTableName)}}</text></view><view class='row-item'><text>索引名称</text><text >{{item.indexName}}</text></view><view class='row-item'><text>索引类型</text>{{item.indexTypeShow}}</view><view class='row-item'><text>是否启用</text>{{item.isEnabled === true || item.isEnabled === 1 || item.isEnabled === '1' ? '是' : '否'}}</view>
             </view>
       </view>
 

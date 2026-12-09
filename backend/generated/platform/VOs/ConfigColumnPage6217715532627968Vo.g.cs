@@ -80,32 +80,16 @@ public sealed partial class ConfigColumnPage6217715532627968Vo
     public int? IsPrint { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
     [JsonPropertyName("controlWidth")]
     public string? ControlWidth { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
     [JsonPropertyName("colSpan")]
     public int? ColSpan { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
     [JsonPropertyName("align")]
     public string? Align { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
     [JsonPropertyName("isAutoPostBack")]
     public int? IsAutoPostBack { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
     [JsonPropertyName("visibleCondition")]
     public string? VisibleCondition { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("isSort")]
     public int? IsSort { get; init; }
     [JsonPropertyName("sumKind")]
@@ -174,19 +158,11 @@ public sealed partial class ConfigColumnPage6217715532627968Vo
         YzProjectName = entity.YzProjectName,
         IsPrint = entity.IsPrint,
         ImportNo = entity.ImportNo,
-        InsertTime = entity.InsertTime,
         ControlWidth = entity.ControlWidth,
-        UpdateTime = entity.UpdateTime,
         ColSpan = entity.ColSpan,
-        InsertManagerId = entity.InsertManagerId,
         Align = entity.Align,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
         IsAutoPostBack = entity.IsAutoPostBack,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
         VisibleCondition = entity.VisibleCondition,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
         IsSort = entity.IsSort,
         SumKind = entity.SumKind,
         IsVirtualColumn = entity.IsVirtualColumn,

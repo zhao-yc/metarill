@@ -18,7 +18,7 @@ public sealed partial class YzProjectPage6186303424888832Controller(YzProjectSer
 {
     /// <summary>HTTP 边界先检查页面操作权限，再传递真实身份。</summary>
     private RuntimeActor Actor(string operation) { authorization.RequirePagePermission("6186303424888832", operation); return authorization.RequireActor(); }
-    private static readonly LegacyPageWriteContract LegacyWrite = new(["name", "mysqlConnStr", "shortName", "dbName", "contextRoot", "x5AdminName", "eclipseBaseName", "yzYzpVersionId", "dbType", "isHide", "dbUrl", "dbUsername", "primaryColor", "isSmall"], ["name", "mysqlConnStr", "shortName", "dbName", "contextRoot", "x5AdminName", "eclipseBaseName", "yzYzpVersionId", "dbType", "isHide", "dbUrl", "dbUsername", "primaryColor", "isSmall", "insertTime", "updateTime", "insertManagerId", "updateManagerId", "insertUserName", "updateUserName", "insertManagerRealName", "updateManagerRealName", "yzProjectId", "id", "yzYzpVersionName", "dbTypeShow"], [], "yzProjectId");
+    private static readonly LegacyPageWriteContract LegacyWrite = new(["name", "mysqlConnStr", "shortName", "dbName", "contextRoot", "x5AdminName", "eclipseBaseName", "yzYzpVersionId", "dbType", "isHide", "dbUrl", "dbUsername", "primaryColor", "isSmall"], ["name", "mysqlConnStr", "shortName", "dbName", "contextRoot", "x5AdminName", "eclipseBaseName", "yzYzpVersionId", "dbType", "isHide", "dbUrl", "dbUsername", "primaryColor", "isSmall", "yzProjectId", "id", "yzYzpVersionName", "dbTypeShow"], [], "yzProjectId");
     /// <summary>先核验真实身份，再剥离只读回显；使用宿主原 JSON 设置保留日期、ID 与 Optional 语义。</summary>
     private T LegacyRequest<T>(System.Text.Json.JsonElement entity, LegacyPageWriteOperation operation, RuntimeActor actor, string? parentId)
     {

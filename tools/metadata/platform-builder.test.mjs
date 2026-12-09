@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const fixture = JSON.parse(readFileSync(join(repository, 'tools/metadata/fixtures/platform-published-declarations.json'), 'utf8'));
 const canonical = JSON.parse(readFileSync(join(repository, 'backend/metadata/platform.json'), 'utf8'));
+const original = JSON.parse(readFileSync(join(repository, 'backend/metadata/platform-source.json'), 'utf8'));
 const normalize = value => Array.isArray(value) ? value.map(normalize) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, normalize(value[key])])) : value;
 const hash = value => createHash('sha256').update(JSON.stringify(normalize(value))).digest('hex');
@@ -67,6 +68,25 @@ test('完整builder保留已发布声明且两轮稳定，不依赖原YZP目录'
   assert.deepEqual(generate(workspace), first);
   files.forEach((file, index) => assert.deepEqual(readFileSync(join(workspace, 'backend/metadata', file)), before[index]));
   execFileSync(process.execPath, [join(workspace, 'tools/metadata/derive-files.mjs'), '--check'], { cwd: workspace, encoding: 'utf8' });
+}));
+
+test('原列表只显示已配置列及明确发布的新增列，页面字段保持原表头顺序', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace);
+  const originalPages = new Set(original.configPages.map(page => page.id));
+  const originalFields = new Set(original.configPageColumns.map(field => `${field.configPageId}:${field.configColumnId}`));
+  const visible = field => [1, true, '1'].includes(Object.hasOwn(field, 'isInGrid') ? field.isInGrid : field.isShow);
+  const implicit = rebuilt.configPageColumns.filter(field => originalPages.has(field.configPageId) &&
+    !originalFields.has(`${field.configPageId}:${field.configColumnId}`) && field.isInGrid === undefined && visible(field));
+  assert.deepEqual(implicit.map(field => `${field.configPageId}:${field.columnName}`).sort(), [
+    '1868973685063311361:yz_admin_type_id', '1869016706289577986:yz_admin_type_id',
+    '2062361618137833473:yz_admin_type_id', '6191083005411328:yz_admin_type_id', '6191175925956608:yz_admin_type_id',
+  ]);
+
+  const pageFields = rebuilt.configPageColumns.filter(field => field.configPageId === '6218036784398336' && visible(field));
+  pageFields.sort((left, right) => left.sortNo - right.sortNo || left.columnName.localeCompare(right.columnName));
+  assert.deepEqual(pageFields.map(field => field.columnName), [
+    'name', 'is_important', 'is_in_grid', 'is_in_filter', 'is_in_edit', 'is_auto_save_after_change',
+  ]);
 }));
 
 test('缺少已发布快照时仍准确重建原四列和稳定标识', () => withSandbox(workspace => {

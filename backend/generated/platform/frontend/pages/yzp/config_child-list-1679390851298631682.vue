@@ -26,41 +26,17 @@
 <uni-th >子页面</uni-th>
 <uni-th >排序号</uni-th>
 <uni-th >PC端子页面打开方式</uni-th>
-<uni-th >parent_config_page_name</uni-th>
-<uni-th >child_config_page_name</uni-th>
-<uni-th >yz_project_name</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_user_name</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 16" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 4" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text>{{$yzp.relationDisplayText(item.parentConfigPageName)}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.childConfigPageName)}}</text></uni-td>
 <uni-td><text >{{item.sortNo}}</text></uni-td>
 <uni-td>{{item.childPageOpenTypeShow}}</uni-td>
-<uni-td><text >{{item.parentConfigPageName}}</text></uni-td>
-<uni-td><text >{{item.childConfigPageName}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -88,7 +64,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>父页面</text><text>{{$yzp.relationDisplayText(item.parentConfigPageName)}}</text></view><view class='row-item'><text>子页面</text><text>{{$yzp.relationDisplayText(item.childConfigPageName)}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>PC端子页面打开方式</text>{{item.childPageOpenTypeShow}}</view><view class='row-item'><text>parent_config_page_name</text><text >{{item.parentConfigPageName}}</text></view><view class='row-item'><text>child_config_page_name</text><text >{{item.childConfigPageName}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view>
+              <view class='row-item'><text>父页面</text><text>{{$yzp.relationDisplayText(item.parentConfigPageName)}}</text></view><view class='row-item'><text>子页面</text><text>{{$yzp.relationDisplayText(item.childConfigPageName)}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>PC端子页面打开方式</text>{{item.childPageOpenTypeShow}}</view>
             </view>
           </template>
         </uni-list-item>

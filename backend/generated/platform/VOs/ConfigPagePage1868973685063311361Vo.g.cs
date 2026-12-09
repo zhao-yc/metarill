@@ -101,24 +101,8 @@ public sealed partial class ConfigPagePage1868973685063311361Vo
     public int? IsAutoBackOnMobileSave { get; init; }
     [JsonPropertyName("cols")]
     public int? Cols { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
     [JsonPropertyName("isUpdateEditColumnsOnly")]
     public int? IsUpdateEditColumnsOnly { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("detailPageButtonsPosition")]
     public int? DetailPageButtonsPosition { get; init; }
     [JsonPropertyName("yzAdminTypeId")]
@@ -185,15 +169,7 @@ public sealed partial class ConfigPagePage1868973685063311361Vo
         MobileListPageStyleType = entity.MobileListPageStyleType,
         IsAutoBackOnMobileSave = entity.IsAutoBackOnMobileSave,
         Cols = entity.Cols,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
-        InsertUserName = entity.InsertUserName,
         IsUpdateEditColumnsOnly = entity.IsUpdateEditColumnsOnly,
-        UpdateUserName = entity.UpdateUserName,
         DetailPageButtonsPosition = entity.DetailPageButtonsPosition,
         YzAdminTypeId = entity.YzAdminTypeId,
         Id = entity.Id,

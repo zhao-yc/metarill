@@ -22,33 +22,17 @@
 <uni-th >账号</uni-th>
 <uni-th >生成java代码</uni-th>
 <uni-th >生成uniapp</uni-th>
-<uni-th >创建时间</uni-th>
-<uni-th >修改时间</uni-th>
-<uni-th >创建账号</uni-th>
-<uni-th >修改账号</uni-th>
-<uni-th >创建账号名</uni-th>
-<uni-th >修改账号名</uni-th>
-<uni-th >创建姓名</uni-th>
-<uni-th >修改姓名</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 12" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 4" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text>{{$yzp.relationDisplayText(item.yzProjectId)}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.yzManagerId)}}</text></uni-td>
 <uni-td>{{item.isJava === true || item.isJava === 1 || item.isJava === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isUniapp === true || item.isUniapp === 1 || item.isUniapp === '1' ? '是' : '否'}}</uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -76,7 +60,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>项目</text><text>{{$yzp.relationDisplayText(item.yzProjectId)}}</text></view><view class='row-item'><text>账号</text><text>{{$yzp.relationDisplayText(item.yzManagerId)}}</text></view><view class='row-item'><text>生成java代码</text>{{item.isJava === true || item.isJava === 1 || item.isJava === '1' ? '是' : '否'}}</view><view class='row-item'><text>生成uniapp</text>{{item.isUniapp === true || item.isUniapp === 1 || item.isUniapp === '1' ? '是' : '否'}}</view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>修改时间</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>创建账号</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>修改账号</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>创建账号名</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>修改账号名</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>创建姓名</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>修改姓名</text><text >{{item.updateManagerRealName}}</text></view>
+              <view class='row-item'><text>项目</text><text>{{$yzp.relationDisplayText(item.yzProjectId)}}</text></view><view class='row-item'><text>账号</text><text>{{$yzp.relationDisplayText(item.yzManagerId)}}</text></view><view class='row-item'><text>生成java代码</text>{{item.isJava === true || item.isJava === 1 || item.isJava === '1' ? '是' : '否'}}</view><view class='row-item'><text>生成uniapp</text>{{item.isUniapp === true || item.isUniapp === 1 || item.isUniapp === '1' ? '是' : '否'}}</view>
             </view>
           </template>
         </uni-list-item>

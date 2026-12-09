@@ -34,20 +34,6 @@ public sealed partial class ConfigButtonPage7097193256583168Vo
     public string? ConfigPageName { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("confirmMsg")]
     public string? ConfirmMsg { get; init; }
     [JsonPropertyName("yzProjectName")]
@@ -88,13 +74,6 @@ public sealed partial class ConfigButtonPage7097193256583168Vo
         ConfigTableName = entity.ConfigTableName,
         ConfigPageName = entity.ConfigPageName,
         ImportNo = entity.ImportNo,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        InsertUserName = entity.InsertUserName,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
-        UpdateUserName = entity.UpdateUserName,
         ConfirmMsg = entity.ConfirmMsg,
         YzProjectName = entity.YzProjectName,
         Type = entity.Type,

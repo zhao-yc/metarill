@@ -23,23 +23,11 @@
 <uni-th >物理列名</uni-th>
 <uni-th sortable @sort-change="sortNoSortChange">字段顺序</uni-th>
 <uni-th >排序方向</uni-th>
-<uni-th >config_index_index_name</uni-th>
-<uni-th >config_column_name</uni-th>
-<uni-th >yz_project_name</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_user_name</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 17" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 5" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text>{{$yzp.relationDisplayText(item.configIndexIndexName)}}</text></uni-td>
@@ -47,18 +35,6 @@
 <uni-td><text >{{item.columnName}}</text></uni-td>
 <uni-td><text >{{item.sortNo}}</text></uni-td>
 <uni-td>{{item.sortDirectionShow}}</uni-td>
-<uni-td><text >{{item.configIndexIndexName}}</text></uni-td>
-<uni-td><text >{{item.configColumnName}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -84,7 +60,7 @@
 </view>
       <view class="yz-row-container">
             <view class='yz-row' v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
-              <view class='row-item'><text>所属索引</text><text>{{$yzp.relationDisplayText(item.configIndexIndexName)}}</text></view><view class='row-item'><text>配置字段</text><text>{{$yzp.relationDisplayText(item.configColumnName)}}</text></view><view class='row-item'><text>物理列名</text><text >{{item.columnName}}</text></view><view class='row-item'><text>字段顺序</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>排序方向</text>{{item.sortDirectionShow}}</view><view class='row-item'><text>config_index_index_name</text><text >{{item.configIndexIndexName}}</text></view><view class='row-item'><text>config_column_name</text><text >{{item.configColumnName}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view>
+              <view class='row-item'><text>所属索引</text><text>{{$yzp.relationDisplayText(item.configIndexIndexName)}}</text></view><view class='row-item'><text>配置字段</text><text>{{$yzp.relationDisplayText(item.configColumnName)}}</text></view><view class='row-item'><text>物理列名</text><text >{{item.columnName}}</text></view><view class='row-item'><text>字段顺序</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>排序方向</text>{{item.sortDirectionShow}}</view>
             </view>
       </view>
 

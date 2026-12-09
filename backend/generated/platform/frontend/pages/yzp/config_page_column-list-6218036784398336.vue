@@ -20,61 +20,25 @@
           </view>
           <uni-table class="list-page-pc-body-table" border emptyText="暂无更多数据"><uni-tr>
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="page_is_edit" width="90">操作</uni-th>
-<uni-th >着重显示</uni-th>
 <uni-th >名称</uni-th>
+<uni-th >着重显示</uni-th>
 <uni-th >is_in_grid</uni-th>
 <uni-th >is_in_filter</uni-th>
 <uni-th >is_in_edit</uni-th>
 <uni-th >修改后自动保存</uni-th>
-<uni-th >config_column_name</uni-th>
-<uni-th >config_page_name</uni-th>
-<uni-th >link_config_table_id</uni-th>
-<uni-th >link_config_table_name</uni-th>
-<uni-th >link_config_page_id</uni-th>
-<uni-th >link_config_page_name</uni-th>
-<uni-th >combine_super_column_id</uni-th>
-<uni-th >combine_super_column_name</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_user_name</uni-th>
-<uni-th >项目</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 24" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 6" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
-<uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td>{{item.isImportant === true || item.isImportant === 1 || item.isImportant === '1' ? '是' : '否'}}</uni-td>
-<uni-td><text >{{item.name}}</text></uni-td>
+<uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.name}}</text></uni-td>
+<uni-td>{{item.isImportant === true || item.isImportant === 1 || item.isImportant === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isInGrid === true || item.isInGrid === 1 || item.isInGrid === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isInFilter === true || item.isInFilter === 1 || item.isInFilter === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isInEdit === true || item.isInEdit === 1 || item.isInEdit === '1' ? '是' : '否'}}</uni-td>
 <uni-td>{{item.isAutoSaveAfterChange === true || item.isAutoSaveAfterChange === 1 || item.isAutoSaveAfterChange === '1' ? '是' : '否'}}</uni-td>
-<uni-td><text >{{item.configColumnName}}</text></uni-td>
-<uni-td><text >{{item.configPageName}}</text></uni-td>
-<uni-td><text >{{item.linkConfigTableId}}</text></uni-td>
-<uni-td><text >{{item.linkConfigTableName}}</text></uni-td>
-<uni-td><text >{{item.linkConfigPageId}}</text></uni-td>
-<uni-td><text >{{item.linkConfigPageName}}</text></uni-td>
-<uni-td><text >{{item.combineSuperColumnId}}</text></uni-td>
-<uni-td><text >{{item.combineSuperColumnName}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
-<uni-td><text >{{item.yzProjectId}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -102,7 +66,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>着重显示</text>{{item.isImportant === true || item.isImportant === 1 || item.isImportant === '1' ? '是' : '否'}}</view><view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>is_in_grid</text>{{item.isInGrid === true || item.isInGrid === 1 || item.isInGrid === '1' ? '是' : '否'}}</view><view class='row-item'><text>is_in_filter</text>{{item.isInFilter === true || item.isInFilter === 1 || item.isInFilter === '1' ? '是' : '否'}}</view><view class='row-item'><text>is_in_edit</text>{{item.isInEdit === true || item.isInEdit === 1 || item.isInEdit === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改后自动保存</text>{{item.isAutoSaveAfterChange === true || item.isAutoSaveAfterChange === 1 || item.isAutoSaveAfterChange === '1' ? '是' : '否'}}</view><view class='row-item'><text>config_column_name</text><text >{{item.configColumnName}}</text></view><view class='row-item'><text>config_page_name</text><text >{{item.configPageName}}</text></view><view class='row-item'><text>link_config_table_id</text><text >{{item.linkConfigTableId}}</text></view><view class='row-item'><text>link_config_table_name</text><text >{{item.linkConfigTableName}}</text></view><view class='row-item'><text>link_config_page_id</text><text >{{item.linkConfigPageId}}</text></view><view class='row-item'><text>link_config_page_name</text><text >{{item.linkConfigPageName}}</text></view><view class='row-item'><text>combine_super_column_id</text><text >{{item.combineSuperColumnId}}</text></view><view class='row-item'><text>combine_super_column_name</text><text >{{item.combineSuperColumnName}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>项目</text><text >{{item.yzProjectId}}</text></view>
+              <view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>着重显示</text>{{item.isImportant === true || item.isImportant === 1 || item.isImportant === '1' ? '是' : '否'}}</view><view class='row-item'><text>is_in_grid</text>{{item.isInGrid === true || item.isInGrid === 1 || item.isInGrid === '1' ? '是' : '否'}}</view><view class='row-item'><text>is_in_filter</text>{{item.isInFilter === true || item.isInFilter === 1 || item.isInFilter === '1' ? '是' : '否'}}</view><view class='row-item'><text>is_in_edit</text>{{item.isInEdit === true || item.isInEdit === 1 || item.isInEdit === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改后自动保存</text>{{item.isAutoSaveAfterChange === true || item.isAutoSaveAfterChange === 1 || item.isAutoSaveAfterChange === '1' ? '是' : '否'}}</view>
             </view>
           </template>
         </uni-list-item>

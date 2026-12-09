@@ -26,89 +26,12 @@
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="true" width="">操作</uni-th>
 <uni-th >名称</uni-th>
 <uni-th >表名</uni-th>
-<uni-th >sql</uni-th>
-<uni-th >oracle_sql</uni-th>
-<uni-th >where_sql</uni-th>
-<uni-th >order_by</uni-th>
-<uni-th >group_by</uni-th>
-<uni-th >page_size</uni-th>
-<uni-th >is_edit</uni-th>
-<uni-th >is_new</uni-th>
-<uni-th >is_save</uni-th>
-<uni-th >is_delete</uni-th>
-<uni-th >is_search</uni-th>
-<uni-th >before_delete_sql</uni-th>
-<uni-th >after_save_sql</uni-th>
-<uni-th >after_import_sql</uni-th>
-<uni-th >is_import</uni-th>
-<uni-th >is_export</uni-th>
-<uni-th >is_multi_select</uni-th>
-<uni-th >is_lazy_query</uni-th>
-<uni-th >grid_edit</uni-th>
-<uni-th >title</uni-th>
-<uni-th >title_2</uni-th>
-<uni-th >title_3</uni-th>
-<uni-th >is_sum</uni-th>
-<uni-th >grid_width</uni-th>
-<uni-th >is_print_preview</uni-th>
-<uni-th >is_batch_delete</uni-th>
-<uni-th >import_method</uni-th>
-<uni-th >read_only_condition</uni-th>
-<uni-th >pop_window_width</uni-th>
-<uni-th >pop_window_height</uni-th>
-<uni-th >is_export_edit</uni-th>
-<uni-th >is_no_save_and_close</uni-th>
-<uni-th >is_update</uni-th>
-<uni-th >is_head_group</uni-th>
-<uni-th >is_modify_log</uni-th>
-<uni-th >layout</uni-th>
-<uni-th >conn_string</uni-th>
-<uni-th >export_method</uni-th>
-<uni-th >import_no</uni-th>
-<uni-th >insert_time</uni-th>
-<uni-th >update_time</uni-th>
-<uni-th >insert_manager_id</uni-th>
-<uni-th >insert_user_name</uni-th>
-<uni-th >update_manager_id</uni-th>
-<uni-th >insert_manager_real_name</uni-th>
-<uni-th >update_manager_real_name</uni-th>
-<uni-th >update_user_name</uni-th>
-<uni-th >copy_method</uni-th>
-<uni-th >sql_more</uni-th>
-<uni-th >authorize_scheme</uni-th>
-<uni-th >clear_method</uni-th>
-<uni-th >is_raw</uni-th>
-<uni-th >same_edit_code</uni-th>
-<uni-th >sql_grid</uni-th>
-<uni-th >data_src</uni-th>
-<uni-th >main_column</uni-th>
-<uni-th >batch_new_page_name</uni-th>
-<uni-th >edit_table_id</uni-th>
-<uni-th >edit_table_name</uni-th>
-<uni-th >edit_page_id</uni-th>
-<uni-th >edit_page_name</uni-th>
-<uni-th >edit_key_column</uni-th>
-<uni-th >button_visible</uni-th>
-<uni-th >auto_save</uni-th>
-<uni-th >child_place</uni-th>
-<uni-th >super_column_name</uni-th>
-<uni-th >edit_page_url</uni-th>
-<uni-th >display_option</uni-th>
-<uni-th >bpm_step_kind</uni-th>
-<uni-th >document_ready</uni-th>
-<uni-th >help</uni-th>
-<uni-th >edit_width</uni-th>
-<uni-th >yz_project_name</uni-th>
-<uni-th >is_platform</uni-th>
-<uni-th >is_sys</uni-th>
-<uni-th >is_repeat_pwd</uni-th>
 <uni-th >所属后台</uni-th>
-<uni-th >数据归属模式</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="true"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 80" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 3" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view>
@@ -116,84 +39,7 @@
 <view class='list-action-link' v-if="customerButtonShow2076978804953321472(item)" @click='customerButtonHandler2076978804953321472(item)'>索引管理</view>
 <view class='list-action-link' v-if="customerButtonShow1861242035055382529(item)" @click='customerButtonHandler1861242035055382529(item)'>一键生成</view></view></uni-td><uni-td><text class='list-column-important'>{{item.name}}</text></uni-td>
 <uni-td><text >{{item.tableName}}</text></uni-td>
-<uni-td><text >{{item.sql}}</text></uni-td>
-<uni-td><text >{{item.oracleSql}}</text></uni-td>
-<uni-td><text >{{item.whereSql}}</text></uni-td>
-<uni-td><text >{{item.orderBy}}</text></uni-td>
-<uni-td><text >{{item.groupBy}}</text></uni-td>
-<uni-td><text >{{item.pageSize}}</text></uni-td>
-<uni-td><text >{{item.isEdit}}</text></uni-td>
-<uni-td><text >{{item.isNew}}</text></uni-td>
-<uni-td><text >{{item.isSave}}</text></uni-td>
-<uni-td><text >{{item.isDelete}}</text></uni-td>
-<uni-td><text >{{item.isSearch}}</text></uni-td>
-<uni-td><text >{{item.beforeDeleteSql}}</text></uni-td>
-<uni-td><text >{{item.afterSaveSql}}</text></uni-td>
-<uni-td><text >{{item.afterImportSql}}</text></uni-td>
-<uni-td><text >{{item.isImport}}</text></uni-td>
-<uni-td><text >{{item.isExport}}</text></uni-td>
-<uni-td><text >{{item.isMultiSelect}}</text></uni-td>
-<uni-td><text >{{item.isLazyQuery}}</text></uni-td>
-<uni-td><text >{{item.gridEdit}}</text></uni-td>
-<uni-td><text >{{item.title}}</text></uni-td>
-<uni-td><text >{{item.title2}}</text></uni-td>
-<uni-td><text >{{item.title3}}</text></uni-td>
-<uni-td><text >{{item.isSum}}</text></uni-td>
-<uni-td><text >{{item.gridWidth}}</text></uni-td>
-<uni-td><text >{{item.isPrintPreview}}</text></uni-td>
-<uni-td><text >{{item.isBatchDelete}}</text></uni-td>
-<uni-td><text >{{item.importMethod}}</text></uni-td>
-<uni-td><text >{{item.readOnlyCondition}}</text></uni-td>
-<uni-td><text >{{item.popWindowWidth}}</text></uni-td>
-<uni-td><text >{{item.popWindowHeight}}</text></uni-td>
-<uni-td><text >{{item.isExportEdit}}</text></uni-td>
-<uni-td><text >{{item.isNoSaveAndClose}}</text></uni-td>
-<uni-td><text >{{item.isUpdate}}</text></uni-td>
-<uni-td><text >{{item.isHeadGroup}}</text></uni-td>
-<uni-td><text >{{item.isModifyLog}}</text></uni-td>
-<uni-td><text >{{item.layout}}</text></uni-td>
-<uni-td><text >{{item.connString}}</text></uni-td>
-<uni-td><text >{{item.exportMethod}}</text></uni-td>
-<uni-td><text >{{item.importNo}}</text></uni-td>
-<uni-td><text >{{item.insertTime}}</text></uni-td>
-<uni-td><text >{{item.updateTime}}</text></uni-td>
-<uni-td><text >{{item.insertManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertUserName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerId}}</text></uni-td>
-<uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
-<uni-td><text >{{item.updateUserName}}</text></uni-td>
-<uni-td><text >{{item.copyMethod}}</text></uni-td>
-<uni-td><text >{{item.sqlMore}}</text></uni-td>
-<uni-td><text >{{item.authorizeScheme}}</text></uni-td>
-<uni-td><text >{{item.clearMethod}}</text></uni-td>
-<uni-td><text >{{item.isRaw}}</text></uni-td>
-<uni-td><text >{{item.sameEditCode}}</text></uni-td>
-<uni-td><text >{{item.sqlGrid}}</text></uni-td>
-<uni-td><text >{{item.dataSrc}}</text></uni-td>
-<uni-td><text >{{item.mainColumn}}</text></uni-td>
-<uni-td><text >{{item.batchNewPageName}}</text></uni-td>
-<uni-td><text >{{item.editTableId}}</text></uni-td>
-<uni-td><text >{{item.editTableName}}</text></uni-td>
-<uni-td><text >{{item.editPageId}}</text></uni-td>
-<uni-td><text >{{item.editPageName}}</text></uni-td>
-<uni-td><text >{{item.editKeyColumn}}</text></uni-td>
-<uni-td><text >{{item.buttonVisible}}</text></uni-td>
-<uni-td><text >{{item.autoSave}}</text></uni-td>
-<uni-td><text >{{item.childPlace}}</text></uni-td>
-<uni-td><text >{{item.superColumnName}}</text></uni-td>
-<uni-td><text >{{item.editPageUrl}}</text></uni-td>
-<uni-td><text >{{item.displayOption}}</text></uni-td>
-<uni-td><text >{{item.bpmStepKind}}</text></uni-td>
-<uni-td><text >{{item.documentReady}}</text></uni-td>
-<uni-td><text >{{item.help}}</text></uni-td>
-<uni-td><text >{{item.editWidth}}</text></uni-td>
-<uni-td><text >{{item.yzProjectName}}</text></uni-td>
-<uni-td><text >{{item.isPlatform}}</text></uni-td>
-<uni-td><text >{{item.isSys}}</text></uni-td>
-<uni-td><text >{{item.isRepeatPwd}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></uni-td>
-<uni-td><text >{{item.scopeKind}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -221,7 +67,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>表名</text><text >{{item.tableName}}</text></view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>oracle_sql</text><text >{{item.oracleSql}}</text></view><view class='row-item'><text>where_sql</text><text >{{item.whereSql}}</text></view><view class='row-item'><text>order_by</text><text >{{item.orderBy}}</text></view><view class='row-item'><text>group_by</text><text >{{item.groupBy}}</text></view><view class='row-item'><text>page_size</text><text >{{item.pageSize}}</text></view><view class='row-item'><text>is_edit</text><text >{{item.isEdit}}</text></view><view class='row-item'><text>is_new</text><text >{{item.isNew}}</text></view><view class='row-item'><text>is_save</text><text >{{item.isSave}}</text></view><view class='row-item'><text>is_delete</text><text >{{item.isDelete}}</text></view><view class='row-item'><text>is_search</text><text >{{item.isSearch}}</text></view><view class='row-item'><text>before_delete_sql</text><text >{{item.beforeDeleteSql}}</text></view><view class='row-item'><text>after_save_sql</text><text >{{item.afterSaveSql}}</text></view><view class='row-item'><text>after_import_sql</text><text >{{item.afterImportSql}}</text></view><view class='row-item'><text>is_import</text><text >{{item.isImport}}</text></view><view class='row-item'><text>is_export</text><text >{{item.isExport}}</text></view><view class='row-item'><text>is_multi_select</text><text >{{item.isMultiSelect}}</text></view><view class='row-item'><text>is_lazy_query</text><text >{{item.isLazyQuery}}</text></view><view class='row-item'><text>grid_edit</text><text >{{item.gridEdit}}</text></view><view class='row-item'><text>title</text><text >{{item.title}}</text></view><view class='row-item'><text>title_2</text><text >{{item.title2}}</text></view><view class='row-item'><text>title_3</text><text >{{item.title3}}</text></view><view class='row-item'><text>is_sum</text><text >{{item.isSum}}</text></view><view class='row-item'><text>grid_width</text><text >{{item.gridWidth}}</text></view><view class='row-item'><text>is_print_preview</text><text >{{item.isPrintPreview}}</text></view><view class='row-item'><text>is_batch_delete</text><text >{{item.isBatchDelete}}</text></view><view class='row-item'><text>import_method</text><text >{{item.importMethod}}</text></view><view class='row-item'><text>read_only_condition</text><text >{{item.readOnlyCondition}}</text></view><view class='row-item'><text>pop_window_width</text><text >{{item.popWindowWidth}}</text></view><view class='row-item'><text>pop_window_height</text><text >{{item.popWindowHeight}}</text></view><view class='row-item'><text>is_export_edit</text><text >{{item.isExportEdit}}</text></view><view class='row-item'><text>is_no_save_and_close</text><text >{{item.isNoSaveAndClose}}</text></view><view class='row-item'><text>is_update</text><text >{{item.isUpdate}}</text></view><view class='row-item'><text>is_head_group</text><text >{{item.isHeadGroup}}</text></view><view class='row-item'><text>is_modify_log</text><text >{{item.isModifyLog}}</text></view><view class='row-item'><text>layout</text><text >{{item.layout}}</text></view><view class='row-item'><text>conn_string</text><text >{{item.connString}}</text></view><view class='row-item'><text>export_method</text><text >{{item.exportMethod}}</text></view><view class='row-item'><text>import_no</text><text >{{item.importNo}}</text></view><view class='row-item'><text>insert_time</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>update_time</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>insert_manager_id</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>insert_user_name</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>update_manager_id</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>insert_manager_real_name</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>update_manager_real_name</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>update_user_name</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>copy_method</text><text >{{item.copyMethod}}</text></view><view class='row-item'><text>sql_more</text><text >{{item.sqlMore}}</text></view><view class='row-item'><text>authorize_scheme</text><text >{{item.authorizeScheme}}</text></view><view class='row-item'><text>clear_method</text><text >{{item.clearMethod}}</text></view><view class='row-item'><text>is_raw</text><text >{{item.isRaw}}</text></view><view class='row-item'><text>same_edit_code</text><text >{{item.sameEditCode}}</text></view><view class='row-item'><text>sql_grid</text><text >{{item.sqlGrid}}</text></view><view class='row-item'><text>data_src</text><text >{{item.dataSrc}}</text></view><view class='row-item'><text>main_column</text><text >{{item.mainColumn}}</text></view><view class='row-item'><text>batch_new_page_name</text><text >{{item.batchNewPageName}}</text></view><view class='row-item'><text>edit_table_id</text><text >{{item.editTableId}}</text></view><view class='row-item'><text>edit_table_name</text><text >{{item.editTableName}}</text></view><view class='row-item'><text>edit_page_id</text><text >{{item.editPageId}}</text></view><view class='row-item'><text>edit_page_name</text><text >{{item.editPageName}}</text></view><view class='row-item'><text>edit_key_column</text><text >{{item.editKeyColumn}}</text></view><view class='row-item'><text>button_visible</text><text >{{item.buttonVisible}}</text></view><view class='row-item'><text>auto_save</text><text >{{item.autoSave}}</text></view><view class='row-item'><text>child_place</text><text >{{item.childPlace}}</text></view><view class='row-item'><text>super_column_name</text><text >{{item.superColumnName}}</text></view><view class='row-item'><text>edit_page_url</text><text >{{item.editPageUrl}}</text></view><view class='row-item'><text>display_option</text><text >{{item.displayOption}}</text></view><view class='row-item'><text>bpm_step_kind</text><text >{{item.bpmStepKind}}</text></view><view class='row-item'><text>document_ready</text><text >{{item.documentReady}}</text></view><view class='row-item'><text>help</text><text >{{item.help}}</text></view><view class='row-item'><text>edit_width</text><text >{{item.editWidth}}</text></view><view class='row-item'><text>yz_project_name</text><text >{{item.yzProjectName}}</text></view><view class='row-item'><text>is_platform</text><text >{{item.isPlatform}}</text></view><view class='row-item'><text>is_sys</text><text >{{item.isSys}}</text></view><view class='row-item'><text>is_repeat_pwd</text><text >{{item.isRepeatPwd}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view><view class='row-item'><text>数据归属模式</text><text >{{item.scopeKind}}</text></view>
+              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>表名</text><text >{{item.tableName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
             </view>
           </template>
         </uni-list-item>

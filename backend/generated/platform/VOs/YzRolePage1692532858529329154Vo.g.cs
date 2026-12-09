@@ -17,22 +17,6 @@ public sealed partial class YzRolePage1692532858529329154Vo
     public int? IsBuiltIn { get; init; }
     [JsonPropertyName("isScope")]
     public int? IsScope { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
     [JsonPropertyName("yzProjectId")]
     public long? YzProjectId { get; init; }
     [JsonPropertyName("id")]
@@ -48,14 +32,6 @@ public sealed partial class YzRolePage1692532858529329154Vo
         IsSuper = entity.IsSuper,
         IsBuiltIn = entity.IsBuiltIn,
         IsScope = entity.IsScope,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
         YzProjectId = entity.YzProjectId,
         Id = entity.Id,
         YzAdminTypeName = roleAdminName,

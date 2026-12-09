@@ -10,10 +10,10 @@ public sealed partial class ConfigPageColumnPage6218036784398336Vo
     public string? ConfigColumnColumnName { get; init; }
     [JsonPropertyName("configColumnSortNo")]
     public int? ConfigColumnSortNo { get; init; }
-    [JsonPropertyName("isImportant")]
-    public int? IsImportant { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+    [JsonPropertyName("isImportant")]
+    public int? IsImportant { get; init; }
     [JsonPropertyName("configColumnId")]
     public long? ConfigColumnId { get; init; }
     [JsonPropertyName("configPageId")]
@@ -76,22 +76,6 @@ public sealed partial class ConfigPageColumnPage6218036784398336Vo
     public string? CombineSuperColumnName { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("yzProjectId")]
     public long? YzProjectId { get; init; }
     [JsonPropertyName("id")]
@@ -103,8 +87,8 @@ public sealed partial class ConfigPageColumnPage6218036784398336Vo
     {
         ConfigColumnColumnName = entity.ConfigColumnColumnName,
         ConfigColumnSortNo = entity.ConfigColumnSortNo,
-        IsImportant = entity.IsImportant,
         Name = entity.Name,
+        IsImportant = entity.IsImportant,
         ConfigColumnId = entity.ConfigColumnId,
         ConfigPageId = entity.ConfigPageId,
         IsInGrid = entity.IsInGrid,
@@ -136,14 +120,6 @@ public sealed partial class ConfigPageColumnPage6218036784398336Vo
         CombineSuperColumnId = entity.CombineSuperColumnId,
         CombineSuperColumnName = entity.CombineSuperColumnName,
         ImportNo = entity.ImportNo,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
         YzProjectId = entity.YzProjectId,
         Id = entity.Id,
         SumKindShow = entity.SumKind switch { null => null, 0 => "\u4E0D\u7EDF\u8BA1", 1 => "\u5408\u8BA1", 2 => "\u6982\u7387", 3 => "\u5E73\u5747\u6570", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },

@@ -9,26 +9,10 @@ public sealed partial class YzManagerDevicesPage6220589291798528Vo
     public long? YzManagerId { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
     [JsonPropertyName("isMac")]
     public int? IsMac { get; init; }
     [JsonPropertyName("token")]
     public string? Token { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
     [JsonPropertyName("yzProjectId")]
     public long? YzProjectId { get; init; }
     [JsonPropertyName("id")]
@@ -38,16 +22,8 @@ public sealed partial class YzManagerDevicesPage6220589291798528Vo
     {
         YzManagerId = entity.YzManagerId,
         Name = entity.Name,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
         IsMac = entity.IsMac,
         Token = entity.Token,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
         YzProjectId = entity.YzProjectId,
         Id = entity.Id,
     };

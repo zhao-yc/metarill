@@ -1256,8 +1256,8 @@
     "6218036784398336": {
       "route": "/admin/auto/config_page_column/6218036784398336",
       "createFields": [
-        "isImportant",
         "name",
+        "isImportant",
         "configColumnId",
         "configPageId",
         "isInGrid",
@@ -1292,8 +1292,8 @@
       ],
       "updateFields": [
         "id",
-        "isImportant",
         "name",
+        "isImportant",
         "configColumnId",
         "configPageId",
         "isInGrid",

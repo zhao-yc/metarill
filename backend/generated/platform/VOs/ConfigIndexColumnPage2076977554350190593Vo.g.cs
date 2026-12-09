@@ -24,22 +24,6 @@ public sealed partial class ConfigIndexColumnPage2076977554350190593Vo
     public string? YzProjectName { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("id")]
     public long Id { get; init; }
     [JsonPropertyName("sortDirectionShow")]
@@ -56,14 +40,6 @@ public sealed partial class ConfigIndexColumnPage2076977554350190593Vo
         ConfigColumnName = entity.ConfigColumnName,
         YzProjectName = entity.YzProjectName,
         ImportNo = entity.ImportNo,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
-        InsertUserName = entity.InsertUserName,
-        UpdateUserName = entity.UpdateUserName,
         Id = entity.Id,
         SortDirectionShow = entity.SortDirection switch { null => null, "ASC" => "\u5347\u5E8F", "DESC" => "\u964D\u5E8F", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },
     };

@@ -16,7 +16,7 @@ public sealed partial class ConfigIndexColumnPage2076977554350190593Controller(C
 {
     /// <summary>HTTP 边界先检查页面操作权限，再传递真实身份。</summary>
     private RuntimeActor Actor(string operation) { authorization.RequirePagePermission("2076977554350190593", operation); return authorization.RequireActor(); }
-    private static readonly LegacyPageWriteContract LegacyWrite = new(["configIndexId", "configColumnId", "columnName", "sortNo", "sortDirection", "configIndexIndexName", "configColumnName", "importNo"], ["configIndexId", "configColumnId", "columnName", "sortNo", "sortDirection", "configIndexIndexName", "configColumnName", "yzProjectName", "importNo", "insertTime", "updateTime", "insertManagerId", "updateManagerId", "insertManagerRealName", "updateManagerRealName", "insertUserName", "updateUserName", "id", "sortDirectionShow"], ["configIndexId"], "yzProjectId");
+    private static readonly LegacyPageWriteContract LegacyWrite = new(["configIndexId", "configColumnId", "columnName", "sortNo", "sortDirection", "configIndexIndexName", "configColumnName", "importNo"], ["configIndexId", "configColumnId", "columnName", "sortNo", "sortDirection", "configIndexIndexName", "configColumnName", "yzProjectName", "importNo", "id", "sortDirectionShow"], ["configIndexId"], "yzProjectId");
     /// <summary>先核验真实身份，再剥离只读回显；使用宿主原 JSON 设置保留日期、ID 与 Optional 语义。</summary>
     private T LegacyRequest<T>(System.Text.Json.JsonElement entity, LegacyPageWriteOperation operation, RuntimeActor actor, string? parentId)
     {

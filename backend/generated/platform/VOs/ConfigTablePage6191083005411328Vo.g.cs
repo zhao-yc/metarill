@@ -93,22 +93,6 @@ public sealed partial class ConfigTablePage6191083005411328Vo
     public string? ExportMethod { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
     [JsonPropertyName("copyMethod")]
     public string? CopyMethod { get; init; }
     [JsonPropertyName("sqlMore")]
@@ -222,14 +206,6 @@ public sealed partial class ConfigTablePage6191083005411328Vo
         ConnString = entity.ConnString,
         ExportMethod = entity.ExportMethod,
         ImportNo = entity.ImportNo,
-        InsertTime = entity.InsertTime,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
-        InsertUserName = entity.InsertUserName,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
-        UpdateUserName = entity.UpdateUserName,
         CopyMethod = entity.CopyMethod,
         SqlMore = entity.SqlMore,
         AuthorizeScheme = entity.AuthorizeScheme,

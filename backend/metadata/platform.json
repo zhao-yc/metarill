@@ -21250,7 +21250,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 170,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21262,7 +21262,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 180,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21274,7 +21274,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 190,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21286,7 +21286,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 200,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21298,7 +21298,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 210,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21310,7 +21310,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 220,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21322,7 +21322,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 230,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21334,7 +21334,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 240,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21346,7 +21346,7 @@
       "columnName": "yz_project_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 260,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -21804,7 +21804,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 190,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -21816,7 +21816,7 @@
       "columnName": "config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 200,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -21828,7 +21828,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 210,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -21840,7 +21840,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 220,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21852,7 +21852,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 230,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21864,7 +21864,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 240,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21876,7 +21876,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 250,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21888,7 +21888,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 260,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21900,7 +21900,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 270,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21912,7 +21912,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 280,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -21924,7 +21924,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 300,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22385,7 +22385,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 190,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22397,7 +22397,7 @@
       "columnName": "config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 200,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22409,7 +22409,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 210,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22421,7 +22421,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 220,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22433,7 +22433,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 230,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22445,7 +22445,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 240,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22457,7 +22457,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 250,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22469,7 +22469,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 260,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22481,7 +22481,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 270,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22493,7 +22493,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 280,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22505,7 +22505,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 300,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22647,7 +22647,7 @@
       "columnName": "parent_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 60,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22659,7 +22659,7 @@
       "columnName": "child_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22671,7 +22671,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22683,7 +22683,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22695,7 +22695,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22707,7 +22707,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22719,7 +22719,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22731,7 +22731,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22743,7 +22743,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 150,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22755,7 +22755,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 160,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22767,7 +22767,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 170,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22779,7 +22779,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 180,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22885,7 +22885,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 60,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22897,7 +22897,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -22909,7 +22909,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22921,7 +22921,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22933,7 +22933,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22945,7 +22945,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22957,7 +22957,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22969,7 +22969,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22981,7 +22981,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 150,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -22993,7 +22993,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 160,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23619,7 +23619,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 60,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23631,7 +23631,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23643,7 +23643,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23655,7 +23655,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23667,7 +23667,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23679,7 +23679,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23691,7 +23691,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23703,7 +23703,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23715,7 +23715,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 150,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23727,7 +23727,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 160,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23739,7 +23739,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 170,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23751,7 +23751,7 @@
       "columnName": "is_unique",
       "yzProjectId": "1608097412978577409",
       "sortNo": 180,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23931,7 +23931,7 @@
       "columnName": "config_index_index_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23943,7 +23943,7 @@
       "columnName": "config_column_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23955,7 +23955,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23967,7 +23967,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -23979,7 +23979,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -23991,7 +23991,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24003,7 +24003,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24015,7 +24015,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 150,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24027,7 +24027,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 160,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24039,7 +24039,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 170,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24051,7 +24051,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 180,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24063,7 +24063,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 190,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24278,7 +24278,7 @@
       "columnName": "sql",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24290,7 +24290,7 @@
       "columnName": "oracle_sql",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24302,7 +24302,7 @@
       "columnName": "where_sql",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24314,7 +24314,7 @@
       "columnName": "order_by",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24326,7 +24326,7 @@
       "columnName": "group_by",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24338,7 +24338,7 @@
       "columnName": "page_size",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24350,7 +24350,7 @@
       "columnName": "is_edit",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24362,7 +24362,7 @@
       "columnName": "is_new",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24374,7 +24374,7 @@
       "columnName": "is_save",
       "yzProjectId": "1608097412978577409",
       "sortNo": 150,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24386,7 +24386,7 @@
       "columnName": "is_delete",
       "yzProjectId": "1608097412978577409",
       "sortNo": 160,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24398,7 +24398,7 @@
       "columnName": "is_search",
       "yzProjectId": "1608097412978577409",
       "sortNo": 170,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24410,7 +24410,7 @@
       "columnName": "before_delete_sql",
       "yzProjectId": "1608097412978577409",
       "sortNo": 180,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24422,7 +24422,7 @@
       "columnName": "after_save_sql",
       "yzProjectId": "1608097412978577409",
       "sortNo": 190,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24434,7 +24434,7 @@
       "columnName": "after_import_sql",
       "yzProjectId": "1608097412978577409",
       "sortNo": 200,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24446,7 +24446,7 @@
       "columnName": "is_import",
       "yzProjectId": "1608097412978577409",
       "sortNo": 210,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24458,7 +24458,7 @@
       "columnName": "is_export",
       "yzProjectId": "1608097412978577409",
       "sortNo": 220,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24470,7 +24470,7 @@
       "columnName": "is_multi_select",
       "yzProjectId": "1608097412978577409",
       "sortNo": 230,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24482,7 +24482,7 @@
       "columnName": "is_lazy_query",
       "yzProjectId": "1608097412978577409",
       "sortNo": 240,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24494,7 +24494,7 @@
       "columnName": "grid_edit",
       "yzProjectId": "1608097412978577409",
       "sortNo": 250,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24506,7 +24506,7 @@
       "columnName": "title",
       "yzProjectId": "1608097412978577409",
       "sortNo": 260,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24518,7 +24518,7 @@
       "columnName": "title_2",
       "yzProjectId": "1608097412978577409",
       "sortNo": 270,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24530,7 +24530,7 @@
       "columnName": "title_3",
       "yzProjectId": "1608097412978577409",
       "sortNo": 280,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24542,7 +24542,7 @@
       "columnName": "is_sum",
       "yzProjectId": "1608097412978577409",
       "sortNo": 290,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24554,7 +24554,7 @@
       "columnName": "grid_width",
       "yzProjectId": "1608097412978577409",
       "sortNo": 300,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24566,7 +24566,7 @@
       "columnName": "is_print_preview",
       "yzProjectId": "1608097412978577409",
       "sortNo": 310,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24578,7 +24578,7 @@
       "columnName": "is_batch_delete",
       "yzProjectId": "1608097412978577409",
       "sortNo": 320,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24590,7 +24590,7 @@
       "columnName": "import_method",
       "yzProjectId": "1608097412978577409",
       "sortNo": 330,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24602,7 +24602,7 @@
       "columnName": "read_only_condition",
       "yzProjectId": "1608097412978577409",
       "sortNo": 340,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24614,7 +24614,7 @@
       "columnName": "pop_window_width",
       "yzProjectId": "1608097412978577409",
       "sortNo": 350,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24626,7 +24626,7 @@
       "columnName": "pop_window_height",
       "yzProjectId": "1608097412978577409",
       "sortNo": 360,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24638,7 +24638,7 @@
       "columnName": "is_export_edit",
       "yzProjectId": "1608097412978577409",
       "sortNo": 370,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24650,7 +24650,7 @@
       "columnName": "is_no_save_and_close",
       "yzProjectId": "1608097412978577409",
       "sortNo": 380,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24662,7 +24662,7 @@
       "columnName": "is_update",
       "yzProjectId": "1608097412978577409",
       "sortNo": 390,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24674,7 +24674,7 @@
       "columnName": "is_head_group",
       "yzProjectId": "1608097412978577409",
       "sortNo": 400,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24686,7 +24686,7 @@
       "columnName": "is_modify_log",
       "yzProjectId": "1608097412978577409",
       "sortNo": 410,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24698,7 +24698,7 @@
       "columnName": "layout",
       "yzProjectId": "1608097412978577409",
       "sortNo": 420,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24710,7 +24710,7 @@
       "columnName": "conn_string",
       "yzProjectId": "1608097412978577409",
       "sortNo": 430,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24722,7 +24722,7 @@
       "columnName": "export_method",
       "yzProjectId": "1608097412978577409",
       "sortNo": 440,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24734,7 +24734,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 450,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24746,7 +24746,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 460,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24758,7 +24758,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 470,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24770,7 +24770,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 480,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24782,7 +24782,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 490,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24794,7 +24794,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 500,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24806,7 +24806,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 510,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24818,7 +24818,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 520,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24830,7 +24830,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 530,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -24842,7 +24842,7 @@
       "columnName": "copy_method",
       "yzProjectId": "1608097412978577409",
       "sortNo": 540,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24854,7 +24854,7 @@
       "columnName": "sql_more",
       "yzProjectId": "1608097412978577409",
       "sortNo": 550,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24866,7 +24866,7 @@
       "columnName": "authorize_scheme",
       "yzProjectId": "1608097412978577409",
       "sortNo": 560,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24878,7 +24878,7 @@
       "columnName": "clear_method",
       "yzProjectId": "1608097412978577409",
       "sortNo": 570,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24890,7 +24890,7 @@
       "columnName": "is_raw",
       "yzProjectId": "1608097412978577409",
       "sortNo": 580,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24902,7 +24902,7 @@
       "columnName": "same_edit_code",
       "yzProjectId": "1608097412978577409",
       "sortNo": 590,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24914,7 +24914,7 @@
       "columnName": "sql_grid",
       "yzProjectId": "1608097412978577409",
       "sortNo": 610,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24926,7 +24926,7 @@
       "columnName": "data_src",
       "yzProjectId": "1608097412978577409",
       "sortNo": 620,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24938,7 +24938,7 @@
       "columnName": "main_column",
       "yzProjectId": "1608097412978577409",
       "sortNo": 630,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24950,7 +24950,7 @@
       "columnName": "batch_new_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 640,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24962,7 +24962,7 @@
       "columnName": "edit_table_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 650,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24974,7 +24974,7 @@
       "columnName": "edit_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 660,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24986,7 +24986,7 @@
       "columnName": "edit_page_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 670,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -24998,7 +24998,7 @@
       "columnName": "edit_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 680,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25010,7 +25010,7 @@
       "columnName": "edit_key_column",
       "yzProjectId": "1608097412978577409",
       "sortNo": 690,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25022,7 +25022,7 @@
       "columnName": "button_visible",
       "yzProjectId": "1608097412978577409",
       "sortNo": 700,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25034,7 +25034,7 @@
       "columnName": "auto_save",
       "yzProjectId": "1608097412978577409",
       "sortNo": 710,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25046,7 +25046,7 @@
       "columnName": "child_place",
       "yzProjectId": "1608097412978577409",
       "sortNo": 720,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25058,7 +25058,7 @@
       "columnName": "super_column_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 730,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25070,7 +25070,7 @@
       "columnName": "edit_page_url",
       "yzProjectId": "1608097412978577409",
       "sortNo": 740,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25082,7 +25082,7 @@
       "columnName": "display_option",
       "yzProjectId": "1608097412978577409",
       "sortNo": 750,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25094,7 +25094,7 @@
       "columnName": "bpm_step_kind",
       "yzProjectId": "1608097412978577409",
       "sortNo": 760,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25106,7 +25106,7 @@
       "columnName": "document_ready",
       "yzProjectId": "1608097412978577409",
       "sortNo": 770,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25118,7 +25118,7 @@
       "columnName": "help",
       "yzProjectId": "1608097412978577409",
       "sortNo": 780,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25130,7 +25130,7 @@
       "columnName": "edit_width",
       "yzProjectId": "1608097412978577409",
       "sortNo": 790,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25142,7 +25142,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 800,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25154,7 +25154,7 @@
       "columnName": "is_platform",
       "yzProjectId": "1608097412978577409",
       "sortNo": 810,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25166,7 +25166,7 @@
       "columnName": "is_sys",
       "yzProjectId": "1608097412978577409",
       "sortNo": 820,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25178,7 +25178,7 @@
       "columnName": "is_repeat_pwd",
       "yzProjectId": "1608097412978577409",
       "sortNo": 830,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -25202,7 +25202,7 @@
       "columnName": "scope_kind",
       "yzProjectId": "1608097412978577409",
       "sortNo": 850,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26437,7 +26437,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 510,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26449,7 +26449,7 @@
       "columnName": "parent_config_table_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 520,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26461,7 +26461,7 @@
       "columnName": "parent_config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 530,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26473,7 +26473,7 @@
       "columnName": "parent_config_page_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 540,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26485,7 +26485,7 @@
       "columnName": "parent_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 550,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26497,7 +26497,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 560,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26509,7 +26509,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 570,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -26521,7 +26521,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 590,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26533,7 +26533,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 600,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26545,7 +26545,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 610,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26557,7 +26557,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 620,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26569,7 +26569,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 630,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26581,7 +26581,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 640,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26593,7 +26593,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 650,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -26605,7 +26605,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 660,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -27847,7 +27847,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 510,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27859,7 +27859,7 @@
       "columnName": "parent_config_table_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 520,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27871,7 +27871,7 @@
       "columnName": "parent_config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 530,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27883,7 +27883,7 @@
       "columnName": "parent_config_page_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 540,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27895,7 +27895,7 @@
       "columnName": "parent_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 550,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27907,7 +27907,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 560,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27919,7 +27919,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 570,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -27931,7 +27931,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 590,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -27943,7 +27943,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 600,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -27955,7 +27955,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 610,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -27967,7 +27967,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 620,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -27979,7 +27979,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 630,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -27991,7 +27991,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 640,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -28003,7 +28003,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 650,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -28015,7 +28015,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 660,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29257,7 +29257,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 510,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29269,7 +29269,7 @@
       "columnName": "parent_config_table_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 520,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29281,7 +29281,7 @@
       "columnName": "parent_config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 530,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29293,7 +29293,7 @@
       "columnName": "parent_config_page_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 540,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29305,7 +29305,7 @@
       "columnName": "parent_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 550,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29317,7 +29317,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 560,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29329,7 +29329,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 570,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -29341,7 +29341,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 590,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29353,7 +29353,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 600,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29365,7 +29365,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 610,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29377,7 +29377,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 620,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29389,7 +29389,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 630,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29401,7 +29401,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 640,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29413,7 +29413,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 650,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -29425,7 +29425,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 660,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30381,7 +30381,7 @@
       "columnName": "config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 390,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30393,7 +30393,7 @@
       "columnName": "is_in_grid",
       "yzProjectId": "1608097412978577409",
       "sortNo": 400,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30405,7 +30405,7 @@
       "columnName": "is_in_filter",
       "yzProjectId": "1608097412978577409",
       "sortNo": 410,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30417,7 +30417,7 @@
       "columnName": "is_in_edit",
       "yzProjectId": "1608097412978577409",
       "sortNo": 420,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30429,7 +30429,7 @@
       "columnName": "is_read_only",
       "yzProjectId": "1608097412978577409",
       "sortNo": 430,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30441,7 +30441,7 @@
       "columnName": "is_must",
       "yzProjectId": "1608097412978577409",
       "sortNo": 440,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30453,7 +30453,7 @@
       "columnName": "link_config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 450,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30465,7 +30465,7 @@
       "columnName": "link_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 460,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30477,7 +30477,7 @@
       "columnName": "yz_project_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 470,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30489,7 +30489,7 @@
       "columnName": "yz_project_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 480,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30501,7 +30501,7 @@
       "columnName": "is_print",
       "yzProjectId": "1608097412978577409",
       "sortNo": 490,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30513,7 +30513,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 500,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30525,7 +30525,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 520,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30537,7 +30537,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 530,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30549,7 +30549,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 540,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30561,7 +30561,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 550,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30573,7 +30573,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 560,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30585,7 +30585,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 570,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30597,7 +30597,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 580,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30609,7 +30609,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 590,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -30621,7 +30621,7 @@
       "columnName": "sum_kind",
       "yzProjectId": "1608097412978577409",
       "sortNo": 600,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30633,7 +30633,7 @@
       "columnName": "logical_type",
       "yzProjectId": "1608097412978577409",
       "sortNo": 610,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 1
     },
@@ -30645,7 +30645,7 @@
       "columnName": "precision",
       "yzProjectId": "1608097412978577409",
       "sortNo": 620,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30657,7 +30657,7 @@
       "columnName": "scale",
       "yzProjectId": "1608097412978577409",
       "sortNo": 630,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -30752,7 +30752,7 @@
       "sumKindShow": "不统计",
       "columnName": "is_important",
       "yzProjectId": "1608097412978577409",
-      "sortNo": 10,
+      "sortNo": 11,
       "isShow": 1,
       "isEdit": 1,
       "isRequired": 0
@@ -31321,7 +31321,7 @@
       "columnName": "config_column_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 280,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31333,7 +31333,7 @@
       "columnName": "config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 290,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31345,7 +31345,7 @@
       "columnName": "link_config_table_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 300,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31357,7 +31357,7 @@
       "columnName": "link_config_table_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 310,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31369,7 +31369,7 @@
       "columnName": "link_config_page_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 320,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31381,7 +31381,7 @@
       "columnName": "link_config_page_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 330,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31393,7 +31393,7 @@
       "columnName": "combine_super_column_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 340,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31405,7 +31405,7 @@
       "columnName": "combine_super_column_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 350,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31417,7 +31417,7 @@
       "columnName": "import_no",
       "yzProjectId": "1608097412978577409",
       "sortNo": 360,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31429,7 +31429,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 380,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31441,7 +31441,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 390,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31453,7 +31453,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 400,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31465,7 +31465,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 410,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31477,7 +31477,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 420,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31489,7 +31489,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 430,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31501,7 +31501,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 440,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31513,7 +31513,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 450,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31525,7 +31525,7 @@
       "columnName": "yz_project_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 460,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31637,7 +31637,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 50,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31649,7 +31649,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 60,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31661,7 +31661,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31673,7 +31673,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31685,7 +31685,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31697,7 +31697,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31709,7 +31709,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31721,7 +31721,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31733,7 +31733,7 @@
       "columnName": "yz_project_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -31918,7 +31918,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31930,7 +31930,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31942,7 +31942,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31954,7 +31954,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31966,7 +31966,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31978,7 +31978,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -31990,7 +31990,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32002,7 +32002,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 150,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32155,7 +32155,7 @@
       "columnName": "insert_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 70,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32167,7 +32167,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 80,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32179,7 +32179,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 90,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32191,7 +32191,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 100,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32203,7 +32203,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 110,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32215,7 +32215,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 120,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32227,7 +32227,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 130,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32239,7 +32239,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 140,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32251,7 +32251,7 @@
       "columnName": "yz_project_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 160,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
@@ -32747,7 +32747,7 @@
       "columnName": "update_time",
       "yzProjectId": "1608097412978577409",
       "sortNo": 260,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32759,7 +32759,7 @@
       "columnName": "insert_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 270,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32771,7 +32771,7 @@
       "columnName": "update_manager_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 280,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32783,7 +32783,7 @@
       "columnName": "insert_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 290,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32795,7 +32795,7 @@
       "columnName": "update_user_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 300,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32807,7 +32807,7 @@
       "columnName": "insert_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 310,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32819,7 +32819,7 @@
       "columnName": "update_manager_real_name",
       "yzProjectId": "1608097412978577409",
       "sortNo": 320,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 0,
       "isRequired": 0
     },
@@ -32831,7 +32831,7 @@
       "columnName": "yz_project_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 340,
-      "isShow": 1,
+      "isShow": 0,
       "isEdit": 1,
       "isRequired": 0
     },
