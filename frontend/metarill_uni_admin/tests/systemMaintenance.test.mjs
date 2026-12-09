@@ -13,6 +13,11 @@ const reload = await read('../components/yzp-project-config-reload/yzp-project-c
 const standalone = await read('../../../backend/templates/standalone-frontend/frontend-system-maintenance.vue.tpl');
 const first = '9007199254740993';
 const second = '9007199254740995';
+const resultFor = (configTableId, affectedRows = 0) => ({
+  configTableId, name: '原配置表', tableName: 'sample_source', joinColumnCount: 1, affectedRows,
+  details: [{ columnName: 'target_name', columnFullName: 'target.name',
+    relationColumnName: 'target_id', targetTableName: 'sample_target', targetColumnName: 'name', affectedRows }]
+});
 const execute = (script, globals) => vm.runInNewContext(
   script.replace(/^\s*import .*$/gm, '').replace('export default', 'const options =') + '\noptions', globals);
 const pageScript = source => source.match(/<script>([\s\S]*?)<\/script>/)[1];
@@ -21,7 +26,7 @@ const pageScript = source => source.match(/<script>([\s\S]*?)<\/script>/)[1];
 function fixture(source) {
   const requests = [], modals = [], errors = [], redirects = [], events = new Map();
   const storage = { loginStateId: '甲', sysParams: { yzProjectId: '101' } };
-  let successes = 0;
+  let successes = 0, startAvailable = true;
   const uni = {
     getStorageSync: key => storage[key],
     redirectTo: options => redirects.push(options.url),
@@ -31,7 +36,10 @@ function fixture(source) {
   };
   const getIdentity = () => JSON.stringify([storage.loginStateId, storage.sysParams]);
   const yzp = {
-    request: options => requests.push(options),
+    request: options => {
+      requests.push(options);
+      return startAvailable ? {} : undefined;
+    },
     captureOriginalDetailContext: page => context.captureOriginalDetailContext(page, getIdentity),
     resetOriginalDetailRequests: context.resetOriginalDetailRequests,
     showErrorModal: message => errors.push(message),
@@ -47,7 +55,7 @@ function fixture(source) {
   const reply = (request, res) => { request.success(res); request.complete?.(); };
   const confirm = modal => { modal.success({ confirm: true }); modal.complete?.(); };
   return { state, requests, modals, errors, redirects, events, storage, select, load, reply, confirm,
-    successes: () => successes, unload: () => mixin.onUnload.call(state) };
+    successes: () => successes, setStartAvailable: value => { startAvailable = value; }, unload: () => mixin.onUnload.call(state) };
 }
 
 for (const [name, source] of [['平台', platform], ['独立应用', standalone]]) {
@@ -68,7 +76,7 @@ for (const [name, source] of [['平台', platform], ['独立应用', standalone]
     f.confirm(valid);
     assert.equal(f.requests.length, 1);
     assert.equal(f.requests[0].data.configTableId, first);
-    f.reply(f.requests[0], { code: 200, data: { configTableId: first, affectedRows: 2 } });
+    f.reply(f.requests[0], { code: 200, data: resultFor(first, 2) });
     assert.equal(f.state.result.affectedRows, 2);
     assert.equal(f.successes(), 1);
 
@@ -87,7 +95,7 @@ for (const [name, source] of [['平台', platform], ['独立应用', standalone]
     const original = f.requests.at(-1);
     f.select(second);
     assert.equal(original.isCurrent(), false);
-    f.reply(original, { code: 200, data: { configTableId: first, affectedRows: 2 } });
+    f.reply(original, { code: 200, data: resultFor(first, 2) });
     assert.equal(f.state.result, null);
     assert.equal(f.successes(), 0);
 
@@ -104,12 +112,77 @@ for (const [name, source] of [['平台', platform], ['独立应用', standalone]
     f.reply(oldScope, { code: 500, msg: '旧项目错误' });
     assert.equal(f.state.backfilling, true);
     assert.equal(f.errors.length, 0);
-    f.reply(latest, { code: 200, data: { configTableId: first, affectedRows: 0 } });
+    f.reply(latest, { code: 200, data: resultFor(first) });
     assert.equal(f.state.backfilling, false);
     assert.equal(f.state.result.affectedRows, 0);
     assert.equal(f.successes(), 1);
   });
+
+  test(`${name} 回填只以完整回执确认成功，缺字段、缺行和无效计数都可重试`, () => {
+    const f = fixture(source);
+    f.select(first);
+    for (const data of [
+      { configTableId: first },
+      { ...resultFor(first), affectedRows: -1 },
+      { ...resultFor(first), details: [] },
+      { ...resultFor(first), details: [{ columnName: 'target_name', affectedRows: 0 }] }
+    ]) {
+      f.state.confirmBackfill();
+      f.confirm(f.modals.at(-1));
+      f.reply(f.requests.at(-1), { code: 200, data });
+      assert.equal(f.state.result, null);
+      assert.equal(f.successes(), 0);
+      assert.match(f.errors.at(-1), /回填结果不完整/);
+      assert.equal(f.state.backfilling, false);
+    }
+    f.state.confirmBackfill();
+    f.confirm(f.modals.at(-1));
+    f.reply(f.requests.at(-1), { code: 200, data: resultFor(first) });
+    assert.equal(f.state.result.affectedRows, 0);
+    assert.equal(f.successes(), 1);
+
+    f.state.confirmBackfill();
+    f.confirm(f.modals.at(-1));
+    // 辅助显示列贡献到总数，主字段的可见明细可以是零行。
+    f.reply(f.requests.at(-1), { code: 200, data: { ...resultFor(first), affectedRows: 2 } });
+    assert.equal(f.state.result.affectedRows, 2);
+    assert.equal(f.successes(), 2);
+  });
+
+  test(`${name} 回填请求未发出时释放按钮并可重新确认`, () => {
+    const f = fixture(source);
+    f.select(first);
+    f.setStartAvailable(false);
+    f.state.confirmBackfill();
+    f.confirm(f.modals.at(-1));
+    assert.equal(f.state.backfilling, false);
+    assert.equal(f.successes(), 0);
+
+    f.setStartAvailable(true);
+    f.state.confirmBackfill();
+    f.confirm(f.modals.at(-1));
+    assert.equal(f.requests.length, 2);
+    f.reply(f.requests.at(-1), { code: 200, data: resultFor(first, 2) });
+    assert.equal(f.state.result.affectedRows, 2);
+    assert.equal(f.successes(), 1);
+  });
 }
+
+test('维护列表收到非数组数据时保留上次可用候选，也允许重新读取', () => {
+  const f = fixture(platform);
+  f.load();
+  f.reply(f.requests.at(-1), { code: 200, data: { tables: [] } });
+  assert.equal(f.state.tablesLoaded, false);
+  assert.match(f.errors.at(-1), /配置表列表/);
+
+  f.state.loadTables();
+  f.reply(f.requests.at(-1), { code: 200, data: [{ id: first }] });
+  f.select(first);
+  f.state.loadTables();
+  f.reply(f.requests.at(-1), { code: 200, data: null });
+  assert.equal(f.state.tableList[0].id, first);
+  assert.equal(f.state.configTableId, first);
+});
 
 test('旧书签保留原菜单参数，原菜单页签直接进入工作台', () => {
   const f = fixture(platform), redirects = [];
