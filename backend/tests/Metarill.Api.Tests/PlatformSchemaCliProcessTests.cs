@@ -81,6 +81,62 @@ public sealed partial class ApiAcceptanceTests
         await host.StopAsync();
     }
 
+    /// <summary>确认接口的残缺回执不能退出为成功，读取同计划的完整回执能核实已保存的记录。</summary>
+    [Fact]
+    public async Task Platform_schema_import_cli_verifies_saved_tables_after_an_incomplete_apply_receipt()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        await using var host = builder.Build();
+        var plan = new string('a', 32);
+        var confirmation = new string('b', 64);
+        var session = new string('s', 64);
+        var applyCount = 0;
+        var statusCount = 0;
+        host.MapPost("/api/admin/sys/database/import/apply", () =>
+        {
+            Interlocked.Increment(ref applyCount);
+            return Results.Json(new
+            {
+                code = 200,
+                data = new { projectId = Project, executable = false, executesDdl = false, planId = plan,
+                    configurationSaved = true, pagesCreated = 0, tables = Array.Empty<object>() }
+            });
+        });
+        host.MapPost("/api/admin/sys/database/import/status", () =>
+        {
+            Interlocked.Increment(ref statusCount);
+            return Results.Json(new
+            {
+                code = 200,
+                data = new { projectId = Project, executable = false, executesDdl = false, planId = plan,
+                    configurationSaved = true, state = "saved",
+                    tables = new[] { new { tableId = "9007199254740993", tableName = "source_table",
+                        columnIds = new[] { "9007199254740995" }, indexIds = Array.Empty<string>() } } }
+            });
+        });
+        await host.StartAsync();
+        var address = Assert.Single(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+        var apply = await RunPlatformSchemaCli(address, "import-apply", Project, session, "--plan-id", plan, "--confirm", confirmation);
+        Assert.Equal(1, apply.Code);
+        Assert.Empty(apply.Output);
+        Assert.Contains("配置可能已保存", apply.Error);
+        Assert.DoesNotContain(session, apply.Error);
+
+        var status = await RunPlatformSchemaCli(address, "import-status", Project, session, "--plan-id", plan, "--confirm", confirmation);
+        Assert.True(status.Code == 0, status.Error);
+        var receipt = Json(status.Output);
+        Assert.Equal("saved", receipt.GetProperty("state").GetString());
+        Assert.Equal(plan, receipt.GetProperty("planId").GetString());
+        var table = Assert.Single(receipt.GetProperty("tables").EnumerateArray());
+        Assert.Equal("9007199254740993", table.GetProperty("tableId").GetString());
+        Assert.Equal("9007199254740995", Assert.Single(table.GetProperty("columnIds").EnumerateArray()).GetString());
+        Assert.Equal(1, applyCount);
+        Assert.Equal(1, statusCount);
+        await host.StopAsync();
+    }
+
     /// <summary>只通过子进程私有环境传会话；参数不拼shell，超时只终止本测试拥有的进程。</summary>
     private static async Task<(int Code, string Output, string Error)> RunPlatformSchemaCli(string address, string command, string project, string session, params string[] extra)
     {

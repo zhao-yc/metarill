@@ -11,6 +11,7 @@ namespace Metarill.Cli;
 internal static class PlatformSchemaCommand
 {
     private const int ResponseLimit = 8 * 1024 * 1024;
+    private const int MaxImportTables = 16;
 
     /// <summary>禁止重定向转发凭据，远程只允许标准TLS；会话仅从指定环境变量读取。</summary>
     internal static async Task<int> RunAsync(string[] args)
@@ -60,7 +61,7 @@ internal static class PlatformSchemaCommand
         if (options.TryGetValue("--tables", out var supplied))
         {
             names = supplied.Split(',');
-            if (names.Length is < 1 or > 16 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length || names.Any(name => !MetadataValidation.IsIdentifier(name)))
+            if (names.Length is < 1 or > MaxImportTables || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length || names.Any(name => !MetadataValidation.IsIdentifier(name)))
                 throw new ArgumentException("--tables要求1至16个逗号分隔、不重复的规范物理表名。");
         }
         var endpoint = Endpoint(server, args[1]);
@@ -103,22 +104,59 @@ internal static class PlatformSchemaCommand
                 !data.TryGetProperty("confirmSha256", out var confirmation) || confirmation.ValueKind != JsonValueKind.String)) throw new InvalidOperationException("缺少可审核计划。");
             if (args[1] is "import-apply" or "import-status" && (!data.TryGetProperty("planId", out var receiptPlan) || receiptPlan.ValueKind != JsonValueKind.String || receiptPlan.GetString() != planId))
                 throw new InvalidOperationException("回执计划与本次确认不符。");
-            if (args[1] == "import-apply" && (!data.TryGetProperty("configurationSaved", out var saved) || saved.ValueKind != JsonValueKind.True)) throw new InvalidOperationException("没有可信保存回执。");
+            if (args[1] == "import-apply")
+            {
+                if (!data.TryGetProperty("configurationSaved", out var saved) || saved.ValueKind != JsonValueKind.True ||
+                    !data.TryGetProperty("pagesCreated", out var pages) || pages.ValueKind != JsonValueKind.Number ||
+                    !pages.TryGetInt32(out var count) || count != 0)
+                    throw new InvalidOperationException("没有可信保存回执。");
+                RequireImportTables(data, saved: true);
+            }
             if (args[1] == "import-status")
             {
                 if (!data.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String || state.GetString() is not ("prepared" or "processing" or "saved" or "unconfirmed" or "unknown") ||
                     !data.TryGetProperty("configurationSaved", out var known) || (state.GetString() == "saved" ? known.ValueKind != JsonValueKind.True : known.ValueKind != JsonValueKind.Null))
                     throw new InvalidOperationException("回执状态不可信，未知结果不能解释为未保存。");
+                RequireImportTables(data, saved: state.GetString() == "saved");
             }
         }
         await output.WriteLineAsync(data.GetRawText().AsMemory(), token);
     }
 
+    /// <summary>只有可定位整批配置的结果才算已保存，未知或执行中状态只接收空记录。</summary>
+    private static void RequireImportTables(JsonElement data, bool saved)
+    {
+        if (!data.TryGetProperty("tables", out var tables) || tables.ValueKind != JsonValueKind.Array ||
+            (saved ? tables.GetArrayLength() is < 1 or > MaxImportTables : tables.GetArrayLength() != 0))
+            throw new InvalidOperationException("配置导入回执的表清单与状态不一致。");
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var table in tables.EnumerateArray())
+        {
+            if (table.ValueKind != JsonValueKind.Object || !table.TryGetProperty("tableName", out var name) ||
+                name.ValueKind != JsonValueKind.String || name.GetString() is not { } tableName ||
+                !MetadataValidation.IsIdentifier(tableName) || !names.Add(tableName) ||
+                !table.TryGetProperty("tableId", out var id) || !AddReceiptId(id, ids) ||
+                !table.TryGetProperty("columnIds", out var columns) || columns.ValueKind != JsonValueKind.Array ||
+                columns.GetArrayLength() == 0 || !columns.EnumerateArray().All(column => AddReceiptId(column, ids)) ||
+                !table.TryGetProperty("indexIds", out var indexes) || indexes.ValueKind != JsonValueKind.Array ||
+                !indexes.EnumerateArray().All(index => AddReceiptId(index, ids)))
+                throw new InvalidOperationException("配置导入回执的表、字段或索引标识不完整。");
+        }
+    }
+
+    /// <summary>以原始字符串保留 BIGINT 精度，同时拒绝同一批回执重复引用记录。</summary>
+    private static bool AddReceiptId(JsonElement element, HashSet<string> ids) =>
+        element.ValueKind == JsonValueKind.String && element.GetString() is { } id && IsCanonicalId(id) && ids.Add(id);
+
     /// <summary>限制规范正整数，避免路径、科学计数、前导符号等进入现有标识协议。</summary>
+    private static bool IsCanonicalId(string value) =>
+        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 && id.ToString(CultureInfo.InvariantCulture) == value;
+
     private static void RequireId(string value)
     {
-        if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0 || id.ToString(CultureInfo.InvariantCulture) != value)
-            throw new ArgumentException("项目或受管表ID必须是规范正整数。");
+        if (!IsCanonicalId(value)) throw new ArgumentException("项目或受管表ID必须是规范正整数。");
     }
 
     /// <summary>接口路径固定；不接受URL内凭据、查询串、片段或任意代理路径。</summary>

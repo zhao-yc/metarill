@@ -167,7 +167,11 @@ public sealed class PlatformSchemaCliTests
             Assert.EndsWith("/api/admin/sys/database/import/" + command[7..], request.RequestUri!.AbsoluteUri);
             var body = await request.Content!.ReadAsStringAsync();
             Assert.Equal(command == "import-prepare" ? "{\"tableNames\":[\"first_table\"]}" : "{\"planId\":\"" + plan + "\",\"confirmSha256\":\"" + confirm + "\"}", body);
-            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { code = 200, data = new { projectId = "123", executable = false, executesDdl = false, canSaveMetadata = true, planId = plan, confirmSha256 = confirm, configurationSaved = true, state = "saved" } })) };
+            var tables = new[] { new { tableId = "9007199254740993", tableName = "first_table",
+                columnIds = new[] { "9007199254740995" }, indexIds = new[] { "9007199254740997" } } };
+            var data = new { projectId = "123", executable = false, executesDdl = false, canSaveMetadata = true,
+                planId = plan, confirmSha256 = confirm, configurationSaved = true, state = "saved", pagesCreated = 0, tables };
+            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { code = 200, data })) };
         });
         using var client = new HttpClient(handler); var args = Args(command == "import-prepare" ? ["--tables", "first_table"] : ["--plan-id", plan, "--confirm", confirm]); args[1] = command;
         await PlatformSchemaCommand.ExecuteAsync(args, client, _ => Session, TextWriter.Null); Assert.Equal(1, handler.Count);
@@ -195,6 +199,74 @@ public sealed class PlatformSchemaCliTests
         { Content = new StringContent(JsonSerializer.Serialize(new { code = 200, data = new { projectId = "123", executable = false, executesDdl = false, planId = planKind == "same-plan" ? plan : new string('b', 32), state, configurationSaved } })) }));
         using var client = new HttpClient(handler); using var output = new StringWriter(); var args = Args("--plan-id", plan, "--confirm", new string('b', 64)); args[1] = command;
         await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformSchemaCommand.ExecuteAsync(args, client, _ => Session, output)); Assert.Equal("", output.ToString()); Assert.Equal(1, handler.Count);
+    }
+
+    /// <summary>已保存状态必须包含可定位的整批表、字段和索引，未确认状态不能附带成功记录。</summary>
+    [Theory]
+    [InlineData("import-apply", "saved", null, 0)]
+    [InlineData("import-apply", "saved", "[]", 0)]
+    [InlineData("import-status", "saved", "[]", 0)]
+    [InlineData("import-apply", "saved", """[{"tableId":"9007199254740993","tableName":"first_table","columnIds":[],"indexIds":[]}]""", 0)]
+    [InlineData("import-status", "saved", """[{"tableId":9007199254740993,"tableName":"first_table","columnIds":["43"],"indexIds":[]}]""", 0)]
+    [InlineData("import-apply", "saved", """[{"tableId":"42","tableName":"first_table","columnIds":["43"],"indexIds":["0044"]}]""", 0)]
+    [InlineData("import-apply", "saved", """[{"tableId":"42","tableName":"first_table","columnIds":["43","43"],"indexIds":[]}]""", 0)]
+    [InlineData("import-status", "saved", """[{"tableId":"42","tableName":"first_table","columnIds":["43"],"indexIds":[]},{"tableId":"44","tableName":"FIRST_TABLE","columnIds":["45"],"indexIds":[]}]""", 0)]
+    [InlineData("import-status", "processing", """[{"tableId":"42","tableName":"first_table","columnIds":["43"],"indexIds":[]}]""", 0)]
+    [InlineData("import-apply", "saved", """[{"tableId":"42","tableName":"first_table","columnIds":["43"],"indexIds":[]}]""", 1)]
+    public async Task Import_receipt_requires_complete_records_for_the_reported_state(string command, string state, string? tables, int pagesCreated)
+    {
+        var plan = new string('a', 32);
+        var receipt = new Dictionary<string, object?>
+        {
+            ["projectId"] = "123", ["executable"] = false, ["executesDdl"] = false,
+            ["planId"] = plan, ["state"] = state, ["configurationSaved"] = state == "saved" ? true : null,
+            ["pagesCreated"] = pagesCreated
+        };
+        if (tables is not null)
+        {
+            using var parsed = JsonDocument.Parse(tables);
+            receipt["tables"] = parsed.RootElement.Clone();
+        }
+        var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { code = 200, data = receipt }))
+        }));
+        using var client = new HttpClient(handler);
+        using var output = new StringWriter();
+        var args = Args("--plan-id", plan, "--confirm", new string('b', 64));
+        args[1] = command;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformSchemaCommand.ExecuteAsync(args, client, _ => Session, output));
+        Assert.Equal("", output.ToString());
+        Assert.Equal(1, handler.Count);
+    }
+
+    /// <summary>未确认的同计划状态保留空表清单，读取回执本身不触发导入。</summary>
+    [Theory]
+    [InlineData("prepared")]
+    [InlineData("processing")]
+    [InlineData("unconfirmed")]
+    [InlineData("unknown")]
+    public async Task Import_status_preserves_unconfirmed_results_without_importing(string state)
+    {
+        var plan = new string('a', 32);
+        var handler = new Handler(request =>
+        {
+            Assert.EndsWith("/import/status", request.RequestUri!.AbsoluteUri);
+            var data = new { projectId = "123", executable = false, executesDdl = false, planId = plan,
+                state, configurationSaved = (bool?)null, tables = Array.Empty<object>() };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(JsonSerializer.Serialize(new { code = 200, data })) });
+        });
+        using var client = new HttpClient(handler);
+        using var output = new StringWriter();
+        var args = Args("--plan-id", plan, "--confirm", new string('b', 64));
+        args[1] = "import-status";
+        await PlatformSchemaCommand.ExecuteAsync(args, client, _ => Session, output);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.Equal(state, result.RootElement.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, result.RootElement.GetProperty("configurationSaved").ValueKind);
+        Assert.Equal(1, handler.Count);
     }
 
     /// <summary>显式不提供长度头，避免MemoryStream的可计算长度使测试只覆盖预检查。</summary>
