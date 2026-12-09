@@ -534,7 +534,6 @@ export default {
         if (that.readContext === context) return that.ensureSelfTreeOpenStates(context)
       }).then(function() {
         if (that.readContext === context && that.isOpened) {
-          that.activeLevelIndex = that.findActiveLevelIndex()
           that.$emit('popupopened')
         }
       })
@@ -698,11 +697,9 @@ export default {
             this.clearSelfTreeSelectionState(true)
           }
           this.ensureSelfTreePathLoaded(false).then(function() {
-            if (that.readContext === context && that.isOpened) {
-              return that.ensureSelfTreeOpenStates(context)
-            }
-          }).then(function() {
-            if (that.readContext === context) that.activeLevelIndex = that.findActiveLevelIndex()
+            if (that.readContext !== context) return
+            if (that.isOpened) return that.ensureSelfTreeOpenStates(context)
+            that.activeLevelIndex = that.findActiveLevelIndex()
           })
         } else {
           this.clearSelfTreeSelectionState(!this.isOpened)
@@ -887,13 +884,20 @@ export default {
       })
 
       for (var index = 0; index < this.selfTreePath.length; index++) {
-        await this.loadLevel(index, false)
+        const loaded = await this.loadLevel(index, false)
         if (this.readContext !== context) return
+        // 后续层的查询会清掉错误提示，保留出错的祖先层供原标签重试。
+        if (!loaded) {
+          this.activeLevelIndex = index
+          return
+        }
       }
       const nextIndex = this.selfTreePath.length
-      await this.loadLevel(nextIndex, false)
+      // 先保留子级标签，直到查询证实末节点确实没有子级。
+      this.levelStates.push({ options: [], index: -1, requestKey: '' })
+      const loaded = await this.loadLevel(nextIndex, false)
       if (this.readContext !== context) return
-      if (this.levelStates[nextIndex]?.options?.length) {
+      if (!loaded || this.levelStates[nextIndex].options.length) {
         this.activeLevelIndex = nextIndex
         return
       }

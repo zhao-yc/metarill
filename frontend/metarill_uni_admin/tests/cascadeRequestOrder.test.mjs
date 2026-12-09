@@ -158,3 +158,89 @@ for (const selfTree of [false, true]) {
     assert.equal(lastValue[selfTree ? 'nodeId' : 'groupId'], rootB.id)
   })
 }
+
+
+test('自树：回显已保存路径时，祖先候选请求失败停在该层', async () => {
+  const { state, calls, events } = fixture(true)
+  state.value = { nodeId: childB.id, nodeName: childB.name }
+  state.syncFromValue()
+  await answer(calls[0], { path: [rootB, childB] })
+  state.show()
+  await answer(calls[1], { path: [rootB, childB] })
+  await answer(calls[2], null, 500)
+
+  assert.equal(calls.length, 3)
+  assert.equal(state.activeLevelIndex, 0)
+  assert.equal(state.errorMessage, '旧候选失败')
+  assert.equal(events.filter(([event]) => event === 'popupopened').length, 1)
+  assert.deepEqual(state.selfTreePath, [rootB, childB])
+
+  state.setActiveLevel(0)
+  await answer(calls[3], [rootB])
+  state.setActiveLevel(1)
+  assert.deepEqual(calls[4].data.selectedPath, { parentId: rootB.id })
+  await answer(calls[4], [childB])
+  assert.equal(state.errorMessage, '')
+  assert.equal(state.isCurrentSelected(childB), true)
+})
+
+test('自树：回显已保存路径时，末端子级请求失败保留当前标签', async () => {
+  const { state, calls, events } = fixture(true)
+  state.value = { nodeId: rootB.id, nodeName: rootB.name }
+  state.syncFromValue()
+  await answer(calls[0], { path: [rootB] })
+  state.show()
+  await answer(calls[1], { path: [rootB] })
+  await answer(calls[2], [rootB])
+  calls[3].fail({ errMsg: 'request:fail timeout' })
+  calls[3].complete()
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(state.levels.length, 2)
+  assert.equal(state.activeLevelIndex, 1)
+  assert.equal(state.errorMessage, '加载失败')
+  assert.equal(state.loading, false)
+  assert.equal(events.filter(([event]) => event === 'popupopened').length, 1)
+  assert.equal(state.displayText, rootB.name)
+
+  state.setActiveLevel(1)
+  await answer(calls[4], [childB])
+  assert.deepEqual(state.currentOptions, [childB])
+  assert.equal(state.errorMessage, '')
+  assert.equal(events.some(([event]) => event === 'input'), false)
+})
+
+test('自树：回显已保存路径时，确认末端没有子级才隐藏下一级标签', async () => {
+  const { state, calls } = fixture(true)
+  state.value = { nodeId: rootB.id, nodeName: rootB.name }
+  state.syncFromValue()
+  await answer(calls[0], { path: [rootB] })
+  state.show()
+  await answer(calls[1], { path: [rootB] })
+  await answer(calls[2], [rootB])
+  await answer(calls[3], [])
+
+  assert.equal(state.levels.length, 1)
+  assert.equal(state.activeLevelIndex, 0)
+  assert.equal(state.isOpened, true)
+  assert.equal(state.errorMessage, '')
+  assert.equal(state.isCurrentSelected(rootB), true)
+})
+
+test('自树：已开弹层切换记录后保留该记录失败的祖先层', async () => {
+  const { state, calls } = fixture(true)
+  state.show()
+  await new Promise(resolve => setImmediate(resolve))
+  await answer(calls[0], [rootB])
+
+  state.value = { nodeId: childB.id, nodeName: childB.name }
+  state.syncFromValue()
+  await answer(calls[1], { path: [rootB, childB] })
+  await answer(calls[2], null, 500)
+
+  assert.equal(calls.length, 3)
+  assert.equal(state.isOpened, true)
+  assert.equal(state.activeLevelIndex, 0)
+  assert.equal(state.errorMessage, '旧候选失败')
+  assert.deepEqual(state.selfTreePath, [rootB, childB])
+})
