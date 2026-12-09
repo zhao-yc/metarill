@@ -143,42 +143,21 @@ internal sealed partial class YzpCutoverWritePlan
         {
             var roleId = Text(row, "yzRoleId");
             var documentId = Text(row, "id") ?? roleId ?? (supplemental ? "yzRolePageGrants" : "yzRolePermissions");
-            if (!row.TryGetProperty("permissionValues", out var json) || json.ValueKind != JsonValueKind.String)
-            {
-                Invalid();
-                return;
-            }
             try
             {
-                using var document = JsonDocument.Parse(json.GetString()!);
-                var root = document.RootElement;
-                var menus = root.GetProperty("menuIds").EnumerateArray();
-                var buttons = root.GetProperty("buttonIds").EnumerateArray();
-                var pages = root.GetProperty("pagePermissions").EnumerateObject();
-                var hasChildRules = root.TryGetProperty("childPagePermissions", out var children);
-                if (root.GetProperty("schema").GetString() != "yzp.permission.v8" ||
-                    root.GetProperty("version").GetInt32() != 1 ||
-                    menus.Any(value => supplemental || value.ValueKind != JsonValueKind.String) ||
-                    buttons.Any(value => value.ValueKind != JsonValueKind.String) ||
-                    pages.Any(page => page.Value.ValueKind != JsonValueKind.Array) ||
-                    hasChildRules && (!supplemental || children.EnumerateObject().Any(page => page.Value.ValueKind != JsonValueKind.Array)))
-                {
-                    Invalid();
-                    return;
-                }
-
+                var document = ReadLegacyRoleDocument(row, supplemental);
                 // 这里已核对两条原菜单都是登记的标准页入口。只有独立菜单模式读取旧 menuIds。
                 if (!flags.RegisteredMenuUsesPagePermission && !supplemental)
-                    AddReferences("menu", roleId, menus.Select(value => value.GetString()!), menuIds);
+                    AddReferences("menu", roleId, document.MenuIds, menuIds);
                 if (!supplemental || flags.SupplementalEnabled)
                 {
-                    AddReferences("button", roleId, buttons.Select(value => value.GetString()!), buttonIds);
-                    AddReferences("page", roleId, pages.Where(page => page.Value.GetArrayLength() != 0).Select(page => page.Name), pageIds);
+                    AddReferences("button", roleId, document.ButtonIds, buttonIds);
+                    AddReferences("page", roleId, document.Pages.Where(page => page.Value.Length != 0).Select(page => page.Key), pageIds);
                 }
 
                 // 显式子页的空数组是撤权规则。启用时仍需保留，不能按空的普通授权跳过。
-                if (hasChildRules && flags.ChildPageGrantsEnabled)
-                    AddReferences("child-page-rule", roleId, children.EnumerateObject().Select(page => page.Name), pageIds);
+                if (flags.ChildPageGrantsEnabled)
+                    AddReferences("child-page-rule", roleId, document.Children.Keys, pageIds);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
             {

@@ -123,6 +123,13 @@ internal sealed partial class YzpCutoverWritePlan
         review = ComparePublication(root, plan, catalog, owners, workbench, picker, expectsCustomPicker, customPicker,
             Digest(conversion), Digest(published), removedIndexDelete, publicationIssues);
         if (!review.PublicationAligned) return null;
+        var projectionIssues = CompareLegacyRoleProjection(root, plan);
+        if (projectionIssues.Count != 0)
+        {
+            review = review with { Issues = projectionIssues.OrderBy(issue => issue.RoleId, StringComparer.Ordinal)
+                .ThenBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal).ToArray() };
+            return null;
+        }
 
         var writes = new List<Row>();
         var publishedGlobals = catalog.ConfigTables.Where(table => switchTemplateVersion && GlobalCrossTableTarget.Declared(table))
