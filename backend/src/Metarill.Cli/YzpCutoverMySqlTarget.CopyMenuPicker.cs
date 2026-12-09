@@ -133,6 +133,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Enabled(row.GetValueOrDefault("isInFilter")) == Enabled(seed.Values.GetValueOrDefault("is_in_filter")) &&
             Enabled(row.GetValueOrDefault("isReadOnly")) == Enabled(seed.Values.GetValueOrDefault("is_read_only")) &&
             Enabled(row.GetValueOrDefault("isMust")) == Enabled(seed.Values.GetValueOrDefault("is_must")) &&
+            (StringValue(row.GetValueOrDefault("sumKind")) ?? "0") == (StringValue(seed.Values.GetValueOrDefault("sum_kind")) ?? "0") &&
             Enabled(row.GetValueOrDefault("isAutoSaveAfterChange")) == Enabled(seed.Values.GetValueOrDefault("is_auto_save_after_change"));
 
         static bool Enabled(object? value) => value is true || StringValue(value) == "1";

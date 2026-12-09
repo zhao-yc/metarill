@@ -60,7 +60,7 @@ internal static class YzpCutoverDataCommand
         string.Join(' ', ButtonSettings.Select(item => item.Column)),
         ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
     private static readonly Query PageFields = new("configPageColumns", "config_page_column",
-        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_grid is_in_filter is_read_only is_auto_save_after_change control_detail is_must",
+        "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_grid is_in_filter is_read_only is_auto_save_after_change control_detail is_must sum_kind",
         "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
@@ -76,7 +76,7 @@ internal static class YzpCutoverDataCommand
         new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id control_kind visible_condition control_detail",
             "CAST(t.config_table_id AS BINARY) IN (" + Tables + ")"),
         new("configPages", "config_page",
-            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save",
+            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save is_sum",
             PageScope),
         PageFields,
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
@@ -280,7 +280,7 @@ internal static class YzpCutoverDataCommand
                     row.Add(names[index] + "Sha256", field == "default_value" ? ButtonSettingDigest(valueText) : PageFieldValueDigest(valueText));
                     continue;
                 }
-                row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)
+                row.Add(names[index], value == DBNull.Value ? null : field is "type" or "sum_kind" || field.StartsWith("is_", StringComparison.Ordinal)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
                     : value is DateTime timestamp ? timestamp : Convert.ToString(value, CultureInfo.InvariantCulture));
             }

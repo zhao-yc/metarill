@@ -399,6 +399,9 @@ internal sealed partial class YzpCutoverWritePlan
                     if ((LegacyPageActionValue(old, "isAutoBackOnMobileSave") == 1) != (autoBack.ValueKind == JsonValueKind.True || autoBack.ToString() == "1"))
                         Changed("is_auto_back_on_mobile_save", "legacy-page-detail-changed");
                 }
+                if (old.TryGetProperty("isSum", out _) && releasedTables.TryGetValue(page.ConfigTableId, out var table) &&
+                    table.IsFunctionTable != 1 && (LegacyPageActionValue(old, "isSum") == 1) != page.HasListStatistics())
+                    Changed("is_sum", "legacy-page-statistics-changed");
                 if (!old.TryGetProperty("exactDataManageMatchField", out _)) continue;
                 var originalMatch = ExactDataManageValues.Field(Text(old, "exactDataManageMatchField"));
                 if (originalMatch != ExactDataManageValues.Field(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()))
@@ -564,6 +567,14 @@ internal sealed partial class YzpCutoverWritePlan
                     var enabled = field.IsVisibleInGrid();
                     if ((original == 1) != enabled && !(enabled && original is (null or 0) && IsReviewedCustomAction()))
                         Changed("is_in_grid");
+
+                    // 页脚只使用两侧可见、统计开关已开启的字段。
+                    if (original != 1 || !enabled || !old.TryGetProperty("sumKind", out _) ||
+                        !oldPage.TryGetProperty("isSum", out _) || LegacyPageActionValue(oldPage, "isSum") != 1 ||
+                        !page.HasListStatistics()) return;
+                    var originalKind = LegacyPageActionValue(old, "sumKind");
+                    if ((originalKind is 1 or 2 or 3 ? originalKind.Value : 0) != field.ListStatisticKind())
+                        Changed("sum_kind");
                 }
 
                 bool IsReviewedCustomAction() => page.YzProjectId == PlatformProjectId && page.Id == CustomEditorPageId &&

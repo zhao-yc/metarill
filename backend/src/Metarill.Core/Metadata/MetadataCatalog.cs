@@ -84,6 +84,10 @@ public sealed class PageMetadata : MetadataRecord
     /// <summary>原列表详情入口独立于修改开关。仅省略该设置时沿用默认开启。</summary>
     public bool AllowsListDetail() =>
         !Extra.TryGetValue("isEdit", out var value) || value.ValueKind == JsonValueKind.True || value.ToString() == "1";
+
+    /// <summary>列表页脚、后端聚合及发布核对共享原统计总开关。</summary>
+    public bool HasListStatistics() =>
+        Extra.TryGetValue("isSum", out var value) && (value.ValueKind == JsonValueKind.True || value.ToString() == "1");
 }
 public sealed class PageColumnMetadata : MetadataRecord
 {
@@ -108,6 +112,11 @@ public sealed class PageColumnMetadata : MetadataRecord
 
     /// <summary>后端的原必填开关与兼容标志任一启用，就保留页面必填。</summary>
     public bool HasRequiredFlag() => IsRequired == 1 || IsEnabled("isMust", 0);
+
+    /// <summary>原列表仅生成合计或两种百分比口径，其余配置不生成统计。</summary>
+    public int ListStatisticKind() =>
+        Extra.TryGetValue("sumKind", out var value) && int.TryParse(value.ToString(), out var parsed) && parsed is 1 or 2 or 3
+            ? parsed : 0;
 
     private bool IsEnabled(string key, int fallback) =>
         Extra.TryGetValue(key, out var value) ? value.ValueKind == JsonValueKind.True || value.ToString() == "1" : fallback == 1;

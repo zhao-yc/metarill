@@ -11,13 +11,13 @@ internal static class OriginalListStatisticsCompilation
     /// <summary>只消费页面实际列表字段及其原sumKind，隐藏字段不因统计额外读出。</summary>
     internal static IReadOnlyList<ListStatistic>? ForPage(GenerationModel model,TableModel table,PageModel page)
     {
-        if(!Enabled(page))return null;
+        if(!page.Source.HasListStatistics())return null;
         var result=new List<ListStatistic>();
         foreach(var column in page.ListColumns)
         {
             var field=model.Catalog.ConfigPageColumns.Single(item=>item.ConfigPageId==page.Source.Id&&item.ConfigColumnId==column.Source.Id);
-            var kind=field.Extra.TryGetValue("sumKind",out var value)&&int.TryParse(value.ToString(),out var parsed)?parsed:0;
-            if(kind is not (1 or 2 or 3))continue;
+            var kind=field.ListStatisticKind();
+            if(kind==0)continue;
             var type=column.Type.TrimEnd('?');
             if(!table.Columns.Any(item=>item.Source.Id==column.Source.Id)||column.IsManagedMultiNames||column.Source.IsVirtualColumn!=0||
                 type is not ("decimal" or "int" or "long" or "double"))
@@ -31,7 +31,7 @@ internal static class OriginalListStatisticsCompilation
     /// <summary>MySQL 列表记录、总数和实际配置的统计共用同一视图；已有级联或父范围继续使用原快照。</summary>
     internal static bool Snapshot(GenerationModel model,TableModel table,PageModel page)=>
         CascadeTreeQueryCompilation.Snapshot(model,table,page)||
-        Enabled(page)&&(BackendRenderer.HasPublishedPhysicalReadParent(model,table,page)||
+        page.Source.HasListStatistics()&&(BackendRenderer.HasPublishedPhysicalReadParent(model,table,page)||
             model.Catalog.DatabaseProvider=="mysql"&&ForPage(model,table,page) is {Count:>0});
 
     /// <summary>控制器经生成服务使用业务库会话，分页和聚合的内层读取加入同一快照。</summary>
@@ -97,7 +97,7 @@ internal static class OriginalListStatisticsCompilation
         var suffix=page.Source.Id;
         var prepare=BackendRenderer.UsesBeforePageQuery(page)?$"        request=service.PreparePageQuery{suffix}(request,actor);\n":"";
         var pageMethod=BackendRenderer.PageQueryMethod(page);
-        var hasStatistics=Enabled(page);
+        var hasStatistics=page.Source.HasListStatistics();
         var statistics=hasStatistics?$"        response.Map[\"statistics\"]=await service.Statistics{suffix}Async(request,actor,page,cancellationToken);":"";
         var labels=selectionLabels is {Count:>0}?"        response.Map[\"selectionLabels\"]=SelectionLabels(page.Records);":"";
         var labelMethod=selectionLabels is {Count:>0}?SelectionLabels(page,selectionLabels):"";
@@ -143,6 +143,4 @@ internal static class OriginalListStatisticsCompilation
 
 """;
     }
-    /// <summary>与原前端isSum开关一致，未启用页面不增加查询或响应字段。</summary>
-    private static bool Enabled(PageModel page)=>GenerationModel.Enabled(page.Source.Extra,"isSum");
 }

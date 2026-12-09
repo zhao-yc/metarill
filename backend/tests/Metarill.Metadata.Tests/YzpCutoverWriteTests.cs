@@ -451,6 +451,54 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>列表启停和可见字段的统计类型独立核对，关闭统计时不比较未生效的字段配置。</summary>
+    [Theory]
+    [InlineData("1", "0", 1, 1, true, "is_sum")]
+    [InlineData("null", "true", null, 1, true, "is_sum")]
+    [InlineData("1", "1", 1, 2, true, "sum_kind")]
+    [InlineData("1", "1", 3, 2, true, "sum_kind")]
+    [InlineData("1", "1", null, 1, true, "sum_kind")]
+    [InlineData("1", "true", 1, 1, true, null)]
+    [InlineData("1", "1", null, 0, true, null)]
+    [InlineData("1", "1", 1, 2, false, null)]
+    [InlineData("0", "0", 1, 2, true, null)]
+    public void Publication_preserves_original_list_statistics(string original, string published, int? sourceKind,
+        int publishedKind, bool visible, string? difference)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var released = JsonNode.Parse(Published)!;
+        var oldPage = source["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        var newPage = released["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        oldPage["isSum"] = JsonNode.Parse(original);
+        newPage["isSum"] = JsonNode.Parse(published);
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119"}""")!;
+        oldField["isInGrid"] = visible ? 1 : 0;
+        var newField = oldField.DeepClone();
+        oldField["sumKind"] = sourceKind;
+        newField["sumKind"] = publishedKind;
+        source["configPageColumns"] = new JsonArray(oldField);
+        released["configPageColumns"] = new JsonArray(newField);
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+
+        if (difference is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        var issue = difference == "is_sum"
+            ? new PublicationIssue("page", "105", "legacy-page-statistics-changed", OriginalTargetId: "103", Action: difference)
+            : new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+                OriginalParentId: "105", OriginalTargetId: "119", Action: difference);
+        Assert.Equal(issue, Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
     [Theory]
     [InlineData("same-column-alias", null)]
@@ -461,6 +509,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("same-column-grid-alias", null)]
     [InlineData("same-column-lost-read-only", "is_read_only")]
     [InlineData("same-column-lost-required", "is_must")]
+    [InlineData("same-column-changed-statistic", "sum_kind")]
     [InlineData("same-id-changed-control", "control_kind")]
     [InlineData("same-column-changed-visibility", "visible_condition")]
     [InlineData("list-only-visibility", null)]
@@ -503,6 +552,12 @@ public sealed partial class YzpCutoverWriteTests
             case "same-column-grid-alias": field.AsObject().Remove("isInGrid"); field["isShow"] = 1; break;
             case "same-column-lost-read-only": field["isReadOnly"] = 0; break;
             case "same-column-lost-required": oldField["isMust"] = 1; break;
+            case "same-column-changed-statistic":
+                source["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!["isSum"] = 1;
+                published["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!["isSum"] = 1;
+                oldField["sumKind"] = 2;
+                field["sumKind"] = 1;
+                break;
             case "same-id-changed-control": column["controlKind"] = "Text"; break;
             case "same-column-changed-visibility": column["visibleCondition"] = ""; break;
             case "list-only-visibility":
@@ -526,7 +581,7 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "is_must" or "control_kind" or "visible_condition"
+        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "is_must" or "sum_kind" or "control_kind" or "visible_condition"
                 ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
                     OriginalParentId: "105", OriginalTargetId: field["configColumnId"]!.GetValue<string>(), Action: difference)
                 : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
@@ -704,6 +759,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("seed-grid-drift")]
     [InlineData("seed-read-only-drift")]
     [InlineData("seed-required-drift")]
+    [InlineData("seed-statistic-drift")]
     [InlineData("seed-options-drift")]
     [InlineData("picker-options-drift")]
     [InlineData("filter-drift")]
@@ -738,6 +794,7 @@ public sealed partial class YzpCutoverWriteTests
             ["isInGrid"] = scenario == "seed-grid-drift" ? 1 : 0,
             ["isReadOnly"] = scenario == "seed-read-only-drift" ? 1 : 0,
             ["isMust"] = scenario == "seed-required-drift" ? 1 : 0,
+            ["sumKind"] = scenario == "seed-statistic-drift" ? 2 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
             ["controlDetailSha256"] = scenario == "seed-options-drift" ? digest : null,
         };
@@ -752,7 +809,7 @@ public sealed partial class YzpCutoverWriteTests
 
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
         Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-grid-drift" or "seed-read-only-drift" or
-            "seed-required-drift" or "seed-options-drift" or "existing-seed" ? 2 : 1, fields.Count);
+            "seed-required-drift" or "seed-statistic-drift" or "seed-options-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "picker-options-drift") Assert.Equal(digest, actual["controlDetailSha256"]);
         else Assert.Equal(JsonValueKind.Null, Assert.IsType<JsonElement>(actual["controlDetailSha256"]).ValueKind);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);

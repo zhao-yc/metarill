@@ -125,7 +125,7 @@ internal static partial class OriginalUniappListRenderer
         result.Append(buttons.Grid).Append("</view></uni-td>");
         foreach (var column in fields) result.Append("<uni-td>").Append(Cell(model, table, page, column)).AppendLine("</uni-td>");
         result.Append("</uni-tr>");
-        if (Flag(page.Source.Extra, "isSum"))
+        if (page.Source.HasListStatistics())
         {
             if (kind == 0)
                 result.Append("<uni-tr v-if=\"!showListSkeleton && (list.length > 0 || rows_qty > 0)\"><uni-td v-if=\"").Append(action).Append("\"></uni-td>");
@@ -133,10 +133,10 @@ internal static partial class OriginalUniappListRenderer
                 result.Append(emitsDetail || action != "false" ? "<uni-tr><uni-td></uni-td>" : "<uni-tr>");
             foreach (var column in fields)
             {
-                var field = Field(model, page, column); var sum = Integer(field.Extra, "sumKind", 0);
+                var field = Field(model, page, column); var sum = field.ListStatisticKind();
                 result.Append("<uni-td>");
                 // 等待响应或切换身份时运行时会清空statistics；只保护属性访问，保留原页脚结构与文案。
-                if (sum is >= 1 and <= 3) result.Append("<view>").Append(sum == 1 ? "合计:" : sum == 2 ? "全部:" : "平均:").Append("{{statistics.").Append(column.JsonName).Append(" && statistics.").Append(column.JsonName).Append(".total}}").Append(sum == 1 ? "" : "%").Append("</view>");
+                if (sum != 0) result.Append("<view>").Append(sum == 1 ? "合计:" : sum == 2 ? "全部:" : "平均:").Append("{{statistics.").Append(column.JsonName).Append(" && statistics.").Append(column.JsonName).Append(".total}}").Append(sum == 1 ? "" : "%").Append("</view>");
                 result.Append("</uni-td>");
             }
             result.Append("</uni-tr>");
