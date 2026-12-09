@@ -475,6 +475,9 @@ internal sealed partial class YzpCutoverWritePlan
             var approvedFilters = (customPicker?.Bindings ?? []).Where(binding => binding.Target.Table == "config_page_column" &&
                 Equals(binding.Target.Values.GetValueOrDefault("is_in_filter"), 1))
                 .Select(binding => binding.Target.Id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
+            var approvedControlChanges = (picker ?? []).Concat(customPicker?.Bindings ?? [])
+                .Where(binding => binding.Legacy.ContainsKey("control_detail") && binding.Target.Values.ContainsKey("control_detail"))
+                .ToDictionary(binding => (binding.Target.Table, binding.Target.Id.ToString(CultureInfo.InvariantCulture)));
             foreach (var (id, old) in LegacyPageFields(source))
             {
                 if (Text(old, "configPageId") is not { } oldPageId ||
@@ -537,6 +540,7 @@ internal sealed partial class YzpCutoverWritePlan
                         CompareDetailRequired();
                         CompareDetailColumnSettings();
                         CompareConstantOptions();
+                        CompareRelationOptions();
                         continue;
                     }
                 }
@@ -555,6 +559,7 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareDetailRequired();
                 CompareDetailColumnSettings();
                 CompareConstantOptions();
+                CompareRelationOptions();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
                     (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
                     Changed("detail_group_key");
@@ -680,6 +685,69 @@ internal sealed partial class YzpCutoverWritePlan
                         (Text(old, "controlDetailSha256") ?? originalOptions) !=
                         (YzpCutoverDataCommand.PageFieldValueDigest(field.Extra.GetValueOrDefault("controlDetail").ToString()) ?? publishedOptions))
                         Changed("control_detail");
+                }
+
+                // 关系读取不能在接管时静默改用另一份候选范围、名称投影和排序。
+                void CompareRelationOptions()
+                {
+                    const string key = "relationControlDetailSha256";
+                    if (oldColumns is null || oldColumnId is null || !oldColumns.TryGetValue(oldColumnId, out var original) ||
+                        Text(original, "controlKind") is not ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree") ||
+                        !original.TryGetProperty(key, out _) || !columns.TryGetValue(field.ConfigColumnId, out var column))
+                        return;
+
+                    var detail = RetainsDetailField();
+                    var list = releasedTables.TryGetValue(page.ConfigTableId, out var table) && table.IsFunctionTable != 1;
+                    var grid = list && LegacyFlag("isInGrid") && field.IsVisibleInGrid();
+                    var filter = list && LegacyFlag("isInFilter") && field.IsListFilterEnabled();
+                    if (!detail && !grid && !filter) return;
+                    if (Text(original, "controlKind") != column.ControlKind)
+                    {
+                        if (!detail) Changed("control_kind");
+                        return;
+                    }
+
+                    var oldBase = Text(original, key);
+                    var publishedBase = YzpCutoverDataCommand.RelationControlDigest(column.ControlDetail);
+                    if (oldBase != publishedBase && !MatchesApprovedControlChange("config_column", column.Id, oldBase, publishedBase) &&
+                        !MatchesApprovedPlatformRelation(oldBase, publishedBase, column))
+                    {
+                        Changed("control_detail");
+                        return;
+                    }
+
+                    // 页级覆盖只在编辑与筛选中使用；空白继续继承表列。只读列表仍核对表列定义。
+                    if ((!filter && !(detail && !LegacyFlag("isReadOnly") && field.IsWritableInEdit())) ||
+                        !old.TryGetProperty(key, out _)) return;
+                    var oldOverride = Text(old, key);
+                    var publishedOverride = YzpCutoverDataCommand.RelationControlDigest(field.Extra.GetValueOrDefault("controlDetail").ToString());
+                    if (oldOverride != publishedOverride && (oldOverride ?? oldBase) != (publishedOverride ?? publishedBase) &&
+                        !MatchesApprovedControlChange("config_page_column", field.Id, oldOverride, publishedOverride))
+                        Changed("control_detail");
+                }
+
+                bool MatchesApprovedControlChange(string table, string targetId, string? originalDigest, string? publishedDigest) =>
+                    approvedControlChanges.TryGetValue((table, targetId), out var binding) &&
+                    originalDigest == YzpCutoverDataCommand.RelationControlDigest(binding.Legacy["control_detail"] as string) &&
+                    publishedDigest == YzpCutoverDataCommand.RelationControlDigest(binding.Target.Values["control_detail"] as string);
+
+                // 原模板选择器及两处配置字段的固定父归属已有发布定义，只允许这些精确改动。
+                bool MatchesApprovedPlatformRelation(string? originalDigest, string? publishedDigest, ColumnMetadata column)
+                {
+                    if (page.YzProjectId != PlatformProjectId || oldColumnId != column.Id) return false;
+                    if (page.Id == ProjectVersionPageId && field.Id == ProjectVersionFieldId &&
+                        column.Id == TemplateVersionCatalog.VersionColumnId)
+                        return originalDigest == YzpCutoverDataCommand.RelationControlDigest(JavaProjectVersionPicker) &&
+                            publishedDigest == YzpCutoverDataCommand.RelationControlDigest(CSharpProjectVersionPicker);
+
+                    var owner = (page.Id, column.Id) switch
+                    {
+                        ("2076977554350190593", "2076977805534564352") => "2076977821456142336",
+                        ("6218036784398336", "1676901024774926338") => "1671100304320462849",
+                        _ => null
+                    };
+                    return owner is not null && originalDigest is not null &&
+                        originalDigest == YzpCutoverDataCommand.RelationControlDigest(column.ControlDetail, owner);
                 }
 
                 // 详情表单的默认值及后端新建初始值各有来源，详情继承表列时核对实际值。

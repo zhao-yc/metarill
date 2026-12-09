@@ -701,6 +701,79 @@ public sealed partial class YzpCutoverWriteTests
         else Read(snapshot, plan, metadata);
     }
 
+    /// <summary>关系候选保留实际生效的表与页明细，包括同物理列重建和原只读筛选。</summary>
+    [Theory]
+    [InlineData("List", "table-condition", true)]
+    [InlineData("SelectPage", "page-order", true)]
+    [InlineData("MultiSelectPage", "page-order", true)]
+    [InlineData("MultiCheckBoxDatabase", "table-condition", true)]
+    [InlineData("CascadeTree", "page-order", true)]
+    [InlineData("SelectPage", "recreated", true)]
+    [InlineData("List", "readonly-filter", true)]
+    [InlineData("List", "formatted", false)]
+    [InlineData("List", "same-inherited", false)]
+    [InlineData("List", "readonly-no-filter", false)]
+    public void Publication_preserves_effective_relation_control_definition(string kind, string scenario, bool blocked)
+    {
+        const string originalBase = """{"table":"dictionary","orderBy":"id","whereSql":"enabled=1"}""";
+        const string originalOrdering = """{"table":"dictionary","orderBy":"sort_no","whereSql":"enabled=1"}""";
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldField = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1,"isInGrid":1}""")!;
+        var oldColumn = JsonNode.Parse("""{"id":"119","configTableId":"103","columnName":"related_id","isVirtualColumn":0}""")!;
+        oldColumn["controlKind"] = kind;
+        oldColumn["relationControlDetailSha256"] = YzpCutoverDataCommand.RelationControlDigest(originalBase);
+        oldField["relationControlDetailSha256"] = YzpCutoverDataCommand.RelationControlDigest(scenario switch
+        {
+            "page-order" or "readonly-filter" or "readonly-no-filter" or "recreated" => originalOrdering,
+            "same-inherited" => originalBase,
+            _ => null
+        });
+        if (scenario is "readonly-filter" or "readonly-no-filter")
+        {
+            oldField["isReadOnly"] = 1;
+            oldField["isInFilter"] = scenario == "readonly-filter" ? 1 : 0;
+        }
+
+        var field = oldField.DeepClone();
+        var column = oldColumn.DeepClone();
+        column["controlDetail"] = scenario switch
+        {
+            "table-condition" => originalBase.Replace("enabled=1", "enabled=0", StringComparison.Ordinal),
+            "formatted" => """{ "whereSql": "enabled=1", "orderBy": "id", "table": "dictionary" }""",
+            _ => originalBase
+        };
+        if (scenario is "page-order" or "readonly-filter" or "readonly-no-filter" or "recreated")
+            field["controlDetail"] = originalOrdering.Replace("sort_no", "name", StringComparison.Ordinal);
+        if (scenario == "recreated")
+        {
+            field["id"] = "115";
+            column["id"] = "128";
+            field["configColumnId"] = "128";
+        }
+
+        source["configPageColumns"] = new JsonArray(oldField);
+        source["configColumns"] = new JsonArray(oldColumn);
+        published["configPageColumns"] = new JsonArray(field);
+        published["configColumns"] = new JsonArray(column);
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (!blocked)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+            OriginalParentId: "105", OriginalTargetId: scenario == "recreated" ? "128" : "119", Action: "control_detail"),
+            Assert.Single(review.Issues));
+        Assert.DoesNotContain("enabled=1", JsonSerializer.Serialize(review));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+    }
+
     /// <summary>原已发布字段须能在同一页面定位。同表、同列重建时继续核对实际展示规则。</summary>
     [Theory]
     [InlineData("removed", "legacy-page-field-not-published", null)]
@@ -835,7 +908,8 @@ public sealed partial class YzpCutoverWriteTests
         var baseline = JsonNode.Parse(Source)!;
         var original = JsonNode.Parse("""
             {"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1,"isInFilter":0,
-             "initValueSha256":null,"queryDefaultValueSha256":null,"detailGroupKey":null,"isAutoSaveAfterChange":0,"controlDetailSha256":null}
+             "initValueSha256":null,"queryDefaultValueSha256":null,"detailGroupKey":null,"isAutoSaveAfterChange":0,
+             "controlDetailSha256":null,"relationControlDetailSha256":null}
             """)!;
         var originalFields = new JsonArray(original);
         baseline["configPageColumns"] = originalFields;
@@ -850,6 +924,7 @@ public sealed partial class YzpCutoverWriteTests
             ["isInEdit"] = 0, ["initValueSha256"] = scenario == "rule-drift" ? digest : null, ["queryDefaultValueSha256"] = null,
             ["detailGroupKey"] = null, ["isAutoSaveAfterChange"] = 0, ["isInFilter"] = scenario == "filter-drift" ? 2 : 1,
             ["controlDetailSha256"] = scenario == "picker-options-drift" ? digest : YzpCutoverDataCommand.PageFieldValueDigest(installedDetail),
+            ["relationControlDetailSha256"] = scenario == "picker-options-drift" ? digest : YzpCutoverDataCommand.RelationControlDigest(installedDetail),
         };
         var seed = new Dictionary<string, object?>(actual)
         {
@@ -861,6 +936,7 @@ public sealed partial class YzpCutoverWriteTests
             ["sumKind"] = scenario == "seed-statistic-drift" ? 2 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
             ["controlDetailSha256"] = scenario == "seed-options-drift" ? digest : null,
+            ["relationControlDetailSha256"] = scenario == "seed-options-drift" ? digest : null,
         };
         var fields = new List<Dictionary<string, object?>> { actual, seed };
         var live = new Dictionary<string, object> { ["configPageColumns"] = fields };
@@ -876,6 +952,8 @@ public sealed partial class YzpCutoverWriteTests
             "seed-required-drift" or "seed-statistic-drift" or "seed-options-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "picker-options-drift") Assert.Equal(digest, actual["controlDetailSha256"]);
         else Assert.Equal(JsonValueKind.Null, Assert.IsType<JsonElement>(actual["controlDetailSha256"]).ValueKind);
+        if (scenario == "picker-options-drift") Assert.Equal(digest, actual["relationControlDetailSha256"]);
+        else Assert.Equal(JsonValueKind.Null, Assert.IsType<JsonElement>(actual["relationControlDetailSha256"]).ValueKind);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
         else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
         Assert.Equal(1, Assert.IsType<JsonElement>(actual["isInEdit"]).GetInt32());

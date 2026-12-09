@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
@@ -274,6 +275,7 @@ internal static class YzpCutoverDataCommand
                     var detail = value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
                     row.Add(names[index] + "Sha256", query.Table == "config_page_column"
                         ? PageFieldValueDigest(detail) : ButtonSettingDigest(detail));
+                    row.Add("relationControlDetailSha256", RelationControlDigest(detail));
                     continue;
                 }
                 if (query.Table == "config_column" && field == "visible_condition")
@@ -318,6 +320,56 @@ internal static class YzpCutoverDataCommand
         // 摘要不使用带缩进的输出设置，跨系统复核无需依赖本机换行。
         try { return ButtonSettingDigest(JsonSerializer.Serialize(DetailLayoutConfiguration.Parse(value))); }
         catch (InvalidOperationException) { return null; }
+    }
+
+    /// <summary>关系控件只采集选项定义摘要。对象属性顺序不影响审核，数组顺序和值保留。</summary>
+    internal static string? RelationControlDigest(string? value) => RelationControlDigest(value, null);
+
+    /// <summary>仅在已审核平台字段上允许省略指定的补充归属，余下配置仍逐项校验。</summary>
+    internal static string? RelationControlDigest(string? value, string? approvedParentOwnerId)
+    {
+        if (JavaWhitespace.IsBlank(value)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(value!);
+            var root = document.RootElement;
+            var omitParent = approvedParentOwnerId is not null && root.ValueKind == JsonValueKind.Object &&
+                FixedListParentOwner.Read(root) == approvedParentOwnerId &&
+                root.EnumerateObject().Count(p => p.NameEquals(FixedListParentOwner.PropertyName)) == 1;
+            var buffer = new ArrayBufferWriter<byte>();
+            using var writer = new Utf8JsonWriter(buffer);
+            WriteRelationSetting(writer, root, omitParent);
+            writer.Flush();
+            return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
+        }
+        catch (JsonException)
+        {
+            // 历史文本保留原字节摘要，变化不能被当成相同的空配置。
+            return ButtonSettingDigest(value);
+        }
+    }
+
+    private static void WriteRelationSetting(Utf8JsonWriter writer, JsonElement value, bool omitParent = false)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            writer.WriteStartObject();
+            foreach (var property in value.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal))
+            {
+                if (omitParent && property.NameEquals(FixedListParentOwner.PropertyName)) continue;
+                writer.WritePropertyName(property.Name);
+                WriteRelationSetting(writer, property.Value);
+            }
+            writer.WriteEndObject();
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            writer.WriteStartArray();
+            foreach (var item in value.EnumerateArray()) WriteRelationSetting(writer, item);
+            writer.WriteEndArray();
+        }
+        else
+            value.WriteTo(writer);
     }
 
     /// <summary>初始值及筛选默认值按原空白规则核对，快照保留摘要及原字段身份。</summary>

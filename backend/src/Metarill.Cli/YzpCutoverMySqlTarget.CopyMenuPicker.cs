@@ -78,7 +78,9 @@ internal sealed partial class YzpCutoverMySqlTarget
                 Equals(row.GetValueOrDefault("visibleConditionSha256"),
                     YzpCutoverDataCommand.ColumnVisibilityDigest(StringValue(seed.Values.GetValueOrDefault("visible_condition")))) &&
                 Equals(row.GetValueOrDefault("controlDetailSha256"),
-                    YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))));
+                    YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))) &&
+                Equals(row.GetValueOrDefault("relationControlDetailSha256"),
+                    YzpCutoverDataCommand.RelationControlDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))));
 
             var boundColumns = rebound["config_column"].ToDictionary(row => Text(row.Id));
             foreach (var row in columns)
@@ -88,6 +90,7 @@ internal sealed partial class YzpCutoverMySqlTarget
                 {
                     Restore(row, old, bound, "linkConfigPageId", "link_config_page_id");
                     Restore(row, old, bound, "controlDetailSha256", "control_detail", YzpCutoverDataCommand.ButtonSettingDigest);
+                    Restore(row, old, bound, "relationControlDetailSha256", "control_detail", YzpCutoverDataCommand.RelationControlDigest);
                 }
         }
         if (!source.TryGetProperty("configPageColumns", out _)) return;
@@ -108,6 +111,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Restore(row, before, expected, "isMust", "is_must");
             Restore(row, before, expected, "defaultValueSha256", "default_value", YzpCutoverDataCommand.ButtonSettingDigest);
             Restore(row, before, expected, "controlDetailSha256", "control_detail", YzpCutoverDataCommand.PageFieldValueDigest);
+            Restore(row, before, expected, "relationControlDetailSha256", "control_detail", YzpCutoverDataCommand.RelationControlDigest);
         }
 
         static void Restore(Dictionary<string, object?> row, JsonElement before, Row expected, string property, string column,
@@ -127,6 +131,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Equals(row.GetValueOrDefault("queryDefaultValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("query_default_value")))) &&
             Equals(row.GetValueOrDefault("defaultValueSha256"), YzpCutoverDataCommand.ButtonSettingDigest(StringValue(seed.Values.GetValueOrDefault("default_value")))) &&
             Equals(row.GetValueOrDefault("controlDetailSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))) &&
+            Equals(row.GetValueOrDefault("relationControlDetailSha256"), YzpCutoverDataCommand.RelationControlDigest(StringValue(seed.Values.GetValueOrDefault("control_detail")))) &&
             (StringValue(row.GetValueOrDefault("detailGroupKey")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("detail_group_key")) ?? "") &&
             Enabled(row.GetValueOrDefault("isInEdit")) == Enabled(seed.Values.GetValueOrDefault("is_in_edit")) &&
             Enabled(row.GetValueOrDefault("isInGrid")) == Enabled(seed.Values.GetValueOrDefault("is_in_grid")) &&

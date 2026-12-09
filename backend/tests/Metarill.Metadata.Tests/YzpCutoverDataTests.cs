@@ -144,6 +144,7 @@ public sealed class YzpCutoverDataTests
         Assert.Null(rows[2]["linkConfigPageId"]);
         Assert.Null(rows[2]["visibleConditionSha256"]);
         Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest(" synthetic-control "), rows[0]["controlDetailSha256"]);
+        Assert.Equal(YzpCutoverDataCommand.RelationControlDigest(" synthetic-control "), rows[0]["relationControlDetailSha256"]);
         Assert.Null(rows[2]["controlDetailSha256"]);
         Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rows));
         Assert.Equal(JsonSerializer.Serialize(rows[2]), JsonSerializer.Serialize(rows[3]));
@@ -176,6 +177,8 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(YzpCutoverDataCommand.PageFieldValueDigest("synthetic-filter"), rows[0]["queryDefaultValueSha256"]);
         Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest("synthetic-detail"), rows[0]["defaultValueSha256"]);
         Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest("synthetic-control|1"), rows[0]["controlDetailSha256"]);
+        Assert.Equal(YzpCutoverDataCommand.RelationControlDigest("synthetic-control|1"), rows[0]["relationControlDetailSha256"]);
+        Assert.Null(rows[1]["relationControlDetailSha256"]);
         Assert.Null(rows[1]["controlDetailSha256"]);
         Assert.Equal("base", rows[0]["detailGroupKey"]);
         Assert.Equal(1, rows[0]["isInEdit"]);
@@ -197,6 +200,22 @@ public sealed class YzpCutoverDataTests
         Assert.Null(rows[1]["sumKind"]);
         Assert.Null(rows[1]["detailGroupKey"]);
         Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rows));
+    }
+
+    /// <summary>关系定义摘要允许 JSON 格式差异，但数组顺序和候选条件不可忽略。</summary>
+    [Fact]
+    public void Relation_control_digest_orders_object_keys_without_erasing_values()
+    {
+        const string original = """{"whereSql":"a = 1","meta":{"type":"fixed","keys":["name","code"]}}""";
+        const string reordered = """{ "meta": { "keys": ["name", "code"], "type": "fixed" }, "whereSql": "a = 1" }""";
+        Assert.Equal(YzpCutoverDataCommand.RelationControlDigest(original), YzpCutoverDataCommand.RelationControlDigest(reordered));
+        Assert.NotEqual(YzpCutoverDataCommand.RelationControlDigest(original),
+            YzpCutoverDataCommand.RelationControlDigest(original.Replace("a = 1", "a = 2", StringComparison.Ordinal)));
+        Assert.NotEqual(YzpCutoverDataCommand.RelationControlDigest(original),
+            YzpCutoverDataCommand.RelationControlDigest(original.Replace("""["name","code"]""", """["code","name"]""", StringComparison.Ordinal)));
+        Assert.Null(YzpCutoverDataCommand.RelationControlDigest(" \t "));
+        Assert.NotEqual(YzpCutoverDataCommand.RelationControlDigest("{invalid"),
+            YzpCutoverDataCommand.RelationControlDigest("{another-invalid"));
     }
 
     /// <summary>表模式和视图标记成为接管快照字段，保留旧库整数、明确空值及长表 ID。</summary>
