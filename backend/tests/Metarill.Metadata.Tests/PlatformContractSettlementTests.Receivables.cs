@@ -10,16 +10,21 @@ public sealed partial class PlatformContractSettlementTests
 {
     /// <summary>按原两种入口验证分页、精确金额、上海到期日期和同一只读快照。</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task HomeReceivablesKeepGlobalTotalsAndTheOriginalPageShape(bool byContract)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task HomeReceivablesKeepGlobalTotalsAndTheOriginalPageShape(bool byContract, bool emptyContractNames)
     {
         using var fixture = new Fixture();
         var business = new ProjectPendingReceivableBusiness(fixture.Session, fixture, new ReceivableClock());
         fixture.ExpectReceivableTotals(3, 2, 1234.56m, 100m, 1134.56m);
         var date = new DateTime(2026, 12, 9);
-        var first = new object[] { 10L, Id, "项目", "客户", "合同", "一期", date, 33.55m, 3.05m };
-        var second = new object[] { 9L, Id, "项目", "客户", "合同", "二期", DBNull.Value, 50m, 0m };
+        // 名称按合同自身的当前持久值返回，空值时仍保留全部待回款及分期。
+        object project = emptyContractNames ? DBNull.Value : "历史项目";
+        object customer = emptyContractNames ? DBNull.Value : "历史客户";
+        var first = new object[] { 10L, Id, project, customer, "合同", "一期", date, 33.55m, 3.05m };
+        var second = new object[] { 9L, Id, project, customer, "合同", "二期", DBNull.Value, 50m, 0m };
         if (byContract) fixture.ExpectReceivablePage(true, 1, 1, first, second);
         else fixture.ExpectReceivablePage(false, 1, 2, first);
 
@@ -32,6 +37,8 @@ public sealed partial class PlatformContractSettlementTests
         Assert.Equal("1134.56", body.GetProperty("totalPendingAmount").GetString());
         var row = Assert.Single(body.GetProperty("records").EnumerateArray());
         Assert.Equal("9007199254740993", row.GetProperty("projectContractId").GetString());
+        Assert.Equal(project as string, row.GetProperty("yzProjectName").GetString());
+        Assert.Equal(customer as string, row.GetProperty("projectCustomerName").GetString());
         Assert.Equal("2026-12-09", row.GetProperty("plannedPayDate").GetString());
         Assert.Equal("今日到期", row.GetProperty("dueStatus").GetString());
         Assert.Equal(byContract ? "80.50" : "30.50", row.GetProperty("pendingAmount").GetString());
@@ -93,7 +100,9 @@ public sealed partial class PlatformContractSettlementTests
                 AssertPendingFilter(command);
                 Assert.Equal(grouped, command.CommandText.StartsWith("WITH contract_page AS", StringComparison.Ordinal));
                 if (grouped) Assert.Contains("GROUP BY p.project_contract_id", command.CommandText);
-                Assert.Contains("LEFT JOIN project_customer", command.CommandText);
+                Assert.Contains("SELECT p.id, c.id, c.yz_project_name, c.project_customer_name, c.name", command.CommandText);
+                Assert.DoesNotContain("LEFT JOIN project_customer", command.CommandText);
+                Assert.DoesNotContain("LEFT JOIN yz_project", command.CommandText);
                 Assert.Equal(size, command.Parameters["@size"].Value);
                 Assert.Equal(offset, command.Parameters["@offset"].Value);
                 return Rows([typeof(long), typeof(long), typeof(string), typeof(string), typeof(string),

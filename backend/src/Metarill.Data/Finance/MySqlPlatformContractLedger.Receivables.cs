@@ -22,15 +22,10 @@ public static partial class MySqlPlatformContractLedger
           AND (p.plan_status IS NULL OR p.plan_status <> 5)
           AND (c.contract_status IS NULL OR c.contract_status <> 5)
         """ + " AND " + PendingAmount + " > 0";
+    // 原清单读取合同已保存的显示名称，历史档案及空名称都以合同当前字段为准。
     private const string PendingColumns = """
-        SELECT p.id, c.id, project.name, customer.name, c.name, p.plan_name, p.planned_pay_date,
+        SELECT p.id, c.id, c.yz_project_name, c.project_customer_name, c.name, p.plan_name, p.planned_pay_date,
                COALESCE(p.plan_amount, 0), COALESCE(p.received_amount, 0)
-        """;
-    private const string DisplayNames = """
-        LEFT JOIN yz_project project ON project.id = CAST(c.yz_project_id AS SIGNED)
-            AND CAST(project.id AS BINARY) = CAST(c.yz_project_id AS BINARY) AND project.delete_no IS NULL
-        LEFT JOIN project_customer customer ON customer.id = CAST(c.project_customer_id AS SIGNED)
-            AND CAST(customer.id AS BINARY) = CAST(c.project_customer_id AS BINARY) AND customer.delete_no IS NULL
         """;
 
     /// <summary>两个原入口共享付款计划及合同的筛选，在调用方的同一只读快照中聚合。</summary>
@@ -64,14 +59,12 @@ public static partial class MySqlPlatformContractLedger
             {PendingColumns}
             {PendingTables}
             INNER JOIN contract_page page ON p.project_contract_id = page.project_contract_id
-            {DisplayNames}
             {PendingFilter}
             ORDER BY page.first_pay_date IS NULL, page.first_pay_date, page.project_contract_id DESC,
                      p.sort_no IS NULL, p.sort_no, p.planned_pay_date IS NULL, p.planned_pay_date, p.id DESC
             """ : $"""
             {PendingColumns}
             {PendingTables}
-            {DisplayNames}
             {PendingFilter}
             ORDER BY p.planned_pay_date IS NULL, p.planned_pay_date, p.sort_no IS NULL, p.sort_no, p.id DESC
             LIMIT @size OFFSET @offset
