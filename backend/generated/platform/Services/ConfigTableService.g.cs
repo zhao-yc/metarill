@@ -402,6 +402,7 @@ public partial class ConfigTableService
         await ValidateParents6191083005411328Async(parentId, actor, cancellationToken);
         var entity = new global::Metarill.Platform.Generated.Entities.ConfigTable { Id = ids.NextId() };
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.TableName.IsSpecified) { entity.TableName = request.TableName.Value; submitted.Add("table_name"); }
         if (request.IsRongyu.IsSpecified) { entity.IsRongyu = request.IsRongyu.Value; submitted.Add("is_rongyu"); }
@@ -477,7 +478,6 @@ public partial class ConfigTableService
         if (request.IsPlatform.IsSpecified) { entity.IsPlatform = request.IsPlatform.Value; submitted.Add("is_platform"); }
         if (request.IsSys.IsSpecified) { entity.IsSys = request.IsSys.Value; submitted.Add("is_sys"); }
         if (request.IsRepeatPwd.IsSpecified) { entity.IsRepeatPwd = request.IsRepeatPwd.Value; submitted.Add("is_repeat_pwd"); }
-        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.ScopeKind.IsSpecified) { entity.ScopeKind = request.ScopeKind.Value; submitted.Add("scope_kind"); }
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         entity.InsertTime = BusinessCalendar.Now;
@@ -525,6 +525,7 @@ public partial class ConfigTableService
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigTable>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.TableName.IsSpecified) { entity.TableName = request.TableName.Value; submitted.Add("table_name"); }
         if (request.IsRongyu.IsSpecified) { entity.IsRongyu = request.IsRongyu.Value; submitted.Add("is_rongyu"); }
@@ -597,7 +598,6 @@ public partial class ConfigTableService
         if (request.IsPlatform.IsSpecified) { entity.IsPlatform = request.IsPlatform.Value; submitted.Add("is_platform"); }
         if (request.IsSys.IsSpecified) { entity.IsSys = request.IsSys.Value; submitted.Add("is_sys"); }
         if (request.IsRepeatPwd.IsSpecified) { entity.IsRepeatPwd = request.IsRepeatPwd.Value; submitted.Add("is_repeat_pwd"); }
-        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.ScopeKind.IsSpecified) { entity.ScopeKind = request.ScopeKind.Value; submitted.Add("scope_kind"); }
         entity.UpdateTime = BusinessCalendar.Now;
         submitted.Add("update_time");

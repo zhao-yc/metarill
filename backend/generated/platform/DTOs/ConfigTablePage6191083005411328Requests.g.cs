@@ -7,6 +7,8 @@ namespace Metarill.Platform.Generated.DTOs;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigTablePage6191083005411328CreateRequest
 {
+    [JsonPropertyName("yzAdminTypeId")]
+    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("tableName")]
@@ -151,8 +153,6 @@ public sealed partial class ConfigTablePage6191083005411328CreateRequest
     public Optional<int?> IsSys { get; set; }
     [JsonPropertyName("isRepeatPwd")]
     public Optional<int?> IsRepeatPwd { get; set; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("scopeKind")]
     public Optional<string?> ScopeKind { get; set; }
 }
@@ -160,6 +160,8 @@ public sealed partial class ConfigTablePage6191083005411328CreateRequest
 public sealed partial class ConfigTablePage6191083005411328UpdateRequest
 {
     public long Id { get; set; }
+    [JsonPropertyName("yzAdminTypeId")]
+    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("tableName")]
@@ -304,8 +306,6 @@ public sealed partial class ConfigTablePage6191083005411328UpdateRequest
     public Optional<int?> IsSys { get; set; }
     [JsonPropertyName("isRepeatPwd")]
     public Optional<int?> IsRepeatPwd { get; set; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("scopeKind")]
     public Optional<string?> ScopeKind { get; set; }
 }

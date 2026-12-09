@@ -6,6 +6,10 @@ using System.Text.Json.Serialization;
 namespace Metarill.Platform.Generated.VOs;
 public sealed partial class ConfigPagePage1869016706289577986Vo
 {
+    [JsonPropertyName("id")]
+    public long Id { get; init; }
+    [JsonPropertyName("yzAdminTypeId")]
+    public long? YzAdminTypeId { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
     [JsonPropertyName("configTableTableName")]
@@ -89,10 +93,6 @@ public sealed partial class ConfigPagePage1869016706289577986Vo
     public string? YzProjectName { get; init; }
     [JsonPropertyName("importNo")]
     public string? ImportNo { get; init; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public long? YzAdminTypeId { get; init; }
-    [JsonPropertyName("id")]
-    public long Id { get; init; }
     [JsonPropertyName("yzAdminTypeName")] public string? YzAdminTypeName { get; init; }
     public static ConfigPagePage1869016706289577986Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigPage entity) => FromEntity(entity,null);
     [JsonPropertyName("childPlaceShow")]
@@ -102,6 +102,8 @@ public sealed partial class ConfigPagePage1869016706289577986Vo
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
     public static ConfigPagePage1869016706289577986Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigPage entity,string? roleAdminName) => new()
     {
+        Id = entity.Id,
+        YzAdminTypeId = entity.YzAdminTypeId,
         Name = entity.Name,
         ConfigTableTableName = entity.ConfigTableTableName,
         OrderBy = entity.OrderBy,
@@ -143,8 +145,6 @@ public sealed partial class ConfigPagePage1869016706289577986Vo
         ParentConfigPageName = entity.ParentConfigPageName,
         YzProjectName = entity.YzProjectName,
         ImportNo = entity.ImportNo,
-        YzAdminTypeId = entity.YzAdminTypeId,
-        Id = entity.Id,
         YzAdminTypeName = roleAdminName,
         ChildPlaceShow = entity.ChildPlace switch { null => null, "OneWithMany" => "\u4E00\u62D6N", "Tab" => "\u6807\u7B7E\u663E\u793A", "NewPage" => "\u65B0\u9875\u9762\u6253\u5F00", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },
         TypeShow = entity.Type switch { null => null, 0 => "\u9ED8\u8BA4", 1 => "\u9009\u62E9\u9875", 2 => "\u591A\u9009\u9875", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },

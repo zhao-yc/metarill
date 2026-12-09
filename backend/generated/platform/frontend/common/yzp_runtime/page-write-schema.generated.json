@@ -64,6 +64,7 @@
     "1868973685063311361": {
       "route": "/admin/auto/config_page/1868973685063311361",
       "createFields": [
+        "yzAdminTypeId",
         "name",
         "orderBy",
         "whereSql",
@@ -110,11 +111,11 @@
         "isAutoBackOnMobileSave",
         "cols",
         "isUpdateEditColumnsOnly",
-        "detailPageButtonsPosition",
-        "yzAdminTypeId"
+        "detailPageButtonsPosition"
       ],
       "updateFields": [
         "id",
+        "yzAdminTypeId",
         "name",
         "orderBy",
         "whereSql",
@@ -161,13 +162,13 @@
         "isAutoBackOnMobileSave",
         "cols",
         "isUpdateEditColumnsOnly",
-        "detailPageButtonsPosition",
-        "yzAdminTypeId"
+        "detailPageButtonsPosition"
       ]
     },
     "1869016706289577986": {
       "route": "/admin/auto/config_page/1869016706289577986",
       "createFields": [
+        "yzAdminTypeId",
         "name",
         "orderBy",
         "whereSql",
@@ -206,11 +207,11 @@
         "type",
         "parentConfigPageId",
         "parentConfigPageName",
-        "importNo",
-        "yzAdminTypeId"
+        "importNo"
       ],
       "updateFields": [
         "id",
+        "yzAdminTypeId",
         "name",
         "orderBy",
         "whereSql",
@@ -249,8 +250,7 @@
         "type",
         "parentConfigPageId",
         "parentConfigPageName",
-        "importNo",
-        "yzAdminTypeId"
+        "importNo"
       ]
     },
     "1870796062470516738": {
@@ -890,6 +890,7 @@
     "6191083005411328": {
       "route": "/admin/auto/config_table/6191083005411328",
       "createFields": [
+        "yzAdminTypeId",
         "name",
         "tableName",
         "isRongyu",
@@ -962,11 +963,11 @@
         "isPlatform",
         "isSys",
         "isRepeatPwd",
-        "yzAdminTypeId",
         "scopeKind"
       ],
       "updateFields": [
         "id",
+        "yzAdminTypeId",
         "name",
         "tableName",
         "isRongyu",
@@ -1039,13 +1040,13 @@
         "isPlatform",
         "isSys",
         "isRepeatPwd",
-        "yzAdminTypeId",
         "scopeKind"
       ]
     },
     "6191175925956608": {
       "route": "/admin/auto/config_page/6191175925956608",
       "createFields": [
+        "yzAdminTypeId",
         "name",
         "orderBy",
         "whereSql",
@@ -1093,11 +1094,11 @@
         "isAutoBackOnMobileSave",
         "cols",
         "isUpdateEditColumnsOnly",
-        "detailPageButtonsPosition",
-        "yzAdminTypeId"
+        "detailPageButtonsPosition"
       ],
       "updateFields": [
         "id",
+        "yzAdminTypeId",
         "name",
         "orderBy",
         "whereSql",
@@ -1145,8 +1146,7 @@
         "isAutoBackOnMobileSave",
         "cols",
         "isUpdateEditColumnsOnly",
-        "detailPageButtonsPosition",
-        "yzAdminTypeId"
+        "detailPageButtonsPosition"
       ]
     },
     "6217715532627968": {

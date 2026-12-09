@@ -18,7 +18,7 @@ public sealed partial class YzManagerDevicesPage6220589291798528Controller(YzMan
 {
     /// <summary>HTTP 边界先检查页面操作权限，再传递真实身份。</summary>
     private RuntimeActor Actor(string operation) { authorization.RequirePagePermission("6220589291798528", operation); return authorization.RequireActor(); }
-    private static readonly LegacyPageWriteContract LegacyWrite = new(["yzManagerId", "name", "isMac"], ["yzManagerId", "name", "isMac", "token", "yzProjectId", "id"], [], "yzProjectId");
+    private static readonly LegacyPageWriteContract LegacyWrite = new(["yzManagerId", "name", "isMac"], ["yzManagerId", "name", "id", "isMac", "token", "yzProjectId"], [], "yzProjectId");
     /// <summary>先核验真实身份，再剥离只读回显；使用宿主原 JSON 设置保留日期、ID 与 Optional 语义。</summary>
     private T LegacyRequest<T>(System.Text.Json.JsonElement entity, LegacyPageWriteOperation operation, RuntimeActor actor, string? parentId)
     {

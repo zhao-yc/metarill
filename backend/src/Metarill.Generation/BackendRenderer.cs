@@ -19,6 +19,13 @@ internal static partial class BackendRenderer
         return match=="like"||match.Length==0&&column.Source.ControlKind is not("List" or "ConstList" or "ConstDownList" or "SelectPage");
     }
 
+    /// <summary>原配置页和自定义页的编号输入框使用文本 LIKE，主键仍保留为 BIGINT。</summary>
+    private static bool UsesOriginalIdPattern(TableModel table, PageModel page, ColumnModel column) =>
+        CustomPageMenuDisplayRenderer.UsesIdPattern(table, page, column) ||
+        (table.Source is { Id: FixedRoleAdminNameCompilation.ConfigurationPageTable, TableName: "config_page", IsRongyu: 1 } &&
+         page.Source.Id is (FixedRoleAdminNameCompilation.ConfigurationRootPage or FixedRoleAdminNameCompilation.ConfigurationChildPage or FixedRoleAdminNameCompilation.ConfigurationSelectionPage) &&
+         column.IsId && column.Type == "long");
+
     // 两种存储共用原日期文本解析，保留带空格的日期时间及精确时间点。
     private const string CheckboxDateValues =
         "filter.Value.EnumerateArray().Select(item => (DateTime?)DateTime.Parse(item.GetString()!, CultureInfo.InvariantCulture))";
@@ -600,7 +607,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         foreach (var column in RequestFilterColumns(page, names))
         {
             var like=TextPatternColumn(model,page,column);
-            var idPattern = CustomPageMenuDisplayRenderer.UsesIdPattern(table, page, column);
+            var idPattern = UsesOriginalIdPattern(table, page, column);
             var blankCheck=idPattern||like&&!column.IsManagedMultiNames&&!column.IsJsonArray?"Metarill.Data.Queries.StringNameQuery.IsPatternBlank":"string.IsNullOrWhiteSpace";
             result.AppendLine($"                case {Literal(column.JsonName)}:").AppendLine("                {")
                 .AppendLine($"                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && {blankCheck}(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;");

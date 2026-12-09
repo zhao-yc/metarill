@@ -113,7 +113,7 @@ internal static partial class OriginalUniappListRenderer
         if (kind != 2) result.Append("操作");
         if (buttons.Batch) result.Append("<checkbox " + (kind != 2 ? "style='margin-left:10px;' " : "") + ":checked=\"isSelectAll\" @click=\"selectAll\" />");
         result.AppendLine("</uni-th>");
-        foreach (var column in fields) result.Append("<uni-th ").Append(page.Sortable.Contains(column) ? "sortable @sort-change=\"" + column.JsonName + "SortChange\"" : "").Append('>').Append(Html(column.Source.Name)).AppendLine("</uni-th>");
+        foreach (var column in fields) result.Append("<uni-th ").Append(page.Sortable.Contains(column) ? "sortable @sort-change=\"" + column.JsonName + "SortChange\"" : "").Append('>').Append(Html(ListColumnLabel(table, page, column))).AppendLine("</uni-th>");
         result.Append("</uni-tr>\n");
         if (kind == 0) result.Append(ListSkeletonRows(fields.Count, action)).Append('\n');
         result.Append("<uni-tr :class=\"clicked_id == item.id ? 'uni-table-tr-clicked' : ''\" v-for='(item, index) in list' :key='item.id'><uni-td v-if=\"").Append(action).Append("\" class=\"buttons\"><view>");
@@ -183,13 +183,18 @@ internal static partial class OriginalUniappListRenderer
             if (layout == 3) { if (index == 0) result.Append("<view class='yz-row3-first-row'>"); else if (index == 1) result.Append("<view>"); else if (index == 3) result.Append("</view></view>"); }
             result.Append(Integer(column.Source.Extra, "mobileListPageColSpan", 1) == 2 ? "<view class='row-item span2'>" : "<view class='row-item'>");
             var cell = Cell(model, table, page, column);
-            if (column.Source.ControlKind is not ("Image" or "MultiImage" or "IntenetImage" or "InternetImage" or "Upload")) result.Append("<text>").Append(Html(column.Source.Name)).Append("</text>");
+            if (column.Source.ControlKind is not ("Image" or "MultiImage" or "IntenetImage" or "InternetImage" or "Upload")) result.Append("<text>").Append(Html(ListColumnLabel(table, page, column))).Append("</text>");
             result.Append(cell).Append("</view>");
         }
         // 原三式卡片前三列构成头部；少于三列时也必须闭合相同的容器。
         if (layout == 3 && fields.Count > 0 && fields.Count <= 3) { if (fields.Count > 1) result.Append("</view>"); result.Append("</view>"); }
         return result.ToString();
     }
+
+    /// <summary>配置表与配置页沿用已发布列表的后台类型标题，详情继续读取各自的字段配置。</summary>
+    private static string ListColumnLabel(TableModel table, PageModel page, ColumnModel column) =>
+        table.Source.Id is FixedRoleAdminNameCompilation.ConfigurationTable or FixedRoleAdminNameCompilation.ConfigurationPageTable &&
+        FixedRoleAdminNameCompilation.Declared(table, page, column.Source) ? "后台类型" : column.Source.Name;
 
     /// <summary>原列表组件保留，名称使用已证明的辅助列或只读计算别名。</summary>
     private static string Cell(GenerationModel model, TableModel table, PageModel page, ColumnModel column)

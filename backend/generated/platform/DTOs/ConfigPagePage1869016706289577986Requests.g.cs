@@ -7,6 +7,8 @@ namespace Metarill.Platform.Generated.DTOs;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPagePage1869016706289577986CreateRequest
 {
+    [JsonPropertyName("yzAdminTypeId")]
+    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("orderBy")]
@@ -85,13 +87,13 @@ public sealed partial class ConfigPagePage1869016706289577986CreateRequest
     public Optional<string?> ParentConfigPageName { get; set; }
     [JsonPropertyName("importNo")]
     public Optional<string?> ImportNo { get; set; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public Optional<long?> YzAdminTypeId { get; set; }
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPagePage1869016706289577986UpdateRequest
 {
     public long Id { get; set; }
+    [JsonPropertyName("yzAdminTypeId")]
+    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("orderBy")]
@@ -170,8 +172,6 @@ public sealed partial class ConfigPagePage1869016706289577986UpdateRequest
     public Optional<string?> ParentConfigPageName { get; set; }
     [JsonPropertyName("importNo")]
     public Optional<string?> ImportNo { get; set; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public Optional<long?> YzAdminTypeId { get; set; }
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPagePage1869016706289577986RecordRequest { public long Id { get; set; } }

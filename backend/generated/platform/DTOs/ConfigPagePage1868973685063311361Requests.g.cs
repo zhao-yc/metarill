@@ -7,6 +7,8 @@ namespace Metarill.Platform.Generated.DTOs;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPagePage1868973685063311361CreateRequest
 {
+    [JsonPropertyName("yzAdminTypeId")]
+    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("orderBy")]
@@ -101,13 +103,13 @@ public sealed partial class ConfigPagePage1868973685063311361CreateRequest
     public Optional<int?> IsUpdateEditColumnsOnly { get; set; }
     [JsonPropertyName("detailPageButtonsPosition")]
     public Optional<int?> DetailPageButtonsPosition { get; set; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public Optional<long?> YzAdminTypeId { get; set; }
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPagePage1868973685063311361UpdateRequest
 {
     public long Id { get; set; }
+    [JsonPropertyName("yzAdminTypeId")]
+    public Optional<long?> YzAdminTypeId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("orderBy")]
@@ -202,8 +204,6 @@ public sealed partial class ConfigPagePage1868973685063311361UpdateRequest
     public Optional<int?> IsUpdateEditColumnsOnly { get; set; }
     [JsonPropertyName("detailPageButtonsPosition")]
     public Optional<int?> DetailPageButtonsPosition { get; set; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public Optional<long?> YzAdminTypeId { get; set; }
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigPagePage1868973685063311361RecordRequest { public long Id { get; set; } }

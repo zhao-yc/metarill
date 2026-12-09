@@ -6,7 +6,9 @@
       
       <view class="list-page-pc-body">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
-            <uni-forms-item label='名称'>
+            <uni-forms-item label='id'>
+<uni-easyinput primaryColor="#0ab3ad" v-model='filters.id' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
+<uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
 
             <view class="pc-filters-buttons">
@@ -20,17 +22,19 @@
           </view>
           <uni-table class="list-page-pc-body-table" border emptyText="暂无更多数据"><uni-tr>
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="true" width="90">操作</uni-th>
+<uni-th >id</uni-th>
+<uni-th >后台类型</uni-th>
 <uni-th >名称</uni-th>
 <uni-th >Where</uni-th>
 <uni-th >精确数据管理匹配字段</uni-th>
 <uni-th >页面类型</uni-th>
-<uni-th >所属后台</uni-th>
 </uni-tr>
-<uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' @click='selectThis(item)'>选择</view></view></uni-td><uni-td><text class='list-column-important'>{{item.name}}</text></uni-td>
+<uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' @click='selectThis(item)'>选择</view></view></uni-td><uni-td><text >{{item.id}}</text></uni-td>
+<uni-td><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></uni-td>
+<uni-td><text class='list-column-important'>{{item.name}}</text></uni-td>
 <uni-td><text >{{item.whereSql}}</text></uni-td>
 <uni-td><text >{{item.exactDataManageMatchField}}</text></uni-td>
 <uni-td>{{item.typeShow}}</uni-td>
-<uni-td><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -56,7 +60,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='selectThis(item)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>Where</text><text >{{item.whereSql}}</text></view><view class='row-item'><text>精确数据管理匹配字段</text><text >{{item.exactDataManageMatchField}}</text></view><view class='row-item'><text>页面类型</text>{{item.typeShow}}</view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
+              <view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>后台类型</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view><view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>Where</text><text >{{item.whereSql}}</text></view><view class='row-item'><text>精确数据管理匹配字段</text><text >{{item.exactDataManageMatchField}}</text></view><view class='row-item'><text>页面类型</text>{{item.typeShow}}</view>
             </view>
           </template>
         </uni-list-item>
@@ -72,7 +76,9 @@
       <uni-section title='筛选条件' type='line'>
         <view class='section-view'>
           <uni-forms :modelValue='filters'>
-            <uni-forms-item label='名称'>
+            <uni-forms-item label='id'>
+<uni-easyinput primaryColor="#0ab3ad" v-model='filters.id' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
+<uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
 
           </uni-forms>

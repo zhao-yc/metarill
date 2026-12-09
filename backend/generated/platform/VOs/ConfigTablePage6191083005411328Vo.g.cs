@@ -5,6 +5,10 @@ using System.Text.Json.Serialization;
 namespace Metarill.Platform.Generated.VOs;
 public sealed partial class ConfigTablePage6191083005411328Vo
 {
+    [JsonPropertyName("id")]
+    public long Id { get; init; }
+    [JsonPropertyName("yzAdminTypeId")]
+    public long? YzAdminTypeId { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
     [JsonPropertyName("tableName")]
@@ -151,17 +155,15 @@ public sealed partial class ConfigTablePage6191083005411328Vo
     public int? IsSys { get; init; }
     [JsonPropertyName("isRepeatPwd")]
     public int? IsRepeatPwd { get; init; }
-    [JsonPropertyName("yzAdminTypeId")]
-    public long? YzAdminTypeId { get; init; }
     [JsonPropertyName("scopeKind")]
     public string? ScopeKind { get; init; }
-    [JsonPropertyName("id")]
-    public long Id { get; init; }
     [JsonPropertyName("yzAdminTypeName")] public string? YzAdminTypeName { get; init; }
     public static ConfigTablePage6191083005411328Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigTable entity) => FromEntity(entity,null);
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
     public static ConfigTablePage6191083005411328Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigTable entity,string? roleAdminName) => new()
     {
+        Id = entity.Id,
+        YzAdminTypeId = entity.YzAdminTypeId,
         Name = entity.Name,
         TableName = entity.TableName,
         IsRongyu = entity.IsRongyu,
@@ -235,9 +237,7 @@ public sealed partial class ConfigTablePage6191083005411328Vo
         IsPlatform = entity.IsPlatform,
         IsSys = entity.IsSys,
         IsRepeatPwd = entity.IsRepeatPwd,
-        YzAdminTypeId = entity.YzAdminTypeId,
         ScopeKind = entity.ScopeKind,
-        Id = entity.Id,
         YzAdminTypeName = roleAdminName,
     };
 }

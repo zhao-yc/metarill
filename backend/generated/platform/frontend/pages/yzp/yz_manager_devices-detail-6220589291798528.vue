@@ -4,7 +4,7 @@
     <view class="base-info" type='line'>
       <view class='section-view yzp-detail-section' :aria-busy="detailLoadState === 'loading' ? 'true' : undefined">
         <view v-if="detailLoadState === 'loading'" class="yzp-detail-skeleton" role="status" aria-label="正在加载详情">
-          <view v-for='(span, index) in [1,1,1,1,1]' :key='index' class='yzp-detail-skeleton__field' :style="$deviceInfo.is_pc ? {gridColumn: 'span ' + span} : null" aria-hidden='true'><view class='yzp-detail-skeleton__bar' /><view class='yzp-detail-skeleton__bar' /></view>
+          <view v-for='(span, index) in [1,1,1,1,1,1]' :key='index' class='yzp-detail-skeleton__field' :style="$deviceInfo.is_pc ? {gridColumn: 'span ' + span} : null" aria-hidden='true'><view class='yzp-detail-skeleton__bar' /><view class='yzp-detail-skeleton__bar' /></view>
         </view>
         <view v-else-if="detailLoadState === 'error'" class="yzp-detail-load-error" role="alert">
           <text>{{ detailLoadError }}</text>
@@ -16,6 +16,9 @@
 </uni-forms-item>
 <uni-forms-item label='名称' name='name'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <uni-easyinput primaryColor="#0ab3ad" v-if='!nameReadOnly' v-model='entity.name' maxlength='50'   /><text v-if='nameReadOnly'>{{entity.name}}</text>
+</uni-forms-item>
+<uni-forms-item label='id' name='id'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<uni-easyinput primaryColor="#0ab3ad" v-if='!idReadOnly' v-model='entity.id'    /><text v-if='idReadOnly'>{{entity.id}}</text>
 </uni-forms-item>
 <uni-forms-item label='IsMac' name='isMac'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <text v-if='isMacReadOnly'>{{(($checkboxRange || [])[entity.isMac==null?0:entity.isMac] || {}).text || ''}}</text><template v-if='!isMacReadOnly'><uni-data-checkbox :disabled='isMacReadOnly' v-model='entity.isMac' :localdata='$checkboxRange' /></template>
@@ -69,13 +72,13 @@ export default {
       
       
       entity: {
-        yzManagerId:"",name:"",isMac:"",token:"",yzProjectId:"",
+        yzManagerId:"",name:"",id:"",isMac:"",token:"",yzProjectId:"",
       },
       entity_column_readonly: {
-        yzManagerId:false,name:false,isMac:false,token:true,yzProjectId:true,
+        yzManagerId:false,name:false,id:true,isMac:false,token:true,yzProjectId:true,
       },
       entity_rules: {
-        yzManagerId:{rules:[{"required":true,"errorMessage":"\u7BA1\u7406\u5458\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},name:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},isMac:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},token:{rules:[{"maxLength":500,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},yzProjectId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},
+        yzManagerId:{rules:[{"required":true,"errorMessage":"\u7BA1\u7406\u5458\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},name:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},id:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isMac:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},token:{rules:[{"maxLength":500,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},yzProjectId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},
       }
     }
   },
@@ -92,6 +95,7 @@ export default {
   computed: {
     yzManagerIdReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.yzManagerId; },
 nameReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.name; },
+idReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.id; },
 isMacReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isMac; },
 tokenReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.token; },
 yzProjectIdReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.yzProjectId; },
@@ -236,7 +240,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
     },
     /** 页面/弹层进入使用同一实例边界，旧回调不能写到下一条记录。 */
 beginOriginalDetail(options) {
- this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={yzManagerId:"",name:"",isMac:"",token:"",yzProjectId:"",};this.changes={};this.loadEntitySuccess=false;this.detailLoadState='loading';this.detailLoadError='';this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
+ this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={yzManagerId:"",name:"",id:"",isMac:"",token:"",yzProjectId:"",};this.changes={};this.loadEntitySuccess=false;this.detailLoadState='loading';this.detailLoadError='';this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
 },
 /** 卸载只取消本详情的任务与订阅，不触发保存或父表刷新。 */
 disposeOriginalDetail() {this._alive=false;this.invalidateOriginalOptions();this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},

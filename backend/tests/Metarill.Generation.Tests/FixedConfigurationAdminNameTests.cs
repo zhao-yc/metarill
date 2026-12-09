@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -37,6 +38,45 @@ public sealed partial class FixedConfigurationAdminNameTests
         }
         if(id==RootPage)Assert.Contains("""case "yzAdminTypeId":""",output["Services/"+table.Name+"Service.g.cs"]);
         Assert.Equal(before,JsonSerializer.Serialize(catalog));
+    }
+
+    /// <summary>从正式元数据生成原表头；原编号保持可读、只读和文本筛选。</summary>
+    [Theory]
+    [InlineData("7097193256583168")]
+    [InlineData("1870796062470516738")]
+    [InlineData("1696799309006348290")]
+    [InlineData("6220589291798528")]
+    [InlineData(TablePage)]
+    [InlineData(RootPage)]
+    [InlineData(ChildPage)]
+    [InlineData(SelectionPage)]
+    public void Regenerated_management_list_preserves_original_id_and_admin_headers(string id)
+    {
+        var model = GenerationModel.Create(Catalog(), "Example.LegacyListProjection");
+        var table = model.Tables.Single(item => item.Pages.Any(page => page.Source.Id == id));
+        var page = table.Pages.Single(item => item.Source.Id == id);
+        var relative = $"pages/yzp/{table.Source.TableName}-list-{id}.vue";
+        var original = File.ReadAllText(Path.Combine(NonRedundantApplicationFixture.Root(), "frontend/metarill_uni_admin", relative));
+        var generated = UniappRenderer.Render(model).Single(file => file.Path == "frontend/" + relative).Content;
+        static string[] Headers(string text) => Regex.Matches(text, "<uni-th[^>]*>([^<]+)</uni-th>")
+            .Select(match => match.Groups[1].Value.Trim()).ToArray();
+
+        Assert.Contains("id", Headers(original));
+        Assert.Equal(Headers(original), Headers(generated));
+        Assert.Contains(page.ListColumns, column => column.IsId);
+        Assert.DoesNotContain(page.Writable, column => column.IsId);
+        if (id is RootPage or ChildPage or SelectionPage)
+        {
+            Assert.Contains("v-model='filters.id'", generated);
+            var service = BackendRenderer.Render(model).Single(file => file.Path == "Services/ConfigPageService.g.cs").Content;
+            var query = service.IndexOf($" Query{id}(PageRequest", StringComparison.Ordinal);
+            Assert.True(query >= 0);
+            var idCase = service.IndexOf("case \"id\":", query, StringComparison.Ordinal);
+            Assert.True(idCase >= query);
+            var queryEnd = service.IndexOf("\n    }", query, StringComparison.Ordinal);
+            Assert.InRange(idCase, query, queryEnd);
+            Assert.Contains("StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id", service[idCase..queryEnd]);
+        }
     }
 
     /// <summary>用当前平台元数据重新生成原详情，执行与平台保留页面相同的后台切换场景。</summary>

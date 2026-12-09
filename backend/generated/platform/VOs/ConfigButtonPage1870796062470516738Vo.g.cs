@@ -6,6 +6,8 @@ using System.Text.Json.Serialization;
 namespace Metarill.Platform.Generated.VOs;
 public sealed partial class ConfigButtonPage1870796062470516738Vo
 {
+    [JsonPropertyName("id")]
+    public long Id { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
     [JsonPropertyName("configCustomPageId")]
@@ -46,8 +48,6 @@ public sealed partial class ConfigButtonPage1870796062470516738Vo
     public int? IsBatchSelectButton { get; init; }
     [JsonPropertyName("isAutoCloseAfterAction")]
     public int? IsAutoCloseAfterAction { get; init; }
-    [JsonPropertyName("id")]
-    public long Id { get; init; }
     [JsonPropertyName("configCustomPageName")] public string? ConfigCustomPageName { get; set; }
     [JsonPropertyName("actionTypeShow")]
     public string? ActionTypeShow { get; init; }
@@ -62,6 +62,7 @@ public sealed partial class ConfigButtonPage1870796062470516738Vo
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
     public static ConfigButtonPage1870796062470516738Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigButton entity) => new()
     {
+        Id = entity.Id,
         Name = entity.Name,
         ConfigCustomPageId = entity.ConfigCustomPageId,
         ActionType = entity.ActionType,
@@ -82,7 +83,6 @@ public sealed partial class ConfigButtonPage1870796062470516738Vo
         Type = entity.Type,
         IsBatchSelectButton = entity.IsBatchSelectButton,
         IsAutoCloseAfterAction = entity.IsAutoCloseAfterAction,
-        Id = entity.Id,
         ActionTypeShow = entity.ActionType switch { null => null, 1 => "\u8C03\u63A5\u53E3", 2 => "\u9875\u9762\u8DF3\u8F6C", 3 => "\u9875\u9762\u8DF3\u8F6C(\u65B0\u9875\u9762)", 4 => "\u81EA\u5B9A\u4E49\u65B9\u6CD5", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },
         PlaceShow = entity.Place switch { null => null, "Edit" => "\u7F16\u8F91\u754C\u9762", "List" => "\u5217\u8868\u4E0A", "EditAndGrid" => "\u7F16\u8F91\u754C\u9762\u53CA\u8868\u683C", "Grid" => "\u8868\u683C", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },
         VisibleSchemeShow = entity.VisibleScheme switch { null => null, "Normal" => "\u663E\u793A", "Hidden" => "\u9690\u85CF", "AlwaysVisible" => "\u603B\u662F\u53EF\u89C1", "VisibleWhenWritable" => "\u53EF\u5199\u663E\u793A\u53EA\u8BFB\u9690\u85CF", "OnlyDeve" => "\u4EC5\u5F00\u53D1\u7528\u6237\u53EF\u89C1", var raw => Convert.ToString(raw, CultureInfo.InvariantCulture) },

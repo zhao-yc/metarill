@@ -176,6 +176,13 @@ public partial class ConfigPageService
         {
             switch (filter.Key)
             {
+                case "id":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind != JsonValueKind.String) throw new ArgumentException("编号筛选须使用文本。");
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id, filter.Value.GetString()!);
+                    break;
+                }
                 case "name":
                 {
                     if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
@@ -395,6 +402,7 @@ public partial class ConfigPageService
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigPage>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.OrderBy.IsSpecified) { entity.OrderBy = request.OrderBy.Value; submitted.Add("order_by"); }
         if (request.WhereSql.IsSpecified) { entity.WhereSql = request.WhereSql.Value; submitted.Add("where_sql"); }
@@ -442,7 +450,6 @@ public partial class ConfigPageService
         if (request.Cols.IsSpecified) { entity.Cols = request.Cols.Value; submitted.Add("cols"); }
         if (request.IsUpdateEditColumnsOnly.IsSpecified) { entity.IsUpdateEditColumnsOnly = request.IsUpdateEditColumnsOnly.Value; submitted.Add("is_update_edit_columns_only"); }
         if (request.DetailPageButtonsPosition.IsSpecified) { entity.DetailPageButtonsPosition = request.DetailPageButtonsPosition.Value; submitted.Add("detail_page_buttons_position"); }
-        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         entity.UpdateTime = BusinessCalendar.Now;
         submitted.Add("update_time");
         entity.UpdateManagerId = actor.AccountId;
@@ -552,6 +559,13 @@ public partial class ConfigPageService
         {
             switch (filter.Key)
             {
+                case "id":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind != JsonValueKind.String) throw new ArgumentException("编号筛选须使用文本。");
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id, filter.Value.GetString()!);
+                    break;
+                }
                 case "name":
                 {
                     if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
@@ -705,6 +719,7 @@ public partial class ConfigPageService
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigPage>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.OrderBy.IsSpecified) { entity.OrderBy = request.OrderBy.Value; submitted.Add("order_by"); }
         if (request.WhereSql.IsSpecified) { entity.WhereSql = request.WhereSql.Value; submitted.Add("where_sql"); }
@@ -744,7 +759,6 @@ public partial class ConfigPageService
         if (request.ParentConfigPageId.IsSpecified) { entity.ParentConfigPageId = request.ParentConfigPageId.Value; submitted.Add("parent_config_page_id"); }
         if (request.ParentConfigPageName.IsSpecified) { entity.ParentConfigPageName = request.ParentConfigPageName.Value; submitted.Add("parent_config_page_name"); }
         if (request.ImportNo.IsSpecified) { entity.ImportNo = request.ImportNo.Value; submitted.Add("import_no"); }
-        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         entity.UpdateTime = BusinessCalendar.Now;
         submitted.Add("update_time");
         entity.UpdateManagerId = actor.AccountId;
@@ -851,6 +865,13 @@ public partial class ConfigPageService
                     long value=0;var valid=filter.Value.ValueKind==JsonValueKind.Number?filter.Value.TryGetInt64(out value):filter.Value.ValueKind==JsonValueKind.String&&long.TryParse(filter.Value.GetString(),NumberStyles.Integer,CultureInfo.InvariantCulture,out value);
                     if(!valid)throw new ArgumentException("后台类型筛选只接受单个整数ID。");
                     query=query.Where(entity=>entity.YzAdminTypeId==value);
+                    break;
+                }
+                case "id":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind != JsonValueKind.String) throw new ArgumentException("编号筛选须使用文本。");
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyIdPattern(session, query, entity => entity.Id, filter.Value.GetString()!);
                     break;
                 }
                 case "name":
@@ -971,50 +992,6 @@ public partial class ConfigPageService
         await Task.CompletedTask;
     }
     /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>
-    private async Task<ISelect<global::Metarill.Platform.Generated.Entities.ConfigTable>> OptionsScope6191175925956608_1671100304320462849Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true)
-    {
-        await ValidateOptionsSourceParents6191175925956608Async(parentId, actor, cancellationToken);
-        if (targetParentId is not null) throw new ArgumentException("当前关联不使用 targetParentId。");
-        await Task.CompletedTask;
-        var query = session.Select<global::Metarill.Platform.Generated.Entities.ConfigTable>();
-        query = query.Where(entity => entity.DeleteNo == null);
-        query = query.Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
-        return query;
-    }
-    /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>
-    public async Task<IReadOnlyList<GeneratedOption>> Options6191175925956608_1671100304320462849Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var query = await OptionsScope6191175925956608_1671100304320462849Async(request.ParentId, targetParentId, actor, cancellationToken);
-        var entities = await query.OrderByDescending(entity => entity.Id).Limit(5001).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
-        if (entities.Count > 5000) throw new InvalidOperationException("\u5173\u8054\u5019\u9009\u8D85\u8FC7 5000 \u6761\uFF0C\u8BF7\u4F7F\u7528 findNameIdConfigTable1671100304320462849/page \u5206\u9875\u67E5\u8BE2\u3002");
-        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
-    }
-    /// <summary>关键词参数化，分页和数量基于同一范围；固定声明排序追加主键，其余沿用名称和ID。</summary>
-    public async Task<PageResult<GeneratedOption>> OptionsPage6191175925956608_1671100304320462849Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(request); request.Validate();
-        var query = await OptionsScope6191175925956608_1671100304320462849Async(request.ParentId, request.TargetParentId, actor, cancellationToken);
-        if (!string.IsNullOrEmpty(request.Keyword))
-        {
-            var keyword = request.Keyword;
-            query = query.Where(entity => entity.Name != null && entity.Name.Contains(keyword));
-        }
-        var total = await query.CountAsync(cancellationToken);
-        var entities = await query.OrderByDescending(entity => entity.Id).Page(request.PageNo, request.PageSize).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
-        return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
-    }
-    /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>
-    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected6191175925956608_1671100304320462849Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();
-        var query = await OptionsScope6191175925956608_1671100304320462849Async(request.ParentId, request.TargetParentId, actor, cancellationToken);
-        if (selected.Length == 0) return [];
-        var entities = await query.Where(entity => selected.Contains(entity.Id)).OrderByDescending(entity => entity.Id).Limit(200).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
-        if (entities.Count != selected.Length) throw new InvalidOperationException("关联已选项不存在、已删除或不在当前可选范围。");
-        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
-    }
-    /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>
     private async Task<ISelect<global::Metarill.Platform.Generated.Entities.YzAdminType>> OptionsScope6191175925956608_2200000000000000105Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true)
     {
         await ValidateOptionsSourceParents6191175925956608Async(parentId, actor, cancellationToken);
@@ -1055,6 +1032,50 @@ public partial class ConfigPageService
         var query = await OptionsScope6191175925956608_2200000000000000105Async(request.ParentId, request.TargetParentId, actor, cancellationToken);
         if (selected.Length == 0) return [];
         var entities = await query.Where(entity => selected.Contains(entity.Id)).OrderBy(entity => entity.Name).OrderBy(entity => entity.Id).Limit(200).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
+        if (entities.Count != selected.Length) throw new InvalidOperationException("关联已选项不存在、已删除或不在当前可选范围。");
+        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
+    }
+    /// <summary>真实父记录校验为只读，不在候选查询中获取写锁。</summary>
+    private async Task<ISelect<global::Metarill.Platform.Generated.Entities.ConfigTable>> OptionsScope6191175925956608_1671100304320462849Async(string? parentId, string? targetParentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking = false, bool requireSourceList = true)
+    {
+        await ValidateOptionsSourceParents6191175925956608Async(parentId, actor, cancellationToken);
+        if (targetParentId is not null) throw new ArgumentException("当前关联不使用 targetParentId。");
+        await Task.CompletedTask;
+        var query = session.Select<global::Metarill.Platform.Generated.Entities.ConfigTable>();
+        query = query.Where(entity => entity.DeleteNo == null);
+        query = query.Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+        return query;
+    }
+    /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>
+    public async Task<IReadOnlyList<GeneratedOption>> Options6191175925956608_1671100304320462849Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var query = await OptionsScope6191175925956608_1671100304320462849Async(request.ParentId, targetParentId, actor, cancellationToken);
+        var entities = await query.OrderByDescending(entity => entity.Id).Limit(5001).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
+        if (entities.Count > 5000) throw new InvalidOperationException("\u5173\u8054\u5019\u9009\u8D85\u8FC7 5000 \u6761\uFF0C\u8BF7\u4F7F\u7528 findNameIdConfigTable1671100304320462849/page \u5206\u9875\u67E5\u8BE2\u3002");
+        return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
+    }
+    /// <summary>关键词参数化，分页和数量基于同一范围；固定声明排序追加主键，其余沿用名称和ID。</summary>
+    public async Task<PageResult<GeneratedOption>> OptionsPage6191175925956608_1671100304320462849Async(RelationOptionsPageRequest request, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request); request.Validate();
+        var query = await OptionsScope6191175925956608_1671100304320462849Async(request.ParentId, request.TargetParentId, actor, cancellationToken);
+        if (!string.IsNullOrEmpty(request.Keyword))
+        {
+            var keyword = request.Keyword;
+            query = query.Where(entity => entity.Name != null && entity.Name.Contains(keyword));
+        }
+        var total = await query.CountAsync(cancellationToken);
+        var entities = await query.OrderByDescending(entity => entity.Id).Page(request.PageNo, request.PageSize).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
+        return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
+    }
+    /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>
+    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected6191175925956608_1671100304320462849Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();
+        var query = await OptionsScope6191175925956608_1671100304320462849Async(request.ParentId, request.TargetParentId, actor, cancellationToken);
+        if (selected.Length == 0) return [];
+        var entities = await query.Where(entity => selected.Contains(entity.Id)).OrderByDescending(entity => entity.Id).Limit(200).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
         if (entities.Count != selected.Length) throw new InvalidOperationException("关联已选项不存在、已删除或不在当前可选范围。");
         return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
     }
@@ -1102,6 +1123,7 @@ public partial class ConfigPageService
         var entity = new global::Metarill.Platform.Generated.Entities.ConfigPage { Id = ids.NextId() };
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         entity.IsSave = JsonSerializer.Deserialize<int?>("0", JsonOptions);
+        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.OrderBy.IsSpecified) { entity.OrderBy = request.OrderBy.Value; submitted.Add("order_by"); }
         if (request.WhereSql.IsSpecified) { entity.WhereSql = request.WhereSql.Value; submitted.Add("where_sql"); }
@@ -1156,7 +1178,6 @@ public partial class ConfigPageService
         else entity.IsUpdateEditColumnsOnly = JsonSerializer.Deserialize<int?>("0", JsonOptions);
         if (request.DetailPageButtonsPosition.IsSpecified) { entity.DetailPageButtonsPosition = request.DetailPageButtonsPosition.Value; submitted.Add("detail_page_buttons_position"); }
         else entity.DetailPageButtonsPosition = JsonSerializer.Deserialize<int?>("0", JsonOptions);
-        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         entity.InsertTime = BusinessCalendar.Now;
         entity.UpdateTime = BusinessCalendar.Now;
@@ -1208,6 +1229,7 @@ public partial class ConfigPageService
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigPage>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.OrderBy.IsSpecified) { entity.OrderBy = request.OrderBy.Value; submitted.Add("order_by"); }
         if (request.WhereSql.IsSpecified) { entity.WhereSql = request.WhereSql.Value; submitted.Add("where_sql"); }
@@ -1256,7 +1278,6 @@ public partial class ConfigPageService
         if (request.Cols.IsSpecified) { entity.Cols = request.Cols.Value; submitted.Add("cols"); }
         if (request.IsUpdateEditColumnsOnly.IsSpecified) { entity.IsUpdateEditColumnsOnly = request.IsUpdateEditColumnsOnly.Value; submitted.Add("is_update_edit_columns_only"); }
         if (request.DetailPageButtonsPosition.IsSpecified) { entity.DetailPageButtonsPosition = request.DetailPageButtonsPosition.Value; submitted.Add("detail_page_buttons_position"); }
-        if (request.YzAdminTypeId.IsSpecified) { entity.YzAdminTypeId = request.YzAdminTypeId.Value; submitted.Add("yz_admin_type_id"); }
         entity.UpdateTime = BusinessCalendar.Now;
         submitted.Add("update_time");
         entity.UpdateManagerId = actor.AccountId;

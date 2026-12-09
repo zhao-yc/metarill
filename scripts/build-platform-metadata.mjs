@@ -270,15 +270,24 @@ for(const p of pages){
   // 原后台类型密码是初始化配置输入；仅恢复原表/页/列/页字段，不泛化公开其它秘密列。
   const adminPassword=t.id==='1696799308939239425'&&p.id==='1696799309006348290'&&c.id==='1696799603148693506'&&c.columnName==='password';
   if(adminPassword&&(!old||old.id!=='1696799603148693507'||[old.defaultValue,old.initValue].some(value=>value!==undefined&&value!==null&&value!=='')))throw new Error('原初始化密码页面字段缺失、身份或空初值声明不符。');
-  // 原自定义页面的主键只用于查询；其余主键继续由系统列提供。
+  // 仅保留原表头明确配置的编号及已发布的自定义页面编号查询。
   const customTextField=p.id===customPageId?customTextFilters.get(c.id):undefined;
+  const originalListedId=c.columnName==='id'&&old?.isInGrid===1;
   if(customTextField&&old?.id!==customTextField)throw new Error('原自定义页面文本筛选标识不一致。');
-  if(c.columnName==='id'&&!customTextField||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
+  if(c.columnName==='id'&&!customTextField&&!originalListedId||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
+  if(originalListedId){
+   const key='pagefield:'+p.id+':'+c.id;
+   if(identifiers[key]!==undefined&&identifiers[key]!==old.id)throw new Error('原列表编号字段标识不一致：'+p.id);
+   identifiers[key]=old.id;
+  }
   // 原页面字段缺省必填表示关闭。只有新建页面字段才以物理列的不可空标记初始化。
   const required=old?(old.isRequired??old.isMust??0):c.isDbNotNull;
   // 留用列表仅显示原配置列；补齐的物理列和关联列继续供各自详情使用。
   const showByDefault=Number(!originalPageIds.has(p.id)||originalAdminListFields.get(p.id)===c.id);
   const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??showByDefault,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:required};
+  if(originalListedId)field.isReadOnly=1;
+  // 四个原配置列表的后台类型替代原一级菜单，沿用编号之后的原位置。
+  if(p.id!==customPageId&&originalAdminListFields.get(p.id)===c.id)field.sortNo=20;
   // 原页面字段的「名称」和「着重显示」共用排序 10，按原发布顺序显式区分。
   if(p.id==='6218036784398336'&&c.id==='1697194471872204801'&&old?.sortNo==null&&field.sortNo===10)field.sortNo=11;
   if(customTextField)field.isInFilter=1;

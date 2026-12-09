@@ -9,22 +9,22 @@ public sealed partial class YzManagerDevicesPage6220589291798528Vo
     public long? YzManagerId { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+    [JsonPropertyName("id")]
+    public long Id { get; init; }
     [JsonPropertyName("isMac")]
     public int? IsMac { get; init; }
     [JsonPropertyName("token")]
     public string? Token { get; init; }
     [JsonPropertyName("yzProjectId")]
     public long? YzProjectId { get; init; }
-    [JsonPropertyName("id")]
-    public long Id { get; init; }
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
     public static YzManagerDevicesPage6220589291798528Vo FromEntity(global::Metarill.Platform.Generated.Entities.YzManagerDevices entity) => new()
     {
         YzManagerId = entity.YzManagerId,
         Name = entity.Name,
+        Id = entity.Id,
         IsMac = entity.IsMac,
         Token = entity.Token,
         YzProjectId = entity.YzProjectId,
-        Id = entity.Id,
     };
 }

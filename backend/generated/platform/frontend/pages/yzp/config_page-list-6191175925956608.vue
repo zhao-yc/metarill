@@ -6,7 +6,9 @@
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="配置页面"></uni-nav-bar>
       <view class="list-page-pc-body" :aria-busy="load_more_status === 'loading' ? 'true' : undefined" :aria-label="showListSkeleton ? '正在加载列表' : undefined">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
-            <uni-forms-item label='名称'>
+            <uni-forms-item label='id'>
+<uni-easyinput primaryColor="#0ab3ad" v-model='filters.id' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
+<uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
 <uni-forms-item label='表名'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.configTableTableName' confirm-type='search' @confirm='filterList' focus /></uni-forms-item>
@@ -22,23 +24,25 @@
           </view>
           <uni-table class="list-page-pc-body-table" border emptyText="暂无更多数据"><uni-tr>
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="true" width="">操作</uni-th>
+<uni-th >id</uni-th>
+<uni-th >后台类型</uni-th>
 <uni-th >名称</uni-th>
 <uni-th >表名</uni-th>
-<uni-th >所属后台</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="true"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 3" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 4" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view>
 <view class='list-action-link' v-if="customerButtonShow1675705392114606082(item)" @click='customerButtonHandler1675705392114606082(item)'>生成代码</view>
 <view class='list-action-link' v-if="customerButtonShow1676949833760571394(item)" @click='customerButtonHandler1676949833760571394(item)'>列权限</view>
 <view class='list-action-link' v-if="customerButtonShow1678020383436009473(item)" @click='customerButtonHandler1678020383436009473(item)'>配置表</view>
-<view class='list-action-link' v-if="customerButtonShow2111122691124760576(item)" @click='customerButtonHandler2111122691124760576(item)'>详情布局</view></view></uni-td><uni-td><text class='list-column-important'>{{item.name}}</text></uni-td>
-<uni-td><text >{{item.configTableTableName}}</text></uni-td>
+<view class='list-action-link' v-if="customerButtonShow2111122691124760576(item)" @click='customerButtonHandler2111122691124760576(item)'>详情布局</view></view></uni-td><uni-td><text >{{item.id}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></uni-td>
+<uni-td><text class='list-column-important'>{{item.name}}</text></uni-td>
+<uni-td><text >{{item.configTableTableName}}</text></uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
           <view v-if="page_size>0" class="uni-pagination-box">
@@ -66,7 +70,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>表名</text><text >{{item.configTableTableName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
+              <view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>后台类型</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view><view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>表名</text><text >{{item.configTableTableName}}</text></view>
             </view>
           </template>
         </uni-list-item>
@@ -82,7 +86,9 @@
       <uni-section title='筛选条件' type='line'>
         <view class='section-view'>
           <uni-forms :modelValue='filters'>
-            <uni-forms-item label='名称'>
+            <uni-forms-item label='id'>
+<uni-easyinput primaryColor="#0ab3ad" v-model='filters.id' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
+<uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
 <uni-forms-item label='表名'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.configTableTableName' confirm-type='search' @confirm='filterList' focus /></uni-forms-item>

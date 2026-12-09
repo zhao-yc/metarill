@@ -20,18 +20,20 @@
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="true" width="">操作</uni-th>
 <uni-th >管理员</uni-th>
 <uni-th >名称</uni-th>
+<uni-th >id</uni-th>
 <uni-th >IsMac</uni-th>
 </uni-tr>
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="true"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 3" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 4" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view>
 <view class='list-action-link' v-if="customerButtonShow2034487360028282880(item)" @click='customerButtonHandler2034487360028282880(item)'>生成或重置 Token</view>
 <view class='list-action-link list-action-link--warn' v-if="customerButtonShow2034487360028282881(item)" @click='customerButtonHandler2034487360028282881(item)'>停用 Token</view></view></uni-td><uni-td><text>{{$yzp.relationDisplayText(item.yzManagerId)}}</text></uni-td>
 <uni-td><text >{{item.name}}</text></uni-td>
+<uni-td><text >{{item.id}}</text></uni-td>
 <uni-td>{{item.isMac === true || item.isMac === 1 || item.isMac === '1' ? '是' : '否'}}</uni-td>
 </uni-tr></uni-table>
           <view v-if="list_error" role="alert" class="uni-pagination-box"><text>{{list_error}}</text><button size="mini" @click="retryListRequest">重试加载</button></view>
@@ -60,7 +62,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>管理员</text><text>{{$yzp.relationDisplayText(item.yzManagerId)}}</text></view><view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>IsMac</text>{{item.isMac === true || item.isMac === 1 || item.isMac === '1' ? '是' : '否'}}</view>
+              <view class='row-item'><text>管理员</text><text>{{$yzp.relationDisplayText(item.yzManagerId)}}</text></view><view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>IsMac</text>{{item.isMac === true || item.isMac === 1 || item.isMac === '1' ? '是' : '否'}}</view>
             </view>
           </template>
         </uni-list-item>

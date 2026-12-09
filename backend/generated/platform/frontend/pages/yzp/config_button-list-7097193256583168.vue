@@ -20,6 +20,7 @@
           </view>
           <uni-table class="list-page-pc-body-table" border emptyText="暂无更多数据"><uni-tr>
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="page_is_edit" width="90">操作</uni-th>
+<uni-th >id</uni-th>
 <uni-th >名称</uni-th>
 <uni-th >自定义页面</uni-th>
 <uni-th >行为类型</uni-th>
@@ -30,10 +31,11 @@
 <template v-if="showListSkeleton">
   <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
     <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
-    <uni-td v-for="column in 6" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 7" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
   </uni-tr>
 </template>
-<uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.name}}</text></uni-td>
+<uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="page_is_edit" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.id}}</text></uni-td>
+<uni-td><text >{{item.name}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></uni-td>
 <uni-td>{{item.actionTypeShow}}</uni-td>
 <uni-td><text >{{item.sql}}</text></uni-td>
@@ -66,7 +68,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>自定义页面</text><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></view><view class='row-item'><text>行为类型</text>{{item.actionTypeShow}}</view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>多选按钮</text>{{item.isBatchSelectButton === true || item.isBatchSelectButton === 1 || item.isBatchSelectButton === '1' ? '是' : '否'}}</view>
+              <view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>自定义页面</text><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></view><view class='row-item'><text>行为类型</text>{{item.actionTypeShow}}</view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>多选按钮</text>{{item.isBatchSelectButton === true || item.isBatchSelectButton === 1 || item.isBatchSelectButton === '1' ? '是' : '否'}}</view>
             </view>
           </template>
         </uni-list-item>

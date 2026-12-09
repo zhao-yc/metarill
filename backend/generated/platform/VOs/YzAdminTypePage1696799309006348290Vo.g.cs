@@ -7,6 +7,8 @@ public sealed partial class YzAdminTypePage1696799309006348290Vo
 {
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+    [JsonPropertyName("id")]
+    public long Id { get; init; }
     [JsonPropertyName("userName")]
     public string? UserName { get; init; }
     [JsonPropertyName("password")]
@@ -17,17 +19,15 @@ public sealed partial class YzAdminTypePage1696799309006348290Vo
     public string? ImportNo { get; init; }
     [JsonPropertyName("exactDataManageMatchField")]
     public string? ExactDataManageMatchField { get; init; }
-    [JsonPropertyName("id")]
-    public long Id { get; init; }
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
     public static YzAdminTypePage1696799309006348290Vo FromEntity(global::Metarill.Platform.Generated.Entities.YzAdminType entity) => new()
     {
         Name = entity.Name,
+        Id = entity.Id,
         UserName = entity.UserName,
         Password = entity.Password,
         YzProjectName = entity.YzProjectName,
         ImportNo = entity.ImportNo,
         ExactDataManageMatchField = entity.ExactDataManageMatchField,
-        Id = entity.Id,
     };
 }

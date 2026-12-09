@@ -89,6 +89,28 @@ test('原列表只显示已配置列及明确发布的新增列，页面字段�
   ]);
 }));
 
+test('保留已配置的原列表主键映射和后台类型的位置', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace);
+  const pages = new Set(rebuilt.configPages.map(page => page.id));
+  const originalIds = new Set(original.configColumns.filter(column => column.columnName === 'id').map(column => column.id));
+  const originalVisibleIds = original.configPageColumns.filter(field => pages.has(field.configPageId) &&
+    originalIds.has(field.configColumnId) && field.isInGrid === 1);
+  const identifiers = JSON.parse(readFileSync(join(workspace, 'backend/metadata/identifiers.json'), 'utf8'));
+  assert.equal(originalVisibleIds.length, 8);
+  for (const field of originalVisibleIds) {
+    const published = rebuilt.configPageColumns.find(candidate => candidate.id === field.id);
+    assert.ok(published, `原编号映射 ${field.id} 必须保留`);
+    assert.equal(published.isInGrid, 1);
+    assert.equal(published.isReadOnly, 1);
+    assert.equal(published.isInFilter, field.isInFilter);
+    assert.equal(identifiers[`pagefield:${field.configPageId}:${field.configColumnId}`], field.id);
+  }
+  for (const page of ['6191083005411328', '6191175925956608', '1868973685063311361', '1869016706289577986']) {
+    const field = rebuilt.configPageColumns.find(candidate => candidate.configPageId === page && candidate.columnName === 'yz_admin_type_id');
+    assert.equal(field.sortNo, 20);
+  }
+}));
+
 test('缺少已发布快照时仍准确重建原四列和稳定标识', () => withSandbox(workspace => {
   rmSync(join(workspace, 'backend/metadata/platform.json'));
   const rebuilt = generate(workspace);
@@ -289,8 +311,8 @@ test('原账号三凭据按已发布尾部顺序重建，保留完整对象和�
   const restoredIds = ['1679698326770069506', '1679698328187744258', '1679698328317767682'];
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
-  // 含原商务表、页面、物理名称副本和银行索引的当前固定标识清单。
-  assert.equal(Object.keys(beforeIdentifiers).length, 1947);
+  // 新增八项原编号映射注册，原商务、物理名称副本和银行索引标识仍逐项核对。
+  assert.equal(Object.keys(beforeIdentifiers).length, 1955);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);
