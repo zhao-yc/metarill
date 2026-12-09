@@ -77,9 +77,9 @@ public sealed class YzpCutoverDataTests
 
     /// <summary>导出固定项目字段与原权限制品，补充授权表仅在原宿主实际启用时读取。</summary>
     [Theory]
-    [InlineData(false, false, 10)]
-    [InlineData(false, true, 11)]
-    [InlineData(true, false, 11)]
+    [InlineData(false, false, 11)]
+    [InlineData(false, true, 12)]
+    [InlineData(true, false, 12)]
     public void Projects_and_roles_are_bound_without_selecting_account_data(bool supplemental, bool child, int count)
     {
         var queries = YzpCutoverDataCommand.Queries(new(supplemental, child, true));
@@ -115,6 +115,36 @@ public sealed class YzpCutoverDataTests
         Assert.Contains("yz_admin_type WHERE delete_no IS NULL AND CAST(yz_project_id AS BINARY) = CAST(@project AS BINARY)",
             queries.Single(query => query.Property == "yzRolePermissions").Sql);
         Assert.Equal(supplemental || child, queries.Any(query => query.Table == "yz_role_page_grant"));
+    }
+
+    /// <summary>从实际页归属读取字段，只保留初始值和筛选默认值的摘要及完整标识。</summary>
+    [Fact]
+    public async Task Page_field_capture_preserves_rule_identity_without_copying_values()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configPageColumns");
+        Assert.Contains("CAST(t.config_page_id AS BINARY) IN (SELECT CAST(id AS BINARY) FROM config_page", query.Sql);
+        Assert.Equal(query.Sql, YzpCutoverDataCommand.PageFieldCaptureSql(true));
+        Assert.Equal(query.Sql.Replace("t.`detail_group_key`", "NULL AS `detail_group_key`", StringComparison.Ordinal),
+            YzpCutoverDataCommand.PageFieldCaptureSql(false));
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, "9007199254740995", 9007199254740997L, "synthetic-init", "synthetic-filter", "base", true, (short)1);
+        table.Rows.Add(9007199254740999L, "9007199254740995", "", " \t", DBNull.Value, "", 1, 0);
+        await using var reader = table.CreateDataReader();
+        var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
+        Assert.Equal("9007199254740993", rows[0]["id"]);
+        Assert.Equal("9007199254740995", rows[0]["configPageId"]);
+        Assert.Equal("9007199254740997", rows[0]["configColumnId"]);
+        Assert.Equal(YzpCutoverDataCommand.PageFieldValueDigest("synthetic-init"), rows[0]["initValueSha256"]);
+        Assert.Equal(YzpCutoverDataCommand.PageFieldValueDigest("synthetic-filter"), rows[0]["queryDefaultValueSha256"]);
+        Assert.Equal("base", rows[0]["detailGroupKey"]);
+        Assert.Equal(1, rows[0]["isInEdit"]);
+        Assert.Equal(1, rows[0]["isAutoSaveAfterChange"]);
+        Assert.Null(rows[1]["configColumnId"]);
+        Assert.Null(rows[1]["initValueSha256"]);
+        Assert.Null(rows[1]["queryDefaultValueSha256"]);
+        Assert.Null(rows[1]["detailGroupKey"]);
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rows));
     }
 
     /// <summary>表模式和视图标记成为接管快照字段，保留旧库整数、明确空值及长表 ID。</summary>

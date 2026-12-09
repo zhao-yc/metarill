@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Metarill.Core.Metadata;
 using Metarill.Data;
 using MySqlConnector;
 
@@ -57,6 +58,9 @@ internal static class YzpCutoverDataCommand
     private static readonly Query Buttons = new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id " +
         string.Join(' ', ButtonSettings.Select(item => item.Column)),
         ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
+    private static readonly Query PageFields = new("configPageColumns", "config_page_column",
+        "id config_page_id config_column_id init_value query_default_value detail_group_key is_in_edit is_auto_save_after_change",
+        "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
     private static readonly Query[] SourceQueries =
@@ -71,6 +75,7 @@ internal static class YzpCutoverDataCommand
         new("configPages", "config_page",
             "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save",
             PageScope),
+        PageFields,
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         Buttons,
         new("configChildren", "config_child", "id yz_project_id parent_config_page_id child_config_page_id sort_no child_page_open_type",
@@ -89,6 +94,10 @@ internal static class YzpCutoverDataCommand
         "SELECT " + string.Join(", ", Buttons.Fields.Select(field => field == "config_custom_page_id"
             ? "NULL AS `config_custom_page_id`" : "t.`" + field + "`")) + " " +
         "FROM `config_button` t WHERE t.delete_no IS NULL AND (" + ButtonScope + ") ORDER BY t.`id`";
+
+    /// <summary>早期 V8 没有详情分组列，字段仍属于未分组的原详情。</summary>
+    internal static string PageFieldCaptureSql(bool hasDetailGroup) => hasDetailGroup ? PageFields.Sql :
+        PageFields.Sql.Replace("t.`detail_group_key`", "NULL AS `detail_group_key`", StringComparison.Ordinal);
 
     internal static async Task<int> RunAsync(string[] args, TextWriter output)
     {
@@ -139,7 +148,8 @@ internal static class YzpCutoverDataCommand
         var queries = Queries(policy.PermissionFlags);
         foreach (var table in queries.Select(query => query.Table).Prepend("yz_project").Order(StringComparer.Ordinal))
             await RequireSnapshotTableAsync(table, connection, transaction, provider, token);
-        var hasCustomPageId = await HasButtonCustomPageIdAsync(connection, transaction, provider, token);
+        var hasCustomPageId = await HasSnapshotColumnAsync(Buttons, "config_custom_page_id", connection, transaction, provider, token);
+        var hasDetailGroup = await HasSnapshotColumnAsync(PageFields, "detail_group_key", connection, transaction, provider, token);
         if (!hasCustomPageId && upgraded == true)
             throw new InvalidOperationException("目标库缺少按钮自定义页面归属列，请先完成接管结构计划。");
         if (upgraded is null)
@@ -170,7 +180,8 @@ internal static class YzpCutoverDataCommand
             var actual = upgraded == true && query.Table == "yz_role_permission"
                 ? query with { Where = "(" + query.Where + ") AND t.config_menu_id IS NULL AND t.config_page_id IS NULL AND t.config_button_id IS NULL" }
                 : query;
-            var sql = query == Buttons ? ButtonCaptureSql(hasCustomPageId) : actual.Sql;
+            var sql = query == Buttons ? ButtonCaptureSql(hasCustomPageId) :
+                query == PageFields ? PageFieldCaptureSql(hasDetailGroup) : actual.Sql;
             await using var command = Command(sql + lockClause, connection, transaction, provider, "@project", policy.YzProjectId);
             await using var reader = await command.ExecuteReaderAsync(token);
             snapshot[query.Property] = await ReadRowsAsync(query, reader, token);
@@ -179,10 +190,11 @@ internal static class YzpCutoverDataCommand
     }
 
     /// <summary>直接解析列引用。只有明确缺列才按旧结构读取，权限或连接错误继续上报。</summary>
-    private static async Task<bool> HasButtonCustomPageIdAsync(DbConnection connection, DbTransaction transaction,
+    private static async Task<bool> HasSnapshotColumnAsync(Query query, string column, DbConnection connection, DbTransaction transaction,
         MySqlDatabaseProvider provider, CancellationToken token)
     {
-        await using var probe = Command("SELECT t.`config_custom_page_id` FROM `config_button` t LIMIT 0", connection, transaction, provider);
+        await using var probe = Command("SELECT " + provider.QuoteIdentifier(column) + " FROM " +
+            provider.QuoteIdentifier(query.Table) + " LIMIT 0", connection, transaction, provider);
         try
         {
             _ = await probe.ExecuteScalarAsync(token);
@@ -236,11 +248,17 @@ internal static class YzpCutoverDataCommand
                 // 原快照应用与结构改型一致的空值编码，保留其它历史值供接管检查。
                 if (value is "" && (query.Table, field) is
                     ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id") or
+                    ("config_page_column", "config_column_id" or "detail_group_key") or
                     ("config_child", "sort_no") or ("config_button", "type"))
                     value = DBNull.Value;
                 if (query.Table == "config_button" && ButtonSettingUsesDigest(field))
                 {
                     row.Add(names[index] + "Sha256", value == DBNull.Value ? null : ButtonSettingDigest(Convert.ToString(value, CultureInfo.InvariantCulture)));
+                    continue;
+                }
+                if (query.Table == "config_page_column" && field is ("init_value" or "query_default_value"))
+                {
+                    row.Add(names[index] + "Sha256", value == DBNull.Value ? null : PageFieldValueDigest(Convert.ToString(value, CultureInfo.InvariantCulture)));
                     continue;
                 }
                 row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)
@@ -257,6 +275,9 @@ internal static class YzpCutoverDataCommand
 
     internal static string? ButtonSettingDigest(string? value) => string.IsNullOrEmpty(value) ? null :
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    /// <summary>初始值及筛选默认值按原空白规则核对，快照保留摘要及原字段身份。</summary>
+    internal static string? PageFieldValueDigest(string? value) => JavaWhitespace.IsBlank(value) ? null : ButtonSettingDigest(value);
 
     private static string CamelCase(string name)
     {

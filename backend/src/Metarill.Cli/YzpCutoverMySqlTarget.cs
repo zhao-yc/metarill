@@ -89,6 +89,8 @@ internal sealed partial class YzpCutoverMySqlTarget(YzpCutoverWritePlan plan, Db
         if (plan.CustomPickerBindings.Count != 0) await RequireCustomPickerFamiliesAsync(token);
         if (plan.TemplatePickerBindings.Count != 0) await RequireTemplatePickerAsync(token);
         RestorePageActionSnapshotProjection(liveSource, plan);
+        RestorePageFieldSnapshotProjection(liveSource, plan.Source, plan.CopyPickerBindings,
+            plan.WorkbenchSeeds.Concat(plan.CustomPickerSeeds));
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(liveSource, YzpCutoverDataCommand.Json), plan.Source))
             throw new InvalidOperationException("原菜单、配置或授权快照与目标库当前数据不一致，请重新采集并转换。");
         var template = plan.SwitchTemplateVersion ? await ReadProjectTemplateAsync(token) : null;

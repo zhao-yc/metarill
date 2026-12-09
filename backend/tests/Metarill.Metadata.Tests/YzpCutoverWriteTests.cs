@@ -224,6 +224,93 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>按原页与字段的绑定核对规则，差异报告不包含初始值和筛选值。</summary>
+    [Theory]
+    [InlineData("initValue", "init_value", "\"synthetic-other\"")]
+    [InlineData("initValue", "init_value", "null")]
+    [InlineData("queryDefaultValue", "query_default_value", "\" synthetic-filter \"")]
+    [InlineData("detailGroupKey", "detail_group_key", "\"another\"")]
+    [InlineData("isInEdit", "is_in_edit", "0")]
+    [InlineData("isAutoSaveAfterChange", "is_auto_save_after_change", "false")]
+    public void Publication_preserves_retained_page_field_rules(string key, string column, string change)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var released = JsonNode.Parse(Published)!;
+        var before = JsonNode.Parse("""
+            {"id":"114","configPageId":"105","configColumnId":"119","detailGroupKey":"base","isInEdit":1,"isAutoSaveAfterChange":1}
+            """)!;
+        var field = before.DeepClone();
+        source["configPageColumns"] = new JsonArray(before);
+        released["configPageColumns"] = new JsonArray(field);
+        const string initial = "synthetic-init", filter = "synthetic-filter";
+        before["initValueSha256"] = YzpCutoverDataCommand.PageFieldValueDigest(initial);
+        before["queryDefaultValueSha256"] = YzpCutoverDataCommand.PageFieldValueDigest(filter);
+        field["initValue"] = initial;
+        field["queryDefaultValue"] = filter;
+        field["isAutoSaveAfterChange"] = true;
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        Assert.True(CheckPublication(snapshot, plan, Bytes(released.ToJsonString())).PublicationAligned);
+
+        field[key] = JsonNode.Parse(change);
+        var changed = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, changed);
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+            OriginalParentId: "105", OriginalTargetId: "119", Action: column), Assert.Single(review.Issues));
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(review));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
+    /// <summary>幂等重跑只还原审核过的选档列及确实新增的种子，现场规则变更仍进入快照比较。</summary>
+    [Theory]
+    [InlineData("installed")]
+    [InlineData("rule-drift")]
+    [InlineData("seed-drift")]
+    [InlineData("unreviewed-binding")]
+    [InlineData("existing-seed")]
+    public void Snapshot_replays_only_confirmed_seed_and_picker_field_changes(string scenario)
+    {
+        const string fieldId = "114", seedId = "116", oldColumn = "119", newColumn = "888";
+        var baseline = JsonNode.Parse(Source)!;
+        var original = JsonNode.Parse("""
+            {"id":"114","configPageId":"105","configColumnId":"119","isInEdit":1,
+             "initValueSha256":null,"queryDefaultValueSha256":null,"detailGroupKey":null,"isAutoSaveAfterChange":0}
+            """)!;
+        var originalFields = new JsonArray(original);
+        baseline["configPageColumns"] = originalFields;
+        if (scenario == "existing-seed")
+            originalFields.Add(JsonNode.Parse("""{"id":"116","configPageId":"105","configColumnId":"117"}"""));
+        using var source = JsonDocument.Parse(baseline.ToJsonString());
+        var digest = YzpCutoverDataCommand.PageFieldValueDigest("changed original field");
+        var actual = new Dictionary<string, object?>
+        {
+            ["id"] = fieldId, ["configPageId"] = "105", ["configColumnId"] = scenario == "unreviewed-binding" ? "999" : newColumn,
+            ["isInEdit"] = 0, ["initValueSha256"] = scenario == "rule-drift" ? digest : null, ["queryDefaultValueSha256"] = null,
+            ["detailGroupKey"] = null, ["isAutoSaveAfterChange"] = 0,
+        };
+        var seed = new Dictionary<string, object?>(actual)
+        {
+            ["id"] = seedId, ["configColumnId"] = "117", ["isInEdit"] = 1,
+            ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
+        };
+        var fields = new List<Dictionary<string, object?>> { actual, seed };
+        var live = new Dictionary<string, object> { ["configPageColumns"] = fields };
+        var binding = new PickerBinding(new("config_page_column", 114, new()
+        {
+            ["config_page_id"] = "105", ["config_column_id"] = newColumn, ["is_in_edit"] = 0,
+        }), new() { ["config_column_id"] = oldColumn, ["is_in_edit"] = 1 });
+        Row[] seeds = [new("config_page_column", 116, new() { ["config_page_id"] = 105L, ["config_column_id"] = 117L, ["is_in_edit"] = 1 })];
+
+        YzpCutoverMySqlTarget.RestorePageFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
+        Assert.Equal(scenario is "seed-drift" or "existing-seed" ? 2 : 1, fields.Count);
+        if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);
+        else Assert.Equal(oldColumn, Assert.IsType<JsonElement>(actual["configColumnId"]).GetString());
+        Assert.Equal(1, Assert.IsType<JsonElement>(actual["isInEdit"]).GetInt32());
+        Assert.Equal(scenario == "rule-drift" ? digest : null, actual["initValueSha256"]);
+        if (scenario == "installed")
+            Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(fields), source.RootElement.GetProperty("configPageColumns")));
+    }
+
     /// <summary>原嵌入子页可从父详情打开，发布预检须保留关系、顺序和打开方式。</summary>
     [Theory]
     [InlineData("missing", "not-published", null)]

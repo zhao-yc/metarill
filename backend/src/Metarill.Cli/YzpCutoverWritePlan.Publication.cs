@@ -164,6 +164,7 @@ internal sealed partial class YzpCutoverWritePlan
 
         CompareRetainedTableSettings();
         CompareRetainedPageSettings();
+        CompareRetainedPageFieldRules();
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal)
                 .ThenBy(issue => issue.RoleId, StringComparer.Ordinal).ThenBy(issue => issue.Reason, StringComparer.Ordinal)
@@ -312,6 +313,53 @@ internal sealed partial class YzpCutoverWritePlan
                 // 报告字段和归属，避免在 CLI 差异中输出原业务规则或授权值。
                 void Changed(string field, string reason = "legacy-page-query-changed") => issues.Add(new("page", page.Id, reason,
                     OriginalTargetId: page.ConfigTableId, Action: field));
+            }
+        }
+
+        // 只比较页面和物理字段绑定都保留的控件规则，已审核的选择器重新绑列走各自校验。
+        void CompareRetainedPageFieldRules()
+        {
+            if (!source.TryGetProperty("configPageColumns", out _)) return;
+            var fields = catalog.ConfigPageColumns.ToDictionary(field => field.Id, StringComparer.Ordinal);
+            foreach (var (id, old) in LegacyPageFields(source))
+            {
+                if (!fields.TryGetValue(id, out var field) || field.ConfigPageId != Text(old, "configPageId") ||
+                    field.ConfigColumnId != Text(old, "configColumnId") || !oldPages.TryGetValue(field.ConfigPageId, out var oldPage) ||
+                    !releasedPages.TryGetValue(field.ConfigPageId, out var page) || page.YzProjectId != plan.YzProjectId ||
+                    page.ConfigTableId != Text(oldPage, "configTableId") || page.YzAdminTypeId != owners[page.Id].YzAdminTypeId)
+                    continue;
+
+                CompareDefault("initValue", "init_value");
+                CompareDefault("queryDefaultValue", "query_default_value");
+                if (old.TryGetProperty("detailGroupKey", out _) &&
+                    (Text(old, "detailGroupKey") ?? "") != field.Extra.GetValueOrDefault("detailGroupKey").ToString())
+                    Changed("detail_group_key");
+                if (old.TryGetProperty("isInEdit", out _) && (LegacyPageActionValue(old, "isInEdit") == 1) != field.IsVisibleInEdit())
+                    Changed("is_in_edit");
+                if (old.TryGetProperty("isAutoSaveAfterChange", out _))
+                {
+                    var autoSave = field.Extra.GetValueOrDefault("isAutoSaveAfterChange");
+                    if ((LegacyPageActionValue(old, "isAutoSaveAfterChange") == 1) != (autoSave.ValueKind == JsonValueKind.True || autoSave.ToString() == "1"))
+                        Changed("is_auto_save_after_change");
+                }
+
+                void CompareDefault(string key, string column)
+                {
+                    if (!old.TryGetProperty(key + "Sha256", out var original)) return;
+                    var released = field.Extra.GetValueOrDefault(key);
+                    var value = released.ValueKind switch
+                    {
+                        JsonValueKind.String => released.GetString(),
+                        JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => released.GetRawText(),
+                        _ => null
+                    };
+                    if (released.ValueKind is (JsonValueKind.Object or JsonValueKind.Array) ||
+                        (original.ValueKind == JsonValueKind.Null ? null : original.GetString()) != YzpCutoverDataCommand.PageFieldValueDigest(value))
+                        Changed(column);
+                }
+
+                void Changed(string column) => issues.Add(new("page-field", id, "legacy-page-field-rule-changed",
+                    OriginalParentId: field.ConfigPageId, OriginalTargetId: field.ConfigColumnId, Action: column));
             }
         }
 

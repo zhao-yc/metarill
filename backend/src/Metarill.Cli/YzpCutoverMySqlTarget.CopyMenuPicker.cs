@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using static Metarill.Cli.YzpCutoverWritePlan;
@@ -55,5 +56,44 @@ internal sealed partial class YzpCutoverMySqlTarget
             if (Equals(current.GetValueOrDefault(property), binding.Values[column]) && original.TryGetProperty(property, out var before))
                 current[property] = before.Clone();
         }
+    }
+
+    /// <summary>保留字段规则的现场变更检查，只还原本次确认的绑定列，并排除完全匹配的新增种子。</summary>
+    internal static void RestorePageFieldSnapshotProjection(Dictionary<string, object> live, JsonElement source,
+        IReadOnlyList<PickerBinding> picker, IEnumerable<Row> seeds)
+    {
+        if (!source.TryGetProperty("configPageColumns", out _)) return;
+        var original = LegacyPageFields(source);
+        var fields = (List<Dictionary<string, object?>>)live["configPageColumns"];
+        var seeded = seeds.Where(row => row.Table == "config_page_column").ToDictionary(row => Text(row.Id));
+        fields.RemoveAll(row => row["id"] is string id && !original.ContainsKey(id) && seeded.TryGetValue(id, out var seed) &&
+            MatchesSeed(row, seed));
+        var rebound = picker.Select(binding => binding.Target).Where(row => row.Table == "config_page_column")
+            .ToDictionary(row => Text(row.Id));
+        foreach (var row in fields)
+        {
+            if (row["id"] is not string id || !original.TryGetValue(id, out var before) || !rebound.TryGetValue(id, out var expected) ||
+                !Equals(row.GetValueOrDefault("configPageId"), StringValue(expected.Values.GetValueOrDefault("config_page_id")))) continue;
+            Restore("configColumnId", "config_column_id");
+            Restore("isInEdit", "is_in_edit");
+
+            void Restore(string property, string column)
+            {
+                if (expected.Values.TryGetValue(column, out var value) && before.TryGetProperty(property, out var old) &&
+                    StringValue(row.GetValueOrDefault(property)) == StringValue(value)) row[property] = old.Clone();
+            }
+        }
+
+        static bool MatchesSeed(Dictionary<string, object?> row, Row seed) =>
+            Equals(row.GetValueOrDefault("configPageId"), StringValue(seed.Values.GetValueOrDefault("config_page_id"))) &&
+            Equals(row.GetValueOrDefault("configColumnId"), StringValue(seed.Values.GetValueOrDefault("config_column_id"))) &&
+            Equals(row.GetValueOrDefault("initValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("init_value")))) &&
+            Equals(row.GetValueOrDefault("queryDefaultValueSha256"), YzpCutoverDataCommand.PageFieldValueDigest(StringValue(seed.Values.GetValueOrDefault("query_default_value")))) &&
+            (StringValue(row.GetValueOrDefault("detailGroupKey")) ?? "") == (StringValue(seed.Values.GetValueOrDefault("detail_group_key")) ?? "") &&
+            Enabled(row.GetValueOrDefault("isInEdit")) == Enabled(seed.Values.GetValueOrDefault("is_in_edit")) &&
+            Enabled(row.GetValueOrDefault("isAutoSaveAfterChange")) == Enabled(seed.Values.GetValueOrDefault("is_auto_save_after_change"));
+
+        static bool Enabled(object? value) => value is true || StringValue(value) == "1";
+        static string? StringValue(object? value) => value is null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
     }
 }
