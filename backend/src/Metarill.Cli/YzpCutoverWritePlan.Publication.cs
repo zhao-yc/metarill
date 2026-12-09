@@ -162,6 +162,7 @@ internal sealed partial class YzpCutoverWritePlan
             }
         }
 
+        CompareRetainedTableSettings();
         CompareRetainedPageSettings();
         return new(plan.YzProjectId, plan.SourceSha256, planSha256, publishedSha256, plan.ConfigMenus.Length,
             issues.OrderBy(issue => issue.Resource, StringComparer.Ordinal).ThenBy(issue => issue.Id, StringComparer.Ordinal)
@@ -240,6 +241,37 @@ internal sealed partial class YzpCutoverWritePlan
                 if (!oldLinks.ContainsKey(id) && Text(row, "parentConfigPageId") is { } parent &&
                     Text(row, "childConfigPageId") is { } child && oldPages.ContainsKey(parent) && oldPages.ContainsKey(child))
                     issues.Add(new("child-page-link", id, "legacy-child-link-added", parent, child));
+        }
+
+        // 字典表也可能只通过关联字段参与读写，不能只核对有菜单或独立授权的页面。
+        void CompareRetainedTableSettings()
+        {
+            foreach (var (id, old) in oldTables)
+            {
+                if (!releasedTables.TryGetValue(id, out var table)) continue;
+                if (table.YzProjectId != plan.YzProjectId)
+                {
+                    Changed("yz_project_id", "legacy-table-binding-changed");
+                    continue;
+                }
+                if (old.TryGetProperty("tableName", out _) && Text(old, "tableName") != table.TableName)
+                    Changed("table_name", "legacy-table-binding-changed");
+                CompareFlag("isRongyu", "is_rongyu", table.IsRongyu);
+                CompareFlag("isView", "is_view", table.IsView);
+                CompareFlag("isFunctionTable", "is_function_table", table.IsFunctionTable);
+
+                void CompareFlag(string key, string column, int publishedValue)
+                {
+                    if (!old.TryGetProperty(key, out var original)) return;
+                    var value = original.ToString();
+                    if (value is not ("0" or "1"))
+                        Changed(column, "legacy-table-setting-invalid");
+                    else if ((value == "1" ? 1 : 0) != publishedValue)
+                        Changed(column, "legacy-table-setting-changed");
+                }
+
+                void Changed(string column, string reason) => issues.Add(new("table", id, reason, Action: column));
+            }
         }
 
         // 单选和多选页可能只有字段引用。保留原归属的发布页必须核对查询和详情规则。

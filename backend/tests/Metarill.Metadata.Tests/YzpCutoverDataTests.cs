@@ -117,6 +117,25 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(supplemental || child, queries.Any(query => query.Table == "yz_role_page_grant"));
     }
 
+    /// <summary>表模式和视图标记成为接管快照字段，保留旧库整数、明确空值及长表 ID。</summary>
+    [Fact]
+    public async Task Table_capture_preserves_storage_and_entity_flags()
+    {
+        var query = YzpCutoverDataCommand.Queries(new(false, false, false)).Single(item => item.Property == "configTables");
+        using var table = new DataTable();
+        foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
+        table.Rows.Add(9007199254740993L, 101L, "dictionary", 102L, (byte)0, true, (short)1);
+        table.Rows.Add(9007199254740995L, 101L, "legacy_entry", 102L, 0, 0, DBNull.Value);
+        await using var reader = table.CreateDataReader();
+        var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
+        Assert.Equal("9007199254740993", rows[0]["id"]);
+        Assert.Equal(0, rows[0]["isFunctionTable"]);
+        Assert.Equal(1, rows[0]["isView"]);
+        Assert.Equal(1, rows[0]["isRongyu"]);
+        Assert.Null(rows[1]["isRongyu"]);
+        Assert.Contains("t.`is_view`, t.`is_rongyu`", query.Sql);
+    }
+
     /// <summary>空串改为 NULL 后，原采集与目标复核看到同一快照，普通业务文本不受影响。</summary>
     [Fact]
     public async Task Platform_reference_capture_keeps_identical_values_across_conversion()

@@ -186,6 +186,44 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
     }
 
+    /// <summary>未分配菜单和页面授权的字典表仍影响关系读写，必须保留原表身份和存储模式。</summary>
+    [Theory]
+    [InlineData("isRongyu", "is_rongyu", "0", "1", "legacy-table-setting-changed")]
+    [InlineData("isRongyu", "is_rongyu", "1", "0", "legacy-table-setting-changed")]
+    [InlineData("isRongyu", "is_rongyu", "null", "1", "legacy-table-setting-invalid")]
+    [InlineData("isRongyu", "is_rongyu", "2", "1", "legacy-table-setting-invalid")]
+    [InlineData("isView", "is_view", "1", "0", "legacy-table-setting-changed")]
+    [InlineData("isView", "is_view", "0", "1", "legacy-table-setting-changed")]
+    [InlineData("isFunctionTable", "is_function_table", "0", "1", "legacy-table-setting-changed")]
+    [InlineData("tableName", "table_name", "\"dictionary\"", "\"changed_dictionary\"", "legacy-table-binding-changed")]
+    [InlineData("yzProjectId", "yz_project_id", "\"101\"", "\"202\"", "legacy-table-binding-changed")]
+    public void Publication_preserves_retained_dictionary_table_settings(string key, string column, string from, string to, string reason)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var original = JsonNode.Parse("""
+            {"id":"118","tableName":"dictionary","configFirstMenuId":"109","yzProjectId":"101","isRongyu":1,"isView":0,"isFunctionTable":0}
+            """)!;
+        var released = original.DeepClone();
+        source["configTables"]!.AsArray().Add(original);
+        published["configTables"]!.AsArray().Add(released);
+        var initialSnapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(initialSnapshot))!;
+        conversion["tableOwners"]!.AsArray().Add(JsonNode.Parse("""{"id":"118","yzAdminTypeId":"102"}"""));
+        Assert.True(CheckPublication(initialSnapshot, Bytes(conversion.ToJsonString()), Bytes(published.ToJsonString())).PublicationAligned);
+
+        original[key] = JsonNode.Parse(from);
+        released[key] = JsonNode.Parse(to);
+        var snapshot = Bytes(source.ToJsonString());
+        conversion["sourceSha256"] = Digest(snapshot);
+        var plan = Bytes(conversion.ToJsonString());
+        var changed = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, changed);
+        Assert.Equal(new PublicationIssue("table", "118", reason, Action: column), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
     /// <summary>原嵌入子页可从父详情打开，发布预检须保留关系、顺序和打开方式。</summary>
     [Theory]
     [InlineData("missing", "not-published", null)]
