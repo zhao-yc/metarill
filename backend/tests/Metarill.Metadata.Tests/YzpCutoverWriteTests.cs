@@ -414,6 +414,43 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>接管保留原详情必填开关，兼容别名及空值，列表专用字段继续按原范围发布。</summary>
+    [Theory]
+    [InlineData("1", "isRequired", "0", true, true)]
+    [InlineData("null", "isRequired", "1", true, true)]
+    [InlineData("0", "isMust", "true", true, true)]
+    [InlineData("1", "isMust", "true", true, false)]
+    [InlineData("null", "isRequired", "0", true, false)]
+    [InlineData("1", "isRequired", "0", false, false)]
+    public void Publication_preserves_retained_detail_field_required(string original, string flag, string value, bool inEdit, bool blocked)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var released = JsonNode.Parse(Published)!;
+        var before = JsonNode.Parse("""{"id":"114","configPageId":"105","configColumnId":"119"}""")!;
+        before["isInEdit"] = inEdit ? 1 : 0;
+        var field = before.DeepClone();
+        before["isMust"] = JsonNode.Parse(original);
+        field[flag] = JsonNode.Parse(value);
+        source["configPageColumns"] = new JsonArray(before);
+        released["configPageColumns"] = new JsonArray(field);
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+
+        if (!blocked)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
+            OriginalParentId: "105", OriginalTargetId: "119", Action: "is_must"), Assert.Single(review.Issues));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
     [Theory]
     [InlineData("same-column-alias", null)]
@@ -423,6 +460,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("same-id-opened-grid", "is_in_grid")]
     [InlineData("same-column-grid-alias", null)]
     [InlineData("same-column-lost-read-only", "is_read_only")]
+    [InlineData("same-column-lost-required", "is_must")]
     [InlineData("same-id-changed-control", "control_kind")]
     [InlineData("same-column-changed-visibility", "visible_condition")]
     [InlineData("list-only-visibility", null)]
@@ -464,6 +502,7 @@ public sealed partial class YzpCutoverWriteTests
             case "same-id-opened-grid": oldField["isInGrid"] = 0; break;
             case "same-column-grid-alias": field.AsObject().Remove("isInGrid"); field["isShow"] = 1; break;
             case "same-column-lost-read-only": field["isReadOnly"] = 0; break;
+            case "same-column-lost-required": oldField["isMust"] = 1; break;
             case "same-id-changed-control": column["controlKind"] = "Text"; break;
             case "same-column-changed-visibility": column["visibleCondition"] = ""; break;
             case "list-only-visibility":
@@ -487,7 +526,7 @@ public sealed partial class YzpCutoverWriteTests
             Read(snapshot, plan, metadata);
             return;
         }
-        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "control_kind" or "visible_condition"
+        Assert.Equal(difference is "is_in_filter" or "is_in_grid" or "is_read_only" or "is_must" or "control_kind" or "visible_condition"
                 ? new PublicationIssue("page-field", "114", "legacy-page-field-rule-changed",
                     OriginalParentId: "105", OriginalTargetId: field["configColumnId"]!.GetValue<string>(), Action: difference)
                 : new PublicationIssue("page-field", "114", "legacy-page-field-binding-changed",
@@ -664,6 +703,7 @@ public sealed partial class YzpCutoverWriteTests
     [InlineData("seed-filter-drift")]
     [InlineData("seed-grid-drift")]
     [InlineData("seed-read-only-drift")]
+    [InlineData("seed-required-drift")]
     [InlineData("seed-options-drift")]
     [InlineData("picker-options-drift")]
     [InlineData("filter-drift")]
@@ -697,6 +737,7 @@ public sealed partial class YzpCutoverWriteTests
             ["isInFilter"] = scenario == "seed-filter-drift" ? 1 : 0,
             ["isInGrid"] = scenario == "seed-grid-drift" ? 1 : 0,
             ["isReadOnly"] = scenario == "seed-read-only-drift" ? 1 : 0,
+            ["isMust"] = scenario == "seed-required-drift" ? 1 : 0,
             ["initValueSha256"] = scenario == "seed-drift" ? digest : null,
             ["controlDetailSha256"] = scenario == "seed-options-drift" ? digest : null,
         };
@@ -711,7 +752,7 @@ public sealed partial class YzpCutoverWriteTests
 
         YzpCutoverMySqlTarget.RestoreFieldSnapshotProjection(live, source.RootElement, [binding], seeds);
         Assert.Equal(scenario is "seed-drift" or "seed-filter-drift" or "seed-grid-drift" or "seed-read-only-drift" or
-            "seed-options-drift" or "existing-seed" ? 2 : 1, fields.Count);
+            "seed-required-drift" or "seed-options-drift" or "existing-seed" ? 2 : 1, fields.Count);
         if (scenario == "picker-options-drift") Assert.Equal(digest, actual["controlDetailSha256"]);
         else Assert.Equal(JsonValueKind.Null, Assert.IsType<JsonElement>(actual["controlDetailSha256"]).ValueKind);
         if (scenario == "unreviewed-binding") Assert.Equal("999", actual["configColumnId"]);

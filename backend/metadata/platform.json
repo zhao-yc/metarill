@@ -25454,7 +25454,7 @@
       "sortNo": 110,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_update",
@@ -25478,7 +25478,7 @@
       "sortNo": 120,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_save",
@@ -25502,7 +25502,7 @@
       "sortNo": 130,
       "isShow": 0,
       "isEdit": 0,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_delete",
@@ -25815,7 +25815,7 @@
       "sortNo": 320,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "read_only_condition",
@@ -26864,7 +26864,7 @@
       "sortNo": 110,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_update",
@@ -26888,7 +26888,7 @@
       "sortNo": 120,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_save",
@@ -26912,7 +26912,7 @@
       "sortNo": 130,
       "isShow": 0,
       "isEdit": 0,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_delete",
@@ -27225,7 +27225,7 @@
       "sortNo": 320,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "read_only_condition",
@@ -28274,7 +28274,7 @@
       "sortNo": 110,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_update",
@@ -28298,7 +28298,7 @@
       "sortNo": 120,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_save",
@@ -28322,7 +28322,7 @@
       "sortNo": 130,
       "isShow": 0,
       "isEdit": 0,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_delete",
@@ -28635,7 +28635,7 @@
       "sortNo": 320,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "read_only_condition",
@@ -29658,7 +29658,7 @@
       "sortNo": 170,
       "isShow": 0,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "save_option",
@@ -30289,7 +30289,7 @@
       "sortNo": 600,
       "isShow": 1,
       "isEdit": 1,
-      "isRequired": 1
+      "isRequired": 0
     },
     {
       "configColumnColumnName": "is_virtual_column",

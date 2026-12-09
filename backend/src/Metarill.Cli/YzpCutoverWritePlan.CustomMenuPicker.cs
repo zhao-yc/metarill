@@ -64,7 +64,7 @@ internal sealed partial class YzpCutoverWritePlan
             directory.Extra.GetValueOrDefault("isAutoPostBackQuery").ToString() != "1" ||
             !SamePickerJson(directory.ControlDetail, CustomDirectoryControl) ||
             !IsEditorField(directoryField, CustomDirectoryColumnId, "config_first_menu_id") ||
-            directoryField!.Extra.GetValueOrDefault("isInFilter").ToString() != "1" ||
+            directoryField!.HasRequiredFlag() || directoryField.Extra.GetValueOrDefault("isInFilter").ToString() != "1" ||
             !SamePickerJson(directoryField!.Extra.GetValueOrDefault("controlDetail").ToString(), CustomDirectoryFieldControl))
             return null;
 
@@ -105,8 +105,8 @@ internal sealed partial class YzpCutoverWritePlan
             new(new("config_page_column", Id(CustomDirectoryFieldId), new()
             {
                 ["config_page_id"] = CustomEditorPageId, ["config_column_id"] = CustomDirectoryColumnId,
-                ["control_detail"] = CustomDirectoryFieldControl, ["is_in_edit"] = 1, ["is_in_grid"] = 1, ["is_in_filter"] = 1,
-            }), new() { ["control_detail"] = "", ["is_in_filter"] = 0 }, ["is_in_filter"]),
+                ["control_detail"] = CustomDirectoryFieldControl, ["is_in_edit"] = 1, ["is_in_grid"] = 1, ["is_in_filter"] = 1, ["is_must"] = 0,
+            }), new() { ["control_detail"] = "", ["is_in_filter"] = 0, ["is_must"] = 1 }, ["is_in_filter", "is_must"]),
             new(new("config_button", Id(CreateCustomMenuButtonId), new()
             {
                 ["config_table_id"] = CustomEditorTableId, ["config_page_id"] = CustomEditorPageId, ["yz_project_id"] = PlatformProjectId,

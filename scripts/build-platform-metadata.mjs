@@ -265,7 +265,9 @@ for(const p of pages){
   const customTextField=p.id===customPageId?customTextFilters.get(c.id):undefined;
   if(customTextField&&old?.id!==customTextField)throw new Error('原自定义页面文本筛选标识不一致。');
   if(c.columnName==='id'&&!customTextField||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
-  const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??1,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:old?.isRequired??old?.isMust??c.isDbNotNull};
+  // 原页面字段缺省必填表示关闭。只有新建页面字段才以物理列的不可空标记初始化。
+  const required=old?(old.isRequired??old.isMust??0):c.isDbNotNull;
+  const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??1,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:required};
   // 审计列仍由平台维护。未配置在原自定义页的系统列不应被默认加进生成列表。
   if(p.id===customPageId&&!old&&standard.some(([name])=>name===c.columnName))field.isShow=0;
   if(customTextField)field.isInFilter=1;

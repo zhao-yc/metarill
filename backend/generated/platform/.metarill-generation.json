@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "ffafd14b62bb4b4ffd7e57f9e3e19e6f34576ba791fff61e42a8bd1ef329da8c",
+  "metadataSha256": "60602ea650feb55e236106e24fae3933ee5cc97112ff81da3eee3b337c441ec3",
   "files": [
     {
       "path": "Controllers/BankAccountPage2096805747772825601Controller.g.cs",
@@ -938,7 +938,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_column-detail-6217715532627968.vue",
-      "sha256": "9198e384b8e658e57b030e632b9874180bae036524eec9a0654e91041f96dc9f"
+      "sha256": "e91b89586c268ff4b605ace50e51c951aab34d4e1405a15b55fe6ff5b205a8ad"
     },
     {
       "path": "frontend/pages/yzp/config_column-list-6217715532627968.vue",
@@ -982,15 +982,15 @@
     },
     {
       "path": "frontend/pages/yzp/config_page-detail-1868973685063311361.vue",
-      "sha256": "b09d783242fb810c7c9e3034087fb6306f9117df89adac4eda78db3850c6e082"
+      "sha256": "2d78014caef0f4e56fe30e51565f99de9748bbc1210ad35f16e9ada2540a286f"
     },
     {
       "path": "frontend/pages/yzp/config_page-detail-1869016706289577986.vue",
-      "sha256": "43eb3af5e043ecc9aa2837ca67ce4f09c04fae5bee76ebb1f569507ca5decf36"
+      "sha256": "3955f7fc3003b5e5f3597375c61c0bf4582feb4a5de3acede4c3f41b8e90e107"
     },
     {
       "path": "frontend/pages/yzp/config_page-detail-6191175925956608.vue",
-      "sha256": "64471fb0226511489bed3e08df301c5f83a211f674dae059b72999f4f41ae4fa"
+      "sha256": "f3abcd273431c8a57089942c3039b0d752c53346a8765ecb2303400e83f70f04"
     },
     {
       "path": "frontend/pages/yzp/config_page-list-1868973685063311361.vue",

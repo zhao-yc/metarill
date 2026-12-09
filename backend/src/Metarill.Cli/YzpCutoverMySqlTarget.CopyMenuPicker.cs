@@ -105,6 +105,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Restore(row, before, expected, "isInEdit", "is_in_edit");
             Restore(row, before, expected, "isInGrid", "is_in_grid");
             Restore(row, before, expected, "isInFilter", "is_in_filter");
+            Restore(row, before, expected, "isMust", "is_must");
             Restore(row, before, expected, "defaultValueSha256", "default_value", YzpCutoverDataCommand.ButtonSettingDigest);
             Restore(row, before, expected, "controlDetailSha256", "control_detail", YzpCutoverDataCommand.PageFieldValueDigest);
         }
@@ -131,6 +132,7 @@ internal sealed partial class YzpCutoverMySqlTarget
             Enabled(row.GetValueOrDefault("isInGrid")) == Enabled(seed.Values.GetValueOrDefault("is_in_grid")) &&
             Enabled(row.GetValueOrDefault("isInFilter")) == Enabled(seed.Values.GetValueOrDefault("is_in_filter")) &&
             Enabled(row.GetValueOrDefault("isReadOnly")) == Enabled(seed.Values.GetValueOrDefault("is_read_only")) &&
+            Enabled(row.GetValueOrDefault("isMust")) == Enabled(seed.Values.GetValueOrDefault("is_must")) &&
             Enabled(row.GetValueOrDefault("isAutoSaveAfterChange")) == Enabled(seed.Values.GetValueOrDefault("is_auto_save_after_change"));
 
         static bool Enabled(object? value) => value is true || StringValue(value) == "1";

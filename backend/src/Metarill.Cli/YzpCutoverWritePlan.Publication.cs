@@ -510,6 +510,7 @@ internal sealed partial class YzpCutoverWritePlan
                         CompareFilter();
                         CompareGrid();
                         CompareDetailReadOnly();
+                        CompareDetailRequired();
                         CompareDetailColumnSettings();
                         CompareConstantOptions();
                         continue;
@@ -527,6 +528,7 @@ internal sealed partial class YzpCutoverWritePlan
                 CompareGrid();
                 CompareDetailDefault();
                 CompareDetailReadOnly();
+                CompareDetailRequired();
                 CompareDetailColumnSettings();
                 CompareConstantOptions();
                 if (old.TryGetProperty("detailGroupKey", out _) &&
@@ -585,6 +587,20 @@ internal sealed partial class YzpCutoverWritePlan
                     var originalWritable = LegacyPageActionValue(old, "isReadOnly") != 1;
                     if (originalWritable != field.IsWritableInEdit())
                         Changed("is_read_only");
+                }
+
+                // 原详情的必填是页面字段设置，物理列不可空不代表原页面开启了必填。
+                void CompareDetailRequired()
+                {
+                    if (!old.TryGetProperty("isMust", out _) || !RetainsDetailField()) return;
+                    var original = LegacyPageActionValue(old, "isMust") == 1;
+                    var required = field.HasRequiredFlag();
+                    // 已审核的目录选择器绑定按新菜单模型保存可选目录，沿用发布配置。
+                    var optionalDirectory = customPicker is not null && original && !required &&
+                        page.Id == CustomEditorPageId && field.Id == CustomDirectoryFieldId &&
+                        oldColumnId == CustomDirectoryColumnId && field.ConfigColumnId == CustomDirectoryColumnId;
+                    if (original != required && !optionalDirectory)
+                        Changed("is_must");
                 }
 
                 // 显隐条件来自原表列，也决定当前字段是否参与条件必填。

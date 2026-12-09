@@ -33,6 +33,30 @@ public sealed partial class SecurityIndexSeedIdentityTests
         Assert.Equal(prior,inserts);Assert.Equal(before,JsonSerializer.Serialize(provider.Rows));Assert.All(provider.Commands,sql=>Assert.StartsWith("SELECT",sql,StringComparison.Ordinal));
     }
 
+    /// <summary>保留原项目名称必填和原列页复选项的可选设置，独立校验物理列约束。</summary>
+    [Theory]
+    [InlineData("1670726648090251266", "is_auto_post_back_query", false, 1)]
+    [InlineData("1669255966219190273", "name", true, 0)]
+    public async Task Legacy_page_field_required_seed_does_not_inherit_database_nullability(
+        string id, string columnName, bool required, int databaseNotNull)
+    {
+        var (registry, _) = Load();
+        var catalog = registry.Platform;
+        var field = catalog.ConfigPageColumns.Single(row => row.Id == id);
+        var column = catalog.ConfigColumns.Single(row => row.Id == field.ConfigColumnId);
+        Assert.Equal(columnName, column.ColumnName);
+        Assert.Equal(databaseNotNull, column.IsDbNotNull);
+        Assert.Equal(required, field.HasRequiredFlag());
+
+        var provider = new MemoryProvider();
+        using var session = Session(provider);
+        var repository = new MetadataRepository(new SqlRowStore(session, catalog), registry);
+        await repository.SeedAsync(catalog);
+        var persisted = Assert.Single(provider.Rows["config_page_column"], row => row["id"] is long fieldId &&
+            fieldId.ToString(CultureInfo.InvariantCulture) == id);
+        Assert.Equal(required ? 1 : 0, Assert.IsType<int>(persisted["is_must"]));
+    }
+
     /// <summary>既有编辑与墓碑不能因初始化再运行被覆盖或复活。</summary>
     [Fact]
     public async Task Full_seed_keeps_existing_edited_and_deleted_metadata()

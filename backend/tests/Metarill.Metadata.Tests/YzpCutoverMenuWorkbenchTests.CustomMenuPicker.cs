@@ -14,6 +14,11 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
     public async Task Custom_editor_installs_admin_options_and_keeps_the_original_directory_and_button()
     {
         var (source, conversion, published) = CustomPickerFixture();
+        source["configPageColumns"] = new JsonArray(new JsonObject
+        {
+            ["id"] = CustomDirectoryFieldId, ["configPageId"] = CustomEditorPageId,
+            ["configColumnId"] = CustomDirectoryColumnId, ["isInEdit"] = 1, ["isMust"] = 1
+        });
         var snapshot = Bytes(source);
         var compiled = PlanBytes(conversion, snapshot);
         var publication = CheckPublication(snapshot, compiled, Bytes(published));
@@ -37,6 +42,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
         var field = Assert.Single(review.Changes.CustomPickerRebindings, row => row.Id == CustomDirectoryFieldId);
         Assert.Equal("""{"optionDetailField":"yz_admin_type_id"}""", field.To["control_detail"]);
         Assert.Equal(1, field.To["is_in_filter"]);
+        Assert.Equal(0, field.To["is_must"]);
         foreach (var (id, _, _, _) in CustomTextFilters)
         {
             var filter = Assert.Single(review.Changes.CustomPickerRebindings, row => row.Id == id);
@@ -45,6 +51,7 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
 
         await ApplyAsync(plan, Database, target, ReviewDigest(review), default);
         Assert.Equal(Root, target.Rows[("config_custom_page", Id(ExampleCustomPage))]["config_first_menu_id"]);
+        Assert.Equal(0, target.Rows[("config_page_column", Id(CustomDirectoryFieldId))]["is_must"]);
         Assert.Equal(20, target.Rows[("config_column", Id(CustomDirectoryColumnId))]["sort_no"]);
         Assert.Equal("/admin/custom/config_custom_page/create_menu", target.Rows[("config_button", 2122980145554919424L)]["sql"]);
         Assert.True((await PreviewAsync(plan, Database, target, default)).Changes.Empty);
@@ -90,10 +97,13 @@ public sealed partial class YzpCutoverMenuWorkbenchTests
     [InlineData("route")]
     [InlineData("option")]
     [InlineData("directory")]
+    [InlineData("required")]
     public void Publication_detects_changed_custom_directory_scope_and_button(string scenario)
     {
         var (source, conversion, published) = CustomPickerFixture();
         if (scenario == "route") published["configButtons"]![0]!["sql"] = "/admin/custom/other";
+        if (scenario == "required")
+            published["configPageColumns"]!.AsArray().Single(row => row!["id"]!.ToString() == CustomDirectoryFieldId)!["isRequired"] = 1;
         if (scenario == "option")
             published["configColumns"]!.AsArray().Single(row => row!["id"]!.ToString() == CustomDirectoryColumnId)!["controlDetail"] =
                 """{"table":"config_menu","nameField":"name"}""";
