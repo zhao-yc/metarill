@@ -30,10 +30,8 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver, ILogger
     private FileLibraryService Files => resolver.RequireCurrent();
     /// <summary>沿原字段访问级别及真实读取权浏览，搜索按原规则跨目录。</summary>
     [HttpPost("list")]
-    public async Task<R<object>> List(FileListRequest request,CancellationToken token)
-    {
-        return R<object>.Success(await Files.ListAccessibleAsync(request.ConfigColumnId,request.Keyword,Id(request.FolderId),token));
-    }
+    public Task<R<object>> List(FileListRequest request,CancellationToken token) => ReadReceiptAsync(async () =>
+        R<object>.Success(await Files.ListAccessibleAsync(request.ConfigColumnId,request.Keyword,Id(request.FolderId),token)), token);
     [HttpPost("upload-plan")]
     public Task<R<FileUploadPlan>> Plan(FilePlanRequest request,CancellationToken token) => WriteReceiptAsync(async () =>
         R<FileUploadPlan>.Success(await Files.PlanUploadAsync(new FileUploadRequest(request.OriginalName,request.MimeType,
@@ -55,7 +53,7 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver, ILogger
         R<FileDescriptor>.Success(await Files.CompleteAsync(request.FileId,token)), token);
     /// <summary>原文件库整批解析，先确定登录项目，再按请求顺序逐个核对文件读取权。</summary>
     [HttpPost("resolve")]
-    public async Task<R<object>> Resolve(ResolveFilesRequest request,CancellationToken token)
+    public Task<R<object>> Resolve(ResolveFilesRequest request,CancellationToken token) => ReadReceiptAsync(async () =>
     {
         var files = Files;
         var fileIds = request.FileIds ?? [];
@@ -66,7 +64,7 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver, ILogger
             result.Add(await files.ResolveAsync(id, request.PageId, Id(request.RecordId), token));
         }
         return R<object>.Success(result);
-    }
+    }, token);
     /// <summary>恢复原引用同步地址。只同步已保存记录的文件字段和当前项目引用。</summary>
     [HttpPost("sync-refs")]
     public Task<R<string>> SyncReferences(FileReferenceSyncRequest request, CancellationToken token) => WriteReceiptAsync(async () =>
@@ -198,7 +196,11 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver, ILogger
         return R<object>.Success("移动成功");
     }, token);
 
-    [HttpPost("folders/list")]public async Task<R<object>> Folders([FromBody(EmptyBodyBehavior=Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] FolderListRequest? request,CancellationToken token)=>R<object>.Success(await Files.ListFolderTreeAsync(request?.ConfigColumnId,token));
+    /// <summary>读取完整目录和计数后一次返回，保留可省略的原请求体。</summary>
+    [HttpPost("folders/list")]
+    public Task<R<object>> Folders([FromBody(EmptyBodyBehavior=Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)]
+        FolderListRequest? request,CancellationToken token) => ReadReceiptAsync(async () =>
+        R<object>.Success(await Files.ListFolderTreeAsync(request?.ConfigColumnId,token)), token);
 
     [HttpPost("folders")]
     public Task<R<FileFolder>> CreateFolder(CreateFolderRequest request,CancellationToken token) => WriteReceiptAsync(async () =>
@@ -218,6 +220,17 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver, ILogger
         await Files.DeleteFolderAsync(id,token);
         return R<string>.Success("删除成功");
     }, token);
+
+    /// <summary>原文件库读取失败时返回整批重试提示，取消及业务错误沿宿主处理。</summary>
+    private async Task<R<object>> ReadReceiptAsync(Func<Task<R<object>>> read, CancellationToken token)
+    {
+        try { return await read(); }
+        catch (DbException error) when (!token.IsCancellationRequested)
+        {
+            logger?.LogError(error, "文件库读取失败，追踪标识 {TraceId}", ControllerContext.HttpContext?.TraceIdentifier);
+            return R<object>.Error(FileLibraryService.OperationFailureMessage);
+        }
+    }
 
     /// <summary>已确认在提交前回滚的数据库失败沿用原重试回执，异常详情只写宿主日志。</summary>
     private async Task<R<T>> WriteReceiptAsync<T>(Func<Task<R<T>>> write, CancellationToken token,

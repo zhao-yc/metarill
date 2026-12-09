@@ -49,6 +49,8 @@ public sealed class ApplicationPackagerTests : IAsyncLifetime
         Assert.Equal("[" + sourceVersion + "]", packageVersion);
         Assert.True(File.Exists(Path.Combine(output, "src/Metarill.Files/FileObjectStorage.cs")));
         Assert.True(File.Exists(Path.Combine(output, "src/Metarill.Files/FileObjectStorage.Direct.cs")));
+        Assert.Equal(File.ReadAllText(Path.Combine(source, "backend/src/Metarill.Files/FileLibraryController.cs")).Replace("\r\n", "\n"),
+            File.ReadAllText(Path.Combine(output, "src/Metarill.Files/FileLibraryController.cs")));
         Assert.Equal(File.ReadAllText(Path.Combine(source,"backend/src/Metarill.Core/Metadata/DetailLayoutConfiguration.cs")).Replace("\r\n","\n"),
             File.ReadAllText(Path.Combine(output,"src/Metarill.Core/Metadata/DetailLayoutConfiguration.cs")));
         var notice = File.ReadAllText(Path.Combine(output, "src/Metarill.Files/licenses/THIRD-PARTY-NOTICES.txt"));

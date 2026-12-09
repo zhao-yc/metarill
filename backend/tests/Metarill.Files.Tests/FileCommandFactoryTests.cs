@@ -572,6 +572,92 @@ public sealed class FileCommandFactoryTests
         }
     }
 
+    /// <summary>原文件浏览入口遇到读取故障整批返回重试提示，恢复后的同一请求仍走原查询。</summary>
+    [Theory]
+    [InlineData("list", 1, 1)]
+    [InlineData("folders", 2, 1)]
+    [InlineData("resolve", 2, 2)]
+    public async Task Original_file_browsing_returns_retry_when_database_read_fails(string action, int readsPerCall, int resultCount)
+    {
+        var catalog = new MetadataCatalog
+        {
+            YzProjectId = "1",
+            ConfigTables = [new() { Id = "10", TableName = "attachment_form" }],
+            ConfigColumns =
+            [
+                new() { Id = "11", ConfigTableId = "10", ColumnName = "id", LogicalType = "int64" },
+                new() { Id = "14", ConfigTableId = "10", ColumnName = "attachments", LogicalType = "string",
+                    ControlKind = "FileLibrary", ControlDetail = """{"accessMode":"PUBLIC"}""" }
+            ]
+        };
+        var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var metadata = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(source), JsonDefaults.Options)!;
+        var error = new FileWriteDbException("合成驱动错误，包含内部查询详情");
+        var reads = 0;
+        var fail = true;
+        var cancelOnFailure = false;
+        using var canceled = new CancellationTokenSource();
+        var provider = new Provider { Read = Read };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var authorization = new Authorization();
+        var registry = new FileMetadataContext([catalog]);
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, metadata)),
+            registry, new SnowflakeIdGenerator(29), authorization, new FileLibraryOptions());
+        var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, registry, authorization));
+        var failed = await Invoke(default);
+        Assert.Equal(500, failed.Code);
+        Assert.Equal("文件操作失败，请稍后重试", failed.Msg);
+        Assert.Null(failed.Data);
+        Assert.Equal(readsPerCall, reads);
+        fail = false;
+        var retried = await Invoke(default);
+        Assert.Equal(200, retried.Code);
+        Assert.Equal(resultCount, JsonSerializer.SerializeToElement(retried.Data, JsonDefaults.Options).GetArrayLength());
+        Assert.Equal(2 * readsPerCall, reads);
+
+        fail = true;
+        reads = 0;
+        cancelOnFailure = true;
+        Assert.Same(error, await Assert.ThrowsAsync<FileWriteDbException>(() => Invoke(canceled.Token)));
+
+        Task<R<object>> Invoke(CancellationToken token) => action switch
+        {
+            "list" => controller.List(new("14", null, "42"), token),
+            "folders" => controller.Folders(new("14"), token),
+            "resolve" => controller.Resolve(new(["51", "52"]), token),
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
+
+        DbDataReader Read(DbCommand command)
+        {
+            Assert.Null(command.Transaction);
+            if (++reads == readsPerCall && fail)
+            {
+                if (cancelOnFailure) canceled.Cancel();
+                throw error;
+            }
+            var rows = new DataTable();
+            rows.Columns.Add("id", typeof(long));
+            rows.Columns.Add("yz_project_id", typeof(long));
+            rows.Columns.Add("name", typeof(string));
+            if (command.CommandText.Contains("FROM `yz_file_library_folder`", StringComparison.Ordinal))
+            {
+                rows.Columns.Add("parent_folder_id", typeof(long));
+                rows.Rows.Add(42L, 1L, "项目资料", DBNull.Value);
+                return rows.CreateDataReader();
+            }
+            rows.Columns.Add("content_type", typeof(string));
+            rows.Columns.Add("size", typeof(long));
+            rows.Columns.Add("access_mode", typeof(string));
+            rows.Columns.Add("status", typeof(string));
+            rows.Columns.Add("owner_id", typeof(long));
+            rows.Columns.Add("folder_id", typeof(long));
+            var id = command.Parameters.Contains("p0") ? (long)command.Parameters["p0"].Value! : 51L;
+            rows.Rows.Add(id, 1L, "原文件.png", "image/png", 16L, "PUBLIC", "ready", 2L, 42L);
+            return rows.CreateDataReader();
+        }
+    }
+
     /// <summary>原组件整批解析文件，保留请求顺序和重复项，到最后一条仍核对文件真实归属。</summary>
     [Theory]
     [InlineData("missing")]
