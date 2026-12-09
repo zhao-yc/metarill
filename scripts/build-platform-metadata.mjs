@@ -144,8 +144,9 @@ Object.assign(customRoot,{columnType:'bigint',sortNo:90,controlKind:'List',joinT
 const customAdminField=oldPageColumns.find(field=>field.configPageId===customPageId&&field.configColumnId===customPageAdmin.id);
 if(customAdminField)customAdminField.isAutoPostBack=1;
 else oldPageColumns.push({configPageId:customPageId,configColumnId:customPageAdmin.id,isAutoPostBack:1});
+// 页内顺序沿用原版。菜单在隐藏主键（10）与名称（20）之间，表列定义仍使用单表菜单引用。
 oldPageColumns.push({id:customMenuFieldId,configPageId:customPageId,configColumnId:customMenuColumnId,
- controlDetail:JSON.stringify({optionDetailField:'yz_admin_type_id'}),sortNo:91,isInEdit:1,isInGrid:1,isInFilter:1});
+ controlDetail:JSON.stringify({optionDetailField:'yz_admin_type_id'}),sortNo:15,isInEdit:1,isInGrid:1,isInFilter:1});
 // 旧一级菜单选择页继续采用原单选列表模板，数据来自合并后同项目的一级目录。
 const copyMenuPage=input.configPages.find(p=>p.id===copyTableMenuPageId);
 const copyMenuField=columns.find(c=>c.id===copyTableMenuFieldId&&c.configTableId===copyTableId);
@@ -265,6 +266,8 @@ for(const p of pages){
   if(customTextField&&old?.id!==customTextField)throw new Error('原自定义页面文本筛选标识不一致。');
   if(c.columnName==='id'&&!customTextField||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
   const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??1,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:old?.isRequired??old?.isMust??c.isDbNotNull};
+  // 审计列仍由平台维护。未配置在原自定义页的系统列不应被默认加进生成列表。
+  if(p.id===customPageId&&!old&&standard.some(([name])=>name===c.columnName))field.isShow=0;
   if(customTextField)field.isInFilter=1;
   if(c.id===copyTableMenuFieldId)delete field.controlDetail;
   if(managerCredential)restoredManagerFields.push(field);else if(adminPassword)restoredAdminFields.push(field);else pageColumns.push(field);

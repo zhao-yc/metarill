@@ -363,6 +363,7 @@
     "2062361618137833473": {
       "route": "/admin/auto/config_custom_page/2062361618137833473",
       "createFields": [
+        "configFirstMenuId",
         "name",
         "pagePath",
         "navigationStyle",
@@ -370,7 +371,6 @@
         "isShowLeft",
         "isShowTop",
         "sortNo",
-        "configFirstMenuId",
         "isQuery",
         "isNew",
         "isUpdate",
@@ -380,6 +380,7 @@
       ],
       "updateFields": [
         "id",
+        "configFirstMenuId",
         "name",
         "pagePath",
         "navigationStyle",
@@ -387,7 +388,6 @@
         "isShowLeft",
         "isShowTop",
         "sortNo",
-        "configFirstMenuId",
         "isQuery",
         "isNew",
         "isUpdate",

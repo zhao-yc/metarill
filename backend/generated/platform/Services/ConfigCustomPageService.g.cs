@@ -206,7 +206,7 @@ public partial class ConfigCustomPageService
         var query = Query2062361618137833473(request, actor);
         var total = await query.CountAsync(cancellationToken);
         var ordered = Order2062361618137833473(query, request);
-        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigCustomPage { Id = entity.Id, Name = entity.Name, PagePath = entity.PagePath, NavigationStyle = entity.NavigationStyle, EnablePullDownRefresh = entity.EnablePullDownRefresh, IsShowLeft = entity.IsShowLeft, IsShowTop = entity.IsShowTop, SortNo = entity.SortNo, ConfigFirstMenuId = entity.ConfigFirstMenuId, InsertTime = entity.InsertTime, UpdateTime = entity.UpdateTime, InsertManagerId = entity.InsertManagerId, UpdateManagerId = entity.UpdateManagerId, InsertUserName = entity.InsertUserName, UpdateUserName = entity.UpdateUserName, InsertManagerRealName = entity.InsertManagerRealName, UpdateManagerRealName = entity.UpdateManagerRealName, YzAdminTypeId = entity.YzAdminTypeId, IsQuery = entity.IsQuery, IsNew = entity.IsNew, IsUpdate = entity.IsUpdate, IsDelete = entity.IsDelete, IsExport = entity.IsExport }, cancellationToken);
+        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigCustomPage { Id = entity.Id, Name = entity.Name, PagePath = entity.PagePath, NavigationStyle = entity.NavigationStyle, EnablePullDownRefresh = entity.EnablePullDownRefresh, IsShowLeft = entity.IsShowLeft, IsShowTop = entity.IsShowTop, SortNo = entity.SortNo, ConfigFirstMenuId = entity.ConfigFirstMenuId, YzAdminTypeId = entity.YzAdminTypeId, IsQuery = entity.IsQuery, IsNew = entity.IsNew, IsUpdate = entity.IsUpdate, IsDelete = entity.IsDelete, IsExport = entity.IsExport }, cancellationToken);
         return new(await ProjectMenuDirectoryNamesAsync(await ProjectRoleAdminNames2062361618137833473Async(entities, actor, "list", cancellationToken), actor, cancellationToken), total, unpaged ? 0 : (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
     }
     /// <summary>数量查询复用相同的数据范围和筛选白名单。</summary>
@@ -215,7 +215,7 @@ public partial class ConfigCustomPageService
     public async Task<ConfigCustomPagePage2062361618137833473Vo?> Detail2062361618137833473Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
     {
 
-        var entity = await Scope2062361618137833473(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigCustomPage { Id = entity.Id, Name = entity.Name, PagePath = entity.PagePath, NavigationStyle = entity.NavigationStyle, EnablePullDownRefresh = entity.EnablePullDownRefresh, IsShowLeft = entity.IsShowLeft, IsShowTop = entity.IsShowTop, SortNo = entity.SortNo, ConfigFirstMenuId = entity.ConfigFirstMenuId, InsertTime = entity.InsertTime, UpdateTime = entity.UpdateTime, InsertManagerId = entity.InsertManagerId, UpdateManagerId = entity.UpdateManagerId, InsertUserName = entity.InsertUserName, UpdateUserName = entity.UpdateUserName, InsertManagerRealName = entity.InsertManagerRealName, UpdateManagerRealName = entity.UpdateManagerRealName, YzAdminTypeId = entity.YzAdminTypeId, IsQuery = entity.IsQuery, IsNew = entity.IsNew, IsUpdate = entity.IsUpdate, IsDelete = entity.IsDelete, IsExport = entity.IsExport }, cancellationToken);
+        var entity = await Scope2062361618137833473(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigCustomPage { Id = entity.Id, Name = entity.Name, PagePath = entity.PagePath, NavigationStyle = entity.NavigationStyle, EnablePullDownRefresh = entity.EnablePullDownRefresh, IsShowLeft = entity.IsShowLeft, IsShowTop = entity.IsShowTop, SortNo = entity.SortNo, ConfigFirstMenuId = entity.ConfigFirstMenuId, YzAdminTypeId = entity.YzAdminTypeId, IsQuery = entity.IsQuery, IsNew = entity.IsNew, IsUpdate = entity.IsUpdate, IsDelete = entity.IsDelete, IsExport = entity.IsExport }, cancellationToken);
         return entity is null ? null : (await ProjectMenuDirectoryNamesAsync([(await ProjectRoleAdminNames2062361618137833473Async([entity], actor, "detail", cancellationToken))[0]], actor, cancellationToken))[0];
     }
     /// <summary>只供固定业务动作读取实际实体，不暴露HTTP查询/锁定开关。</summary>
@@ -467,6 +467,7 @@ public partial class ConfigCustomPageService
         await ValidateParents2062361618137833473Async(parentId, actor, cancellationToken);
         var entity = new global::Metarill.Platform.Generated.Entities.ConfigCustomPage { Id = ids.NextId() };
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.ConfigFirstMenuId.IsSpecified) { entity.ConfigFirstMenuId = request.ConfigFirstMenuId.Value; submitted.Add("config_first_menu_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.PagePath.IsSpecified) { entity.PagePath = request.PagePath.Value; submitted.Add("page_path"); }
         if (request.NavigationStyle.IsSpecified) { entity.NavigationStyle = request.NavigationStyle.Value; submitted.Add("navigation_style"); }
@@ -474,7 +475,6 @@ public partial class ConfigCustomPageService
         if (request.IsShowLeft.IsSpecified) { entity.IsShowLeft = request.IsShowLeft.Value; submitted.Add("is_show_left"); }
         if (request.IsShowTop.IsSpecified) { entity.IsShowTop = request.IsShowTop.Value; submitted.Add("is_show_top"); }
         if (request.SortNo.IsSpecified) { entity.SortNo = request.SortNo.Value; submitted.Add("sort_no"); }
-        if (request.ConfigFirstMenuId.IsSpecified) { entity.ConfigFirstMenuId = request.ConfigFirstMenuId.Value; submitted.Add("config_first_menu_id"); }
         if (request.IsQuery.IsSpecified) { entity.IsQuery = request.IsQuery.Value; submitted.Add("is_query"); }
         else entity.IsQuery = JsonSerializer.Deserialize<int?>("0", JsonOptions);
         if (request.IsNew.IsSpecified) { entity.IsNew = request.IsNew.Value; submitted.Add("is_new"); }
@@ -537,6 +537,7 @@ public partial class ConfigCustomPageService
         // 未登记字段不会持久化，校验不能使用与最终数据库记录不同的手写值。
         var originalCandidateValues = new { entity.ConfigFirstMenuId, entity.YzAdminTypeId };
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.ConfigFirstMenuId.IsSpecified) { entity.ConfigFirstMenuId = request.ConfigFirstMenuId.Value; submitted.Add("config_first_menu_id"); }
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.PagePath.IsSpecified) { entity.PagePath = request.PagePath.Value; submitted.Add("page_path"); }
         if (request.NavigationStyle.IsSpecified) { entity.NavigationStyle = request.NavigationStyle.Value; submitted.Add("navigation_style"); }
@@ -544,7 +545,6 @@ public partial class ConfigCustomPageService
         if (request.IsShowLeft.IsSpecified) { entity.IsShowLeft = request.IsShowLeft.Value; submitted.Add("is_show_left"); }
         if (request.IsShowTop.IsSpecified) { entity.IsShowTop = request.IsShowTop.Value; submitted.Add("is_show_top"); }
         if (request.SortNo.IsSpecified) { entity.SortNo = request.SortNo.Value; submitted.Add("sort_no"); }
-        if (request.ConfigFirstMenuId.IsSpecified) { entity.ConfigFirstMenuId = request.ConfigFirstMenuId.Value; submitted.Add("config_first_menu_id"); }
         if (request.IsQuery.IsSpecified) { entity.IsQuery = request.IsQuery.Value; submitted.Add("is_query"); }
         if (request.IsNew.IsSpecified) { entity.IsNew = request.IsNew.Value; submitted.Add("is_new"); }
         if (request.IsUpdate.IsSpecified) { entity.IsUpdate = request.IsUpdate.Value; submitted.Add("is_update"); }

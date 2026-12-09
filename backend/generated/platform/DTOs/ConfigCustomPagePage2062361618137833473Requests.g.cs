@@ -7,6 +7,8 @@ namespace Metarill.Platform.Generated.DTOs;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed partial class ConfigCustomPagePage2062361618137833473CreateRequest
 {
+    [JsonPropertyName("configFirstMenuId")]
+    public Optional<long?> ConfigFirstMenuId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("pagePath")]
@@ -21,8 +23,6 @@ public sealed partial class ConfigCustomPagePage2062361618137833473CreateRequest
     public Optional<int?> IsShowTop { get; set; }
     [JsonPropertyName("sortNo")]
     public Optional<int?> SortNo { get; set; }
-    [JsonPropertyName("configFirstMenuId")]
-    public Optional<long?> ConfigFirstMenuId { get; set; }
     [JsonPropertyName("isQuery")]
     public Optional<int?> IsQuery { get; set; }
     [JsonPropertyName("isNew")]
@@ -40,6 +40,8 @@ public sealed partial class ConfigCustomPagePage2062361618137833473CreateRequest
 public sealed partial class ConfigCustomPagePage2062361618137833473UpdateRequest
 {
     public long Id { get; set; }
+    [JsonPropertyName("configFirstMenuId")]
+    public Optional<long?> ConfigFirstMenuId { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
     [JsonPropertyName("pagePath")]
@@ -54,8 +56,6 @@ public sealed partial class ConfigCustomPagePage2062361618137833473UpdateRequest
     public Optional<int?> IsShowTop { get; set; }
     [JsonPropertyName("sortNo")]
     public Optional<int?> SortNo { get; set; }
-    [JsonPropertyName("configFirstMenuId")]
-    public Optional<long?> ConfigFirstMenuId { get; set; }
     [JsonPropertyName("isQuery")]
     public Optional<int?> IsQuery { get; set; }
     [JsonPropertyName("isNew")]

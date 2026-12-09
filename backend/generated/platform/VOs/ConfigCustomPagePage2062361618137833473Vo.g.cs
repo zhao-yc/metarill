@@ -7,6 +7,8 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
 {
     [JsonPropertyName("id")]
     public long Id { get; init; }
+    [JsonPropertyName("configFirstMenuId")]
+    public long? ConfigFirstMenuId { get; init; }
     [JsonPropertyName("name")]
     public string? Name { get; init; }
     [JsonPropertyName("pagePath")]
@@ -19,36 +21,18 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
     public int? IsShowLeft { get; init; }
     [JsonPropertyName("isShowTop")]
     public int? IsShowTop { get; init; }
-    [JsonPropertyName("insertTime")]
-    public DateTime? InsertTime { get; init; }
     [JsonPropertyName("sortNo")]
     public int? SortNo { get; init; }
-    [JsonPropertyName("configFirstMenuId")]
-    public long? ConfigFirstMenuId { get; init; }
     [JsonPropertyName("isQuery")]
     public int? IsQuery { get; init; }
-    [JsonPropertyName("updateTime")]
-    public DateTime? UpdateTime { get; init; }
-    [JsonPropertyName("insertManagerId")]
-    public long? InsertManagerId { get; init; }
     [JsonPropertyName("isNew")]
     public int? IsNew { get; init; }
     [JsonPropertyName("isUpdate")]
     public int? IsUpdate { get; init; }
-    [JsonPropertyName("updateManagerId")]
-    public long? UpdateManagerId { get; init; }
-    [JsonPropertyName("insertUserName")]
-    public string? InsertUserName { get; init; }
     [JsonPropertyName("isDelete")]
     public int? IsDelete { get; init; }
     [JsonPropertyName("isExport")]
     public int? IsExport { get; init; }
-    [JsonPropertyName("updateUserName")]
-    public string? UpdateUserName { get; init; }
-    [JsonPropertyName("insertManagerRealName")]
-    public string? InsertManagerRealName { get; init; }
-    [JsonPropertyName("updateManagerRealName")]
-    public string? UpdateManagerRealName { get; init; }
     [JsonPropertyName("yzAdminTypeId")]
     public long? YzAdminTypeId { get; init; }
     [JsonPropertyName("configFirstMenuName")] public string? ConfigFirstMenuName { get; set; }
@@ -58,27 +42,19 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
     public static ConfigCustomPagePage2062361618137833473Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity,string? roleAdminName) => new()
     {
         Id = entity.Id,
+        ConfigFirstMenuId = entity.ConfigFirstMenuId,
         Name = entity.Name,
         PagePath = entity.PagePath,
         NavigationStyle = entity.NavigationStyle,
         EnablePullDownRefresh = entity.EnablePullDownRefresh,
         IsShowLeft = entity.IsShowLeft,
         IsShowTop = entity.IsShowTop,
-        InsertTime = entity.InsertTime,
         SortNo = entity.SortNo,
-        ConfigFirstMenuId = entity.ConfigFirstMenuId,
         IsQuery = entity.IsQuery,
-        UpdateTime = entity.UpdateTime,
-        InsertManagerId = entity.InsertManagerId,
         IsNew = entity.IsNew,
         IsUpdate = entity.IsUpdate,
-        UpdateManagerId = entity.UpdateManagerId,
-        InsertUserName = entity.InsertUserName,
         IsDelete = entity.IsDelete,
         IsExport = entity.IsExport,
-        UpdateUserName = entity.UpdateUserName,
-        InsertManagerRealName = entity.InsertManagerRealName,
-        UpdateManagerRealName = entity.UpdateManagerRealName,
         YzAdminTypeId = entity.YzAdminTypeId,
         YzAdminTypeName = roleAdminName,
     };

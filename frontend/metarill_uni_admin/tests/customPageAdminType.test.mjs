@@ -111,6 +111,21 @@ test('PC与移动列表都展示后台名称并复用原一级菜单筛选控件
  }
 })
 
+test('桌面列、移动卡片及详情沿用原一级菜单和页面信息顺序',async()=>{
+ const generatedDetail=await readFile(new URL('../../../backend/generated/platform/frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue',import.meta.url),'utf8')
+ const listFields=['一级菜单','页面名称','页面路径','显示左侧','显示顶部','排序号']
+ const addedFields=['查看','新建','修改','删除','导出','所属后台']
+ for(const current of [list,generatedList]){
+  assert.deepEqual([...current.matchAll(/<uni-th\b[^>]*>([^<]+)<\/uni-th>/g)].map(match=>match[1]),['操作',...listFields,...addedFields])
+  assert.deepEqual([...current.matchAll(/<view class='row-item'><text>([^<]+)<\/text>/g)].map(match=>match[1]),[...listFields,...addedFields])
+  assert.match(current,/<uni-td><text>\{\{\$yzp.relationDisplayText\(item.configFirstMenuName\)\}\}<\/text><\/uni-td>\s*<uni-td><text[^>]*>\{\{item.name\}\}/)
+ }
+ for(const current of [detail,generatedDetail]){
+  const fields=[...current.matchAll(/<uni-forms-item label='[^']+' name='([^']+)'/g)].map(match=>match[1])
+  assert.deepEqual(fields.slice(0,7),['configFirstMenuId','name','pagePath','navigationStyle','enablePullDownRefresh','isShowLeft','isShowTop'])
+ }
+})
+
 test('导航样式和下拉刷新沿用原详情控件，不出现在桌面和移动列表',()=>{
  for (const currentList of [list, generatedList]) {
   assert.doesNotMatch(currentList,/item\.(navigationStyle|enablePullDownRefresh)|<text>(导航样式|下拉刷新)<\/text>|<uni-th[^>]*>(导航样式|下拉刷新)<\/uni-th>/)

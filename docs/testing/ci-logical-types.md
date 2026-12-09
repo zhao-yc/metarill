@@ -21,6 +21,7 @@
 - 修正后 `LogicalTypePartialCompatibilityTests`、`BinaryGenerationTests`、`ClockTimeGenerationTests` 合计15项通过，零失败、零跳过；包含实际生成 Service 与独立完整包编译运行。与修正前使用同一筛选范围。
 - 用户再次确认无损路线后，`CrossTableExcelPathTests`、`CrossTableExcelRowTests` 共45项复验通过，零失败、零跳过。这是共享合同验证，不包含真实 SQL、正式身份、文件选择或数据库事务。
 - 生成测试项目 Release 严格编译 `-warnaserror`：零警告、零错误；`git diff --check` 通过。
+- 已复核包含原修复的 `2a958f1f` 完整 CI。Windows、Ubuntu、前端共 15 个作业成功，其中两端生成第五组执行 `LogicalTypePartialCompatibilityTests` 所在的 L 类用例。2026-12-09 在进度表所列源码再次通过该原失败断言及同组本地回归。C48 关闭。[双系统 CI 记录](ci-current-contracts.md#v1271-同父子页候选-github-ci)
 - 完整 GitHub Windows/Linux/前端工作流须按新提交 SHA 另行核实，局部测试通过不等于完整 CI、MySQL 首版或真实设备验收通过。
 
 私有证据位于交付根 `.local/ci-concurrency-20261030`，包含修正前后日志/TRX、工作流范围逐字验证、13项取消结果和双平台失败摘录。没有配置写入、DDL/DML、容器操作或部署；B102、C38、C47 的待确认精确范围没有执行。
