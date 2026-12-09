@@ -26,8 +26,6 @@ export function createOriginalSelectionPageMixin(endpoint, requiresParent = fals
   beforeUnmount() { this.disposeOriginalSelection() },
   watch: {
    parent_id() { if (this._alive) { this.initializeSelection(); this.refreshData() } },
-   selectedNames: { deep: true, handler() { if (this._alive) this.initializeSelection() } },
-   selectedNameField() { if (this._alive) this.initializeSelection() },
    selectionError(value) { if (value && this._originalConfirmPending) { this._originalConfirmPending = false; uni.showModal({ showCancel: false, content: value }) } },
    selectedDraftIds: { deep: true, handler() { this.syncOriginalSelectionRows() } },
    selectedRows: { deep: true, handler() { this.syncOriginalSelectionRows() } },

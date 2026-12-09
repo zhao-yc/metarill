@@ -20,9 +20,21 @@ export function createSelectionPageMixin(endpoint, requiresParent = false, decim
   computed: {
    /** 先订阅响应式ready，避免初次私有_alive尚未设置时短路而永久缓存禁用状态。 */
    selectionCanConfirm() { return Boolean(this.selectionReady && this._alive && !this.readOnlyCondition && !this.selectionBusy && !this.selectionError) },
-   selectionAllOnPage() { return this.records.length > 0 && this.records.every(row => this.selectionHas(row.id)) }
+   selectionAllOnPage() { return this.records.length > 0 && this.records.every(row => this.selectionHas(row.id)) },
+   selectionInput() { return [this.selectedIds, this.selectedNames, this.selectedNameField] }
   },
-  watch: { selectedIds: { deep: true, handler() { if (this._alive) { this.initializeSelection(); if (this.showSelectedOnly) this.loadPage(1) } } } },
+  watch: {
+   selectionInput: {
+    deep: true,
+    handler() {
+     if (!this._alive) return
+     // 父表单同批更新 ID 和名称时只回读一次。重建前记住旧筛选，退出仅看已选后刷新第一页。
+     const wasSelectedOnly = this.showSelectedOnly
+     this.initializeSelection()
+     if (wasSelectedOnly) this.loadPage(1)
+    }
+   }
+  },
   methods: {
    /** 初始值只信任ID，旧selectedNames不能绕过同权回读成为确认结果。 */
    initializeSelection() {

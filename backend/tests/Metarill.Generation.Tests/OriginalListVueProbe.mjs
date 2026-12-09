@@ -41,11 +41,12 @@ function fixture(page, props = {}, isPc = true) {
  component.render=new Function('Vue',template.code)(Vue)
  const element=(tag,text='')=>({tag,text,props:{},children:[],parent:null})
  const renderer=Vue.createRenderer({createElement:tag=>element(tag),createText:text=>element('#text',text),createComment:text=>element('#comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,previous,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);node.parent=null},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
- const app=renderer.createApp(component,props);app.config.warnHandler=message=>{if(!message.includes('Property undefined')&&!message.includes('Failed to resolve component')&&!message.includes('is not defined on instance'))throw new Error(message)}
+ const input=Vue.shallowReactive({...props}),instance=Vue.shallowRef(null)
+ const app=renderer.createApp({render(){return Vue.h(component,{...input,ref:instance})}});app.config.warnHandler=message=>{if(!message.includes('Property undefined')&&!message.includes('Failed to resolve component')&&!message.includes('is not defined on instance'))throw new Error(message)}
  app.component('yzp-popup',{setup(props,{slots,expose}){expose({open(type){filterPopupCalls.push(['open',type])},close(){filterPopupCalls.push(['close'])}});return()=>Vue.h('yzp-popup',{},slots.default?.())}});
  app.config.globalProperties.$deviceInfo={is_pc:isPc};app.config.globalProperties.$yzp=yzp
- const host=element('root'),vm=app.mount(host)
- return{vm,app,requests,events,dialogs,navigations,filterPopupCalls,host,source}
+ const host=element('root');app.mount(host)
+ return{vm:instance.value,app,input,requests,events,dialogs,navigations,filterPopupCalls,host,source}
 }
 const success=(request,data)=>{request.options.success({code:200,data,map:{}});request.options.complete?.()}
 const pageRequests=f=>f.requests.filter(r=>r.options.url.endsWith('/page')||r.options.url.endsWith('/menu_options'))
@@ -221,6 +222,40 @@ try{
  success(confirm,[]);await Vue.nextTick();assert.ok(selected.events.some(event=>event[0]==='onPopSelect'&&event[1].length===0))
  console.log('通过：原多选DOM、跨页草稿、完整回读、仅看已选清空后不查询全部、原row[]确认')
 }finally{selected.app.unmount()}
+
+/** 打开原弹层期间父表单回填新选择，旧的仅看已选响应不能覆盖新的全量列表。 */
+const refreshed=fixture('102',{selectedIds:[longId],selectedNames:['历史名称']})
+try {
+ const otherId='9007199254740994'
+ const selectedRequests=()=>refreshed.requests.filter(r=>r.options.url.endsWith('/selection/selected'))
+ success(selectedRequests()[0],[{id:longId,name:'原已选'}])
+ success(pageRequests(refreshed)[0],{records:[{id:longId,name:'原已选'},{id:otherId,name:'新已选'}],total:2,pages:1})
+ await Vue.nextTick()
+ refreshed.vm.toggleSelectedOnly()
+ const restricted=pageRequests(refreshed).at(-1)
+ assert.deepEqual(plain(restricted.options.data.selectedIds),[longId])
+ const counts=[pageRequests(refreshed).length,selectedRequests().length]
+ Object.assign(refreshed.input,{selectedIds:[otherId],selectedNames:['新已选']})
+ await Vue.nextTick()
+ assert.equal(refreshed.vm.showSelectedOnly,false)
+ assert.equal(pageRequests(refreshed).length,counts[0]+1,'退出仅看已选后应刷新全量第一页')
+ assert.equal(selectedRequests().length,counts[1]+1,'父表单同时更新ID和名称只回读一次')
+ assert.equal(restricted.aborted,true)
+ const full=pageRequests(refreshed).at(-1),read=selectedRequests().at(-1)
+ assert.equal(full.options.data.pageNo,1)
+ assert.deepEqual(plain(full.options.data.selectedIds),[])
+ assert.deepEqual(plain(read.options.data.selectedIds),[otherId])
+ success(full,{records:[{id:longId,name:'另一候选'},{id:otherId,name:'新已选'}],total:2,pages:1})
+ success(read,[{id:otherId,name:'新已选'}])
+ success(restricted,{records:[{id:longId,name:'迟到的旧行'}],total:1,pages:1})
+ await Vue.nextTick()
+ assert.deepEqual(plain(refreshed.vm.selectedList.map(row=>[row.id,row.name])),[[otherId,'新已选']])
+ assert.deepEqual(plain(refreshed.vm.list.map(row=>[row.id,row.isSelect])),[[longId,false],[otherId,true]])
+ refreshed.input.selectedNames=['过期名称']
+ await Vue.nextTick()
+ assert.equal(pageRequests(refreshed).length,counts[0]+1,'已在全量视图时更新原值无需刷新列表')
+ assert.deepEqual(plain(selectedRequests().at(-1).options.data.selectedIds),[otherId])
+} finally { refreshed.app.unmount() }
 
 for(const value of ['[', '{}', '[0]', '["9223372036854775808"]', [Number.MAX_SAFE_INTEGER+1]]) {
  const invalid=fixture('102',{selectedIds:value,onOnPopSelect:rows=>invalid.events.push(['onPopSelect',rows])})
