@@ -56,6 +56,29 @@ public sealed class SchemaMetadataImportPlanTests
         Assert.Equal("unknown", cache.Status(plans[1].PlanId, plans[1].ConfirmSha256, owner).State); cache.Create(owner, source, "version", model);
     }
 
+    /// <summary>共享重算规则保持已发布的确认摘要输入和字段顺序，可核对现有服务返回的计划。</summary>
+    [Fact]
+    public void Shared_import_confirmation_keeps_the_original_digest()
+    {
+        var (source, model) = Model();
+        var owner = Owner();
+        const string metadataFingerprint = "version";
+        var plan = new SchemaMetadataImportPlans(new Clock()).Create(owner, source, metadataFingerprint, model);
+        var original = SchemaMetadataImportPlans.Fingerprint(new
+        {
+            planId = plan.PlanId,
+            projectId = owner.Actor.ProjectId,
+            target = source.Target,
+            sourceFingerprint = source.Snapshot.Fingerprint,
+            metadataFingerprint,
+            logicalMetadata = model,
+            expiresAt = plan.ExpiresAt,
+            notices = plan.Notices
+        });
+        Assert.Equal(original, plan.ConfirmSha256);
+        Assert.Equal(original, plan.ComputeConfirmationSha256());
+    }
+
     /// <summary>真实并行消费只有一个请求可以取得执行资格，不靠串行测试推断原子性。</summary>
     [Fact]
     public async Task Concurrent_take_has_exactly_one_winner()

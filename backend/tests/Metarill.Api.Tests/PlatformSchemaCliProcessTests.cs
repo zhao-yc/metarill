@@ -2,6 +2,12 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using Metarill.Cli;
+using Metarill.Core.Contracts;
+using Metarill.Core.Security;
+using Metarill.Data.Schema;
+using Metarill.Runtime;
+using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -78,6 +84,54 @@ public sealed partial class ApiAcceptanceTests
         var address = Assert.Single(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
         var result = await RunPlatformSchemaCli(address, "inspect", Project, new string('x', 64));
         Assert.Equal(1, result.Code); Assert.Equal("", result.Output); Assert.Contains("平台结构查询失败", result.Error);
+        await host.StopAsync();
+    }
+
+    /// <summary>真实 CLI 读取和平台相同的 JSON 审核计划，阻止保留旧摘要的改动在终端显示。</summary>
+    [Fact]
+    public async Task Platform_schema_import_cli_process_verifies_the_prepared_model()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        builder.Services.ConfigureHttpJsonOptions(options => JsonDefaults.CopyTo(options.SerializerOptions));
+        await using var host = builder.Build();
+
+        var target = new DatabaseTargetIdentity("mysql", "source_database", new string('a', 64), false);
+        var physical = new DatabaseSchema(target.Database, [new("source_table",
+            [new("id", "bigint", false, true), new("name", "varchar(64)", true, DefaultSql: "'原有名称'")],
+            Indexes: [new("idx_name", false, ["name"]) { Directions = ["DESC"] }])]);
+        var inspection = new SchemaImportInspection(new("mysql", physical, MySqlSchemaPlanner.Fingerprint(physical)), [], true, target);
+        var draft = SchemaImportDraftCompiler.Compile(inspection, Project);
+        Assert.True(draft.ColumnsAndIndexesRepresentable);
+        var identity = new AuthenticatedIdentity(new RuntimeActor(9, "离线审核", true, Project, "12"),
+            new HashSet<string>(), 20, null);
+        var plan = new SchemaMetadataImportPlans().Create(identity, inspection, new string('b', 64), draft.LogicalMetadata);
+        var reads = 0;
+        host.MapPost("/api/admin/sys/database/import/prepare", () =>
+        {
+            Interlocked.Increment(ref reads);
+            return Results.Json(R<SchemaMetadataImportPlan>.Success(plan));
+        });
+        await host.StartAsync();
+        var address = Assert.Single(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+        var arguments = new[] { "--tables", "SOURCE_TABLE" };
+        var session = new string('s', 64);
+
+        var valid = await RunPlatformSchemaCli(address, "import-prepare", Project, session, arguments);
+        Assert.True(valid.Code == 0, valid.Error);
+        var reviewed = Json(valid.Output);
+        Assert.Equal(plan.ConfirmSha256, reviewed.GetProperty("confirmSha256").GetString());
+        var model = reviewed.GetProperty("logicalMetadata");
+        Assert.Equal("source_table", Assert.Single(model.GetProperty("configTables").EnumerateArray()).GetProperty("tableName").GetString());
+        Assert.Equal("DESC", Assert.Single(model.GetProperty("configIndexColumns").EnumerateArray()).GetProperty("sortDirection").GetString());
+
+        plan.LogicalMetadata.ConfigColumns.Single(column => column.ColumnName == "name").ColumnLength = "32";
+        var invalid = await RunPlatformSchemaCli(address, "import-prepare", Project, session, arguments);
+        Assert.Equal(1, invalid.Code);
+        Assert.Empty(invalid.Output);
+        Assert.Contains("平台结构查询失败", invalid.Error);
+        Assert.Equal(2, reads);
         await host.StopAsync();
     }
 

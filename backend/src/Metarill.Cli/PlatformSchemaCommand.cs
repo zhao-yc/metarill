@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Metarill.Core.Metadata;
+using Metarill.Runtime;
+using Metarill.Runtime.Metadata;
 
 namespace Metarill.Cli;
 
@@ -53,8 +55,9 @@ internal static class PlatformSchemaCommand
             args[1] is "import-preview" or "import-prepare" && !options.ContainsKey("--tables") ||
             args[1] is "import-apply" or "import-status" && (!options.ContainsKey("--plan-id") || !options.ContainsKey("--confirm")))
             throw new ArgumentException("结构命令缺少必需参数，请查看帮助。");
-        if (options.TryGetValue("--plan-id", out var planId) && (!Regex.IsMatch(planId, "^[a-f0-9]{32}$", RegexOptions.CultureInvariant) ||
-            !Regex.IsMatch(options["--confirm"], "^[a-f0-9]{64}$", RegexOptions.CultureInvariant))) throw new ArgumentException("计划ID或确认摘要格式无效。");
+        if (options.TryGetValue("--plan-id", out var planId) &&
+            (!IsLowerHex(planId, 32) || !IsLowerHex(options["--confirm"], 64)))
+            throw new ArgumentException("计划ID或确认摘要格式无效。");
         RequireId(project);
         if (options.TryGetValue("--table-id", out var table)) RequireId(table);
         string[]? names = null;
@@ -99,9 +102,7 @@ internal static class PlatformSchemaCommand
         if (args[1] is "import-prepare" or "import-apply" or "import-status")
         {
             if (!data.TryGetProperty("executesDdl", out var ddl) || ddl.ValueKind != JsonValueKind.False) throw new InvalidOperationException("配置导入不允许执行DDL。");
-            if (args[1] == "import-prepare" && (!data.TryGetProperty("canSaveMetadata", out var canSave) || canSave.ValueKind != JsonValueKind.True ||
-                !data.TryGetProperty("planId", out var returnedPlan) || returnedPlan.ValueKind != JsonValueKind.String ||
-                !data.TryGetProperty("confirmSha256", out var confirmation) || confirmation.ValueKind != JsonValueKind.String)) throw new InvalidOperationException("缺少可审核计划。");
+            if (args[1] == "import-prepare") RequireImportPlan(data, project, names!);
             if (args[1] is "import-apply" or "import-status" && (!data.TryGetProperty("planId", out var receiptPlan) || receiptPlan.ValueKind != JsonValueKind.String || receiptPlan.GetString() != planId))
                 throw new InvalidOperationException("回执计划与本次确认不符。");
             if (args[1] == "import-apply")
@@ -122,6 +123,46 @@ internal static class PlatformSchemaCommand
         }
         await output.WriteLineAsync(data.GetRawText().AsMemory(), token);
     }
+
+    /// <summary>审核命令只输出本次所选物理表的完整模型，并重算确认摘要以绑定审核内容。</summary>
+    private static void RequireImportPlan(JsonElement data, string project, IReadOnlyCollection<string> requestedTables)
+    {
+        if (!data.TryGetProperty("canSaveMetadata", out var canSave) || canSave.ValueKind != JsonValueKind.True ||
+            !data.TryGetProperty("createsPages", out var createsPages) || createsPages.ValueKind != JsonValueKind.False ||
+            !data.TryGetProperty("logicalMetadata", out var model) || model.ValueKind != JsonValueKind.Object ||
+            !HasAuditCollections(model) || !data.TryGetProperty("target", out var targetNode) ||
+            targetNode.ValueKind != JsonValueKind.Object || !targetNode.TryGetProperty("caseSensitiveNames", out var caseSensitive) ||
+            caseSensitive.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidOperationException("缺少完整审核计划。");
+
+        var plan = data.Deserialize<SchemaMetadataImportPlan>(JsonDefaults.Options);
+        if (plan?.Target is not { Provider: "mysql" } target || !MetadataValidation.IsIdentifier(target.Database) ||
+            !IsLowerHex(target.Fingerprint, 64) || !IsLowerHex(plan.PlanId, 32) || !IsLowerHex(plan.ConfirmSha256, 64) ||
+            !IsLowerHex(plan.SourceFingerprint, 64) || !IsLowerHex(plan.MetadataFingerprint, 64) ||
+            plan.ExpiresAt == default || plan.LogicalMetadata is null || plan.Notices is not { Count: > 0 })
+            throw new InvalidOperationException("导入审核计划的目标或摘要无效。");
+
+        if (plan.ComputeConfirmationSha256() != plan.ConfirmSha256)
+            throw new InvalidOperationException("审核模型与计划确认摘要不一致。");
+
+        var catalog = plan.LogicalMetadata;
+        var comparer = target.CaseSensitiveNames ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var requested = requestedTables.ToHashSet(comparer);
+        if (catalog.YzProjectId != project || catalog.DatabaseProvider != target.Provider ||
+            catalog.ConfigTables is not { } reviewed || reviewed.Count != requested.Count ||
+            reviewed.Any(table => table is not { IsView: 0, IsFunctionTable: 0 } ||
+                table.YzProjectId != project || !requested.Remove(table.TableName)))
+            throw new InvalidOperationException("审核模型与本次选择的项目或物理表范围不符。");
+    }
+
+    /// <summary>审核必须显式提供表、字段、索引及索引字段，避免缺项在反序列化时变成空清单。</summary>
+    private static bool HasAuditCollections(JsonElement model) =>
+        new[] { "configTables", "configColumns", "configIndexes", "configIndexColumns" }.All(property =>
+            model.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Array &&
+            (property != "configColumns" || value.GetArrayLength() > 0));
+
+    private static bool IsLowerHex(string? value, int length) =>
+        value is not null && value.Length == length && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     /// <summary>只有可定位整批配置的结果才算已保存，未知或执行中状态只接收空记录。</summary>
     private static void RequireImportTables(JsonElement data, bool saved)

@@ -2,6 +2,11 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Metarill.Cli;
+using Metarill.Core.Security;
+using Metarill.Data.Schema;
+using Metarill.Runtime;
+using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Security;
 using Xunit;
 
 namespace Metarill.Metadata.Tests;
@@ -167,6 +172,9 @@ public sealed class PlatformSchemaCliTests
             Assert.EndsWith("/api/admin/sys/database/import/" + command[7..], request.RequestUri!.AbsoluteUri);
             var body = await request.Content!.ReadAsStringAsync();
             Assert.Equal(command == "import-prepare" ? "{\"tableNames\":[\"first_table\"]}" : "{\"planId\":\"" + plan + "\",\"confirmSha256\":\"" + confirm + "\"}", body);
+            if (command == "import-prepare")
+                return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(
+                    new { code = 200, data = PreparedPlan() }, JsonDefaults.Options)) };
             var tables = new[] { new { tableId = "9007199254740993", tableName = "first_table",
                 columnIds = new[] { "9007199254740995" }, indexIds = new[] { "9007199254740997" } } };
             var data = new { projectId = "123", executable = false, executesDdl = false, canSaveMetadata = true,
@@ -175,6 +183,54 @@ public sealed class PlatformSchemaCliTests
         });
         using var client = new HttpClient(handler); var args = Args(command == "import-prepare" ? ["--tables", "first_table"] : ["--plan-id", plan, "--confirm", confirm]); args[1] = command;
         await PlatformSchemaCommand.ExecuteAsync(args, client, _ => Session, TextWriter.Null); Assert.Equal(1, handler.Count);
+    }
+
+    /// <summary>直接从运行时生成可审核计划，保留符号 ID 和实际物理名称。</summary>
+    private static SchemaMetadataImportPlan PreparedPlan(bool caseSensitiveNames = true)
+    {
+        const string project = "123";
+        var target = new DatabaseTargetIdentity("mysql", "source_database", new string('b', 64), caseSensitiveNames);
+        var schema = new DatabaseSchema(target.Database,
+            [new("first_table", [new("id", "bigint", false, true), new("name", "varchar(64)", true)])]);
+        var source = new SchemaImportInspection(new("mysql", schema, MySqlSchemaPlanner.Fingerprint(schema)), [], true, target);
+        var model = SchemaImportDraftCompiler.Compile(source, project).LogicalMetadata;
+        var identity = new AuthenticatedIdentity(new RuntimeActor(9, "离线审核", true, project, "12"),
+            new HashSet<string>(), 20, null);
+        return new SchemaMetadataImportPlans().Create(identity, source, new string('a', 64), model);
+    }
+
+    /// <summary>缺项、变更模型或和用户选择不一致的审核响应都不能生成可用确认输出。</summary>
+    [Theory]
+    [InlineData("无逻辑模型")]
+    [InlineData("字段定义变更")]
+    [InlineData("实际选择不符")]
+    [InlineData("区分大小写")]
+    [InlineData("无目标")]
+    [InlineData("计划号残缺")]
+    [InlineData("确认摘要残缺")]
+    public async Task Import_prepare_rejects_mismatched_scope_and_missing_audit_model(string changed)
+    {
+        var plan = PreparedPlan();
+        var data = JsonSerializer.SerializeToNode(plan, JsonDefaults.Options)!.AsObject();
+        var table = changed == "实际选择不符" ? "other_table" : changed == "区分大小写" ? "FIRST_TABLE" : "first_table";
+        switch (changed)
+        {
+            case "无逻辑模型": data.Remove("logicalMetadata"); break;
+            case "字段定义变更": data["logicalMetadata"]!["configColumns"]![1]!["columnLength"] = "32"; break;
+            case "无目标": data.Remove("target"); break;
+            case "计划号残缺": data["planId"] = "bad"; break;
+            case "确认摘要残缺": data["confirmSha256"] = "bad"; break;
+        }
+        var handler = new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(JsonSerializer.Serialize(new { code = 200, data })) }));
+        using var client = new HttpClient(handler);
+        using var output = new StringWriter();
+        var args = Args("--tables", table);
+        args[1] = "import-prepare";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => PlatformSchemaCommand.ExecuteAsync(args, client, _ => Session, output));
+        Assert.Empty(output.ToString());
+        Assert.Equal(1, handler.Count);
     }
 
     /// <summary>错误摘要/错误范围在发请求前拒绝，不允许直接提供连接、SQL或待写元数据。</summary>

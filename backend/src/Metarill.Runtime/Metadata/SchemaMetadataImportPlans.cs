@@ -14,6 +14,19 @@ public sealed record SchemaMetadataImportPlan(string PlanId, string ProjectId, D
     public bool CanSaveMetadata => true;
     public bool ExecutesDdl => false;
     public bool CreatesPages => false;
+
+    /// <summary>审核端与服务端共用同一摘要输入，确认仍由服务端现有计划和会话校验。</summary>
+    public string ComputeConfirmationSha256() => SchemaMetadataImportPlans.Fingerprint(new
+    {
+        planId = PlanId,
+        projectId = ProjectId,
+        target = Target,
+        sourceFingerprint = SourceFingerprint,
+        metadataFingerprint = MetadataFingerprint,
+        logicalMetadata = LogicalMetadata,
+        expiresAt = ExpiresAt,
+        notices = Notices
+    });
 }
 
 internal sealed record PendingMetadataImport(string PlanId, string ProjectId, long AccountId, long SessionId, string PrincipalProjectId, string PrincipalAdminTypeId, string[] Names,
@@ -37,7 +50,9 @@ public sealed class SchemaMetadataImportPlans(TimeProvider? timeProvider = null)
             throw new InvalidOperationException("计划模型、身份和目标不一致。");
         var planId = Guid.NewGuid().ToString("N"); var expires = clock.GetUtcNow().AddMinutes(5);
         string[] notices = ["仅登记源中已有的表/字段/索引，不补系统列、不创建页面或菜单", "保留源库数据、字符集/排序规则/注释及触发器，不翻译或重建源业务逻辑", "只保存平台配置，不执行DDL，不生成或发布应用；后续页面沿原配置流程建立"];
-        var hash = Fingerprint(new { planId, projectId = owner.Actor.ProjectId, target, sourceFingerprint = source.Snapshot.Fingerprint, metadataFingerprint, logicalMetadata = model, expiresAt = expires, notices });
+        var audit = new SchemaMetadataImportPlan(planId, owner.Actor.ProjectId, target, source.Snapshot.Fingerprint,
+            metadataFingerprint, model, expires, "", notices);
+        var hash = audit.ComputeConfirmationSha256();
         var binding = new PendingMetadataImport(planId, owner.Actor.ProjectId, owner.Actor.AccountId, owner.SessionId, owner.PrincipalProjectId, owner.PrincipalAdminTypeId,
             source.Snapshot.Schema.Tables.Select(table => table.Name).Order(StringComparer.Ordinal).ToArray(), target, source.Snapshot.Fingerprint, metadataFingerprint, Fingerprint(model), expires, hash);
         lock (gate)
@@ -46,7 +61,7 @@ public sealed class SchemaMetadataImportPlans(TimeProvider? timeProvider = null)
             if (pending.Count + attempts.Count >= 512 || pending.Values.Count(value => value.SessionId == owner.SessionId) >= 8) throw new InvalidOperationException("未使用导入计划过多，请等待过期或先完成已有计划。");
             pending.Add(planId, binding);
         }
-        return new(planId, binding.ProjectId, target, binding.SourceFingerprint, metadataFingerprint, model, expires, hash, notices);
+        return audit with { ConfirmSha256 = hash };
     }
 
     /// <summary>合法确认一次性消费，保存失败必须重新预览；其他身份或错误摘要不能消费他人计划。</summary>
