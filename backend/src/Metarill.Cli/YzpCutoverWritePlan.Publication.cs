@@ -49,12 +49,16 @@ internal sealed partial class YzpCutoverWritePlan
         var oldTables = Index(source, "configTables");
         var oldPages = LegacyPages(source);
         var oldCustom = Index(source, "configCustomPages");
-        var oldMenus = Index(source, "configFirstMenus").Concat(Index(source, "configSecondMenus"))
+        var oldRoots = Index(source, "configFirstMenus");
+        var oldBranches = Index(source, "configSecondMenus");
+        var oldMenus = oldRoots.Concat(oldBranches)
             .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
         var releasedMenus = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
         foreach (var menu in plan.ConfigMenus)
         {
             if (workbench?.LegacyMenuIds.Contains(menu.Id) == true) continue;
+            var original = oldMenus[menu.Id];
+            if (!CompareMenuSourceBinding(menu, original)) continue;
             var target = Empty(menu.ConfigPageId) ?? Empty(menu.ConfigCustomPageId);
             if (target is not null)
                 RequirePage(target, menu.YzAdminTypeId, Empty(menu.ConfigCustomPageId) is not null ? "CUSTOM_PAGE" : "GENERATED_PAGE");
@@ -67,7 +71,7 @@ internal sealed partial class YzpCutoverWritePlan
                 Empty(released.ConfigCustomPageId) != Empty(menu.ConfigCustomPageId))
                 issues.Add(new("menu", menu.Id, "binding-changed", Empty(menu.ParentMenuId), target));
             else
-                CompareMenuBehavior(menu, released, oldMenus[menu.Id], target);
+                CompareMenuBehavior(menu, released, original, target);
         }
 
         var sourceButtons = Index(source, "configButtons");
@@ -179,6 +183,48 @@ internal sealed partial class YzpCutoverWritePlan
                 .ThenBy(issue => issue.Action, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
+
+        // 单表计划应保留旧两表的上一级、所在后台和页面身份，不能只证明转换与发布一致。
+        bool CompareMenuSourceBinding(MenuMetadata menu, JsonElement old)
+        {
+            var root = oldRoots.ContainsKey(menu.Id);
+            var firstId = root ? menu.Id : Text(old, "configFirstMenuId");
+            var nestedParent = root ? null : Text(old, "parentConfigSecondMenuId");
+            var parent = root ? null : nestedParent ?? firstId;
+            var parentCaptured = root || old.TryGetProperty("configFirstMenuId", out _) ||
+                old.TryGetProperty("parentConfigSecondMenuId", out _);
+            var hasGenerated = old.TryGetProperty("configPageId", out _);
+            var hasCustom = old.TryGetProperty("configCustomPageId", out _);
+            var generated = Text(old, "configPageId");
+            var custom = Text(old, "configCustomPageId");
+            var count = issues.Count;
+
+            var validNestedParent = nestedParent is null || nestedParent != menu.Id &&
+                oldBranches.TryGetValue(nestedParent, out var directory) && Text(directory, "configFirstMenuId") == firstId &&
+                Text(directory, "parentConfigSecondMenuId") is null &&
+                Text(directory, "configPageId") is null && Text(directory, "configCustomPageId") is null;
+            if (parentCaptured && (parent != Empty(menu.ParentMenuId) || firstId is null || !oldRoots.ContainsKey(firstId) || !validNestedParent))
+                Changed("parent_menu_id");
+            if (firstId is not null && oldRoots.TryGetValue(firstId, out var first) &&
+                Text(first, "yzAdminTypeId") != menu.YzAdminTypeId)
+                Changed("yz_admin_type_id");
+            if ((root || hasGenerated) && generated != Empty(menu.ConfigPageId))
+                Changed("config_page_id");
+            if ((root || hasCustom) && custom != Empty(menu.ConfigCustomPageId))
+                Changed("config_custom_page_id");
+            if (root || generated is not null || custom is not null || hasGenerated && hasCustom)
+            {
+                var kind = generated is not null ? "GENERATED_PAGE" : custom is not null ? "CUSTOM_PAGE" : "DIRECTORY";
+                if (menu.Kind != kind) Changed("kind");
+            }
+            if (generated is not null && Text(old, "configTableId") is { } tableId &&
+                oldPages.TryGetValue(generated, out var page) && Text(page, "configTableId") != tableId)
+                Changed("config_table_id");
+            return issues.Count == count;
+
+            void Changed(string field) => issues.Add(new("menu", menu.Id, "legacy-menu-binding-changed",
+                parent, generated ?? custom, Action: field));
+        }
 
         // 既核对转换要写回的值，也核对发布菜单的实际导航设置。差异只报告标识和字段。
         void CompareMenuBehavior(MenuMetadata menu, MenuMetadata released, JsonElement old, string? target)

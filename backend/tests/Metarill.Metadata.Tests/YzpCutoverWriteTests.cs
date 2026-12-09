@@ -117,6 +117,66 @@ public sealed partial class YzpCutoverWriteTests
          "configChildren":[{"id":"111","parentConfigPageId":"104","childConfigPageId":"105"}]}
         """);
 
+    /// <summary>转换计划和发布目录同时漂移也不能改动原两表的目录、后台或页面绑定。</summary>
+    [Theory]
+    [InlineData("aligned", "110", null)]
+    [InlineData("move-root", "110", "parent_menu_id")]
+    [InlineData("flatten", "110", "parent_menu_id")]
+    [InlineData("change-page", "110", "config_page_id")]
+    [InlineData("change-to-custom-page", "110", "config_custom_page_id")]
+    [InlineData("root-parent", "109", "parent_menu_id")]
+    [InlineData("root-admin", "130", "yz_admin_type_id")]
+    [InlineData("stored-table", "110", "config_table_id")]
+    public void Publication_compares_menu_bindings_with_the_original_snapshot(string scenario, string menuId, string? changedField)
+    {
+        var source = JsonNode.Parse(Source)!;
+        source["yzAdminTypes"]!.AsArray().Add(JsonNode.Parse("""{"id":"132"}"""));
+        source["configFirstMenus"]!.AsArray().Add(JsonNode.Parse("""{"id":"130","yzAdminTypeId":"102"}"""));
+        source["configSecondMenus"] = JsonNode.Parse("""
+            [{"id":"110","configFirstMenuId":"109","parentConfigSecondMenuId":"131","configPageId":"105","configCustomPageId":null,"configTableId":"103"},
+             {"id":"131","configFirstMenuId":"109","parentConfigSecondMenuId":null,"configPageId":null,"configCustomPageId":null}]
+            """);
+        if (scenario == "stored-table") source["configSecondMenus"]![0]!["configTableId"] = "141";
+        var snapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(snapshot))!;
+        var published = JsonNode.Parse(Published)!;
+        published["yzAdminTypes"]!.AsArray().Add(JsonNode.Parse("""{"id":"132","yzProjectId":"101"}"""));
+        foreach (var catalog in new[] { conversion, published })
+        {
+            var menus = catalog["configMenus"]!.AsArray();
+            menus.Add(JsonNode.Parse("""{"id":"130","yzProjectId":"101","yzAdminTypeId":"102","kind":"DIRECTORY"}"""));
+            menus.Add(JsonNode.Parse("""{"id":"131","yzProjectId":"101","yzAdminTypeId":"102","kind":"DIRECTORY","parentMenuId":"109"}"""));
+            menus.Single(menu => menu!["id"]!.ToString() == "110")!["parentMenuId"] = "131";
+            var subject = menus.Single(menu => menu!["id"]!.ToString() == menuId)!;
+            switch (scenario)
+            {
+                case "move-root" or "root-parent": subject["parentMenuId"] = "130"; break;
+                case "flatten": subject["parentMenuId"] = "109"; break;
+                case "change-page": subject["configPageId"] = "104"; break;
+                case "change-to-custom-page":
+                    subject["kind"] = "CUSTOM_PAGE";
+                    subject["configPageId"] = null;
+                    subject["configCustomPageId"] = "106";
+                    break;
+                case "root-admin": subject["yzAdminTypeId"] = "132"; break;
+            }
+        }
+
+        var plan = Bytes(conversion.ToJsonString());
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (changedField is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+        var child = menuId == "110";
+        Assert.Contains(new PublicationIssue("menu", menuId, "legacy-menu-binding-changed",
+            OriginalParentId: child ? "131" : null, OriginalTargetId: child ? "105" : null, Action: changedField), review.Issues);
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata));
+    }
+
     /// <summary>单表接管仍保留原菜单展示和跳转设置，转换计划或发布目录改变时均不得写入。</summary>
     [Theory]
     [InlineData("name", "\"其它入口\"", "name", false)]
