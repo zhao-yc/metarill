@@ -375,7 +375,7 @@ export default {
       this.loading = false
       previous.forEach(read => read.task?.abort?.())
     },
-    // 同一层或路径只接受最新请求。时效检查也传给公共请求层，避免旧请求弹出错误或触发跳转。
+    // 同一层或路径只接受最新请求，且仅在当前结果成功写入后返回 true。
     readCascade(slot, url, data, onSuccess, onFailure) {
       const previous = this.pendingReads[slot]
       const read = { sequence: ++this.readSequence, task: null }
@@ -385,9 +385,7 @@ export default {
       const isCurrent = () => this.pendingReads[slot]?.sequence === read.sequence
       return new Promise(resolve => {
         const accept = (callback, response) => {
-          const current = isCurrent()
-          if (current) callback(response)
-          resolve(current)
+          resolve(isCurrent() && callback(response) === true)
         }
         read.task = yzp.request({
           url, data, sendSessionId: true, method: 'POST', isCurrent,
@@ -408,7 +406,7 @@ export default {
       const selfTree = this.isSelfTreeMode
       const level = this.levels[index]
       if ((!selfTree && !level) || !this.requestUrl || !this.canLoadLevel(index, parentIdOverride)) {
-        return Promise.resolve()
+        return Promise.resolve(false)
       }
       const state = this.levelStates[index]
       const requestKey = this.buildLevelRequestKey(index, parentIdOverride)
@@ -422,7 +420,7 @@ export default {
       }
       if (!forceReload && state?.requestKey === requestKey && state.options.length) {
         showOptions(state.options)
-        return Promise.resolve()
+        return Promise.resolve(true)
       }
       this.errorMessage = ''
       const selectedPath = selfTree ? { parentId: this.getSelfTreeRequestParentId(index, parentIdOverride) }
@@ -432,10 +430,11 @@ export default {
       }, res => {
         if (res.code === 200) {
           showOptions(res.data || [])
-        } else {
-          this.errorMessage = res.msg || '加载失败'
-          this.levelStates.splice(index, 1, { options: [], index: -1, requestKey: '' })
+          return true
         }
+        this.errorMessage = res.msg || '加载失败'
+        this.levelStates.splice(index, 1, { options: [], index: -1, requestKey: '' })
+        return false
       }, () => {
         this.errorMessage = '加载失败'
       })
@@ -607,8 +606,9 @@ export default {
       }
 
       const nextIndex = ++this.activeLevelIndex
-      this.loadLevel(nextIndex, true).then(function(applied) {
-        if (applied !== false && that.readContext === context && that.activeLevelIndex === nextIndex &&
+      this.loadLevel(nextIndex, true).then(function(loaded) {
+        // 只有确认没有子级才收起，加载失败留在当前层显示原提示。
+        if (loaded && that.readContext === context && that.activeLevelIndex === nextIndex &&
             that.isOpened && !that.currentOptions.length) {
           that.hide()
         }
@@ -655,8 +655,8 @@ export default {
         requestKey: ''
       })
       const nextIndex = ++this.activeLevelIndex
-      this.loadLevel(nextIndex, true, item.id || '').then(function(applied) {
-        if (applied !== false && that.readContext === context && that.activeLevelIndex === nextIndex &&
+      this.loadLevel(nextIndex, true, item.id || '').then(function(loaded) {
+        if (loaded && that.readContext === context && that.activeLevelIndex === nextIndex &&
             that.isOpened && !that.currentOptions.length) {
           // 自树模式加载不到子级时，当前节点就是最后层级，选择完成后自动收起。
           that.levelStates = that.levelStates.slice(0, that.activeLevelIndex)
@@ -852,12 +852,13 @@ export default {
           const path = Array.isArray(res.data.path) ? res.data.path : []
           this.selfTreePath = path.map(item => ({ id: item?.id || '', name: item?.name || '' }))
           this.selfTreePathLeafId = leafId
-        } else {
-          this.clearSelfTreeSelectionState(false)
-          if (this.isOpened) {
-            this.errorMessage = res.msg || '路径加载失败'
-          }
+          return true
         }
+        this.clearSelfTreeSelectionState(false)
+        if (this.isOpened) {
+          this.errorMessage = res.msg || '路径加载失败'
+        }
+        return false
       }, () => {
         if (this.isOpened) this.errorMessage = '路径加载失败'
       })

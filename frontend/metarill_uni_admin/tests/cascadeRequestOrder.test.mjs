@@ -106,3 +106,55 @@ test('已关闭弹层的旧请求不覆盖重新打开的候选，也不重复�
   assert.deepEqual(state.currentOptions, [rootB])
   assert.equal(events.filter(([event]) => event === 'popupopened').length, 1)
 })
+
+
+for (const selfTree of [false, true]) {
+  const mode = selfTree ? '自树' : '跨表级联'
+
+  for (const failure of ['业务', '网络']) {
+    test(`${mode}：子级${failure}失败保留原弹层，可从当前层重试`, async () => {
+      const { state, calls, events } = fixture(selfTree)
+      state.show()
+      await new Promise(resolve => setImmediate(resolve))
+      await answer(calls[0], [rootB])
+      state.handleOptionSelect(rootB, 0)
+      const failed = calls[1]
+      if (failure === '业务') {
+        await answer(failed, null, 500)
+      } else {
+        failed.fail({ errMsg: 'request:fail timeout' })
+        failed.complete()
+        await new Promise(resolve => setImmediate(resolve))
+      }
+
+      assert.equal(state.isOpened, true)
+      assert.equal(state.activeLevelIndex, 1)
+      assert.equal(state.loading, false)
+      assert.equal(state.errorMessage, failure === '业务' ? '旧候选失败' : '加载失败')
+      assert.equal(events.some(([event]) => event === 'popupclosed'), false)
+
+      state.setActiveLevel(1)
+      const retry = calls[2]
+      assert.deepEqual(retry.data, failed.data)
+      await answer(retry, [childB])
+      assert.deepEqual(state.currentOptions, [childB])
+      assert.equal(state.errorMessage, '')
+      assert.equal(state.isOpened, true)
+    })
+  }
+
+  test(`${mode}：确认没有子级时仍按原操作收起弹层`, async () => {
+    const { state, calls, events } = fixture(selfTree)
+    state.show()
+    await new Promise(resolve => setImmediate(resolve))
+    await answer(calls[0], [rootB])
+    state.handleOptionSelect(rootB, 0)
+    await answer(calls[1], [])
+
+    assert.equal(state.isOpened, false)
+    assert.equal(events.filter(([event]) => event === 'popupclosed').length, 1)
+    if (selfTree) assert.deepEqual(state.selfTreePath, [rootB])
+    const [, lastValue] = events.findLast(([event]) => event === 'input')
+    assert.equal(lastValue[selfTree ? 'nodeId' : 'groupId'], rootB.id)
+  })
+}
