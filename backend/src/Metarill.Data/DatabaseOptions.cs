@@ -33,6 +33,9 @@ public interface IDatabaseProvider
     DatabaseCapabilities Capabilities { get; }
     IFreeSql CreateOrm(DatabaseOptions options);
     DbConnection CreateConnection(DatabaseOptions options);
+    /// <summary>检查已打开连接能否从数据库获得响应。未实现的方言不根据连接状态报告健康。</summary>
+    Task<bool> PingAsync(DbConnection connection, CancellationToken token = default) =>
+        throw new NotSupportedException("当前数据库尚未实现连接健康检查。");
     /// <summary>只创建命令，不打开或替换连接；方言包装统一留在适配器，调用者仍负责事务绑定及释放。</summary>
     DbCommand CreateCommand(DbConnection connection) => connection.CreateCommand();
     void Validate(DatabaseOptions options);
@@ -84,6 +87,11 @@ public static class DatabaseProviders
 public sealed partial class MySqlDatabaseProvider : IDatabaseProvider
 {
     public string Name => "mysql";
+
+    /// <summary>使用驱动在同一条连接上发送 PING，不依赖业务表或额外的 SQL 权限。</summary>
+    public Task<bool> PingAsync(DbConnection connection, CancellationToken token = default) =>
+        connection is MySqlConnection mysql ? mysql.PingAsync(token)
+            : throw new ArgumentException("MySQL 连接健康检查要求 MySQL 驱动连接。", nameof(connection));
     /// <summary>文件及结构等手写入口共用原驱动包装，不改SQL、参数、连接或事务。</summary>
     public DbCommand CreateCommand(DbConnection connection) => MySqlFloatingCommand.Wrap(connection.CreateCommand());
     /// <summary>MySQL TIME使用带符号总小时，最大838:59:59.000000，不在Service散布品牌判断。</summary>

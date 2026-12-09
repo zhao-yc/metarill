@@ -65,6 +65,11 @@ internal sealed class RealmMemoryProvider : IDatabaseProvider
     internal List<string> Commands {get;}=[]; internal IFreeSql Orm {get;}=DispatchProxy.Create<IFreeSql,ForbiddenRealmOrm>();
     internal PhysicalDatabaseIdentity PhysicalIdentity {get;set;}=new("offline",Guid.NewGuid().ToString("N"),"offline");
     internal Action<string>? BeforeRead {get;set;}
+    internal Func<DbConnection, CancellationToken, Task<bool>>? HealthProbe { get; set; }
+
+    /// <summary>运行时监控测试只校验实际打开的内存连接，仍不连接数据库。</summary>
+    public Task<bool> PingAsync(DbConnection connection, CancellationToken token = default) =>
+        HealthProbe?.Invoke(connection, token) ?? throw new NotSupportedException("离线夹具未配置连接探测。");
     internal Action<string>? BeforeWrite {get;set;}
     internal Func<string,bool>? ReturnsZeroWithoutWriting {get;set;}
     internal Action? BeforeCommit {get;set;}

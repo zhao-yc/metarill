@@ -36,6 +36,8 @@ public sealed class RuntimeHealthCheck(Func<DatabaseSession> databaseSession, IL
             var database = databaseSession();
             await using var connection = database.Provider.CreateConnection(database.Options);
             await connection.OpenAsync(cancellation);
+            if (!await database.Provider.PingAsync(connection, cancellation))
+                throw new InvalidOperationException("数据库连接未通过健康检查。");
         }, "数据库连接正常", "数据库连接不可用", token);
         var redisCheck = ReadComponentAsync(cancellation => loginAttempts is RedisLoginAttemptStore redis
             ? redis.PingAsync(cancellation) : Task.FromException(new InvalidOperationException("Redis 未配置。")),

@@ -1,5 +1,7 @@
+using System.Data;
 using System.Net;
 using System.Text.Json;
+using Metarill.Agent.Tests;
 using Metarill.Core.Contracts;
 using Metarill.Data;
 using Metarill.Runtime.Monitoring;
@@ -67,6 +69,47 @@ public sealed class RuntimeHealthEndpointTests
         Assert.Equal(1, reads);
     }
 
+    /// <summary>原本连接打开成功还须收到数据库响应，失败原因继续使用公共提示。</summary>
+    [Theory]
+    [InlineData("healthy", 1)]
+    [InlineData("unavailable", 2)]
+    [InlineData("driver-error", 2)]
+    public async Task Open_database_connection_requires_a_successful_provider_check(string outcome, int expectedStatus)
+    {
+        const string secret = "offline-health-probe";
+        var checks = 0;
+        var state = ConnectionState.Closed;
+        var bounded = false;
+        var provider = new RealmMemoryProvider
+        {
+            HealthProbe = (connection, token) =>
+            {
+                checks++;
+                state = connection.State;
+                bounded = token.CanBeCanceled;
+                return outcome == "driver-error"
+                    ? Task.FromException<bool>(new InvalidOperationException("离线内部错误"))
+                    : Task.FromResult(outcome == "healthy");
+            }
+        };
+        using var session = new DatabaseSession(new DatabaseOptions(), null, provider);
+        await using var app = await StartAsync(new() { HealthToken = secret, DiskMinFreePercent = 0 },
+            retainPublicCapabilities: false, probeSession: session);
+        using var client = app.GetTestClient();
+        using var response = await RequestAsync(client, secret);
+        var json = await response.Content.ReadAsStringAsync();
+        using var body = JsonDocument.Parse(json);
+        var database = body.RootElement.GetProperty("data").GetProperty("components").GetProperty("database");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(expectedStatus, database.GetProperty("status").GetInt32());
+        Assert.Equal(expectedStatus == 1 ? "数据库连接正常" : "数据库连接不可用", database.GetProperty("message").GetString());
+        Assert.Equal(1, checks);
+        Assert.Equal(ConnectionState.Open, state);
+        Assert.True(bounded);
+        Assert.Empty(provider.Commands);
+        Assert.DoesNotContain("离线内部错误", json);
+    }
+
     [Fact]
     public void Disk_threshold_and_missing_path_keep_original_status_and_nullable_metrics()
     {
@@ -80,7 +123,8 @@ public sealed class RuntimeHealthEndpointTests
         Assert.Null(missing.FreeGb);
     }
 
-    private static async Task<WebApplication> StartAsync(RuntimeHealthOptions options, bool retainPublicCapabilities, Action? onProbe = null)
+    private static async Task<WebApplication> StartAsync(RuntimeHealthOptions options, bool retainPublicCapabilities,
+        Action? onProbe = null, DatabaseSession? probeSession = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
@@ -93,7 +137,8 @@ public sealed class RuntimeHealthEndpointTests
         builder.Services.AddSingleton(provider =>
         {
             onProbe?.Invoke();
-            return new RuntimeHealthCheck(() => provider.GetRequiredService<DatabaseSession>(), provider.GetRequiredService<ILoginAttemptStore>());
+            return new RuntimeHealthCheck(() => probeSession ?? provider.GetRequiredService<DatabaseSession>(),
+                provider.GetRequiredService<ILoginAttemptStore>());
         });
         var app = builder.Build();
         app.MapRuntimeHealth(options, Path.GetTempPath(), retainPublicCapabilities);
