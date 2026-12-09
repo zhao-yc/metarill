@@ -46,6 +46,11 @@ internal sealed partial class YzpCutoverWritePlan
             else if (released.YzProjectId != plan.YzProjectId)
                 issues.Add(new("admin-type", admin, "binding-changed"));
         }
+        var oldTables = Index(source, "configTables");
+        var oldPages = LegacyPages(source);
+        var oldCustom = Index(source, "configCustomPages");
+        var oldMenus = Index(source, "configFirstMenus").Concat(Index(source, "configSecondMenus"))
+            .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
         var releasedMenus = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
         foreach (var menu in plan.ConfigMenus)
         {
@@ -53,14 +58,16 @@ internal sealed partial class YzpCutoverWritePlan
             var target = Empty(menu.ConfigPageId) ?? Empty(menu.ConfigCustomPageId);
             if (target is not null)
                 RequirePage(target, menu.YzAdminTypeId, Empty(menu.ConfigCustomPageId) is not null ? "CUSTOM_PAGE" : "GENERATED_PAGE");
-            var reason = !releasedMenus.TryGetValue(menu.Id, out var released) ? "not-published" :
-                menu.YzProjectId != plan.YzProjectId || released.YzProjectId != menu.YzProjectId ||
+            if (!releasedMenus.TryGetValue(menu.Id, out var released))
+                issues.Add(new("menu", menu.Id, "not-published", Empty(menu.ParentMenuId), target));
+            else if (menu.YzProjectId != plan.YzProjectId || released.YzProjectId != menu.YzProjectId ||
                 released.YzAdminTypeId != menu.YzAdminTypeId || released.Kind != menu.Kind ||
                 Empty(released.ParentMenuId) != Empty(menu.ParentMenuId) ||
                 Empty(released.ConfigPageId) != Empty(menu.ConfigPageId) ||
-                Empty(released.ConfigCustomPageId) != Empty(menu.ConfigCustomPageId) ? "binding-changed" : null;
-            if (reason is not null)
-                issues.Add(new("menu", menu.Id, reason, Empty(menu.ParentMenuId), target));
+                Empty(released.ConfigCustomPageId) != Empty(menu.ConfigCustomPageId))
+                issues.Add(new("menu", menu.Id, "binding-changed", Empty(menu.ParentMenuId), target));
+            else
+                CompareMenuBehavior(menu, released, oldMenus[menu.Id], target);
         }
 
         var sourceButtons = Index(source, "configButtons");
@@ -103,9 +110,6 @@ internal sealed partial class YzpCutoverWritePlan
             else CompareButtonSettings(id, target, old, published);
         }
 
-        var oldTables = Index(source, "configTables");
-        var oldPages = LegacyPages(source);
-        var oldCustom = Index(source, "configCustomPages");
         var replacedPicker = picker is { Count: > 0 } ? PlatformTableCopy.MenuPageId : null;
         var releasedTables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
         var releasedPages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
@@ -176,6 +180,52 @@ internal sealed partial class YzpCutoverWritePlan
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
 
+        // 既核对转换要写回的值，也核对发布菜单的实际导航设置。差异只报告标识和字段。
+        void CompareMenuBehavior(MenuMetadata menu, MenuMetadata released, JsonElement old, string? target)
+        {
+            if (old.TryGetProperty("name", out _))
+                CompareText("name", "name", menu.Name, released.Name);
+            CompareText("iconName", "icon_name", menu.IconName, released.IconName);
+            CompareText("visibleScheme", "visible_scheme", menu.VisibleScheme, released.VisibleScheme);
+            if (menu.SortNo != released.SortNo ||
+                old.TryGetProperty("sortNo", out var order) && LegacyIntegerSetting(order, defaultValue: 0, allowEmpty: true) != menu.SortNo)
+                Changed("sort_no");
+
+            var expectedHidden = Empty(menu.ParentMenuId) is null && LegacyMenuFlag("isHidden") ? 1 : 0;
+            if (menu.IsHidden != expectedHidden || released.IsHidden != expectedHidden) Changed("is_hidden");
+            var expectedCount = LegacyMenuFlag("isShowCount") ? 1 : 0;
+            if (menu.IsShowCount != expectedCount || released.IsShowCount != expectedCount) Changed("is_show_count");
+
+            if (target is null || OriginalMenuPath(menu, target) is not { } path) return;
+            var original = new MenuMetadata { Kind = menu.Kind, NavigateUrl = Text(old, "navigateUrl") }.MatchTargetRoute(path);
+            if (original is null || menu.MatchTargetRoute(path) != original || released.MatchTargetRoute(path) != original)
+                Changed("navigate_url");
+
+            bool LegacyMenuFlag(string key) => old.TryGetProperty(key, out var value) && value.ToString() == "1";
+
+            void CompareText(string key, string column, string? planned, string? published)
+            {
+                if (Empty(planned) != Empty(published) || old.TryGetProperty(key, out _) && Text(old, key) != Empty(planned))
+                    Changed(column);
+            }
+
+            void Changed(string field) => issues.Add(new("menu", menu.Id, "legacy-menu-setting-changed",
+                Empty(menu.ParentMenuId), target, Action: field));
+        }
+
+        // 原短路由、绝对页路径及其查询参数按同一页面绑定归一后比较。
+        string? OriginalMenuPath(MenuMetadata menu, string target)
+        {
+            if (menu.Kind == "CUSTOM_PAGE")
+                return oldCustom.TryGetValue(target, out var custom) && Text(custom, "pagePath") is { } customPath
+                    ? "/" + customPath.TrimStart('/') : null;
+            if (!oldPages.TryGetValue(target, out var page) || Text(page, "configTableId") is not { } tableId ||
+                !oldTables.TryGetValue(tableId, out var table) || Text(table, "tableName") is not { } tableName)
+                return null;
+            var entry = table.TryGetProperty("isFunctionTable", out var type) && type.ToString() == "1" ? "detail" : "list";
+            return $"/pages/yzp/{tableName}-{entry}-{target}";
+        }
+
         // 只报告按钮、页面和变更字段。已有旧快照可能还没有采集这些设置。
         void CompareButtonSettings(string id, string target, JsonElement old, JsonElement published)
         {
@@ -236,8 +286,8 @@ internal sealed partial class YzpCutoverWritePlan
                 {
                     if (!row.TryGetProperty(key, out var oldValue)) return;
                     publishedLink.TryGetProperty(key, out var newValue);
-                    if (ChildSetting(oldValue, defaultValue, allowEmpty: key == "sortNo") !=
-                        ChildSetting(newValue, defaultValue, allowEmpty: key == "sortNo"))
+                    if (LegacyIntegerSetting(oldValue, defaultValue, allowEmpty: key == "sortNo") !=
+                        LegacyIntegerSetting(newValue, defaultValue, allowEmpty: key == "sortNo"))
                         issues.Add(new("child-page-link", id, "legacy-child-setting-changed", parent, child, Action: column));
                 }
             }
@@ -590,14 +640,14 @@ internal sealed partial class YzpCutoverWritePlan
     }
 
     /// <summary>兼容结构改型前的排序文本和原打开方式缺省值，保留明确的数字设置。</summary>
-    private static int? ChildSetting(JsonElement value, int? defaultValue, bool allowEmpty)
+    private static int? LegacyIntegerSetting(JsonElement value, int? defaultValue, bool allowEmpty)
     {
         if (value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null || allowEmpty && value.ValueKind == JsonValueKind.String && value.GetString() == "")
             return defaultValue;
         if (value.ValueKind is JsonValueKind.String or JsonValueKind.Number &&
             int.TryParse(value.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
             return number;
-        throw new InvalidOperationException("子页关系的排序或打开方式无法按整数核对。");
+        throw new InvalidOperationException("旧配置中的排序或打开方式无法按整数核对。");
     }
 
     /// <summary>空条件与未设置等价，非空条件保留内部字符并按生成器要求核对发布类型。</summary>

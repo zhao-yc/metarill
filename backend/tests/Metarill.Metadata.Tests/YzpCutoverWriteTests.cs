@@ -117,6 +117,63 @@ public sealed partial class YzpCutoverWriteTests
          "configChildren":[{"id":"111","parentConfigPageId":"104","childConfigPageId":"105"}]}
         """);
 
+    /// <summary>单表接管仍保留原菜单展示和跳转设置，转换计划或发布目录改变时均不得写入。</summary>
+    [Theory]
+    [InlineData("name", "\"其它入口\"", "name", false)]
+    [InlineData("name", "\"其它入口\"", "name", true)]
+    [InlineData("sortNo", "8", "sort_no", false)]
+    [InlineData("iconName", "\"folder\"", "icon_name", false)]
+    [InlineData("visibleScheme", "\"其它显示条件\"", "visible_scheme", false)]
+    [InlineData("isHidden", "1", "is_hidden", false)]
+    [InlineData("isShowCount", "0", "is_show_count", false)]
+    [InlineData("navigateUrl", "\"/pages/yzp/record-list-105?view=other#top\"", "navigate_url", false)]
+    [InlineData("navigateUrl", "\"/pages/yzp/record-list-105?view=original\"", "navigate_url", true)]
+    [InlineData("navigateUrl", "\"/pages/yzp/record-list-104?view=original#top\"", "navigate_url", false)]
+    [InlineData("navigateUrl", "\"pages/yzp/record-list-105?view=original#top\"", null, false)]
+    public void Publication_preserves_original_menu_behavior(string property, string value, string? difference, bool alterPlan)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var original = source["configSecondMenus"]![0]!;
+        original["name"] = "原入口";
+        original["sortNo"] = "-5";
+        original["iconName"] = "list";
+        original["visibleScheme"] = "Always";
+        original["isShowCount"] = 1;
+        original["navigateUrl"] = "record-list-105?view=original#top";
+        var snapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(snapshot))!;
+        var published = JsonNode.Parse(Published)!;
+        var planned = conversion["configMenus"]!.AsArray().Single(menu => menu!["id"]!.GetValue<string>() == "110")!;
+        var released = published["configMenus"]!.AsArray().Single(menu => menu!["id"]!.GetValue<string>() == "110")!;
+        foreach (var menu in new[] { planned, released })
+        {
+            menu["name"] = "原入口";
+            menu["sortNo"] = -5;
+            menu["iconName"] = "list";
+            menu["visibleScheme"] = "Always";
+            menu["isShowCount"] = 1;
+            menu["navigateUrl"] = "/pages/yzp/record-list-105?view=original#top";
+        }
+        Assert.True(CheckPublication(snapshot, Bytes(conversion.ToJsonString()), Bytes(published.ToJsonString())).PublicationAligned);
+
+        released[property] = JsonNode.Parse(value);
+        if (alterPlan) planned[property] = JsonNode.Parse(value);
+        var plan = Bytes(conversion.ToJsonString());
+        var metadata = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (difference is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+        Assert.Equal(new PublicationIssue("menu", "110", "legacy-menu-setting-changed",
+            OriginalParentId: "109", OriginalTargetId: "105", Action: difference), Assert.Single(review.Issues));
+        Assert.DoesNotContain("其它", JsonSerializer.Serialize(review.Issues, YzpCutoverDataCommand.Json));
+        Assert.DoesNotContain("?view=", JsonSerializer.Serialize(review.Issues, YzpCutoverDataCommand.Json));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     [Fact]
     public void Write_plan_binds_source_and_publication_and_preserves_empty_override()
     {
