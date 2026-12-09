@@ -229,7 +229,7 @@ export default {
   beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
   onUnload() { yzp.resetOriginalDetailRequests(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
-  mixins:[createOriginalRemoteOptionsMixin([{"id":"1671100304320462849","field":"configTableId","list":"config_table_list","endpoint":"/admin/auto/config_page/6191175925956608/findNameIdConfigTable1671100304320462849","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configTableIdReadOnly"},{"id":"2200000000000000105","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_page/6191175925956608/findNameIdYzAdminType2200000000000000105","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
+  mixins:[createOriginalRemoteOptionsMixin([{"id":"2200000000000000105","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_page/6191175925956608/findNameIdYzAdminType2200000000000000105","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"},{"id":"1671100304320462849","field":"configTableId","list":"config_table_list","endpoint":"/admin/auto/config_page/6191175925956608/findNameIdConfigTable1671100304320462849","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configTableIdReadOnly"}],"entity",{originalHost:true})],
 
   components: {
     config_page_column_6218036784398336,config_button_7097193256583168,

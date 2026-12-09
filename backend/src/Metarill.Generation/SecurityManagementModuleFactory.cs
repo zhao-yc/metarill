@@ -115,6 +115,8 @@ internal static class SecurityManagementModuleFactory
     {
         var current=ReadEmbeddedAsset(Prefix);
         if(requestedSha is null||requestedSha==current.Sha)return current;
+        var preAdminId=ReadEmbeddedAsset(Prefix+".PreAdminId");
+        if(requestedSha==preAdminId.Sha)return preAdminId;
         var preAccountAccess=ReadEmbeddedAsset(Prefix+".PreAccountAccess");
         if(requestedSha==preAccountAccess.Sha)return preAccountAccess;
         var preAppearance=ReadEmbeddedAsset(Prefix+".PreAppearance");
@@ -143,11 +145,15 @@ internal static class SecurityManagementModuleFactory
         if (asset.SchemaVersion != 1 || asset.ModuleId != ModuleId || asset.Sources.Count != 3 || !new[]{"platformSha256","securitySha256","filesSha256"}.All(key => asset.Sources.TryGetValue(key,out var sha) && sha.Length==64 && sha.All(char.IsAsciiHexDigitLower))) throw Rejected();
         var catalog = asset.Management;
         if (catalog.YzProjectId != SourceProject || catalog.YzAdminTypes.Count != 1 || catalog.YzAdminTypes[0].Id != SourceAdmin
-            || catalog.ConfigTables.Count != 3 || catalog.ConfigColumns.Count is not(69 or 70) || catalog.ConfigPages.Count != 3 || catalog.ConfigPageColumns.Count != 63
+            || catalog.ConfigTables.Count != 3 || catalog.ConfigColumns.Count is not(69 or 70) || catalog.ConfigPages.Count != 3 || catalog.ConfigPageColumns.Count is not (63 or 64)
             || catalog.ConfigTables.Any(table => !Tables.TryGetValue(table.Id,out var name) || table.TableName != name)
             || catalog.ConfigPages.Any(page => !Pages.TryGetValue(page.Id,out var table) || page.ConfigTableId != table || page.YzAdminTypeId != SourceAdmin)
             || catalog.ConfigMenus.Count != 6 || catalog.ConfigCustomPages.Count != 1 || catalog.ConfigButtons.Count != 1 || catalog.ConfigChildren.Count != 0
             || catalog.ConfigIndexes.Count != 0 || catalog.ConfigIndexColumns.Count != 0) throw Rejected();
+        // 新资产中的第 64 个映射必须是原后台编号，旧摘要仍只能恢复冻结的三页布局。
+        if (catalog.ConfigPageColumns.Count == 64 && !catalog.ConfigPageColumns.Any(field =>
+                field is { Id: "1696799602892840963", ConfigPageId: "1696799309006348290", ConfigColumnId: "1696799602892840962" } &&
+                field.IsVisibleInGrid() && !field.IsWritableInEdit() && !field.IsListFilterEnabled())) throw Rejected();
         ValidateOwners(catalog); ValidateGraph(catalog);
         if (asset.Security.ConfigTables.Count is not(6 or 7) || asset.Files.ConfigTables.Count != 3 || asset.Security.ConfigPages.Count != 0 || asset.Files.ConfigPages.Count != 0
             || catalog.ConfigCustomPages[0].Id != "2062363000000000002" || catalog.ConfigCustomPages[0].PagePath != "pages/main/set_role_permission"

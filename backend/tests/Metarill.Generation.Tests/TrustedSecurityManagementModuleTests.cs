@@ -21,7 +21,10 @@ public sealed class TrustedSecurityManagementModuleTests
         Assert.Equal(before,Serialize(application)); Assert.Equal(11,physical.ConfigTables.Count); Assert.Equal(11,published.ConfigTables.Count);
         Assert.Equal(7,published.ConfigTables.Count(table=>Read("security").ConfigTables.Any(item=>item.Id==table.Id)));
         Assert.Equal(application.ConfigPages.Count,physical.ConfigPages.Count); Assert.Equal(application.ConfigPages.Count+3,published.ConfigPages.Count);
-        Assert.Equal(63,published.ConfigPageColumns.Count(field=>PageIds.Contains(field.ConfigPageId)));
+        Assert.Equal(64,published.ConfigPageColumns.Count(field=>PageIds.Contains(field.ConfigPageId)));
+        var adminId=published.ConfigPageColumns.Single(field=>field.Id=="1696799602892840963");
+        Assert.True(adminId.IsVisibleInGrid());
+        Assert.False(adminId.IsWritableInEdit());
         var initializationPassword=published.ConfigPageColumns.Single(field=>field.Id=="1696799603148693507");Assert.Equal("1696799603148693506",initializationPassword.ConfigColumnId);Assert.Equal("1696799309006348290",initializationPassword.ConfigPageId);
         Assert.Equal(MySqlSchemaPlanner.Fingerprint(MySqlSchemaPlanner.Compile(physical,"module_fixture")),MySqlSchemaPlanner.Fingerprint(MySqlSchemaPlanner.Compile(published,"module_fixture")));
         Assert.All(published.ConfigTables,table=>Assert.Equal(application.YzProjectId,table.YzProjectId));
@@ -43,6 +46,19 @@ public sealed class TrustedSecurityManagementModuleTests
         }
         Assert.Equal("security-management-v1",models.Binding.ModuleId); Assert.Equal(64,models.Binding.ModuleSha256.Length);
         Assert.Equal(application.YzProjectId,models.Binding.ProjectId); Assert.Equal(application.YzAdminTypes[0].Id,models.Binding.ManagementAdminTypeId);
+    }
+
+    /// <summary>已有独立包按原摘要恢复，旧布局仍不能作为新发布来源。</summary>
+    [Fact]
+    public void Previous_module_digest_can_restore_the_original_layout()
+    {
+        const string previous = "8abaa4842c841151bcfdb6615870acfa920bc2d66009d8a704df19e0bad89cbe";
+        var application = Read("demo");
+        var models = SecurityManagementModuleFactory.Compose(application, application.YzAdminTypes[0].Id, previous);
+        Assert.Equal(previous, models.Binding.ModuleSha256);
+        Assert.Equal(63, models.Published.ConfigPageColumns.Count(field => PageIds.Contains(field.ConfigPageId)));
+        Assert.DoesNotContain(models.Published.ConfigPageColumns, field => field.Id == "1696799602892840963");
+        Assert.Throws<InvalidOperationException>(() => SecurityManagementModuleFactory.RequireCurrentForPublication(models));
     }
 
     [Fact]

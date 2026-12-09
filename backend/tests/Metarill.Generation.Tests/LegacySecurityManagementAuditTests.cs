@@ -9,7 +9,7 @@ namespace Metarill.Generation.Tests;
 public sealed class LegacySecurityManagementAuditTests
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){WriteIndented=true,NewLine="\n"};
-    /// <summary>用真实旧工厂模型生成五份来源，再从磁盘重签发；新模型只多日志而不改页面。</summary>
+    /// <summary>用真实旧工厂模型生成五份来源，按旧摘要从磁盘恢复历史页面。</summary>
     [Fact]
     public async Task Original_management_source_roundtrips_after_audit_foundation_upgrade()
     {
@@ -19,7 +19,17 @@ public sealed class LegacySecurityManagementAuditTests
         Assert.Throws<InvalidOperationException>(()=>SecurityManagementModuleFactory.RequireCurrentForPublication(original));SecurityManagementModuleFactory.RequireCurrentForPublication(current);
         Assert.NotEqual(original.Binding.ModuleSha256,current.Binding.ModuleSha256);Assert.Equal(10,original.Physical.ConfigTables.Count);Assert.Equal(11,current.Physical.ConfigTables.Count);
         Assert.DoesNotContain(original.Physical.ConfigTables,table=>table.TableName=="yz_manager_log");Assert.Single(current.Physical.ConfigTables,table=>table.TableName=="yz_manager_log");
-        Assert.Equal(JsonSerializer.Serialize(original.Published.ConfigPages,Json),JsonSerializer.Serialize(current.Published.ConfigPages,Json));Assert.Equal(JsonSerializer.Serialize(original.Published.ConfigPageColumns,Json),JsonSerializer.Serialize(current.Published.ConfigPageColumns,Json));
+        var managementPages = new HashSet<string> { "1696799309006348290", "1692532858529329154", "6031906822946816" };
+        var oldPages = original.Published.ConfigPages.Where(page => managementPages.Contains(page.Id)).ToArray();
+        var currentPages = current.Published.ConfigPages.Where(page => managementPages.Contains(page.Id)).ToArray();
+        Assert.Equal(3, oldPages.Length);
+        Assert.Equal(oldPages.Select(page => page.Id), currentPages.Select(page => page.Id));
+        Assert.All(oldPages, page => Assert.Equal(20, page.PageSize));
+        Assert.All(currentPages, page => Assert.Equal(15, page.PageSize));
+        Assert.DoesNotContain(original.Published.ConfigPageColumns, field => field.Id == "1696799602892840963");
+        var number = Assert.Single(current.Published.ConfigPageColumns, field => field.Id == "1696799602892840963");
+        Assert.True(number.IsVisibleInGrid());
+        Assert.False(number.IsWritableInEdit());
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-legacy-audit-module");var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {

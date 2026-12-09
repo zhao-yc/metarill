@@ -24,7 +24,7 @@ test('固定三页三表与原控件布局数组逐对象相等，物理基础�
   for(const [key,predicate] of [['configTables',row=>tableIds.includes(row.id)],['configColumns',row=>tableIds.includes(row.configTableId)],
     ['configPages',row=>pageIds.includes(row.id)],['configPageColumns',row=>pageIds.includes(row.configPageId)]])
     assert.deepEqual(result.management[key],source[key].filter(predicate));
-  assert.equal(result.management.configColumns.length,70); assert.equal(result.management.configPageColumns.length,63);
+  assert.equal(result.management.configColumns.length,70); assert.equal(result.management.configPageColumns.length,64);
   assert.ok(result.management.configColumns.some(column=>column.columnName==='appearance_theme_key'));
   assert.equal(result.management.configMenus.length,6); assert.equal(result.management.configButtons.length,1);
   assert.equal(result.management.configButtons[0].sql,'/admin/custom/index/init_admin');
@@ -39,6 +39,8 @@ test('三页、字段、菜单、按钮或后台归属冲突和固定身份漂�
     p=>p.configPageColumns.find(row=>row.configPageId===pageIds[0]).yzProjectId='42',
     p=>p.configColumns.find(row=>row.id==='1679698326770069505').yzProjectId='42',
     p=>p.configPageColumns.find(row=>row.configPageId===pageIds[0]).configColumnId='42',
+    p=>p.configPageColumns.find(row=>row.id==='1696799602892840963').isReadOnly=0,
+    p=>p.configPageColumns.find(row=>row.id==='1696799602892840963').id='42',
     p=>p.configPageColumns.filter(row=>row.configPageId===pageIds[0])[1].id=p.configPageColumns.find(row=>row.configPageId===pageIds[0]).id,
     p=>p.configMenus.find(row=>row.id==='2026052700010000001').parentMenuId='42',
     p=>p.configCustomPages.find(row=>row.id==='2062363000000000002').pagePath='pages/new_dashboard',

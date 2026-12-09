@@ -10,7 +10,7 @@
 <uni-easyinput primaryColor="#007aff" v-model='filters.id' confirm-type='search' @confirm='filterList'  />
 </uni-forms-item>
 <uni-forms-item label='后台类型'>
-<zxz-uni-data-select v-model='filters.yzAdminTypeId' :localdata='yz_admin_type_list' filterable dataKey='name' dataValue='id' /></uni-forms-item>
+<zxz-uni-data-select v-model='filters.yzAdminTypeId' :localdata='yz_admin_type_list' filterable dataKey='name' dataValue='id'  remote :key="'original-options-2200000000000000105-'+originalRemoteOptions['2200000000000000105'].revision" :remote-selected="originalRemoteOptions['2200000000000000105'].selected" :remote-loading="originalRemoteOptions['2200000000000000105'].loading" :remote-has-more="originalRemoteOptions['2200000000000000105'].hasMore" @open="openOriginalRemoteOptions('2200000000000000105')" @inputChange="searchOriginalRemoteOptions('2200000000000000105',$event)" @loadMore="moreOriginalRemoteOptions('2200000000000000105')"/></uni-forms-item>
 <uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#007aff" v-model='filters.name' confirm-type='search' @confirm='filterList'  />
 </uni-forms-item>
@@ -85,7 +85,7 @@
 <uni-easyinput primaryColor="#007aff" v-model='filters.id' confirm-type='search' @confirm='filterList'  />
 </uni-forms-item>
 <uni-forms-item label='后台类型'>
-<zxz-uni-data-select v-model='filters.yzAdminTypeId' :localdata='yz_admin_type_list' filterable dataKey='name' dataValue='id' /></uni-forms-item>
+<zxz-uni-data-select v-model='filters.yzAdminTypeId' :localdata='yz_admin_type_list' filterable dataKey='name' dataValue='id'  remote :key="'original-options-2200000000000000105-'+originalRemoteOptions['2200000000000000105'].revision" :remote-selected="originalRemoteOptions['2200000000000000105'].selected" :remote-loading="originalRemoteOptions['2200000000000000105'].loading" :remote-has-more="originalRemoteOptions['2200000000000000105'].hasMore" @open="openOriginalRemoteOptions('2200000000000000105')" @inputChange="searchOriginalRemoteOptions('2200000000000000105',$event)" @loadMore="moreOriginalRemoteOptions('2200000000000000105')"/></uni-forms-item>
 <uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#007aff" v-model='filters.name' confirm-type='search' @confirm='filterList'  />
 </uni-forms-item>
@@ -104,7 +104,9 @@
   </view>
 </template>
 <script>
-  import utils from "@/common/utils";import yzp from "@/common/yzp_runtime/yzp-runtime";import { menuBoolean } from '@/common/yzp_runtime/menuRuntime';import config_page_detail_6191175925956608 from '@/pages/yzp/config_page-detail-6191175925956608.vue';import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';export default {mixins: [createListPageMixin({url: "/admin/auto/config_page/6191175925956608/page",pageSize: 14,request(options) { return yzp.request(options); },onParentChanged() {if (Array.isArray(this.selectedList)) { this.selectedList = []; this.isSelectAll = false; }this.closeChildDetailPopup();},onLoaded() { var that = this;if (this.$deviceInfo.is_pc) {}}})],props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_page_detail_6191175925956608},
+import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
+
+  import utils from "@/common/utils";import yzp from "@/common/yzp_runtime/yzp-runtime";import { menuBoolean } from '@/common/yzp_runtime/menuRuntime';import config_page_detail_6191175925956608 from '@/pages/yzp/config_page-detail-6191175925956608.vue';import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';export default {mixins: [createListPageMixin({url: "/admin/auto/config_page/6191175925956608/page",pageSize: 14,request(options) { return yzp.request(options); },onParentChanged() {if (Array.isArray(this.selectedList)) { this.selectedList = []; this.isSelectAll = false; }this.closeChildDetailPopup();},onLoaded() { var that = this;if (this.$deviceInfo.is_pc) {}}}),createOriginalRemoteOptionsMixin([{"id":"2200000000000000105","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_page/6191175925956608/findNameIdYzAdminType2200000000000000105","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":null}],"filters",{originalHost:true})],props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_page_detail_6191175925956608},
   data() {
     return {
       page_sn: '6191175925956608',page_is_new:  true,page_is_update:  true,page_is_edit:  true,permissionVersion: 0,page_is_filter: true,childDetailPopupVisible: false,childDetailPopupId: '',childDetailPopupKey: 0,
@@ -228,7 +230,7 @@ if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, 
     },
     initLists: function () {
       var that = this;
-      yzp.request({    url: '/admin/auto/config_page/6191175925956608/findNameIdYzAdminType2200000000000000104',    sendSessionId: true,    method: "POST",    success: function (res) {        if (res.code == 200) {            that.yz_admin_type_list = res.data || [];        } else {            uni.showModal({                showCancel: false,                content: res.msg            })        }    },});
+      that.loadOriginalRemoteOptions("2200000000000000105");
     },
     filterList() {
       this.refreshData();

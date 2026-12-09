@@ -68,18 +68,19 @@ function definitions(doc) {
  return{items,owner}
 }
 /** 请求中若混入手写回调或额外参数则拒绝，不能为接分页而删除业务扩展。 */
-function requireOriginalRequest(call,definition) {
+function requireOriginalRequest(call,definition,allowEmptyBody) {
  const request=call.arguments[0],allowed=new Set(['url','data','sendSessionId','method','success'])
  if(request?.type!=='ObjectExpression'||request.properties.some(item=>item.computed||!allowed.has(named(item.key))||item.type!=='ObjectProperty'&&!(item.type==='ObjectMethod'&&named(item.key)==='success'&&item.kind==='method')))throw Error('原候选请求存在未知扩展：'+definition.id)
  if(String(property(request,'method')?.value?.value).toUpperCase()!=='POST'||property(request,'sendSessionId')?.value?.value!==true)throw Error('原候选请求协议变化：'+definition.id)
  const data=property(request,'data')?.value
- if(data?.type!=='ObjectExpression'||data.properties.some(item=>item.type!=='ObjectProperty'||!['formParameters','parentId','targetParentId','id','includeOptionDetail'].includes(named(item.key))))throw Error('原候选请求参数未知：'+definition.id)
+ if((!data&&!allowEmptyBody)||data&&(data.type!=='ObjectExpression'||data.properties.some(item=>item.type!=='ObjectProperty'||!['formParameters','parentId','targetParentId','id','includeOptionDetail'].includes(named(item.key)))))throw Error('原候选请求参数未知：'+definition.id)
+ const parameters=data?.properties??[]
  const expected=babelParse('const callback=function(res){if(res.code == 200){that.'+definition.list+'=res.data || [];}else{uni.showModal({showCancel:false,content:res.msg})}};',{sourceType:'module'}).program.body[0].declarations[0].init
  const normalize=value=>JSON.stringify(value,(key,item)=>['start','end','loc','extra','comments','leadingComments','trailingComments','innerComments'].includes(key)?undefined:['consequent','alternate'].includes(key)&&item?.type==='BlockStatement'&&item.body.length===1?item.body[0]:item)
  const success=property(request,'success'),callback=success?.type==='ObjectMethod'?{type:'FunctionExpression',id:null,generator:success.generator,async:success.async,params:success.params,body:success.body}:success?.value
  if(normalize(callback)!==normalize(expected))throw Error('原候选成功回调存在未知扩展：'+definition.id)
- if(new Set(request.properties.map(item=>named(item.key))).size!==request.properties.length||new Set(data.properties.map(item=>named(item.key))).size!==data.properties.length)throw Error('原候选请求含重复属性：'+definition.id)
- for(const item of data.properties){
+ if(new Set(request.properties.map(item=>named(item.key))).size!==request.properties.length||new Set(parameters.map(item=>named(item.key))).size!==parameters.length)throw Error('原候选请求含重复属性：'+definition.id)
+ for(const item of parameters){
   const key=named(item.key),expression=key==='includeOptionDetail'&&definition.includeOptionDetail===true?'true':key==='formParameters'?'uni.getStorageSync(that.formParametersName)':key==='parentId'?'that.parent_id':key==='id'?'that.entity.'+definition.field:key==='targetParentId'&&definition.targetParentField?'that.entity.'+definition.targetParentField:key==='targetParentId'&&definition.sameParent?'that.parent_id':null
   if(item.computed||!expression)throw Error('原候选参数绑定未知：'+definition.id)
   const expectedValue=babelParse('const value='+expression+';',{sourceType:'module'}).program.body[0].declarations[0].init
@@ -108,10 +109,12 @@ export function planOriginalPlatformLists(original,generated) {
   const bindsField=tag=>(directive(tag,'model')??directive(tag,'bind','model-value'))?.exp?.content===model
   const tags=target.tags.filter(bindsField)
   if(tags.length===0){skipped.push({id:definition.id,reason:'原页未使用此标准List标签'});continue}
-  // 自定义页面原列表在 PC 表单和移动端弹层各渲染同一个筛选控件。
+  // 两个已知原列表在 PC 表单和移动端弹层各渲染同一个筛选控件。
   const customDirectoryFilter=compiled.owner==='filters'&&definition.id==='2122976771870691328'&&
    definition.endpoint==='/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328Filter'
-  if(tags.length!==(customDirectoryFilter?2:1))throw Error('原页List字段标签数量不符：'+definition.id)
+  const pageAdminFilter=compiled.owner==='filters'&&definition.id==='2200000000000000105'&&definition.field==='yzAdminTypeId'&&
+   definition.endpoint==='/admin/auto/config_page/6191175925956608/findNameIdYzAdminType2200000000000000105'
+  if(tags.length!==((customDirectoryFilter||pageAdminFilter)?2:1))throw Error('原页List字段标签数量不符：'+definition.id)
   if(!body)throw Error('原候选初始化入口不存在')
   if(!body.body.some(statement=>statement.type==='VariableDeclaration'&&statement.declarations.some(item=>item.id.name==='that'&&item.init?.type==='ThisExpression')))throw Error('原候选this绑定未知')
   const reference=origin.tags.find(bindsField)
@@ -142,7 +145,10 @@ export function planOriginalPlatformLists(original,generated) {
   })
   const existing=statements.filter(statement=>{const call=statement.expression;return call.type==='CallExpression'&&call.callee.type==='MemberExpression'&&named(call.callee.object)==='that'&&named(call.callee.property)==='loadOriginalRemoteOptions'&&call.arguments.length===1&&call.arguments[0]?.value===definition.id})
   if(old.length+existing.length!==1)throw Error('原List请求缺失、重复或已被改写：'+definition.id)
-  if(old.length)requireOriginalRequest(old[0].expression,definition)
+  // 原根页面后台下拉是无父级、无表单依赖的空正文 POST。
+  if(old.length)requireOriginalRequest(old[0].expression,definition,pageAdminFilter&&
+   !definition.requireParent&&!definition.requireTargetParent&&!definition.sameParent&&definition.targetParentField===null&&
+   !definition.formFields&&!definition.includeOptionDetail)
   if(old.length)edits.push({start:scriptOffset+old[0].start,end:scriptOffset+old[0].end,text:'that.loadOriginalRemoteOptions('+JSON.stringify(definition.id)+');'})
   active.push(definition)
  }

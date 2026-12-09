@@ -2,6 +2,20 @@
   "baseline": "28a57a2f771e0a1190271f938a6ad4ae5eff27e0",
   "restorations": [
     {
+      "item": "B12",
+      "page": "config_page-list-6191175925956608.vue",
+      "columns": ["2200000000000000105"],
+      "templateSha256": "139c57185f38294798076365e9576ba6a2e72760b90846e47357c7638a5ef742",
+      "styleSha256": "21b4d7bc9ac0055dfbb5f0854f0bae0752458a79fd7d8ec18b47fcea2890a474"
+    },
+    {
+      "item": "B12",
+      "page": "config_page-detail-6191175925956608.vue",
+      "columns": ["2200000000000000105", "1671100304320462849"],
+      "templateSha256": "1827543ad80ded61b4af5022112dbcd63ef63a6400d05f71e6b9060f13d1f5b7",
+      "styleSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
       "item": "C150–C152",
       "page": "config_custom_page-detail-2062361618137833473.vue",
       "columns": ["2122976771870691328", "2200000000000101010"],

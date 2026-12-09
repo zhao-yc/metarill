@@ -13,6 +13,7 @@ const copyTablePicker='pages/yzp/config_menu-list-2092484830187962370.vue'
 const copyTableMenuRoute='/admin/custom/copy_table/menu_options'
 const columnList='pages/yzp/config_column-list-6217715532627968.vue'
 const customPageList='pages/yzp/config_custom_page-list-2062361618137833473.vue'
+const configPageList='pages/yzp/config_page-list-6191175925956608.vue'
 const paymentHistory='pages/yzp/project_payment_record-list-2116392805189423104.vue'
 const readOnlyLists=new Set([paymentHistory,'pages/yzp/bank_transaction-list-2097212842947252224.vue',
   'pages/yzp/project_monitor_record-list-2060627352286773250.vue','pages/yzp/project_monitor_record-list-2060723920222425088.vue'])
@@ -38,7 +39,7 @@ export function mixinOptions(script,parser,file) {
   assert.equal(fields.length,1);const field=fields[0];assert.equal(field.value?.type,'ArrayExpression')
   const generated=usesGeneratedPlatformRuntime(file),hasCandidates=file===copyTablePicker||file===columnList||generated
   const generatedRemote=generated&&field.value.elements[1]?.callee?.name==='createOriginalRemoteOptionsMixin'
-  const remoteOptions=file===customPageList||generatedRemote
+  const remoteOptions=file===customPageList||file===configPageList||generatedRemote
   assert.equal(field.value.elements.length,1+Number(hasCandidates)+Number(remoteOptions),'列表混入数量变化：'+file)
   if (hasCandidates) {
     // 候选由独立运行时加载，分页捕获只执行下面审查过的列表工厂。
