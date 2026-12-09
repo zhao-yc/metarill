@@ -629,6 +629,54 @@ test('旧目录树回执不能重置当前目录或发出一批过期计数查�
  } finally { f.app.unmount() }
 })
 
+test('迟到的批量计数不会盖掉已打开目录的数量，其他目录仍更新', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  const tree = f.calls('list').find(request => request.url.endsWith('/folders/list'))
+  f.respond(tree, [
+   { id: '46', name: '父目录', fileCount: 1 },
+   { id: '47', parentId: '46', name: '子目录', fileCount: 0 },
+   { id: '48', name: '其他目录', fileCount: 0 }
+  ])
+  await tick()
+  const [rootCount, parentCount, childCount, otherCount] = f.calls('list').slice(-4)
+  f.state.selectFolder('47')
+  const openedChild = f.calls('list').at(-1)
+  f.respond(openedChild, [{ id: '90' }, { id: '91' }])
+  await tick()
+  assert.equal(f.state.folders.find(folder => folder.id === '47').directFileCount, 2)
+  f.respond(rootCount, [{ id: '92' }])
+  f.respond(parentCount, [{ id: '93' }])
+  f.respond(childCount, [])
+  f.respond(otherCount, [{ id: '94' }])
+  await tick()
+  assert.deepEqual(Array.from(f.state.folders, folder => [folder.id, folder.fileCount]), [['46', 3], ['47', 2], ['48', 1]])
+  assert.equal(f.state.rootFolderFileCount, 5)
+  assert.equal(f.state.libraryFiles.length, 2)
+ } finally { f.app.unmount() }
+})
+
+test('目录列表先返回时保留已确认的文件数，后续目录计数可以刷新', async () => {
+ const f = fixture()
+ try {
+  f.state.currentFolderId = '46'
+  f.state.openManagerDialog()
+  const tree = f.calls('list').find(request => request.url.endsWith('/folders/list'))
+  f.respond(f.calls('list').at(-1), [{ id: '90' }, { id: '91' }])
+  await tick()
+  f.respond(tree, [{ id: '46', name: '当前目录', fileCount: 0 }])
+  await tick()
+  assert.equal(f.state.folders[0].directFileCount, 2)
+  const [rootCount, folderCount] = f.calls('list').slice(-2)
+  f.respond(rootCount, [])
+  f.respond(folderCount, [{ id: '90' }])
+  await tick()
+  assert.equal(f.state.folders[0].directFileCount, 1)
+  assert.equal(f.state.rootFolderFileCount, 1)
+ } finally { f.app.unmount() }
+})
+
 test('旧弹窗的选择结果不能进入重新打开的同一文件库', async () => {
  const f = fixture()
  try {

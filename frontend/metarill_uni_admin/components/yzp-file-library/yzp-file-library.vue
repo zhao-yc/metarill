@@ -489,6 +489,8 @@ export default {
       foldersLoadError: '',
       rootDirectFolderFileCount: 0,
       rootFolderFileCount: 0,
+      folderCountSequence: 0,
+      folderCountReads: new Map(),
       currentFolderId: '',
       libraryViewMode: 'grid',
       folderNameDialogVisible: false,
@@ -1358,6 +1360,7 @@ export default {
       const key = JSON.stringify([folderId, keyword])
       if (this.libraryQueryKey !== key) this.libraryFiles = []
       this.libraryQueryKey = key
+      const countSequence = ++this.folderCountSequence
       var that = this
       this.libraryLoading = true
       this.libraryFilesLoadError = ''
@@ -1373,7 +1376,7 @@ export default {
       }).then(function(rows) {
         if (!isCurrent() || rows == null) return
         that.libraryFiles = rows
-        that.syncCurrentFolderFileCount(folderId, that.libraryFiles.length)
+        that.syncCurrentFolderFileCount(folderId, that.libraryFiles.length, countSequence)
         that.resolveLibraryFiles(isCurrent)
       }).catch(function(error) {
         if (!isCurrent()) return
@@ -1393,11 +1396,11 @@ export default {
     /**
      * 当前目录列表是后端返回的真实结果，用它校准左侧目录树的文件数量。
      */
-    syncCurrentFolderFileCount(folderId, fileCount) {
+    syncCurrentFolderFileCount(folderId, fileCount, countSequence) {
       if (folderId === null) {
         return
       }
-      var normalizedCount = this.normalizeFolderFileCount(fileCount)
+      const normalizedCount = this.rememberFolderFileCount(folderId, fileCount, countSequence)
       if (!folderId) {
         this.rootDirectFolderFileCount = normalizedCount
         this.applyAggregatedFolderFileCounts()
@@ -1413,6 +1416,16 @@ export default {
       })
       this.applyAggregatedFolderFileCounts()
     },
+    /**
+     * 目录树、后台计数和当前列表共用发起顺序。失败不替换已确认数量。
+     */
+    rememberFolderFileCount(folderId, fileCount, sequence) {
+      const confirmed = this.folderCountReads.get(folderId)
+      if (confirmed && confirmed.sequence > sequence) return confirmed.fileCount
+      const normalized = this.normalizeFolderFileCount(fileCount)
+      this.folderCountReads.set(folderId, { sequence, fileCount: normalized })
+      return normalized
+    },
     normalizeFolder(item) {
       return {
         id: item.id || '',
@@ -1427,6 +1440,7 @@ export default {
     loadFolders() {
       const isCurrent = this.beginDialogRequest('folderTreeRead')
       if (!isCurrent()) return
+      const countSequence = ++this.folderCountSequence
       var that = this
       this.foldersLoading = true
       this.foldersLoadError = ''
@@ -1439,7 +1453,11 @@ export default {
         }
       }).then(function(rows) {
         if (!isCurrent() || rows == null) return
-        that.folders = normalizeFolders(rows)
+        that.folders = normalizeFolders(rows).map(folder => ({
+          ...folder,
+          directFileCount: that.rememberFolderFileCount(folder.id, folder.directFileCount, countSequence)
+        }))
+        that.applyAggregatedFolderFileCounts()
         if (that.currentFolderId && !that.folders.some(function(folder) {
           return folder.id === that.currentFolderId
         })) {
@@ -1461,6 +1479,7 @@ export default {
      */
     refreshFolderFileCounts(isCurrent) {
       if (!this.allowLibraryValue) {
+        this.folderCountReads.clear()
         this.rootDirectFolderFileCount = 0
         this.rootFolderFileCount = 0
         this.folders = this.folders.map(function(folder) {
@@ -1472,6 +1491,7 @@ export default {
         return Promise.resolve()
       }
       var that = this
+      const countSequence = ++this.folderCountSequence
       var countTargets = [{
         id: ''
       }].concat(this.folders.map(function(folder) {
@@ -1502,25 +1522,26 @@ export default {
       })
       return Promise.all(countTasks).then(function(results) {
         if (!isCurrent()) return
-        var fileCountMap = {}
+        const fileCountMap = new Map()
         var rootDirectFileCount = that.rootDirectFolderFileCount
         ;(results || []).forEach(function(result) {
           if (!result) {
             return
           }
           if (!result.folderId) {
-            rootDirectFileCount = result.fileCount
+            rootDirectFileCount = that.rememberFolderFileCount('', result.fileCount, countSequence)
             return
           }
-          fileCountMap[result.folderId] = result.fileCount
+          fileCountMap.set(result.folderId,
+            that.rememberFolderFileCount(result.folderId, result.fileCount, countSequence))
         })
         that.rootDirectFolderFileCount = rootDirectFileCount
         that.folders = that.folders.map(function(folder) {
-          if (!Object.prototype.hasOwnProperty.call(fileCountMap, folder.id)) {
+          if (!fileCountMap.has(folder.id)) {
             return folder
           }
           return Object.assign({}, folder, {
-            directFileCount: fileCountMap[folder.id]
+            directFileCount: fileCountMap.get(folder.id)
           })
         })
         that.applyAggregatedFolderFileCounts()
@@ -1922,6 +1943,8 @@ export default {
       this.foldersLoadError = ''
       this.rootDirectFolderFileCount = 0
       this.rootFolderFileCount = 0
+      this.folderCountReads.clear()
+      this.folderCountSequence = 0
       this.fileMoveTickets.clear()
       this.resetFolderNameDialog()
       this.cancelMoveTarget()
