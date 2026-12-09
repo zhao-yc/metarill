@@ -35,6 +35,19 @@ test('业务失败保存执行记录并重新预览，剩余差异不能自动�
  await workbench.preview();await workbench.apply();await workbench.apply()
  assert.equal(calls.length,3);assert.equal(workbench.getState().phase,'error');assert.deepEqual(workbench.getState().journal,failed);assert.match(workbench.getState().error,/不会自动重试/)
 })
+test('失败记录可以保留实际执行数，零差异核验仍保留失败状态', async () => {
+ const failed = { ...journal, succeeded: false, error: '读取核验失败' }
+ const { workbench, calls } = fixture({ apply: async () => ({ code: 500, msg: '核验失败', map: { result: failed } }) })
+ await workbench.preview()
+ await workbench.apply()
+ const state = workbench.getState()
+ assert.equal(state.phase, 'error')
+ assert.deepEqual(state.journal, failed)
+ assert.deepEqual(state.verification.changes, [])
+ assert.match(state.message, /请核对执行日志/)
+ assert.equal(calls.length, 3)
+})
+
 test('网络结果未知同样再预览一次，核验失败也不重试执行',async()=>{
  const {workbench,calls}=fixture({apply:async()=>{throw new Error('网络断开')},verify:async()=>{throw new Error('读取失败')}})
  await workbench.preview();await workbench.apply();assert.equal(calls.length,3);assert.equal(workbench.getState().phase,'error');assert.match(workbench.getState().error,/核验失败/)
@@ -45,7 +58,7 @@ test('登录/项目变化与离开页面后不再确认执行或提交迟到响�
  const other=fixture();await other.workbench.preview();other.workbench.dispose();await other.workbench.apply();assert.equal(other.calls.length,1)
 })
 test('执行中的预览/重复点击被隔离，核验有差异必须显式重新预览',async()=>{
- let finish;const {workbench,calls}=fixture({apply:()=>new Promise(resolve=>{finish=resolve}),verify:async()=>ok(plan)})
+ let finish;const {workbench,calls}=fixture({apply:()=>new Promise(resolve=>{finish=resolve}),verify:async()=>ok({...plan,id:'verification'})})
  await workbench.preview();const applying=workbench.apply();await Promise.resolve();await workbench.preview();await workbench.apply();finish(ok(journal));await applying
  assert.equal(calls.length,3);assert.equal(workbench.getState().phase,'error');await workbench.apply();assert.equal(calls.length,3)
 })
@@ -60,7 +73,7 @@ test('定向删除只确认所选字段的原计划，执行后按相同范围�
   request:async(url,body)=>{
    requests.push({url,body:copy(body)})
    if(url.endsWith('/apply'))return ok({...journal,planId:drop.id})
-   return ok({plan:requests.length===1?drop:{...drop,changes:[]},confirmation})
+   return ok({plan:requests.length===1?drop:{...drop,id:'9'.repeat(32),changes:[]},confirmation})
   }})
  await workbench.preview()
  assert.deepEqual(workbench.getState().plan,drop)
@@ -86,4 +99,61 @@ test('缺少定向范围或服务端确认信息时不退回整表同步',async(
  await workbench.preview();await workbench.apply()
  assert.deepEqual(calls,['/admin/sys/database/operation/preview'])
  assert.equal(workbench.getState().phase,'error')
+})
+
+
+test('只认可本次计划和数据库的完整执行回执，仍读取同范围核验', async () => {
+ for (const invalid of [
+  { ...journal, planId: 'other' },
+  { ...journal, database: 'other' },
+  { ...journal, appliedStatements: 0 },
+  { ...journal, appliedStatements: 2 },
+  { ...journal, appliedStatements: '1' }
+ ]) {
+  const { workbench, calls } = fixture({ apply: async () => ok(invalid) })
+  await workbench.preview()
+  await workbench.apply()
+  const state = workbench.getState()
+  assert.equal(state.phase, 'error')
+  assert.equal(state.journal, null)
+  assert.equal(state.verification.database, plan.database)
+  assert.match(state.error, /执行记录与已确认的结构计划不一致/)
+  await workbench.apply()
+  assert.equal(calls.length, 3)
+ }
+})
+
+test('目标、配置变化或重复回放的核验计划不会证明原结构同步成功', async () => {
+ for (const drift of [
+  { database: 'other' }, { provider: 'other' }, { desiredFingerprint: 'updated' }, { id: plan.id }
+ ]) {
+  const { workbench, calls } = fixture({ verify: async () => ok({ ...plan, id: 'verification', changes: [], ...drift }) })
+  await workbench.preview()
+  await workbench.apply()
+  const state = workbench.getState()
+  assert.equal(state.phase, 'error')
+  assert.deepEqual(state.journal, journal)
+  assert.equal(state.verification, null)
+  assert.equal(state.message, '')
+  assert.match(state.error, /执行后核验失败/)
+  assert.equal(calls.length, 3)
+ }
+})
+
+test('预览缺少数据库、配置摘要或 SQL 时不能弹出确认', async () => {
+ for (const invalid of [
+  { ...plan, database: undefined },
+  { ...plan, provider: '' },
+  { ...plan, desiredFingerprint: undefined },
+  { ...plan, changes: [{ ...plan.changes[0], sql: ' ' }] }
+ ]) {
+  const workbench = createSchemaSyncWorkbench({ projectId: '777',
+   request: async url => { assert.match(url, /\/preview$/); return ok(invalid) },
+   confirm: () => assert.fail('无效预览不能弹出确认')
+  })
+  await workbench.preview()
+  assert.equal(workbench.getState().phase, 'error')
+  assert.equal(workbench.getState().plan, null)
+  await workbench.apply()
+ }
 })
