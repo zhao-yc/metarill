@@ -33,7 +33,7 @@
     </view>
 
 
-    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="detailLoadState === 'ready' && !readOnlyCondition && page_is_delete" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="detailLoadState === 'ready' && !readOnlyCondition && !page_is_function_table" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>--><template v-if="detailLoadState === 'ready'"><button type='primary' size='mini' v-if="id && page_is_copy && !readOnlyCondition" @click='copyEntity()'>复制</button></template></view></view>
+    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="detailLoadState === 'ready' && !readOnlyCondition && page_is_delete" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="detailLoadState === 'ready' && !readOnlyCondition && !page_is_function_table" @click='saveEntity()'>保存</button><button type='default' size="mini" v-if="$deviceInfo.is_pc || is_props" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>--><template v-if="detailLoadState === 'ready'"><button type='primary' size='mini' v-if="id && page_is_copy && !readOnlyCondition" @click='copyEntity()'>复制</button></template></view></view>
   </view>
 </template>
 <script>

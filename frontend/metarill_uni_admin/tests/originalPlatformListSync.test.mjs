@@ -120,6 +120,14 @@ test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM�
    for(const child of node.children||[])visit(child)
   }
   visit(descriptor.template.ast)
+  if(item.page.includes('-detail-')){
+   // 归一移动端关闭按钮的显示条件，继续对照冻结版本的其余结构和事件。
+   const closeButtons=/<button\b[^>]* @click="closeDetail\(\)">关闭<\/button>/g
+   const closeVisibility=' v-if="$deviceInfo.is_pc || is_props"'
+   const originalClose=[...template.matchAll(closeButtons)]
+   assert.ok(originalClose.length && originalClose.every(([button])=>button.includes(closeVisibility)),item.page)
+   template=template.replace(closeButtons,button=>button.replace(closeVisibility,''))
+  }
   if(item.page==='config_custom_page-detail-2062361618137833473.vue'){
    // 原一级菜单恢复辅助字段，仅归一这一项，再核对原页面其它 DOM 和事件。
    const auxiliary=/(<zxz-uni-data-select[^>]*='entity\.configFirstMenuId'[^>]*?) show-option-detail(?=[\s/])/g

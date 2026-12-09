@@ -170,7 +170,7 @@
     </view>
 
 
-    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="!readOnlyCondition && page_is_delete" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="!readOnlyCondition && !page_is_function_table" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>-->
+    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="!readOnlyCondition && page_is_delete" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="!readOnlyCondition && !page_is_function_table" @click='saveEntity()'>保存</button><button type='default' size="mini" v-if="$deviceInfo.is_pc || is_props" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>-->
 <button size='mini' type='default' v-if='customerButtonShow1764267649526751234' @click='customerButtonHandler1764267649526751234'>往数据库创建字段</button>
 <button size='mini' type='default' v-if='customerButtonShow1764274114228662273' @click='customerButtonHandler1764274114228662273'>从数据库删除字段</button>
 <button size='mini' type='default' v-if='customerButtonShow2040725488384864258' @click='customerButtonHandler2040725488384864258'>清空视图控件明细配置</button></view></view>

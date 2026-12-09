@@ -75,9 +75,9 @@ customerButtonHandler{{id}}() {
         return output.ToString();
     }
 
-    /// <summary>原表单卡片页脚/弹窗底栏/固定底栏布局，关闭入口始终存在。</summary>
+    /// <summary>移动端独立详情复用顶部返回入口，弹窗详情保留关闭按钮。</summary>
     internal static string Container(string custom, bool beforeChildren, string visible="") => "<view"+(visible.Length>0?$" v-if=\"{visible}\"":"")+" class='bottom-buttons"+(beforeChildren?" is-before-child":"")+"' :class=\"{ 'is-embedded': is_props }\">"
         +"<button type='warn' size=\"mini\" v-if=\"!readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn,'is_delete')\" @click='deleteEntity()'>删除</button>"
         +"<button type='primary' size=\"mini\" v-if=\"!readOnlyCondition && !page_is_function_table && (id ? page_is_save : page_is_new) && $yzp.hasPagePermission(page_sn,id ? 'is_update' : 'is_new')\" @click='saveEntity()'>保存</button>"
-        +"<button type='default' size=\"mini\" @click=\"closeDetail()\">关闭</button>"+custom+"</view>";
+        +"<button type='default' size=\"mini\" v-if=\"$deviceInfo.is_pc || is_props\" @click=\"closeDetail()\">关闭</button>"+custom+"</view>";
 }
