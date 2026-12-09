@@ -28,6 +28,37 @@ public sealed class OriginalUniappDetailTests
         try {await File.WriteAllTextAsync(Path.Combine(output,"detail.vue"),detail);await RunProbe(output);}
         finally {await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
+    /// <summary>原空白布局按常显渲染；原分组标签使用通过合同解析后的名称。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Original_detail_normalizes_blank_layout_and_display_labels(bool tabs)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigPages.Single();
+        source.Extra["detailLayout"] = JsonSerializer.SerializeToElement(tabs
+            ? """{"version":1,"mode":"tabs","groups":[{"key":"main","name":" Primary "}]}"""
+            : " \t ");
+        foreach (var field in catalog.ConfigPageColumns)
+            field.Extra.Remove("detailGroupKey");
+        if (tabs)
+        {
+            var name = catalog.ConfigColumns.Single(column => column.ColumnName == "name");
+            catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == name.Id).Extra["detailGroupKey"] =
+                JsonSerializer.SerializeToElement("main");
+        }
+
+        var model = GenerationModel.Create(catalog, "Example.DetailLayout");
+        var table = model.Tables.Single();
+        var detail = OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []);
+        Assert.Equal(tabs, detail.Contains("createDetailLayoutMixin", StringComparison.Ordinal));
+        if (tabs)
+        {
+            Assert.Contains("\"key\":\"main\",\"name\":\"Primary\"", detail);
+            Assert.DoesNotContain(" Primary ", detail);
+        }
+    }
+
     /// <summary>首屏权限或详情读取失败后，沿原按钮重试并丢弃切换记录前的响应。</summary>
     [Fact]
     public async Task Original_detail_retries_failed_initial_reads_in_the_current_record()

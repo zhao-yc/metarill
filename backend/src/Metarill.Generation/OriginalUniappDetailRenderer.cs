@@ -59,7 +59,8 @@ internal static class OriginalUniappDetailRenderer
     /// <summary>完整渲染单个原详情页，不写生成产物，不依赖旧Java服务或开发机绝对路径。</summary>
     internal static string Render(GenerationModel model, TableModel table, PageModel page, IReadOnlyList<ChildModel> children)
     {
-        var c=new OriginalDetailContext(model,table,page,children);var layout=Layout(page);var definition=DetailLayoutConfiguration.Parse(layout);
+        var c=new OriginalDetailContext(model,table,page,children);
+        var definition=DetailLayoutConfiguration.Parse(Text(page.Source.Extra,"detailLayout"));
         var tabs=definition.Mode=="tabs";var groups=definition.Groups.Select(group=>group.Key).ToArray();
         // 隐藏字段与关闭布局也遵守同一引用规则，禁止生成时静默移到常显区。
         foreach(var field in model.Catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==page.Source.Id))
@@ -89,9 +90,10 @@ internal static class OriginalUniappDetailRenderer
                     options.Add(key, value);
                 return options;
             });
-            c.Mixins.Insert(0, "createDetailLayoutMixin(" + layout.GetRawText() + "," + Js(layoutFields) + ")");
+            c.Mixins.Insert(0, "createDetailLayoutMixin(" + Js(definition) + "," + Js(layoutFields) + ")");
         }
-        var custom=OriginalUniappDetailButtons.Render(c);var position=Integer(page.Source.Extra,"detailPageButtonsPosition",0);if(position is not(0 or 1))throw new InvalidOperationException("原详情按钮位置仅支持0（固定底部）或1（子表前）。");
+        var custom=OriginalUniappDetailButtons.Render(c);
+        var position=DetailLayoutConfiguration.ButtonsPosition(page.Source.Extra.GetValueOrDefault("detailPageButtonsPosition"));
         var readOnly=PageReadOnlyCompilation.Compile(model,table,page);
         if(readOnly?.UsesObjectPaths==true)c.Methods.AppendLine(ReadOnlyObjectPath);
         if(readOnly?.UsesArrayLengths==true)c.Methods.AppendLine(ReadOnlyArrayLength);
@@ -230,12 +232,6 @@ if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
                 return;
               }
 """ + "\n              ";
-    }
-    /// <summary>读取原布局JSON且保留原模板文本，结构和引用统一交给共享规则验证。</summary>
-    private static JsonElement Layout(PageModel page)
-    {
-        var text=Text(page.Source.Extra,"detailLayout");var value=Object(text.Length==0?"{\"version\":1,\"mode\":\"none\",\"groups\":[]}":text,"布局");
-        return value;
     }
     /// <summary>原主子Tab/顺排结构，只有真实已读/已存父记录才能挂载；刷新子页不会写父表。</summary>
     private static string Children(OriginalDetailContext c,bool fixedButtonsWithChildren)

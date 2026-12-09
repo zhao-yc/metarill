@@ -392,12 +392,21 @@ internal sealed partial class YzpCutoverWritePlan
                     Changed("order_by");
                 if (old.TryGetProperty("readOnlyCondition", out _) && !SameReadOnlyCondition(old, page))
                     Changed("read_only_condition", "legacy-page-detail-changed");
-                if (old.TryGetProperty("isAutoBackOnMobileSave", out _) && MetadataFormDefault.EmitsDetail(page) &&
+                if (MetadataFormDefault.EmitsDetail(page) &&
                     (!old.TryGetProperty("isNotGenerateDetailPage", out _) || LegacyPageActionValue(old, "isNotGenerateDetailPage") != 1))
                 {
-                    var autoBack = page.Extra.GetValueOrDefault("isAutoBackOnMobileSave");
-                    if ((LegacyPageActionValue(old, "isAutoBackOnMobileSave") == 1) != (autoBack.ValueKind == JsonValueKind.True || autoBack.ToString() == "1"))
-                        Changed("is_auto_back_on_mobile_save", "legacy-page-detail-changed");
+                    if (old.TryGetProperty("isAutoBackOnMobileSave", out _))
+                    {
+                        var autoBack = page.Extra.GetValueOrDefault("isAutoBackOnMobileSave");
+                        if ((LegacyPageActionValue(old, "isAutoBackOnMobileSave") == 1) != (autoBack.ValueKind == JsonValueKind.True || autoBack.ToString() == "1"))
+                            Changed("is_auto_back_on_mobile_save", "legacy-page-detail-changed");
+                    }
+                    if (old.TryGetProperty("detailLayoutSha256", out _) &&
+                        (Text(old, "detailLayoutSha256") is not { } digest ||
+                         digest != YzpCutoverDataCommand.DetailLayoutDigest(page.Extra.GetValueOrDefault("detailLayout").ToString())))
+                        Changed("detail_layout", "legacy-page-detail-changed");
+                    CompareLayoutOption("cols", "cols", DetailLayoutConfiguration.GridColumns);
+                    CompareLayoutOption("detailPageButtonsPosition", "detail_page_buttons_position", DetailLayoutConfiguration.ButtonsPosition);
                 }
                 if (old.TryGetProperty("isSum", out _) && releasedTables.TryGetValue(page.ConfigTableId, out var table) &&
                     table.IsFunctionTable != 1 && (LegacyPageActionValue(old, "isSum") == 1) != page.HasListStatistics())
@@ -412,6 +421,18 @@ internal sealed partial class YzpCutoverWritePlan
                          ExactDataManageValues.Field(Text(oldAdmin, "exactDataManageMatchField")) !=
                          ExactDataManageValues.Field(admin.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()))
                     issues.Add(new("admin-type", admin.Id, "legacy-page-query-changed", Action: "exact_data_manage_match_field"));
+
+                // 非法布局参数与有效值变更均定位到同一个原详情字段。
+                void CompareLayoutOption(string key, string field, Func<JsonElement, int> effectiveValue)
+                {
+                    if (!old.TryGetProperty(key, out var original)) return;
+                    try
+                    {
+                        if (effectiveValue(original) == effectiveValue(page.Extra.GetValueOrDefault(key))) return;
+                    }
+                    catch (InvalidOperationException) { }
+                    Changed(field, "legacy-page-detail-changed");
+                }
 
                 // 报告字段和归属，避免在 CLI 差异中输出原业务规则或授权值。
                 void Changed(string field, string reason = "legacy-page-query-changed") => issues.Add(new("page", page.Id, reason,

@@ -267,7 +267,8 @@ public sealed class YzpCutoverDataTests
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
         table.Rows.Add(9007199254740993L, "9007199254740994", 9007199254740995L,
             DBNull.Value, (short)0, true, (byte)1, DBNull.Value, "list", (sbyte)0, "overwrite", DBNull.Value, (byte)1, (byte)1, "Tab",
-            "visible_name='甲 乙'", "number_no asc", "store_id", " status == '已 归档' ", (byte)1, (short)1);
+            "visible_name='甲 乙'", "number_no asc", "store_id", " status == '已 归档' ", (byte)1, (short)1, (short)2, (byte)1,
+            """{"groups":[{"key":"base","name":"synthetic-group"}],"mode":"tabs","version":1}""");
         await using var reader = table.CreateDataReader();
         using var result = JsonDocument.Parse(JsonSerializer.Serialize(await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default)));
         var row = Assert.Single(result.RootElement.EnumerateArray());
@@ -289,5 +290,18 @@ public sealed class YzpCutoverDataTests
         Assert.Equal(" status == '已 归档' ", row.GetProperty("readOnlyCondition").GetString());
         Assert.Equal(1, row.GetProperty("isAutoBackOnMobileSave").GetInt32());
         Assert.Equal(1, row.GetProperty("isSum").GetInt32());
+        Assert.Equal(2, row.GetProperty("cols").GetInt32());
+        Assert.Equal(1, row.GetProperty("detailPageButtonsPosition").GetInt32());
+        var digest = YzpCutoverDataCommand.DetailLayoutDigest(
+            """{"version":1,"mode":"tabs","groups":[{"key":"base","name":"synthetic-group"}]}""");
+        Assert.NotNull(digest);
+        Assert.Equal(digest, row.GetProperty("detailLayoutSha256").GetString());
+        Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest(
+            """{"Version":1,"Mode":"none","Groups":[]}"""), YzpCutoverDataCommand.DetailLayoutDigest(null));
+        Assert.False(row.TryGetProperty("detailLayout", out _));
+        Assert.DoesNotContain("synthetic-group", row.GetRawText());
+        Assert.Equal(query.Sql, YzpCutoverDataCommand.StandardPageCaptureSql(true));
+        Assert.Equal(query.Sql.Replace("t.`detail_layout`", "NULL AS `detail_layout`", StringComparison.Ordinal),
+            YzpCutoverDataCommand.StandardPageCaptureSql(false));
     }
 }

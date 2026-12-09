@@ -63,6 +63,10 @@ internal static class YzpCutoverDataCommand
         "id config_page_id config_column_id init_value query_default_value default_value detail_group_key is_in_edit is_in_grid is_in_filter is_read_only is_auto_save_after_change control_detail is_must sum_kind",
         "CAST(t.config_page_id AS BINARY) IN (" + Pages + ")");
 
+    private static readonly Query StandardPages = new("configPages", "config_page",
+        "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save is_sum cols detail_page_buttons_position detail_layout",
+        PageScope);
+
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
     private static readonly Query[] SourceQueries =
     [
@@ -75,9 +79,7 @@ internal static class YzpCutoverDataCommand
         new("configTables", "config_table", "id yz_project_id table_name config_first_menu_id is_function_table is_view is_rongyu", ProjectScope),
         new("configColumns", "config_column", "id config_table_id column_name is_virtual_column link_config_page_id control_kind visible_condition control_detail",
             "CAST(t.config_table_id AS BINARY) IN (" + Tables + ")"),
-        new("configPages", "config_page",
-            "id yz_project_id config_table_id config_first_menu_id type is_new is_update is_delete export_method is_copy import_method is_edit is_not_generate_detail_page is_list_edit child_place where_sql order_by exact_data_manage_match_field read_only_condition is_auto_back_on_mobile_save is_sum",
-            PageScope),
+        StandardPages,
         PageFields,
         new("configCustomPages", "config_custom_page", "id yz_project_id config_first_menu_id page_path is_new is_update is_delete is_export", PageScope),
         Buttons,
@@ -101,6 +103,10 @@ internal static class YzpCutoverDataCommand
     /// <summary>早期 V8 没有详情分组列，字段仍属于未分组的原详情。</summary>
     internal static string PageFieldCaptureSql(bool hasDetailGroup) => hasDetailGroup ? PageFields.Sql :
         PageFields.Sql.Replace("t.`detail_group_key`", "NULL AS `detail_group_key`", StringComparison.Ordinal);
+
+    /// <summary>较早的 V8 在详情布局字段启用前按普通布局生成。</summary>
+    internal static string StandardPageCaptureSql(bool hasDetailLayout) => hasDetailLayout ? StandardPages.Sql :
+        StandardPages.Sql.Replace("t.`detail_layout`", "NULL AS `detail_layout`", StringComparison.Ordinal);
 
     internal static async Task<int> RunAsync(string[] args, TextWriter output)
     {
@@ -153,6 +159,7 @@ internal static class YzpCutoverDataCommand
             await RequireSnapshotTableAsync(table, connection, transaction, provider, token);
         var hasCustomPageId = await HasSnapshotColumnAsync(Buttons, "config_custom_page_id", connection, transaction, provider, token);
         var hasDetailGroup = await HasSnapshotColumnAsync(PageFields, "detail_group_key", connection, transaction, provider, token);
+        var hasDetailLayout = await HasSnapshotColumnAsync(StandardPages, "detail_layout", connection, transaction, provider, token);
         if (!hasCustomPageId && upgraded == true)
             throw new InvalidOperationException("目标库缺少按钮自定义页面归属列，请先完成接管结构计划。");
         if (upgraded is null)
@@ -184,7 +191,8 @@ internal static class YzpCutoverDataCommand
                 ? query with { Where = "(" + query.Where + ") AND t.config_menu_id IS NULL AND t.config_page_id IS NULL AND t.config_button_id IS NULL" }
                 : query;
             var sql = query == Buttons ? ButtonCaptureSql(hasCustomPageId) :
-                query == PageFields ? PageFieldCaptureSql(hasDetailGroup) : actual.Sql;
+                query == PageFields ? PageFieldCaptureSql(hasDetailGroup) :
+                query == StandardPages ? StandardPageCaptureSql(hasDetailLayout) : actual.Sql;
             await using var command = Command(sql + lockClause, connection, transaction, provider, "@project", policy.YzProjectId);
             await using var reader = await command.ExecuteReaderAsync(token);
             snapshot[query.Property] = await ReadRowsAsync(query, reader, token);
@@ -280,7 +288,13 @@ internal static class YzpCutoverDataCommand
                     row.Add(names[index] + "Sha256", field == "default_value" ? ButtonSettingDigest(valueText) : PageFieldValueDigest(valueText));
                     continue;
                 }
-                row.Add(names[index], value == DBNull.Value ? null : field is "type" or "sum_kind" || field.StartsWith("is_", StringComparison.Ordinal)
+                if (query.Table == "config_page" && field == "detail_layout")
+                {
+                    row.Add("detailLayoutSha256", DetailLayoutDigest(value == DBNull.Value ? null : Convert.ToString(value, CultureInfo.InvariantCulture)));
+                    continue;
+                }
+                row.Add(names[index], value == DBNull.Value ? null :
+                    field is "type" or "sum_kind" or "cols" or "detail_page_buttons_position" || field.StartsWith("is_", StringComparison.Ordinal)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
                     : value is DateTime timestamp ? timestamp : Convert.ToString(value, CultureInfo.InvariantCulture));
             }
@@ -297,6 +311,14 @@ internal static class YzpCutoverDataCommand
 
     /// <summary>详情字段条件只采集摘要，兼容未配置和 JSON 外围空白。</summary>
     internal static string? ColumnVisibilityDigest(string? value) => ButtonSettingDigest(value?.Trim());
+
+    /// <summary>仅保存原布局的结构摘要，空布局与默认布局等价，分组仍按原顺序序列化。</summary>
+    internal static string? DetailLayoutDigest(string? value)
+    {
+        // 摘要不使用带缩进的输出设置，跨系统复核无需依赖本机换行。
+        try { return ButtonSettingDigest(JsonSerializer.Serialize(DetailLayoutConfiguration.Parse(value))); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     /// <summary>初始值及筛选默认值按原空白规则核对，快照保留摘要及原字段身份。</summary>
     internal static string? PageFieldValueDigest(string? value) => JavaWhitespace.IsBlank(value) ? null : ButtonSettingDigest(value);

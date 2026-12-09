@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -33,6 +34,31 @@ public sealed record DetailLayoutConfiguration(int Version,string Mode,IReadOnly
         }
         return new(1,mode,result.AsReadOnly());
     }
+
+    /// <summary>原详情的空列数或非正列数均使用两列。</summary>
+    public static int GridColumns(JsonElement value)
+    {
+        var count = LayoutInteger(value, 2);
+        return count > 0 ? count : 2;
+    }
+
+    /// <summary>原详情按钮仅支持固定底部或放在子表前。</summary>
+    public static int ButtonsPosition(JsonElement value)
+    {
+        var position = LayoutInteger(value, 0);
+        return position is 0 or 1 ? position :
+            throw new InvalidOperationException("原详情按钮位置仅支持0（固定底部）或1（子表前）。");
+    }
+
+    private static int LayoutInteger(JsonElement value, int fallback) => value.ValueKind switch
+    {
+        JsonValueKind.Undefined or JsonValueKind.Null => fallback,
+        JsonValueKind.String when string.IsNullOrWhiteSpace(value.GetString()) => fallback,
+        JsonValueKind.True => 1,
+        JsonValueKind.False => 0,
+        _ => int.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+            ? number : throw new InvalidOperationException("原详情配置必须是明确整数。")
+    };
 
     /// <summary>常显使用空归属；关闭标签仍须保留有效引用，不能把未知组悄悄当常显。</summary>
     public void RequireGroup(string? key)

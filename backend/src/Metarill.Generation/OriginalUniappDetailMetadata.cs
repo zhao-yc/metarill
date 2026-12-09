@@ -15,7 +15,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     internal PageModel Page { get; } = page;
     internal IReadOnlyList<ChildModel> Children { get; } = children;
     internal string Api => "/admin/auto/" + Table.Source.TableName + "/" + Page.Source.Id;
-    internal int GridColumns => Math.Max(1, Integer(Page.Source.Extra, "cols", 2) <= 0 ? 2 : Integer(Page.Source.Extra, "cols", 2));
+    internal int GridColumns => DetailLayoutConfiguration.GridColumns(Page.Source.Extra.GetValueOrDefault("cols"));
     internal string PrimaryColor => Model.Catalog.PrimaryColor;
     internal StringBuilder Fields { get; } = new();
     internal StringBuilder Defaults { get; } = new();

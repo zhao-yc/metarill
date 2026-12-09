@@ -499,6 +499,70 @@ public sealed partial class YzpCutoverWriteTests
         Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
     }
 
+    /// <summary>详情发布保留有效列数、按钮位置和分组顺序，兼容原空布局并拦截坏定义。</summary>
+    [Theory]
+    [InlineData("rename", "detail_layout")]
+    [InlineData("reorder", "detail_layout")]
+    [InlineData("disabled-groups", "detail_layout")]
+    [InlineData("bad-source", "detail_layout")]
+    [InlineData("bad-published", "detail_layout")]
+    [InlineData("columns", "cols")]
+    [InlineData("buttons", "detail_page_buttons_position")]
+    [InlineData("bad-position", "detail_page_buttons_position")]
+    [InlineData("equivalent-json", null)]
+    [InlineData("defaults", null)]
+    [InlineData("no-detail", null)]
+    public void Publication_preserves_original_detail_layout(string scenario, string? difference)
+    {
+        const string layout = """{"version":1,"mode":"tabs","groups":[{"key":"base","name":"synthetic-base"},{"key":"more","name":"synthetic-more"}]}""";
+        var source = JsonNode.Parse(Source)!;
+        var released = JsonNode.Parse(Published)!;
+        var oldPage = source["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        var newPage = released["configPages"]!.AsArray().Single(item => item!["id"]!.ToString() == "105")!;
+        var sourceLayout = scenario switch
+        {
+            "defaults" => null,
+            "bad-source" => "bad-layout",
+            "disabled-groups" => layout.Replace("\"tabs\"", "\"none\"", StringComparison.Ordinal),
+            _ => layout
+        };
+        oldPage["detailLayoutSha256"] = YzpCutoverDataCommand.DetailLayoutDigest(sourceLayout);
+        oldPage["cols"] = scenario == "defaults" ? 0 : 2;
+        oldPage["detailPageButtonsPosition"] = scenario == "defaults" ? 0 : 1;
+        newPage["cols"] = scenario == "columns" ? 3 : 2;
+        newPage["detailPageButtonsPosition"] = scenario switch { "buttons" or "defaults" => 0, "bad-position" => 2, _ => 1 };
+        newPage["detailLayout"] = scenario switch
+        {
+            "rename" => layout.Replace("synthetic-more", "synthetic-changed", StringComparison.Ordinal),
+            "reorder" => """{"version":1,"mode":"tabs","groups":[{"key":"more","name":"synthetic-more"},{"key":"base","name":"synthetic-base"}]}""",
+            "equivalent-json" => """{"groups":[{"name":" synthetic-base ","key":"base"},{"name":"synthetic-more","key":"more"}],"version":1,"mode":"tabs"}""",
+            "bad-published" or "no-detail" => "{bad-layout}",
+            "defaults" or "disabled-groups" => """{"version":1,"mode":"none","groups":[]}""",
+            _ => layout
+        };
+        if (scenario == "no-detail")
+        {
+            oldPage["isNotGenerateDetailPage"] = 1;
+            newPage["isNotGenerateDetailPage"] = 1;
+        }
+
+        var snapshot = Bytes(source.ToJsonString());
+        var plan = Conversion(snapshot);
+        var metadata = Bytes(released.ToJsonString());
+        var review = CheckPublication(snapshot, plan, metadata);
+        if (difference is null)
+        {
+            Assert.True(review.PublicationAligned);
+            Read(snapshot, plan, metadata);
+            return;
+        }
+
+        Assert.Equal(new PublicationIssue("page", "105", "legacy-page-detail-changed",
+            OriginalTargetId: "103", Action: difference), Assert.Single(review.Issues));
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(review));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, metadata, switchTemplateVersion: true));
+    }
+
     /// <summary>同实体同列重建可继续接管，调换页面、物理列、表或存储性质均须拦截。</summary>
     [Theory]
     [InlineData("same-column-alias", null)]
