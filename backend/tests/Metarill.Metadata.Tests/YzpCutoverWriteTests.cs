@@ -136,6 +136,56 @@ public sealed partial class YzpCutoverWriteTests
             Bytes(Encoding.UTF8.GetString(Conversion()).Replace("\"buttonIds\":[\"112\"]", "\"buttonIds\":[\"500\"]", StringComparison.Ordinal)), Published));
     }
 
+    /// <summary>原按钮配置变化须先审查，包含未直接授给普通角色的已发布按钮。</summary>
+    [Theory]
+    [InlineData("actionType", "action_type", "2", true)]
+    [InlineData("sql", "sql", "\"/admin/custom/synthetic-new\"", true)]
+    [InlineData("sql", "sql", "null", true)]
+    [InlineData("visibleRuleJson", "visible_rule_json", "\"{\\\"synthetic\\\":false}\"", true)]
+    [InlineData("visibleRuleJson", "visible_rule_json", "{\"synthetic\":true}", true)]
+    [InlineData("name", "name", "\"改名\"", true)]
+    [InlineData("isNeedConfirm", "is_need_confirm", "0", true)]
+    [InlineData("saveOption", "save_option", "\"NotSave\"", false)]
+    [InlineData("place", "place", "\"Grid\"", false)]
+    public void Publication_preserves_existing_button_settings(string key, string column, string value, bool roleGrant)
+    {
+        var source = JsonNode.Parse(Source)!;
+        var published = JsonNode.Parse(Published)!;
+        var oldButton = source["configButtons"]![0]!;
+        var button = published["configButtons"]![0]!;
+        const string target = "/admin/custom/synthetic-original";
+        const string rule = "{\"synthetic\":true}";
+        oldButton["sqlSha256"] = YzpCutoverDataCommand.ButtonSettingDigest(target);
+        oldButton["visibleRuleJsonSha256"] = YzpCutoverDataCommand.ButtonSettingDigest(rule);
+        oldButton["actionType"] = "1";
+        oldButton["name"] = "原按钮";
+        oldButton["isNeedConfirm"] = 1;
+        oldButton["confirmMsg"] = "";
+        oldButton["afterAction"] = "";
+        oldButton["saveOption"] = "Save";
+        oldButton["place"] = "Edit";
+        button["sql"] = target;
+        button["visibleRuleJson"] = rule;
+        button["actionType"] = 1;
+        button["name"] = "原按钮";
+        button["isNeedConfirm"] = 1;
+        button["saveOption"] = "Save";
+        button["place"] = "Edit";
+        var snapshot = Bytes(source.ToJsonString());
+        var conversion = JsonNode.Parse(Conversion(snapshot))!;
+        if (!roleGrant) conversion["roleGrants"]![0]!["buttonIds"] = new JsonArray();
+        var plan = Bytes(conversion.ToJsonString());
+        Assert.True(CheckPublication(snapshot, plan, Bytes(published.ToJsonString())).PublicationAligned);
+
+        button[key] = JsonNode.Parse(value);
+        var changed = Bytes(published.ToJsonString());
+        var review = CheckPublication(snapshot, plan, changed);
+        Assert.Equal(new PublicationIssue("button", "112", "legacy-button-setting-changed", OriginalTargetId: "104", Action: column),
+            Assert.Single(review.Issues));
+        Assert.DoesNotContain("synthetic", JsonSerializer.Serialize(review));
+        Assert.Throws<InvalidOperationException>(() => Read(snapshot, plan, changed, switchTemplateVersion: true));
+    }
+
     /// <summary>原嵌入子页可从父详情打开，发布预检须保留关系、顺序和打开方式。</summary>
     [Theory]
     [InlineData("missing", "not-published", null)]

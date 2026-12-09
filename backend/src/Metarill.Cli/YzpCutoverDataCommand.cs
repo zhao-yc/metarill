@@ -1,6 +1,8 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Data;
@@ -42,7 +44,18 @@ internal static class YzpCutoverDataCommand
             (WithSoftDelete ? "t.delete_no IS NULL AND " : "") + $"({Where}) ORDER BY t.`{Fields[0]}`";
     }
 
-    private static readonly Query Buttons = new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id",
+    // 发布预检按实际按钮字段定位差异，动作正文和显示表达式只写入摘要。
+    internal static readonly (string Column, string Key)[] ButtonSettings =
+    [
+        ("name", "name"), ("type", "type"), ("place", "place"), ("action_type", "actionType"),
+        ("sort_no", "sortNo"), ("is_need_confirm", "isNeedConfirm"), ("confirm_msg", "confirmMsg"),
+        ("visible_scheme", "visibleScheme"), ("save_option", "saveOption"), ("after_action", "afterAction"),
+        ("is_batch_select_button", "isBatchSelectButton"), ("is_auto_close_after_action", "isAutoCloseAfterAction"),
+        ("sql", "sql"), ("visible_rule_json", "visibleRuleJson")
+    ];
+
+    private static readonly Query Buttons = new("configButtons", "config_button", "id yz_project_id config_page_id config_custom_page_id " +
+        string.Join(' ', ButtonSettings.Select(item => item.Column)),
         ButtonScope + " OR CAST(t.config_custom_page_id AS BINARY) IN (" + CustomPages + ")");
 
     // 需要通过父级收集未冗余写入项目 ID 的旧记录，并让离线工具发现错误的跨项目引用。
@@ -71,9 +84,10 @@ internal static class YzpCutoverDataCommand
     internal static IReadOnlyList<Query> Queries(SourceFlags flags) =>
         flags.SupplementalEnabled || flags.ChildPageGrantsEnabled ? [.. SourceQueries, Supplement] : SourceQueries;
 
-    /// <summary>旧表没有自定义页面归属时保留原按钮范围和四列快照形状。</summary>
+    /// <summary>旧表没有自定义页面归属时以 NULL 投影，其他按钮字段与升级后使用同一列序。</summary>
     internal static string ButtonCaptureSql(bool hasCustomPageId) => hasCustomPageId ? Buttons.Sql :
-        "SELECT t.`id`, t.`yz_project_id`, t.`config_page_id`, NULL AS `config_custom_page_id` " +
+        "SELECT " + string.Join(", ", Buttons.Fields.Select(field => field == "config_custom_page_id"
+            ? "NULL AS `config_custom_page_id`" : "t.`" + field + "`")) + " " +
         "FROM `config_button` t WHERE t.delete_no IS NULL AND (" + ButtonScope + ") ORDER BY t.`id`";
 
     internal static async Task<int> RunAsync(string[] args, TextWriter output)
@@ -221,8 +235,14 @@ internal static class YzpCutoverDataCommand
                 var value = reader.GetValue(index);
                 // 原快照应用与结构改型一致的空值编码，保留其它历史值供接管检查。
                 if (value is "" && (query.Table, field) is
-                    ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id") or ("config_child", "sort_no"))
+                    ("config_page", "yz_project_id" or "config_table_id") or ("yz_admin_type", "yz_project_id") or
+                    ("config_child", "sort_no") or ("config_button", "type"))
                     value = DBNull.Value;
+                if (query.Table == "config_button" && ButtonSettingUsesDigest(field))
+                {
+                    row.Add(names[index] + "Sha256", value == DBNull.Value ? null : ButtonSettingDigest(Convert.ToString(value, CultureInfo.InvariantCulture)));
+                    continue;
+                }
                 row.Add(names[index], value == DBNull.Value ? null : field is "type" || field.StartsWith("is_", StringComparison.Ordinal)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
                     : value is DateTime timestamp ? timestamp : Convert.ToString(value, CultureInfo.InvariantCulture));
@@ -231,6 +251,12 @@ internal static class YzpCutoverDataCommand
         }
         return results;
     }
+
+    /// <summary>原动作及显示条件按原始 UTF-8 内容核对，缺省和空文本都表示无内容。</summary>
+    internal static bool ButtonSettingUsesDigest(string field) => field is "sql" or "visible_rule_json";
+
+    internal static string? ButtonSettingDigest(string? value) => string.IsNullOrEmpty(value) ? null :
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private static string CamelCase(string name)
     {

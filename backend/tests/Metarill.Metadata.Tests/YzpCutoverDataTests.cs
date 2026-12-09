@@ -46,15 +46,33 @@ public sealed class YzpCutoverDataTests
 
         using var table = new DataTable();
         foreach (var field in query.Fields) table.Columns.Add(field, typeof(object));
-        table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740994L, DBNull.Value);
-        table.Rows.Add(9007199254740995L, 9007199254740996L, DBNull.Value, 9007199254740997L);
+        var original = table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740994L, DBNull.Value);
+        original["type"] = "";
+        original["action_type"] = 1;
+        original["is_need_confirm"] = true;
+        original["sql"] = "/admin/custom/synthetic-private-action";
+        original["visible_rule_json"] = "{\"synthetic\":true}";
+        var upgraded = table.Rows.Add(9007199254740993L, DBNull.Value, 9007199254740994L, DBNull.Value);
+        upgraded.ItemArray = original.ItemArray;
+        upgraded["type"] = DBNull.Value;
+        var customPage = table.Rows.Add(9007199254740995L, 9007199254740996L, DBNull.Value, 9007199254740997L);
+        customPage["visible_rule_json"] = "";
         await using var reader = table.CreateDataReader();
         var rows = await YzpCutoverDataCommand.ReadRowsAsync(query, reader, default);
         Assert.Equal("9007199254740993", rows[0]["id"]);
         Assert.Equal("9007199254740994", rows[0]["configPageId"]);
         Assert.True(rows[0].ContainsKey("configCustomPageId"));
         Assert.Null(rows[0]["configCustomPageId"]);
-        Assert.Equal("9007199254740997", rows[1]["configCustomPageId"]);
+        Assert.Equal(JsonSerializer.Serialize(rows[0]), JsonSerializer.Serialize(rows[1]));
+        Assert.Equal("9007199254740997", rows[2]["configCustomPageId"]);
+        Assert.Null(rows[2]["visibleRuleJsonSha256"]);
+        Assert.Equal("1", rows[0]["actionType"]);
+        Assert.Equal(1, rows[0]["isNeedConfirm"]);
+        Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest((string)original["sql"]), rows[0]["sqlSha256"]);
+        Assert.Equal(YzpCutoverDataCommand.ButtonSettingDigest((string)original["visible_rule_json"]), rows[0]["visibleRuleJsonSha256"]);
+        Assert.DoesNotContain("synthetic", JsonSerializer.Serialize(rows));
+        Assert.All(new[] { legacy, current }, sql =>
+            Assert.All(YzpCutoverDataCommand.ButtonSettings, item => Assert.Contains($"t.`{item.Column}`", sql)));
     }
 
     /// <summary>导出固定项目字段与原权限制品，补充授权表仅在原宿主实际启用时读取。</summary>

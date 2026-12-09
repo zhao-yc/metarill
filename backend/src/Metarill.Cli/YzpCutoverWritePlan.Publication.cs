@@ -85,7 +85,22 @@ internal sealed partial class YzpCutoverWritePlan
                 else if (Text(published, "configPageId") != page || Text(published, "configCustomPageId") != custom ||
                          Text(published, "yzProjectId") != plan.YzProjectId)
                     issues.Add(new("button", id, "binding-changed", OriginalTargetId: target));
+                else CompareButtonSettings(id, target, old, published);
             }
+        }
+
+        // 管理员可使用未直接出现在普通角色授权中的已发布按钮，仍须核对已有配置。
+        foreach (var (id, old) in sourceButtons)
+        {
+            if (checkedButtons.Contains(id) || !releasedButtons.TryGetValue(id, out var published) ||
+                Text(published, "yzProjectId") != plan.YzProjectId) continue;
+            var page = Text(old, "configPageId");
+            var custom = Text(old, "configCustomPageId");
+            if ((page ?? custom) is not { } target || !owners.TryGetValue(target, out var owner) || owner.YzAdminTypeId is null)
+                continue;
+            if (Text(published, "configPageId") != page || Text(published, "configCustomPageId") != custom)
+                issues.Add(new("button", id, "binding-changed", OriginalTargetId: target));
+            else CompareButtonSettings(id, target, old, published);
         }
 
         var oldTables = Index(source, "configTables");
@@ -154,6 +169,28 @@ internal sealed partial class YzpCutoverWritePlan
                 .ThenBy(issue => issue.Action, StringComparer.Ordinal).ToArray(),
             workbench is null ? null : new(workbench.LegacyMenuIds, workbench.Menu.Id, workbench.PageId), picker?.Count ?? 0,
             customPicker?.Bindings.Count(binding => binding.Legacy.Count != 0) ?? 0, customPicker is null ? 0 : 2);
+
+        // 只报告按钮、页面和变更字段。已有旧快照可能还没有采集这些设置。
+        void CompareButtonSettings(string id, string target, JsonElement old, JsonElement published)
+        {
+            foreach (var (column, key) in YzpCutoverDataCommand.ButtonSettings)
+            {
+                var digest = YzpCutoverDataCommand.ButtonSettingUsesDigest(column);
+                if (!old.TryGetProperty(digest ? key + "Sha256" : key, out var original)) continue;
+                published.TryGetProperty(key, out var released);
+                // 原确认文案和动作后设置的空文本都采用默认行为，与省略等价。
+                var optionalText = column is "confirm_msg" or "after_action";
+                var value = Setting(released, optionalText);
+                if (digest) value = YzpCutoverDataCommand.ButtonSettingDigest(value);
+                if (Setting(original, optionalText) != value ||
+                    digest && released.ValueKind is not (JsonValueKind.String or JsonValueKind.Null or JsonValueKind.Undefined))
+                    issues.Add(new("button", id, "legacy-button-setting-changed", OriginalTargetId: target, Action: column));
+            }
+
+            static string? Setting(JsonElement value, bool optionalText) =>
+                value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined || optionalText && value.ValueKind == JsonValueKind.String &&
+                value.GetString() == "" ? null : value.ToString();
+        }
 
         // 内嵌页即使从未单独授权，也会随原父页访问并参与子页权限计算。
         void CompareChildLinks()
